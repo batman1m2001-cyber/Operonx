@@ -11,9 +11,10 @@
     operonx lint [DIR] [--build]    # check the project's conventions  (operonx.cli.lint)
     operonx add route|job|llm|page  # a feature's wired code, then what to fill in (operonx.cli.add)
     operonx check [DIR] [--call]    # lint, tests, graphs, routes: one verdict (operonx.cli.check)
+    operonx claude status|login|logout  # Claude Code sign-ins for a claude-code llm (operonx.cli.claude)
     operonx studio [DIR]            # open the project in operonx-studio (operonx.cli.studio)
 
-``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt`` and ``studio`` are handed the rest of the
+``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude`` and ``studio`` are handed the rest of the
 command line untouched: each is its module's own ``main(argv)`` (for the
 first three, the one the deprecated ``operonx-<name>`` alias calls too),
 so there is one parser per command and two spellings cannot differ.
@@ -56,6 +57,10 @@ DELEGATED = {
     "prompt": (
         "operonx.cli.prompt",
         "the project's prompts: list them, publish a version, move a label, diff two",
+    ),
+    "claude": (
+        "operonx.cli.claude",
+        "the Claude Code sign-ins a claude-code llm resource answers with: status, login, logout",
     ),
     "studio": ("operonx.cli.studio", "open this project in operonx-studio (starts it if needed)"),
 }
