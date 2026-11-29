@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.52.0] - 2026-11-29
+
+### Added
+- **A Claude Code session as an `llm:` resource.** `api_type: claude-code` (with `model: haiku|sonnet|opus`) answers through a headless Claude Code session, signed in the way the VS Code extension is: no API key, billed to that person's subscription. An `LLMOp` uses it like any other resource, `stream=True` included. One call is one `claude -p` process with no tools, no MCP, no settings files, an empty working directory and a clean environment. `tools=` and `n > 1` are refused; `cost_usd` stays `None` and the notional cost is on `usage.notional_cost_usd`. Guide page 10, `docs/CLAUDE_CODE_LLM_PLAN.md`.
+- **Signing in by link and code, each person on their own account.** `claude_code.start_login(account)` returns the sign-in link, `Login.finish(code)` completes it, `status` / `own_status` / `logout` do the rest: what a product's Settings page needs on a server with no browser. `with claude_code.use_account(user_id):` around a run makes its calls use that person's own sign-in (`~/.operonx/claude/<account>/`), then the shared one, then the machine's login (`machine_login: false` and `accounts: own` turn the fallbacks off). Two people's calls run as two processes on two accounts. Nobody signed in raises `ClaudeCodeSignedOut` before any process starts.
+- **`operonx claude status|login|logout [--account NAME]`**: the same from a terminal.
+
 ## [1.51.0] - 2026-11-28
 
 ### Added

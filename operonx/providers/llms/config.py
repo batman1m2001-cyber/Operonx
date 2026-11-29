@@ -24,6 +24,9 @@ class LLMType(Enum):
     DB_GEMINI = "db-gemini"
     #: A scripted LLM, no network (``operonx.providers.llms.fake``).
     FAKE = "fake"
+    #: A headless Claude Code session, signed in as the VS Code extension is — no API key
+    #: (``operonx.providers.llms.claude_code``).
+    CLAUDE_CODE = "claude-code"
 
 
 class CompletionConfig(YamlModel):
@@ -198,6 +201,8 @@ class LLMConfig(YamlModel):
             return OpenAIConfig(**config_data)
         elif api_type == LLMType.FAKE:
             return FakeConfig(**config_data)
+        elif api_type == LLMType.CLAUDE_CODE:
+            return ClaudeCodeConfig(**config_data)
         else:
             raise ValueError(f"Unsupported api_type: {api_type}")
 
@@ -318,3 +323,33 @@ class FakeConfig(LLMConfig):
     model: str = "fake"
     script: List[Any] = Field(default_factory=lambda: ["ok"])
     chunk_size: int = 4
+
+
+class ClaudeCodeConfig(LLMConfig):
+    """``api_type: claude-code``: a Claude Code session as the model (see
+    :mod:`operonx.providers.llms.claude_code`).
+
+    Parameters:
+        model: ``haiku``, ``sonnet``, ``opus``, or a full Claude model id.
+        home: Where the sign-ins of this resource live (default ``~/.operonx/claude``): one directory
+            per account, ``_shared`` for the sign-in with no account.
+        machine_login: Fall back to the machine's own Claude Code login when nothing else is signed in.
+            True suits a developer's machine; a server for other people sets False.
+        accounts: ``any`` — a caller with no sign-in of their own uses the shared one, then the
+            machine's; ``own`` — every caller must be signed in themselves.
+        parallel: Processes at once per sign-in; further calls wait.
+        timeout: Seconds one answer may take (default 900).
+    """
+
+    api_type: LLMType = LLMType.CLAUDE_CODE
+    model: str = "sonnet"
+    home: Optional[str] = None
+    machine_login: bool = True
+    accounts: str = "any"
+    parallel: int = 2
+
+    @model_validator(mode="after")
+    def _known_accounts(self) -> "ClaudeCodeConfig":
+        if self.accounts not in ("any", "own"):
+            raise ValueError(f"claude-code accounts: {self.accounts!r} — 'any' or 'own'")
+        return self

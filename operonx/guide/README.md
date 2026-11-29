@@ -26,6 +26,8 @@ websocket, and an **Application** bundles a product's jobs and services.
    modes at once and `tasks`, live traces.
 9. [Seeing a project](09-studio.md): `operonx-studio`, a local web app that
    draws the graphs, plays them, and shows runs, evals, jobs and services.
+10. [A Claude Code session as a model](10-claude-code.md): `api_type:
+    claude-code`, signing in by link and code, each caller on their own account.
 
 Other operonx packages ship their own guides beside this one, in the
 project's `.operonx/guide/` (its `README.md` indexes them all):

@@ -30,6 +30,10 @@ def create_llm(config: LLMConfig) -> BaseLLM:
         from .fake import FakeLLM
 
         return FakeLLM(config=config)
+    if config.api_type == LLMType.CLAUDE_CODE:
+        from .claude_code import ClaudeCodeLLM
+
+        return ClaudeCodeLLM(config=config)
     if config.api_type in [LLMType.VLLM, LLMType.OPENAI]:
         try:
             from .openai import OpenAISDKModel
