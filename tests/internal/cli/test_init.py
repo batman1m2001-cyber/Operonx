@@ -197,6 +197,26 @@ class TestTheGeneratedProject:
             for name in want["services"]:
                 assert f"    {name} " in served, served
 
+    def test_its_pages_are_never_cached_stale(self, project):
+        # n pods or a rolling deploy: an old ui.js beside a new app.js leaves the page on
+        # "Loading…", so every file under web/ says no-cache (the browser revalidates)
+        template, root = project
+        if '"web"' not in _parts(root):
+            pytest.skip("no web/")
+        _needs_its_package(template)
+        got = _run(
+            [
+                sys.executable,
+                "-c",
+                "from starlette.testclient import TestClient; from operonx.app import Application; "
+                "Application.find('.'); from app.main import WEB; c = TestClient(WEB.app); "
+                "print([(c.get(p).status_code, c.get(p).headers.get('cache-control')) "
+                "for p in ('/', '/lib/api.js')])",
+            ],
+            root,
+        )
+        assert got.stdout.strip().splitlines()[-1] == "[(200, 'no-cache'), (200, 'no-cache')]"
+
     def test_it_follows_the_layout(self, project):
         template, root = project
         manifest = (root / "operonx.toml").read_text()

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`operonx init --web` pages are sent with `Cache-Control: no-cache`.** Without it a browser could reuse an old `web/` file next to a new one after a deploy (several replicas, or a rolling update) and the page stayed on "Loading…". The browser now revalidates each file (a 304 when nothing changed). Projects made before this keep their own `app/main.py`: copy the `Pages` class from the template.
+- **Guide page 05: one rule for where pages live.** Pages are always in a `web/` folder. Screens that read the run store, such as an operator console, are a separate service in the same repository, deployed once (`console/` with its own `web/`).
+
 ## [1.52.0] - 2026-11-29
 
 ### Added
