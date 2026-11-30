@@ -141,15 +141,15 @@ def test_the_agent_template_is_built_on_operonx_agents(tmp_path):
 
 def test_the_parts_decide_the_files_and_the_dependency():
     files = {flags: plan("hello", "x", parts=flags) for flags in ((), ("web",), ("deploy",))}
-    assert b"SERVICES = [" not in files[()]["app/greeting.py"] and "web/index.html" not in files[()]
-    web = {"web/index.html", "web/pages/home.js", "web/components/ask.js", "web/lib/api.js"}
+    assert b"SERVICES = [" not in files[()]["app/greeting.py"] and "web/static/index.html" not in files[()]
+    web = {"web/static/index.html", "web/static/pages/home.js", "web/static/components/ask.js", "web/static/lib/api.js"}
     assert web <= set(files[("web",)])
     assert b"SERVICES = [" in files[("web",)]["app/greeting.py"]  # web brings http
-    # D8: one BASE in web/lib/api.js, every route under /api/
-    api = files[("web",)]["web/lib/api.js"].decode()
+    # D8: one BASE in web/static/lib/api.js, every route under /api/
+    api = files[("web",)]["web/static/lib/api.js"].decode()
     assert 'export const BASE = "";' in api and "fetch(BASE + path" in api
     assert b'http("POST", "/api/greet"' in files[("web",)]["app/greeting.py"]
-    assert b'post("/api/greet"' in files[("web",)]["web/pages/home.js"]
+    assert b'post("/api/greet"' in files[("web",)]["web/static/pages/home.js"]
     assert "deploy/Dockerfile" in files[("deploy",)] and "deploy/Dockerfile" not in files[()]
     assert b'"operonx>=' in files[()]["pyproject.toml"]  # offline: no serve extra
     assert b'"operonx[serve]>=' in files[("web",)]["pyproject.toml"]
@@ -199,7 +199,7 @@ class TestTheGeneratedProject:
 
     def test_its_pages_are_never_cached_stale(self, project):
         # n pods or a rolling deploy: an old ui.js beside a new app.js leaves the page on
-        # "Loading…", so every file under web/ says no-cache (the browser revalidates)
+        # "Loading…", so every file under web/static/ says no-cache (the browser revalidates)
         template, root = project
         if '"web"' not in _parts(root):
             pytest.skip("no web/")
@@ -240,7 +240,7 @@ class TestTheGeneratedProject:
         )
         http = '"http"' in _parts(root)
         assert ("SERVICES = [" in exposed) == http
-        assert (root / "web" / "index.html").is_file() == ('"web"' in _parts(root))
+        assert (root / "web" / "static" / "index.html").is_file() == ('"web"' in _parts(root))
         assert (root / "deploy" / "Dockerfile").is_file() == ('"deploy"' in _parts(root))
         assert list((root / "tests" / feature).glob("test_*.py"))
         assert list((root / "data").glob("*.jsonl"))

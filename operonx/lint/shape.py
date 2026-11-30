@@ -10,8 +10,9 @@
 - **C16** the root holds only the allow-list below (and any ``*.md`` or
   ``*.sh``: notes and entry scripts); what a run writes goes in ``data/``
   (kept) or ``out/`` (thrown away).
-- **C17** in ``web/``, only ``web/lib/`` calls ``fetch(``: pages and
-  components reach the server through ``web/lib/api.js``.
+- **C17** in ``web/static/``, only ``web/static/lib/`` calls ``fetch(``: pages
+  and components reach the server through ``web/static/lib/api.js`` (``web/``
+  for a project made before ``web/static/``).
 - **C20** ``src/`` declares no ``Service`` or ``Job``: what a feature
   exposes is ``app/<feature>.py``. It finds an import of ``Service``,
   ``Job``, ``http``, ``asgi``, ``websocket`` (``operonx.app``) or
@@ -210,8 +211,16 @@ def _c16(root: Path) -> Iterator[Finding]:
         )
 
 
+def pages_dir(root: Path) -> Path:
+    """Where a project's browser files are. ``web/`` is the whole UI — its own
+    backend too, when it has one — and what the browser loads is ``web/static/``;
+    a project made before that has them in ``web/`` itself."""
+    web = Path(root) / "web"
+    return web / "static" if (web / "static").is_dir() else web
+
+
 def _c17(root: Path) -> Iterator[Finding]:
-    web = root / "web"
+    web = pages_dir(root)
     if not web.is_dir():
         return
     for path in sorted(web.rglob("*")):
@@ -223,7 +232,7 @@ def _c17(root: Path) -> Iterator[Finding]:
         for i, line in enumerate(source.splitlines(), 1):
             if _FETCH.search(line) and "C17" not in allow.get(i, ()):
                 yield Finding(
-                    "C17", path, i, "calls fetch(): reach the server through web/lib/api.js"
+                    "C17", path, i, f"calls fetch(): reach the server through {(web / 'lib' / 'api.js').relative_to(root)}"
                 )
 
 

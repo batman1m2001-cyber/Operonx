@@ -46,7 +46,7 @@ RULES = {
     "C14": "every endpoint is a Service: no hand-written route",
     "C15": "the environment is read only in src/_shared/config.py",
     "C16": "the root holds only the allow-list; what runs write goes in data/ or out/",
-    "C17": "in web/, only web/lib/ calls fetch(): pages reach the server through web/lib/api.js",
+    "C17": "in web/static/, only web/static/lib/ calls fetch(): pages reach the server through web/static/lib/api.js",
     "C19": "prompts are objects in prompts/ that load; linked, never a variable's value or prose in code (warnings)",
     "C20": "src/ declares no Service or Job: what a feature exposes is app/<feature>.py",
 }

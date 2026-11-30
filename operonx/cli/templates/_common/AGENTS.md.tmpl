@@ -35,11 +35,11 @@ read it first.
   Nothing in `src/` declares a `Service` or a `Job` (lint C20): `src/`
   computes, `app/` exposes.
 - `app/main.py`: `APP = Application(...)` collects every job{{#http}} and service{{/http}} from
-  `app/<feature>.py`{{#web}}, plus the `web/` mount{{/web}}.
+  `app/<feature>.py`{{#web}}, plus the `web/static/` mount{{/web}}.
 - Models and stores by key in `resources.yaml`; secrets in `.env` as
   `${VAR}`, every name also in `.env.example`. Never build a client in code.
 - `data/` is kept, `out/` is throwaway. Tests: `tests/<feature>/`.{{#web}}
-- Pages: `web/` at `/`, one `pages/<screen>.js` per screen, `components/`
+- Pages: `web/static/` at `/` (`web/` is the whole UI: a backend of its own goes beside `static/`), one `pages/<screen>.js` per screen, `components/`
   render only, `lib/api.js` is the only `fetch`.{{/web}}
 - Guide: `05-project-layout.md` § The files.
 
@@ -54,7 +54,7 @@ passes `operonx check` as it is.
 {{run}}operonx add route find_ticket GET /tickets/{id}   # {id} is an input
 {{/http}}{{run}}operonx add job daily_summary --llm --at 07:00      # a Job (on a clock)
 {{run}}operonx add llm classify --feature tickets           # a model call, as a graph
-{{#web}}{{run}}operonx add page stats --data /tickets              # web/stats/: a table, linked from /
+{{#web}}{{run}}operonx add page stats --data /tickets              # web/static/stats/: a table, linked from /
 {{/web}}```
 
 `--feature F` picks the feature file, `src/F.py`{{#http}} (a route: the path's first part){{/http}}. A model call

@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **`operonx init --web` pages are sent with `Cache-Control: no-cache`.** Without it a browser could reuse an old `web/` file next to a new one after a deploy (several replicas, or a rolling update) and the page stayed on "Loading…". The browser now revalidates each file (a 304 when nothing changed). Projects made before this keep their own `app/main.py`: copy the `Pages` class from the template.
-- **Guide page 05: one rule for where pages live.** Pages are always in a `web/` folder. Screens that read the run store, such as an operator console, are a separate service in the same repository, deployed once (`console/` with its own `web/`).
+
+### Changed
+- **`web/` is the whole UI; the browser loads `web/static/`.** `operonx init --web` writes the pages to `web/static/` (`index.html`, `pages/`, `components/`, `lib/api.js`, `assets/`) and `app/main.py` serves that folder at `/`. A UI with a backend of its own keeps it as Python in `web/` beside `static/` (`python -m web`, deployed once), and since only `static/` is served, that Python is never sent to a browser. Lint C17 and `operonx add page` read `web/static/`, or `web/` itself in a project made before this, so existing projects keep working unchanged. Guide page 05 says the one rule, with the tree.
 
 ## [1.52.0] - 2026-11-29
 

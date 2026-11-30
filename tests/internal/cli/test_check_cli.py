@@ -53,7 +53,7 @@ def _main_py(root: Path, services: str, extra: str = "") -> None:
         "from app.greeting import JOBS, SERVICES\n"
         f"{extra}\n"
         'WEB = Service("web", asgi("/", port=PORT), '
-        'app=StaticFiles(directory=ROOT / "web", html=True))\n\n'
+        'app=StaticFiles(directory=ROOT / "web" / "static", html=True))\n\n'
         f'APP = Application("p", jobs=JOBS, services={services})\n'
     )
 

@@ -24,44 +24,48 @@ scorer/
 │   └── test_scoring.py
 ├── prompts/              # prompt text, one .md per prompt: `prompt("name")` (01-ops.md)
 ├── datasets/             # eval cases, one .jsonl per dataset
-└── web/                  # with --web: the pages, served at /
+└── web/                  # with --web: the UI; web/static/ is served at /
 ```
 
 Core, backend and frontend are `src/` (the features: ops and graphs),
-`app/` (the application: its services and jobs) and `web/` (the pages).
+`app/` (the application: its services and jobs) and `web/` (the UI).
 
-With `--web`, `web/` holds the pages, in the same repository, served at `/`
-by `operonx serve` on the API's own origin: `index.html` loads one
-`pages/<screen>.js` per screen; a page wires `components/` (functions that
-render and report what the user did) to the server through `lib/api.js`,
-the only file that calls `fetch` (`operonx lint` C17); styles and images
-go in `assets/`. The pages are static files only (no build server, no
-server code in `web/`). `web/lib/api.js` holds the one `BASE` every call
-starts with (`""`: the same origin), and every route lives under `/api/`,
-so a page path and a route never meet.
+`web/` is the whole UI, and what the browser loads is always in
+`web/static/`. With `--web`, `operonx serve` serves `web/static/` at `/` on
+the API's own origin: `index.html` loads one `pages/<screen>.js` per screen;
+a page wires `components/` (functions that render and report what the user
+did) to the server through `lib/api.js`, the only file that calls `fetch`
+(`operonx lint` C17); styles and images go in `assets/`. `lib/api.js` holds
+the one `BASE` every call starts with (`""`: the same origin), and every
+route lives under `/api/`, so a page path and a route never meet. Every file
+is sent with `Cache-Control: no-cache`, so after a deploy a browser never
+runs an old file next to a new one.
+
+When the UI needs a backend of its own (screens that read the run store
+rather than the product's `/api/`: calls, traces, an operator console), that
+backend is Python in `web/` beside `static/`, run with `python -m web` and
+deployed once, apart from the product's replicas. Only `static/` is served
+as files, so the Python is never sent to a browser:
+
+```
+myapp/
+├── app/  src/            # the product: n replicas, `operonx serve`
+└── web/                  # the UI
+    ├── __main__.py       #   with a backend of its own: `python -m web`, one instance
+    ├── server.py         #   reads the run store, signs people in with studio
+    └── static/           #   what the browser loads
+        ├── index.html
+        ├── pages/  components/  assets/
+        └── lib/api.js    #   the only file that calls fetch
+```
 
 Moving the UI out later (its own repository, deployed elsewhere) changes no
 page: split `web/` into its own repository and either put a reverse proxy in
 front that sends `/api/` to the service (`BASE` stays `""`), or set `BASE`
 to the service's address and allow that origin with CORS in front of it.
 
-Pages always live in a folder named `web/`, and nothing but pages goes in it.
-`operonx serve` sends every file there with `Cache-Control: no-cache`, so after
-a deploy a browser never runs an old file next to a new one.
-
-Screens that read the run store rather than the product's own `/api/` (calls,
-traces, an operator console) are not the product's pages. Put them in a
-separate service in the same repository: a top-level package named after its
-role, with its own pages in its own `web/`. Deploy it once, apart from the
-product's replicas:
-
-```
-myapp/
-├── app/  src/  web/      # the product: n replicas, `operonx serve`
-└── console/              # one instance: `python -m console`
-    ├── server.py         #   reads the run store, signs people in with studio
-    └── web/              #   its pages
-```
+A project made before `web/static/` has its pages in `web/` itself; lint and
+`operonx add page` read that layout too.
 
 ## The rules
 

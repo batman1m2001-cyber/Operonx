@@ -52,7 +52,7 @@ operonx init bot -t chat --http        # chat | agent; --http serves it
 ```
 
 One template (`hello`, `chat`: one LLM call, `agent`: an agent with a tool)
-and up to three flags: `--http` (a service), `--web` (pages in `web/`, brings
+and up to three flags: `--http` (a service), `--web` (pages in `web/static/`, brings
 `--http`), `--deploy` (a Dockerfile and compose file). It writes the layout of
 [project layout](05-project-layout.md): `operonx.toml` (its `parts` say what
 was chosen), `resources.yaml`, `.env.example`, `app/main.py` with the

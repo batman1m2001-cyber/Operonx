@@ -11,7 +11,7 @@ def test_the_route_answers_over_http():
         with TestClient(build_app(APP.services)) as client:
             reply = client.post("/api/ask", json={"input": "hi"}).json()
 {{#web}}
-            page = client.get("/")  # web/index.html
+            page = client.get("/")  # web/static/index.html
 {{/web}}
     assert reply["status"] == "completed" and reply["output"] == "Hello!"
 {{#web}}
