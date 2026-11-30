@@ -13,7 +13,7 @@ def test_the_route_answers_and_refuses_a_field_it_does_not_take():
         ok = client.post("/api/greet", json={"id": "x", "full_name": "grace"})
         bad = client.post("/api/greet", json={"id": "x", "nme": "grace"})
 {{#web}}
-        page = client.get("/")  # web/index.html
+        page = client.get("/")  # web/static/index.html
 {{/web}}
     assert ok.status_code == 200 and ok.json() == {"id": "x", "greeting": "Hello, Grace!"}
     assert bad.status_code == 400 and bad.json()["field"] == "nme"

@@ -78,6 +78,27 @@ def test_each_rule_finds_its_case(project):
     assert _rules(project) == ["C13", "C13", "C14", "C14", "C15", "C15", "C16", "C16", "C17", "C17"]
 
 
+def test_c17_reads_web_static_when_the_ui_has_its_own_backend(tmp_path):
+    """``web/`` is the whole UI: its Python backend beside ``static/`` is not a
+    page, and the pages in ``web/static/`` reach the server through its lib/."""
+    root = _write(
+        tmp_path / "ui",
+        {
+            "README.md": "",
+            "operonx.toml": "",
+            "web/__main__.py": "print('serve')\n",
+            "web/server.py": "def fetch(): ...\nfetch()\n",
+            "web/static/index.html": '<script type="module" src="pages/x.js"></script>\n',
+            "web/static/lib/api.js": "export const get = (p) => fetch(p);\n",
+            "web/static/pages/x.js": "await fetch('/calls');\n",
+        },
+    )
+    found = [(f.file.relative_to(root).as_posix(), f.message) for f in lint_path(root) if f.rule == "C17"]
+    assert found == [
+        ("web/static/pages/x.js", "calls fetch(): reach the server through web/static/lib/api.js")
+    ]
+
+
 def test_src_declares_no_service_or_job(project):
     """C20: what a feature exposes is app/<feature>.py; src/ only computes."""
     _write(

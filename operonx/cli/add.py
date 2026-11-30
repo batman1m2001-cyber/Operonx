@@ -19,9 +19,10 @@ graph to run from a job, a route or ``invoke``. Whatever calls a model turns
 the resource on: ``resources.yaml``, the ``.env.example`` names, and the
 ``openai`` extra.
 
-``page`` writes ``web/NAME/index.html``, served at ``/NAME/``, and
-``web/pages/NAME.js``. The page reads ``--data`` through ``web/lib/api.js``
-and draws it as a table. It adds a link from ``web/index.html``.
+``page`` writes ``web/static/NAME/index.html``, served at ``/NAME/``, and
+``web/static/pages/NAME.js``. The page reads ``--data`` through
+``web/static/lib/api.js`` and draws it as a table. It adds a link from
+``web/static/index.html`` (``web/`` in a project made before ``web/static/``).
 
 Every generated body runs as written: the op answers its inputs, so
 ``operonx check --call`` passes before anything is filled in. The command
@@ -37,6 +38,8 @@ import re
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
+
+from operonx.lint.shape import pages_dir
 
 __all__ = ["AddError", "main"]
 
@@ -662,11 +665,11 @@ export async function get(path) {
 
 
 def add_page(root, name, data) -> Dict[Path, str]:
-    web = root / "web"
+    web = pages_dir(root)
     if not web.is_dir():
         raise AddError("no web/ here: `operonx init . --web` adds it")
     if (web / name).exists() or (web / "pages" / f"{name}.js").exists():
-        raise AddError(f"web/{name} is already there")
+        raise AddError(f"{(web / name).relative_to(root)} is already there")
     wrote: Dict[Path, str] = {}
     title = name.replace("_", " ").replace("-", " ").capitalize()
     data = data or f"/{name}/data"
@@ -732,7 +735,7 @@ def _parser() -> argparse.ArgumentParser:
             "--llm", action="store_true", help="a model call first; the op gets its answer"
         )
     pg = sub.add_parser(
-        "page", help="web/NAME/: a table of what a GET route answers, linked from /"
+        "page", help="web/static/NAME/: a table of what a GET route answers, linked from /"
     )
     pg.add_argument("name")
     pg.add_argument("--data", help="the GET route it reads (default /NAME/data)")

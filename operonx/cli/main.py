@@ -93,7 +93,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     for part, says in (
         ("http", "serve the feature: SERVICES in app/<feature>.py, `operonx serve`"),
-        ("web", "pages in web/, served at / (turns on --http)"),
+        ("web", "pages in web/static/, served at / (turns on --http)"),
         ("deploy", "deploy/Dockerfile and compose.yml"),
     ):
         init.add_argument(f"--{part}", dest="parts", action="append_const", const=part, help=says)

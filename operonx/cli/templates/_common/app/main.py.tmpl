@@ -1,7 +1,7 @@
 """{{name}}: every job{{#http}} and service{{/http}} of the project, collected from app/{{feature}}.py.
 
 `operonx run {{job}}` runs the job{{#http}}; `operonx serve` serves POST {{route_path}}{{#web}}
-and the pages in web/{{/web}}{{/http}}.
+and the pages in web/static/{{/web}}{{/http}}.
 operonx.toml only points the CLIs at `APP`.
 """
 
@@ -20,7 +20,7 @@ from app.{{feature}} import JOBS{{#http}}, SERVICES{{/http}}
 
 
 class Pages(StaticFiles):
-    """web/ with `Cache-Control: no-cache`: the browser asks again each load (a 304 when
+    """web/static/ with `Cache-Control: no-cache`: the browser asks again each load (a 304 when
     nothing changed), so after a deploy it never runs an old file beside a new one."""
 
     def file_response(self, *args, **kwargs):
@@ -29,12 +29,12 @@ class Pages(StaticFiles):
         return response
 
 
-# web/index.html at /, beside the routes on the same port
+# web/static/index.html at /, beside the routes on the same port
 WEB = Service(
     "web",
     asgi("/", port=PORT),
-    app=Pages(directory=ROOT / "web", html=True),
-    description="The pages in web/.",
+    app=Pages(directory=ROOT / "web" / "static", html=True),
+    description="The pages in web/static/.",
 )
 {{/web}}
 
