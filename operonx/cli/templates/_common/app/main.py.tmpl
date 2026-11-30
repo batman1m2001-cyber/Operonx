@@ -18,11 +18,22 @@ from operonx.app import Application
 from app.{{feature}} import JOBS{{#http}}, SERVICES{{/http}}
 {{#web}}
 
+
+class Pages(StaticFiles):
+    """web/ with `Cache-Control: no-cache`: the browser asks again each load (a 304 when
+    nothing changed), so after a deploy it never runs an old file beside a new one."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 # web/index.html at /, beside the routes on the same port
 WEB = Service(
     "web",
     asgi("/", port=PORT),
-    app=StaticFiles(directory=ROOT / "web", html=True),
+    app=Pages(directory=ROOT / "web", html=True),
     description="The pages in web/.",
 )
 {{/web}}

@@ -45,6 +45,24 @@ page: split `web/` into its own repository and either put a reverse proxy in
 front that sends `/api/` to the service (`BASE` stays `""`), or set `BASE`
 to the service's address and allow that origin with CORS in front of it.
 
+Pages always live in a folder named `web/`, and nothing but pages goes in it.
+`operonx serve` sends every file there with `Cache-Control: no-cache`, so after
+a deploy a browser never runs an old file next to a new one.
+
+Screens that read the run store rather than the product's own `/api/` (calls,
+traces, an operator console) are not the product's pages. Put them in a
+separate service in the same repository: a top-level package named after its
+role, with its own pages in its own `web/`. Deploy it once, apart from the
+product's replicas:
+
+```
+myapp/
+├── app/  src/  web/      # the product: n replicas, `operonx serve`
+└── console/              # one instance: `python -m console`
+    ├── server.py         #   reads the run store, signs people in with studio
+    └── web/              #   its pages
+```
+
 ## The rules
 
 - **`src/` computes, `app/` exposes.** Nothing in `src/` declares a
