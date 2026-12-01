@@ -1396,6 +1396,13 @@ class LLMOp(BaseOp):
                     },
                 }
 
+        if btype == "file":  # a PDF, OpenAI's file_data
+            file = block.get("file") or {}
+            data = file.get("file_data")
+            if isinstance(data, str) and data.startswith("data:"):
+                mime = _mime_from_data_url(data) or "application/octet-stream"
+                return {**block, "file": {**file, "file_data": Media(data=data, mime_type=mime)}}
+
         if btype == "input_audio":
             audio = block.get("input_audio") or {}
             data = audio.get("data")

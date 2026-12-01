@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A `claude-code` resource reads photos and PDFs.** An `image_url` part (a photo) or an OpenAI `file` part (a PDF, `file_data`) in a message, as a `data:` URL, goes to Claude Code as an image or document content block (`claude -p --input-format stream-json`, still no tools); the model reads it itself, so no OCR or PDF library is needed. Text-only calls are unchanged. A linked (`https:`) photo is refused with why. The trace keeps a PDF part out of line as `Media`, as it already did for photos.
+
 ### Fixed
 - **`operonx init --web` pages are sent with `Cache-Control: no-cache`.** Without it a browser could reuse an old `web/` file next to a new one after a deploy (several replicas, or a rolling update) and the page stayed on "Loading…". The browser now revalidates each file (a 304 when nothing changed). Projects made before this keep their own `app/main.py`: copy the `Pages` class from the template.
 

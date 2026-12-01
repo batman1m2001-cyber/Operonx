@@ -5,7 +5,9 @@
       model: sonnet
 
 One call is one headless ``claude -p`` process: the system messages as its whole system prompt, the rest
-of the conversation as the prompt, no tools, no MCP, no settings, an empty working directory. It answers
+of the conversation as the prompt, no tools, no MCP, no settings, an empty working directory. A photo
+(``image_url``) or a PDF (``file``) in a message, as a ``data:`` URL, goes in as a content block; the
+model reads it itself. It answers
 with whatever sign-in it finds, looked up in this order:
 
 1. the caller's own — ``<root>/<account>/``, when the call runs inside ``use_account("lan")``;
@@ -367,14 +369,76 @@ def _text(content: Any) -> str:
     return str(content or "")
 
 
-def _split(messages: Any) -> Tuple[str, str]:
-    """(the system prompt, the prompt): every system message, then the conversation as labelled turns."""
+_DATA_URL = re.compile(r"^data:([^;,]+);base64,(.*)$", re.S)
+
+
+def _media(part: Any) -> Optional[Dict[str, Any]]:
+    """A content part that is not text, as a Claude content block; None for a text part.
+
+    ``image_url`` (a photo) and ``file`` (a PDF, OpenAI's ``file_data``) come as ``data:`` URLs."""
+    if not isinstance(part, dict):
+        return None
+    kind = part.get("type")
+    if kind == "image_url":
+        raw = part.get("image_url")
+        url, block = (raw.get("url") if isinstance(raw, dict) else raw), "image"
+    elif kind == "file":
+        url, block = (part.get("file") or {}).get("file_data"), "document"
+    else:
+        return None
+    m = _DATA_URL.match(str(url or ""))
+    if not m:
+        raise ClaudeCodeError(f"a claude-code resource reads a {kind} part only as a data: URL (base64)")
+    return {"type": block, "source": {"type": "base64", "media_type": m.group(1), "data": m.group(2)}}
+
+
+def _blocks(turns: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+    """The conversation as Claude content blocks when it holds a photo or a PDF; None when it is text only."""
+    if not any(_media(p) for m in turns if isinstance(m.get("content"), list) for p in m["content"]):
+        return None
+    out: List[Dict[str, Any]] = []
+    for m in turns:
+        if len(turns) > 1:
+            out.append({"type": "text", "text": f"[{m.get('role')}]"})
+        parts = m.get("content") if isinstance(m.get("content"), list) else [m.get("content")]
+        for p in parts:
+            block = _media(p)
+            text = _text([p] if isinstance(p, dict) else p)
+            out.append(block or {"type": "text", "text": text})
+    return [b for b in out if b["type"] != "text" or b["text"]]
+
+
+def _split(messages: Any) -> Tuple[str, str, bool]:
+    """(the system prompt, the prompt, media): every system message, then the conversation as labelled turns.
+
+    A conversation with a photo or a PDF in it (*media*) is one ``stream-json`` user message of content
+    blocks (``claude -p --input-format stream-json``)."""
     messages = [dict(m) for m in messages or []]
     system = "\n\n".join(_text(m.get("content")) for m in messages if m.get("role") == "system")
     turns = [m for m in messages if m.get("role") != "system"]
+    blocks = _blocks(turns)
+    if blocks is not None:
+        return system, json.dumps({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n", True
     if len(turns) == 1:
-        return system, _text(turns[0].get("content"))
-    return system, "\n\n".join(f"[{m.get('role')}]\n{_text(m.get('content'))}" for m in turns)
+        return system, _text(turns[0].get("content")), False
+    return system, "\n\n".join(f"[{m.get('role')}]\n{_text(m.get('content'))}" for m in turns), False
+
+
+def _result(out: bytes) -> Dict[str, Any]:
+    """The call's result: the one JSON object, or the ``result`` event of a stream."""
+    try:
+        got = json.loads(out.decode() or "{}")
+        return got if isinstance(got, dict) else {}
+    except json.JSONDecodeError:
+        pass
+    for line in reversed(out.decode(errors="replace").splitlines()):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            return event
+    return {}
 
 
 def _schema(response_format: Any) -> Optional[str]:
@@ -436,14 +500,18 @@ class ClaudeCodeLLM(BaseLLM):
                 + (f" for {who!r}" if who else "")
                 + ": sign in on the product's Settings page, or run `operonx claude login`"
             )
-        system, prompt = _split(messages)
+        system, prompt, media = _split(messages)
         cmd = [
             _binary(), "-p", "--model", c.model, "--tools", "", "--setting-sources=",
             "--strict-mcp-config", "--no-session-persistence",
-            "--output-format", "stream-json" if stream else "json",
+            "--output-format", "stream-json" if stream or media else "json",
         ]  # fmt: skip
+        if media:  # content blocks go in as stream-json, which answers as stream-json
+            cmd += ["--input-format", "stream-json"]
+        if stream or media:
+            cmd += ["--verbose"]
         if stream:
-            cmd += ["--verbose", "--include-partial-messages"]
+            cmd += ["--include-partial-messages"]
         # always, even empty: left out, Claude Code adds its own agent prompt (about 3,000 tokens a call)
         cmd += ["--system-prompt", system]
         schema = _schema(response_format)
@@ -495,10 +563,7 @@ class ClaudeCodeLLM(BaseLLM):
             if proc.returncode is None:
                 proc.kill()
             self._done(gate, cwd)
-        try:
-            got = json.loads(out.decode() or "{}")
-        except json.JSONDecodeError:
-            got = {}
+        got = _result(out)
         if not got or got.get("is_error") or proc.returncode:
             raise self._failed(got, err or out)
         text = got.get("result") or ""
