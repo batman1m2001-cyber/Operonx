@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.53.0] - 2026-12-01
+
 ### Added
 - **A `claude-code` resource reads photos and PDFs.** An `image_url` part (a photo) or an OpenAI `file` part (a PDF, `file_data`) in a message, as a `data:` URL, goes to Claude Code as an image or document content block (`claude -p --input-format stream-json`, still no tools); the model reads it itself, so no OCR or PDF library is needed. Text-only calls are unchanged. A linked (`https:`) photo is refused with why. The trace keeps a PDF part out of line as `Media`, as it already did for photos.
 
