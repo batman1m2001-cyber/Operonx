@@ -48,6 +48,16 @@ class TestLLMOpNormalizeTraceIO:
         assert wrapped.mime_type == "image/png"
         assert wrapped.data.startswith("data:image/png;base64,")
 
+    def test_a_pdf_file_part_wrapped_as_media(self):
+        from operonx.providers.ops import LLMOp
+
+        node = LLMOp(name="pdf_test", resource="gpt-4o")
+        part = {"type": "file", "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBERi0="}}
+        normalized_in, _ = node.normalize_trace_io({"messages": [{"role": "user", "content": [part]}]}, {})
+        wrapped = normalized_in["messages"][0]["content"][0]["file"]
+        assert isinstance(wrapped["file_data"], Media) and wrapped["file_data"].mime_type == "application/pdf"
+        assert wrapped["filename"] == "a.pdf" and isinstance(part["file"]["file_data"], str)
+
     def test_input_audio_wrapped(self):
         from operonx.providers.ops import LLMOp
 
