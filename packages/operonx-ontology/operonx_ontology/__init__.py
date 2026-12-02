@@ -11,9 +11,11 @@ ontology as operonx-agents tools is :mod:`operonx_ontology.operonx`.
 
 from __future__ import annotations
 
+import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
+from operonx_ontology.actions import ActionRefused
 from operonx_ontology.errors import OntologyError, Problem, QueryError
 from operonx_ontology.loader import parse
 from operonx_ontology.model import (
@@ -34,6 +36,7 @@ __version__ = "0.0.0"
 
 __all__ = [
     "Action",
+    "ActionRefused",
     "Binding",
     "Hop",
     "Link",
@@ -55,6 +58,7 @@ __all__ = [
 def load(
     source: Union[str, Path],
     sources: Optional[Dict[str, Any]] = None,
+    today: Optional[datetime.date] = None,
 ) -> Ontology:
     """Load an ontology from a file path or from YAML text.
 
@@ -66,4 +70,4 @@ def load(
         spec = parse(path.read_text(encoding="utf-8"), str(path))
     else:
         spec = parse(str(source))
-    return Ontology(spec, sources)
+    return Ontology(spec, sources, today)

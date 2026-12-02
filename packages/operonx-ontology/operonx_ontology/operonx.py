@@ -5,8 +5,10 @@
     agent = Agent(name="analyst", model=Model("assistant"),
                   instructions=onto.context(question), tools=[ontology_tools(onto)])
 
-The tools are :meth:`Ontology.tools <operonx_ontology.Ontology.tools>`
-(``describe`` and ``query``), read-only, with the ontology's own JSON
+The tools are :meth:`Ontology.tools <operonx_ontology.Ontology.tools>`:
+``describe`` and ``query`` (read-only), then one per action, which runs
+only when its rules pass and, for ``approval: always``, after a person
+approves it (the runner's approval interruption). All carry the ontology's own JSON
 schemas: the object types an enum, select / where / order_by lists of
 strings, which small models fill reliably. A query the ontology refuses
 reaches the model as the error, which names what exists.
@@ -47,6 +49,7 @@ def ontology_tools(onto: "Ontology", prefix: str = "") -> Any:
                 description=d.description,
                 schema=d.schema,
                 readonly=d.readonly,
+                approval=d.approval,
             )
             for d in onto.tools()
         ]

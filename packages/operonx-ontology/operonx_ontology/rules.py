@@ -1,7 +1,8 @@
 """Action rules: small Python-syntax expressions, checked at load time.
 
 ``Claim.amount <= 50000``, ``claim_on.status == 'active'``,
-``count(claims) < 3``, ``params.amount <= amount``. A rule is parsed with
+``count(claims) < 3``, ``params.amount <= amount``,
+``days_since(delivered_on) <= 30``. A rule is parsed with
 :mod:`ast` and only these nodes are allowed: comparisons, ``and``/``or``/
 ``not``, arithmetic, constants, lists, dotted paths, and the functions in
 :data:`FUNCTIONS`. Nothing is ever ``eval``'d.
@@ -14,13 +15,15 @@ an aggregate (``count``, ``sum``, ``min``, ``max``, ``any``, ``all``).
 from __future__ import annotations
 
 import ast
+import contextlib
+import contextvars
 import datetime as _dt
 import operator
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
 
-__all__ = ["FUNCTIONS", "Compiled", "compile_rule"]
+__all__ = ["FUNCTIONS", "Compiled", "compile_rule", "pinned_today"]
 
 #: Aggregates take a to-many path; the rest take values.
 AGGREGATES = {
@@ -31,11 +34,37 @@ AGGREGATES = {
     "any": lambda xs: any(xs),
     "all": lambda xs: all(xs),
 }
+_TODAY: contextvars.ContextVar[Optional[_dt.date]] = contextvars.ContextVar("today", default=None)
+
+
+def _today() -> _dt.date:
+    return _TODAY.get() or _dt.date.today()
+
+
+def _days_since(value: Any) -> Optional[int]:
+    """Whole days from a date (``"2026-11-30"``, or a datetime's date part) to today."""
+    if value is None:
+        return None
+    day = value if isinstance(value, _dt.date) else _dt.date.fromisoformat(str(value)[:10])
+    return (_today() - (day.date() if isinstance(day, _dt.datetime) else day)).days
+
+
+@contextlib.contextmanager
+def pinned_today(day: Optional[_dt.date]) -> Iterator[None]:
+    """``today()`` and ``days_since()`` read ``day`` inside the block (the real date when None)."""
+    token = _TODAY.set(day)
+    try:
+        yield
+    finally:
+        _TODAY.reset(token)
+
+
 SCALARS = {
     "abs": abs,
     "len": len,
     "lower": lambda s: s.lower() if isinstance(s, str) else s,
-    "today": lambda: _dt.date.today().isoformat(),
+    "today": lambda: _today().isoformat(),
+    "days_since": _days_since,
 }
 FUNCTIONS = {**AGGREGATES, **SCALARS}
 

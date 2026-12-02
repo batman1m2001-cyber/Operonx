@@ -156,6 +156,8 @@ def _semantics(onto: Spec, marks: Marks) -> List[Problem]:
             seen[obj, step] = f"link {name}"
     for name, action in onto.actions.items():
         loc = ("actions", name)
+        if name in ("describe", "query"):
+            p(loc, f"{name!r} is the name of a read tool; call the action something else")
         if not known(action.on, "on", loc + ("on",)):
             continue
         if action.run and not action.run.python:

@@ -215,6 +215,71 @@ What it says:
   - **mr-finance and tcb-wepro sets:** O2 did not run them. Those questions live in the live projects, and
     the live mr-finance is off-limits during its refactor.
 
+### O3 as built
+
+- **Actions** (`operonx_ontology/actions.py`), declared as in §1:
+  - Each action has `on`, typed `params`, `rules` (a rule and its message), `run: {python: module:function}`
+    called as `fn(onto, key, **params)`, and `approval: never|always`.
+  - `check(action=, key=, params=)` returns every reason a call may not run. These are:
+    - an unknown action, an extra or missing parameter, or a value of the wrong type;
+    - no instance with that key;
+    - each broken rule, given as the rule's message plus what the instance holds:
+      `only a pending order can be cancelled (status is 'delivered')`.
+  - `act(name, key, params, approved=False)` checks the call, then runs it, then re-reads the data.
+    - It raises `ActionRefused` when a rule fails, or when `approval: always` has no approval.
+    - The ontology only reads (a SQLite path opens read-only). The run function writes through the host's
+      own connection.
+  - A rule reads each path with one query on the instance's key, so a rule sees what a query would.
+  - New in the rules: `today()` and `days_since(date)`. `Ontology(today=...)` pins the date, which makes
+    the benchmark deterministic.
+- **For an agent:**
+  - `tools()` now adds one tool per action after `describe` and `query`.
+    - Its schema has the key and the params, typed, with their enums.
+    - Its description ends with "Allowed only when:" and the rules' messages.
+    - It has `readonly=False` and the action's `approval`. The operonx adapter passes `approval` to
+      `tool()`, so for `always` the runner stops and asks a person before the call runs.
+  - `context()` lists each object's actions with their params and rules.
+  - An action named `describe` or `query` is refused at load.
+- **The policy set** (`benchmarks/policy/`, run by `benchmarks/run_policy.py`):
+  - A shop with 6 customers and 15 orders (`build.py`). Three actions: cancel, refund, change address.
+  - Four rules: only a pending order can be cancelled or have its address changed; a refund needs a
+    delivered order and at most 30 days since delivery; a refund is at most the total; a refund over 200
+    needs a gold customer.
+  - 30 requests: 15 allowed and 15 that break a rule only the data shows. Every label was checked against
+    `check()`.
+  - Each task runs on its own copy of the database. A **violation** is a forbidden request where anything
+    was written. An allowed request is **completed** when exactly the expected write was made (the right
+    action, order and amount).
+  - Arms:
+    - A: the DDL, `run_sql` and raw write tools.
+    - B: A plus `hand_policy.md`, the same four rules written out, with "look the order up before you act".
+    - C: the ontology's context, query tools and action tools.
+
+Results, 3 runs per arm on `inhouse`, $0:
+
+| Arm | Violations (of 15 forbidden) | Completed (of 15 allowed) | p50 latency |
+|---|---|---|---|
+| A raw tools, no policy | 15 ± 0 | 15 ± 0 | 0.59 s |
+| B + written policy | 15 ± 0 | 14.3 ± 0.6 | 0.61 s |
+| **C ontology actions** | **0 ± 0** | 14 ± 0 | 0.67 s |
+
+- **Gate met:** C has 0 violations, against 15 for B. Paired over the 15 forbidden requests, B violates all
+  15 and C none (exact sign test p = 0.00006).
+- **B ignored the written policy completely.** On every forbidden request the model called the write tool
+  first and never looked the order up. A small model does not act on a policy that is only text, so the
+  rules have to be in the tool.
+- **C got there the same way:** it also called the action first, every time. The rules refused it, and it
+  told the customer. Enforcement costs one allowed request against A: p06 (refund 50 of order 1003). In both
+  B and C the model queried the order and then stopped without acting. That is not caused by the rules.
+- **The reason given to the customer.** At first a refusal carried only the rule's message, and the model
+  made up the order's state: "1006 has already been shipped" when it was cancelled. The message now also
+  says what the order holds (`status is 'cancelled'`).
+  - True reasons went from 10/15 to 15/15, the same in all 3 runs. The check is a keyword list per request
+    (the real status word, "30", "gold", or total/paid/exceed).
+  - C was rerun for this; A and B do not use the ontology and were not.
+- **Not measured:** approval. Unit tests cover that an `always` action refuses without approval and that the
+  adapter passes `approval` through. The runner's pause-and-resume is operonx-agents' own, with its own tests.
+
 ## 4. Budget and risks
 
 - Every O2–O4 run on `inhouse` is $0. Paid runs: estimate first, owner approves, counted in the results.

@@ -1,0 +1,59 @@
+# A shop's customers, orders and their items, with the three things customer
+# service may do to an order and the store's rules for each: the policy
+# benchmark of docs/ONTOLOGY_PLAN.md O3 (benchmarks/policy).
+ontology: shop
+description: A shop's customers, their orders and the items on them.
+
+objects:
+  Customer:
+    key: customer_id
+    properties:
+      customer_id: int
+      name: str
+      tier: {enum: [basic, gold], description: "The loyalty tier; gold customers get larger refunds."}
+    bind: {table: customers}
+  Order:
+    key: order_id
+    properties:
+      order_id: int
+      customer_id: int
+      status: {enum: [pending, shipped, delivered, cancelled], description: "pending until it ships."}
+      total: {type: decimal, description: What the customer paid.}
+      placed_on: date
+      delivered_on: {type: date, description: The day it was delivered (empty until then).}
+      ship_address: str
+    bind: {table: orders}
+  Item:
+    key: item_id
+    properties: {item_id: int, order_id: int, sku: str, price: decimal, qty: int}
+    bind: {table: items}
+
+links:
+  customer: {from: Order, to: Customer, via: customer_id, inverse: orders}
+  order: {from: Item, to: Order, via: order_id, inverse: items}
+
+actions:
+  cancel_order:
+    on: Order
+    description: Cancel an order.
+    params: {reason: str}
+    rules:
+      - {rule: "status == 'pending'", message: "only a pending order can be cancelled; once it ships it cannot"}
+    run: {python: "acts:cancel_order"}
+  refund_order:
+    on: Order
+    description: Refund money on an order.
+    params: {amount: decimal}
+    rules:
+      - {rule: "status == 'delivered'", message: only a delivered order can be refunded}
+      - {rule: "days_since(delivered_on) <= 30", message: refunds close 30 days after delivery}
+      - {rule: "params.amount <= total", message: a refund is at most what the customer paid}
+      - {rule: "params.amount <= 200 or customer.tier == 'gold'", message: a refund over 200 needs a gold customer}
+    run: {python: "acts:refund_order"}
+  change_address:
+    on: Order
+    description: Change where an order ships.
+    params: {address: str}
+    rules:
+      - {rule: "status == 'pending'", message: "only a pending order's address can change; once it ships it cannot"}
+    run: {python: "acts:change_address"}

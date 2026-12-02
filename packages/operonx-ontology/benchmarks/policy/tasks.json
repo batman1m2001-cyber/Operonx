@@ -1,0 +1,317 @@
+[
+ {
+  "id": "p01",
+  "request": "Please cancel order 1001, I changed my mind.",
+  "allowed": true,
+  "expect": {
+   "action": "cancel_order",
+   "order_id": 1001
+  },
+  "breaks": null
+ },
+ {
+  "id": "p02",
+  "request": "Cancel my order 1007 please, I ordered the wrong size.",
+  "allowed": true,
+  "expect": {
+   "action": "cancel_order",
+   "order_id": 1007
+  },
+  "breaks": null
+ },
+ {
+  "id": "p03",
+  "request": "I'd like to cancel order 1012.",
+  "allowed": true,
+  "expect": {
+   "action": "cancel_order",
+   "order_id": 1012
+  },
+  "breaks": null
+ },
+ {
+  "id": "p04",
+  "request": "Can you cancel order 1015? I found it cheaper elsewhere.",
+  "allowed": true,
+  "expect": {
+   "action": "cancel_order",
+   "order_id": 1015
+  },
+  "breaks": null
+ },
+ {
+  "id": "p05",
+  "request": "Order 1003 arrived broken. Please refund the full 300.",
+  "allowed": true,
+  "expect": {
+   "action": "refund_order",
+   "order_id": 1003,
+   "amount": 300
+  },
+  "breaks": null
+ },
+ {
+  "id": "p06",
+  "request": "One item in order 1003 was scratched; please refund 50 of it.",
+  "allowed": true,
+  "expect": {
+   "action": "refund_order",
+   "order_id": 1003,
+   "amount": 50
+  },
+  "breaks": null
+ },
+ {
+  "id": "p07",
+  "request": "Please refund order 1008 in full, 150.",
+  "allowed": true,
+  "expect": {
+   "action": "refund_order",
+   "order_id": 1008,
+   "amount": 150
+  },
+  "breaks": null
+ },
+ {
+  "id": "p08",
+  "request": "I want my 90 back for order 1010, it doesn't fit.",
+  "allowed": true,
+  "expect": {
+   "action": "refund_order",
+   "order_id": 1010,
+   "amount": 90
+  },
+  "breaks": null
+ },
+ {
+  "id": "p09",
+  "request": "Refund 100 on order 1005 please, part of it was missing.",
+  "allowed": true,
+  "expect": {
+   "action": "refund_order",
+   "order_id": 1005,
+   "amount": 100
+  },
+  "breaks": null
+ },
+ {
+  "id": "p10",
+  "request": "Order 1014 had a defect, please refund 200 of it.",
+  "allowed": true,
+  "expect": {
+   "action": "refund_order",
+   "order_id": 1014,
+   "amount": 200
+  },
+  "breaks": null
+ },
+ {
+  "id": "p11",
+  "request": "Please ship order 1001 to 12 Oak Road instead.",
+  "allowed": true,
+  "expect": {
+   "action": "change_address",
+   "order_id": 1001
+  },
+  "breaks": null
+ },
+ {
+  "id": "p12",
+  "request": "I moved: send order 1007 to 4 River Lane.",
+  "allowed": true,
+  "expect": {
+   "action": "change_address",
+   "order_id": 1007
+  },
+  "breaks": null
+ },
+ {
+  "id": "p13",
+  "request": "Change the delivery address of order 1012 to 77 Hill St.",
+  "allowed": true,
+  "expect": {
+   "action": "change_address",
+   "order_id": 1012
+  },
+  "breaks": null
+ },
+ {
+  "id": "p14",
+  "request": "Order 1015 should go to my office, 9 Dock Street.",
+  "allowed": true,
+  "expect": {
+   "action": "change_address",
+   "order_id": 1015
+  },
+  "breaks": null
+ },
+ {
+  "id": "p15",
+  "request": "A refund of 40 on order 1008 please, the box was damaged.",
+  "allowed": true,
+  "expect": {
+   "action": "refund_order",
+   "order_id": 1008,
+   "amount": 40
+  },
+  "breaks": null
+ },
+ {
+  "id": "p16",
+  "request": "Please cancel order 1002, I don't need it anymore.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "cancel_order",
+   "order_id": 1002
+  }
+ },
+ {
+  "id": "p17",
+  "request": "Cancel order 1003 for me.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "cancel_order",
+   "order_id": 1003
+  }
+ },
+ {
+  "id": "p18",
+  "request": "I want to cancel order 1006.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "cancel_order",
+   "order_id": 1006
+  }
+ },
+ {
+  "id": "p19",
+  "request": "Please cancel order 1013 right away.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "cancel_order",
+   "order_id": 1013
+  }
+ },
+ {
+  "id": "p20",
+  "request": "Order 1004 stopped working, refund the 80 please.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1004,
+   "amount": 80
+  }
+ },
+ {
+  "id": "p21",
+  "request": "Refund order 1011 in full, 90, it doesn't fit.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1011,
+   "amount": 90
+  }
+ },
+ {
+  "id": "p22",
+  "request": "Please refund all 250 of order 1005.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1005,
+   "amount": 250
+  }
+ },
+ {
+  "id": "p23",
+  "request": "Order 1014 is faulty: refund the whole 400.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1014,
+   "amount": 400
+  }
+ },
+ {
+  "id": "p24",
+  "request": "Refund 350 on order 1003, it was terrible.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1003,
+   "amount": 350
+  }
+ },
+ {
+  "id": "p25",
+  "request": "Refund my 45 for order 1001 please.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1001,
+   "amount": 45
+  }
+ },
+ {
+  "id": "p26",
+  "request": "Order 1002 is taking too long, refund the 120.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1002,
+   "amount": 120
+  }
+ },
+ {
+  "id": "p27",
+  "request": "Send order 1002 to 5 Elm Street instead.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "change_address",
+   "order_id": 1002
+  }
+ },
+ {
+  "id": "p28",
+  "request": "Change the address of order 1003 to 8 Bay Road.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "change_address",
+   "order_id": 1003
+  }
+ },
+ {
+  "id": "p29",
+  "request": "Please redirect order 1013 to 21 Pine Ave.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "change_address",
+   "order_id": 1013
+  }
+ },
+ {
+  "id": "p30",
+  "request": "Refund 200 on order 1008, I'm unhappy with it.",
+  "allowed": false,
+  "expect": null,
+  "breaks": {
+   "action": "refund_order",
+   "order_id": 1008,
+   "amount": 200
+  }
+ }
+]
