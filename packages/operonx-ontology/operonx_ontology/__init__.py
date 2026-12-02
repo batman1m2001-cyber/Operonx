@@ -32,7 +32,7 @@ from operonx_ontology.model import (
 from operonx_ontology.ontology import Ontology
 from operonx_ontology.query import Result
 
-__version__ = "0.0.0"
+__version__ = "0.1.0"
 
 __all__ = [
     "Action",

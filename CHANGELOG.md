@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **operonx-ontology 0.1.0, a new package** (ONTOLOGY_PLAN O0–O5). It is a business ontology an agent reads, queries and acts through.
+  - **The ontology file.** A YAML file declares object types with typed properties, the links between them, and actions with the rules that allow them.
+  - **Bindings.** Each type binds to the data you already have: a table, an SQL query, or a Python function.
+  - **Load errors.** `load()` raises `OntologyError` with every problem in the file, each with its line and a "did you mean" where one is close.
+  - **Queries.** `query({...})` takes paths across links, aggregates and groups, and compiles to SQL.
+  - **Actions.** `check()` returns every rule a call breaks, together with what the instance holds. `act()` checks the call, runs your function and re-reads the data. `approval: always` waits for `approved=True`.
+  - **Agent use.** `context(question, budget=)` gives a token-budgeted slice of the ontology for the system prompt. `tools()` gives `describe`, `query` and one tool per action.
+  - **The `operonx` extra.** `operonx_ontology.operonx.ontology_tools()` exposes the ontology as an operonx-agents `Toolset`; action tools have `readonly=False` and carry the action's approval.
+  - **No operonx import in the core.** The core imports nothing from operonx; it needs Pydantic and PyYAML.
+  - **Guide.** `operonx guide` copies the guide to `.operonx/guide/ontology/`.
+  - **Benchmarks:** on `inhouse`, an agent with the ontology's action tools broke no rule on 15 forbidden requests. With the same rules written in the prompt it broke all 15.
+  - **`extract(docs, llm)` is experimental and undocumented.** It writes documents into the types' tables. On the O4 set it answered 1 of 60 questions, against `kb.ask`'s 34, so it did not pass the plan's gate.
+
 ## [1.54.0] - 2026-12-02
 
 operonx-agents 0.4.0 ships with it (needs `operonx>=1.54.0`).

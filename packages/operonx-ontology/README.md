@@ -38,6 +38,21 @@ problem with its line, and a suggestion where one is close:
   insurance.yaml: line 5, column 5 (objects.Policy.propertes): unknown field 'propertes'; did you mean 'properties'?
 ```
 
-The core needs only Pydantic and PyYAML; `pip install operonx-ontology[operonx]`
+Then an agent, or your own code, works through it:
+
+```python
+o.query(
+    {"object": "Claim", "select": ["claim_on.holder", "sum(amount)"], "where": ["status = 'open'"]}
+)
+o.check(action="approve_claim", key="C-7")  # every rule the call breaks, with what the claim holds
+o.act("approve_claim", "C-7")  # checks, runs your function, re-reads
+o.context(
+    "which open claims are on lapsed policies?"
+)  # a short system-prompt text, to a token budget
+o.tools()  # describe, query, and one tool per action
+```
+
+The guide (`operonx guide` copies it into a project, every snippet tested) is
+in `operonx_ontology/guide/`. The core needs only Pydantic and PyYAML; `pip install operonx-ontology[operonx]`
 adds the ontology as operonx-agents tools. Design and status:
 [docs/ONTOLOGY_PLAN.md](https://github.com/batman1m2001-cyber/Operon/blob/main/docs/ONTOLOGY_PLAN.md).

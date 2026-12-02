@@ -906,7 +906,7 @@ wheels = [
 
 [[package]]
 name = "operonx-ontology"
-version = "0.0.0"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "pydantic" },

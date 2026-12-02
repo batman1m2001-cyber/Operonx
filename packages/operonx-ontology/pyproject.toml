@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "operonx-ontology"
-version = "0.0.0"
+version = "0.1.0"
 description = "A business ontology agents can read, query and act through: typed objects, links and rule-checked actions over the data you already have"
 readme = "README.md"
 license = "Apache-2.0"
@@ -20,7 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 # operonx_ontology.operonx: the ontology as operonx-agents tools.
 operonx = ["operonx>=1.54.0", "operonx-agents>=0.4.0"]
-# extract() reads PDF/DOCX/HTML through operonx-kb's parsers (plain text needs nothing).
+# extract() (experimental) reads PDF/DOCX/HTML through operonx-kb's parsers.
 kb = ["operonx-kb>=0.2.8"]
 
 [dependency-groups]
@@ -31,6 +31,9 @@ dev = [
     "operonx",
     "operonx-agents",
 ]
+
+[project.entry-points."operonx.guides"]
+ontology = "operonx_ontology.guide"
 
 [tool.uv.sources]
 # Editable from this repo's own operonx (the package lives in packages/).
