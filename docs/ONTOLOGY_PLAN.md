@@ -32,6 +32,7 @@ Both groups are in scope; group 2 first, because it is new to operonx and the be
 | D3 | Own small YAML format, parsed into Pydantic models. OWL / LinkML **export** later as an extra, never the source format. | LinkML and OWL are complete but heavy for an agent's context and for the people writing the file. Graphiti and Palantir both use a small typed schema. |
 | D4 | No Rust. Instances stay where they live (group 2 binds to them); group 1 writes to SQLite tables generated from the schema. `pyoxigraph` only if a phase proves SPARQL is needed. | operonx-rs is dropped; nothing here is CPU-bound. |
 | D5 | Four calls, nothing else public at first: `onto.context(question)` (the relevant slice as text), `onto.tools()` (typed read tools and action tools), `onto.check(...)` (validate a query, a call or an answer against the schema and rules), `onto.extract(docs)` (group 1). | Each maps to one benchmark arm or phase; anything else waits for a measured need. |
+| D7 | A link is `via` (a property of `from` holding `to`'s key: many-to-one) or `bind` (SQL/python returning key pairs by position, first column = `from` key, second = `to` key: many-to-many unless `many: false`). `inverse` names the step back. Derived metrics are computed columns in an object's bind SQL. | Replaces the sketch's `sql_join` (O0): key pairs work for any source and for joins through bridge tables (ACME's agreement_party_role). |
 | D6 | Benchmarks run on `inhouse` (gemma-4-E2B, $0) through `tool_calling: schema`. A small paid sample on one API model is run only after an estimate the owner approves. | The in-house model is free and is the hard case: if a small model gains, the use case is real. |
 
 ### The format (sketch)
@@ -48,13 +49,13 @@ objects:
     properties: {claim_id: str, amount: decimal, filed: date}
     bind: {sql: "select * from claim"}
 links:
-  claim_on: {from: Claim, to: Policy, many: true, bind: {sql_join: "claim.policy_id = policy.policy_id"}}
+  claim_on: {from: Claim, to: Policy, via: policy_id, inverse: claims}   # D7
 actions:
   approve_claim:
     on: Claim
     rules:                                       # submission criteria, checked before the action runs
       - "Claim.amount <= 50000"
-      - "Claim.claim_on.status == 'active'"
+      - "claim_on.status == 'active'"
     run: {python: insurance.actions:approve}
 ```
 
@@ -89,6 +90,21 @@ repeated runs (in-house sampling varies). C must beat **B**, not only A, or the 
 | **O3 Actions** | Action types with rules; `check()` refuses before `run`; action tools go through operonx-agents approvals when declared. | The policy set: violations in arm C at 0, and fewer than arm B. |
 | **O4 Extraction** | `extract(docs)` into SQLite tables from the schema; entities resolved against existing instances; built on `operonx-kb` loaders, no new parsers. | Group-1 set vs `kb.ask`: report both; extraction ships only if it wins on some question type. |
 | **O5 Ship** | Guide page under `operonx/guide/`, CHANGELOG, `operonx-ontology` 0.1.0. | Ask before merging the version bump: merging a bump publishes. |
+
+### O0 as built
+
+- `packages/operonx-ontology`: `load(path_or_text, sources=)` → `Ontology(spec, sources)`; models in `model.py`
+  (`Property`, `Binding`, `ObjectType`, `Link`, `Rule`, `Action`, `Spec.resolve(obj, "a.b.c")` → `PathRef`).
+- Errors: the file is composed with line marks; every Pydantic and semantic problem is collected and raised
+  together as `OntologyError`, each `line N, column M (objects.Claim.key): message`, with a "did you mean" hint
+  for unknown fields, types, objects, properties and links.
+- Rules (`rules.py`) are parsed with `ast` against a whitelist and their paths resolved at load time; a to-many
+  path is only allowed inside `count/sum/min/max/any/all`. Nothing is `eval`'d.
+- Examples: `insurance.yaml` (the sketch), `acme.yaml` (the data.world ACME insurance database: 6 objects,
+  7 links, derived claim totals), `mr_finance.yaml` (11 objects of the mr-finance assistant's data room).
+- `benchmarks/acme/`: `build.py` turns the data.world CSVs and inquiries (Apache-2.0) into `acme.db` and
+  44 questions with gold rows (`DATE_DIFF` rewritten for SQLite).
+- 14 offline tests, including a subprocess check that importing the core loads no `operonx` module.
 
 ## 4. Budget and risks
 

@@ -1,0 +1,43 @@
+# operonx-ontology
+
+A business ontology agents can read, query and act through: typed objects,
+the links between them and rule-checked actions, bound to the data you
+already have (SQL, SQLite, Python functions).
+
+```yaml
+ontology: insurance
+objects:
+  Policy:
+    key: policy_id
+    properties: {policy_id: str, holder: str, premium: decimal, status: {enum: [active, lapsed]}}
+    bind: {sql: "select * from policy"}
+  Claim:
+    key: claim_id
+    properties: {claim_id: str, policy_id: str, amount: decimal, status: str}
+    bind: {sql: "select * from claim"}
+links:
+  claim_on: {from: Claim, to: Policy, via: policy_id, inverse: claims}
+actions:
+  approve_claim:
+    on: Claim
+    rules: ["amount <= 50000", "claim_on.status == 'active'"]
+    run: {python: "insurance_actions:approve"}
+```
+
+```python
+import operonx_ontology as onto
+
+o = onto.load("insurance.yaml", sources={"default": "insurance.db"})
+```
+
+A file that is not a valid ontology raises `OntologyError` listing every
+problem with its line, and a suggestion where one is close:
+
+```
+1 problem in insurance.yaml:
+  insurance.yaml: line 5, column 5 (objects.Policy.propertes): unknown field 'propertes'; did you mean 'properties'?
+```
+
+The core needs only Pydantic and PyYAML; `pip install operonx-ontology[operonx]`
+adds the ontology as operonx-agents tools. Design and status:
+[docs/ONTOLOGY_PLAN.md](https://github.com/batman1m2001-cyber/Operon/blob/main/docs/ONTOLOGY_PLAN.md).

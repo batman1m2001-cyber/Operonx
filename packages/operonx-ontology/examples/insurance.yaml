@@ -1,0 +1,33 @@
+# The sketch of docs/ONTOLOGY_PLAN.md §1, as the format came out: a link
+# names the property of `from` that holds `to`'s key (via), and actions
+# carry rules checked before they run.
+ontology: insurance
+objects:
+  Policy:
+    key: policy_id
+    properties:
+      policy_id: str
+      holder: str
+      premium: decimal
+      status: {enum: [active, lapsed]}
+    bind: {sql: "select * from policy"}
+  Claim:
+    key: claim_id
+    properties:
+      claim_id: str
+      policy_id: str
+      amount: decimal
+      filed: date
+      status: {enum: [open, approved, rejected]}
+    bind: {sql: "select * from claim"}
+links:
+  claim_on: {from: Claim, to: Policy, via: policy_id, inverse: claims}
+actions:
+  approve_claim:
+    on: Claim
+    description: Approve an open claim.
+    rules:
+      - {rule: "Claim.amount <= 50000", message: "claims over 50,000 go to a person"}
+      - {rule: "claim_on.status == 'active'", message: the policy has lapsed}
+      - "status == 'open'"
+    run: {python: "insurance_actions:approve"}

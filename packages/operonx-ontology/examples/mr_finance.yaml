@@ -1,0 +1,210 @@
+# mr-finance's data room (src/assistant/dataroom.py) as an ontology: the same
+# tables, each role's room dumped to SQLite (one database per role; a table
+# the role lacks is simply not there). Names stay Vietnamese, as the
+# assistant's users ask in Vietnamese.
+ontology: mr_finance
+description: Tin tức, sự kiện, nhận định của CIO, đề xuất áp dụng, dự báo; gia đình khách hàng, tài sản, dòng tiền, mục tiêu.
+
+objects:
+  Tin:
+    description: Một tin tức hệ thống đã lấy về (không gồm tin bị giữ).
+    aliases: [tin tức, news]
+    key: ma
+    properties:
+      ma: str
+      tieu_de: {type: str, description: Tiêu đề tin.}
+      tom_tat: str
+      nguon: {type: str, description: Mã nguồn lấy tin (vd cafef_ck).}
+      bao: {type: str, description: Tên báo (vd CafeF).}
+      chuyen_muc: str
+      loai: {type: str, description: "domestic (trong nước) hoặc international (quốc tế)"}
+      trang_thai: {type: str, description: "new = chờ xử lý, grouped = đã gộp vào sự kiện"}
+      muc_lien_quan: {type: str, description: "high, medium, low"}
+      loai_su_kien: str
+      diem: float
+      ngay_dang: {type: date, description: Ngày đăng (giờ Việt Nam).}
+      ngay_lay: {type: date, description: Ngày hệ thống lấy tin về.}
+      gio_lay: str
+      url: str
+    bind: {table: tin}
+
+  SuKien:
+    description: Một sự kiện thị trường, gộp từ nhiều tin.
+    aliases: [sự kiện, event]
+    key: ma
+    properties:
+      ma: str
+      tieu_de: str
+      loai: str
+      trang_thai: str
+      khan: {type: int, description: 1 nếu sự kiện khẩn.}
+      nguoi_lap: str
+      ngay_lap: date
+      so_tin: {type: int, description: Số tin trong sự kiện.}
+      bi_giu: int
+    bind: {table: su_kien}
+
+  NhanDinh:
+    description: Nhận định của CIO về một sự kiện.
+    aliases: [nhận định, view]
+    key: ma
+    properties:
+      ma: str
+      ma_su_kien: str
+      phien_ban: int
+      trang_thai: str
+      nguoi_lap: str
+      che_do: str
+      ngay_lap: date
+      tom_tat: str
+      so_tac_dong: int
+    bind: {table: nhan_dinh}
+
+  DeXuat:
+    description: Một lần áp dụng nhận định lên các gia đình (đề xuất).
+    aliases: [đề xuất, lần áp dụng]
+    key: ma
+    properties:
+      ma: str
+      ma_nhan_dinh: str
+      ma_su_kien: str
+      trang_thai: str
+      nguoi_lap: str
+      ngay_gia: date
+      so_gia_dinh: int
+      ky_vong_3thang: {type: float, description: Tác động kỳ vọng 3 tháng (VND).}
+      so_cham_nguong: {type: int, description: Số gia đình chạm ngưỡng sụt giảm.}
+      so_muc_tieu_doi: int
+      ngay_lap: date
+    bind: {table: de_xuat}
+
+  DuBao:
+    description: Một dự báo của nhận định, chấm điểm khi đến hạn.
+    aliases: [dự báo, forecast]
+    key: ma
+    properties:
+      ma: str
+      ma_nhan_dinh: str
+      yeu_to: str
+      ky_han: str
+      ngay_den_han: date
+      ky_vong: float
+      p10: float
+      p50: float
+      p90: float
+      don_vi: str
+      da_cham: {type: int, description: 1 nếu đã chấm điểm.}
+      ket_qua: str
+      thuc_te: float
+      trong_khoang: int
+      dung_huong: int
+    bind: {table: du_bao}
+
+  GiaDinh:
+    description: Một gia đình khách hàng trong sổ của RM.
+    aliases: [gia đình, khách hàng, family]
+    key: ma_gia_dinh
+    properties:
+      ma_gia_dinh: str
+      ten: {type: str, description: Tên chủ hộ.}
+      tuoi: int
+      nghe_nghiep: str
+      phan_khuc: str
+      thanh_pho: str
+      so_thanh_vien: int
+      thu_nhap_thang: {type: float, description: Thu nhập mỗi tháng (VND).}
+      chi_tieu_thang: float
+      nguong_sut_giam: float
+    bind: {table: gia_dinh}
+
+  TaiSan:
+    description: Một khoản tài sản của gia đình.
+    aliases: [tài sản, khoản, holding]
+    key: ma_khoan
+    properties:
+      ma_khoan: str
+      ma_gia_dinh: str
+      chu_so_huu: str
+      nguon: str
+      loai: str
+      lop: {type: str, description: "Lớp tài sản: cash, deposit, bond, equity, fund, gold, real_estate ..."}
+      ten: str
+      gia_tri: {type: float, description: Giá trị hiện tại (VND).}
+      gia_tri_thang_truoc: float
+      gia_von: float
+      thanh_khoan: {type: int, description: 1 nếu thanh khoản.}
+      muc_soc: float
+      do_tin_cay: str
+    bind: {table: tai_san}
+
+  LienHe:
+    description: Một lần RM liên hệ gia đình.
+    aliases: [liên hệ, contact]
+    key: ma
+    properties:
+      ma: str
+      ma_gia_dinh: str
+      ngay: date
+      nguoi: str
+      kenh: str
+      tu_tin_hieu: int
+      ghi_chu: str
+    bind: {table: lien_he}
+
+  Duyet:
+    description: Một việc chờ RM duyệt.
+    aliases: [duyệt, review]
+    key: ma
+    properties:
+      ma: str
+      ma_khach_hang: str
+      ma_gia_dinh: str
+      loai: str
+      tieu_de: str
+      trang_thai: str
+      ghi_chu: str
+      ngay_lap: date
+    bind: {table: duyet}
+
+  DongTien:
+    description: Một giao dịch thu/chi của khách hàng.
+    aliases: [dòng tiền, giao dịch, transaction]
+    key: so
+    properties:
+      so: int
+      ngay: date
+      thang: {type: str, description: Tháng (YYYY-MM).}
+      so_tien: float
+      chieu: {type: str, description: "in = thu, out = chi"}
+      mo_ta: str
+      nhom: str
+      ten_nhom: str
+      chu_tai_khoan: str
+    bind: {sql: "select rowid as so, * from dong_tien"}
+
+  MucTieu:
+    description: Một mục tiêu tài chính của khách hàng.
+    aliases: [mục tiêu, goal]
+    key: ma
+    properties:
+      ma: str
+      ten: str
+      giai_doan: str
+      dang_theo_doi: int
+      can: {type: float, description: Số tiền cần.}
+      co: {type: float, description: Số tiền đã có.}
+      thieu: float
+      can_de_danh_thang: float
+      du_thang: float
+      han: str
+      trang_thai: str
+      tien_do: float
+    bind: {table: muc_tieu}
+
+links:
+  su_kien_cua_nhan_dinh: {from: NhanDinh, to: SuKien, via: ma_su_kien, inverse: nhan_dinh}
+  nhan_dinh_cua_de_xuat: {from: DeXuat, to: NhanDinh, via: ma_nhan_dinh, inverse: de_xuat}
+  nhan_dinh_cua_du_bao: {from: DuBao, to: NhanDinh, via: ma_nhan_dinh, inverse: du_bao}
+  gia_dinh_cua_tai_san: {from: TaiSan, to: GiaDinh, via: ma_gia_dinh, inverse: tai_san}
+  gia_dinh_cua_lien_he: {from: LienHe, to: GiaDinh, via: ma_gia_dinh, inverse: lien_he}
+  gia_dinh_cua_duyet: {from: Duyet, to: GiaDinh, via: ma_gia_dinh, inverse: duyet}
