@@ -20,6 +20,8 @@ dependencies = [
 [project.optional-dependencies]
 # operonx_ontology.operonx: the ontology as operonx-agents tools.
 operonx = ["operonx>=1.54.0", "operonx-agents>=0.4.0"]
+# extract() reads PDF/DOCX/HTML through operonx-kb's parsers (plain text needs nothing).
+kb = ["operonx-kb>=0.2.8"]
 
 [dependency-groups]
 dev = [

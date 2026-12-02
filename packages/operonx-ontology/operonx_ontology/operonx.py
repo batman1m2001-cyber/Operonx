@@ -23,7 +23,7 @@ from operonx_ontology.errors import MissingExtraError
 if TYPE_CHECKING:
     from operonx_ontology.ontology import Ontology
 
-__all__ = ["ontology_tools"]
+__all__ = ["llm_fn", "ontology_tools"]
 
 
 def ontology_tools(onto: "Ontology", prefix: str = "") -> Any:
@@ -54,3 +54,25 @@ def ontology_tools(onto: "Ontology", prefix: str = "") -> Any:
             for d in onto.tools()
         ]
     )
+
+
+def llm_fn(resource: str = "llm:assistant", **params: Any) -> Any:
+    """An async ``prompt → text`` callable over an operonx ``llm:`` resource,
+    for :meth:`Ontology.extract <operonx_ontology.Ontology.extract>`::
+
+        o.extract(paths, llm_fn("llm:inhouse"), into="extracted.db")
+
+    ``params`` go to ``generate`` (default ``temperature=0``).
+    """
+    try:
+        from operonx.core.registry.resource_hub import ResourceHub
+    except ImportError as exc:
+        raise MissingExtraError("llm_fn (operonx_ontology.operonx)", "operonx", exc) from exc
+    params.setdefault("temperature", 0.0)
+
+    async def call(prompt: str) -> str:
+        llm = ResourceHub.instance().get(resource)
+        out = await llm.generate(messages=[{"role": "user", "content": prompt}], **params)
+        return out.choices[0].message.content or ""
+
+    return call
