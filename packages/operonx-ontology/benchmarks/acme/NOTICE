@@ -1,0 +1,5 @@
+acme.db and questions.json are built by build.py from the data.world
+"cwd-benchmark-data" ACME_Insurance dataset and its inquiries
+(https://github.com/datadotworld/cwd-benchmark-data), Apache License 2.0.
+Changes: CSVs loaded into SQLite with lower-cased table names; the gold
+SQL's DATE_DIFF rewritten as julianday() differences.

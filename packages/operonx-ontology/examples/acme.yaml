@@ -1,0 +1,180 @@
+# ACME property & casualty insurance: the ontology over data.world's
+# chat-with-the-data benchmark (benchmarks/acme). The bindings follow the
+# benchmark's own R2RML mapping: agents and policy holders are parties in a
+# role on the policy (agreement_party_role AG / PH), a premium is a policy
+# amount listed in `premium`, and a claim's four amounts are claim amounts
+# listed in loss_payment, loss_reserve, expense_payment and expense_reserve.
+ontology: acme_insurance
+description: Policies, the parties who hold and sell them, premiums, claims and their losses.
+
+objects:
+  Policy:
+    description: An insurance policy (an agreement), identified to people by its policy number.
+    key: policy_id
+    properties:
+      policy_id: int
+      policy_number: {type: str, description: The number people use for the policy.}
+      effective_date: date
+      expiration_date: date
+      status: str
+    bind:
+      sql: >-
+        select policy_identifier as policy_id, policy_number, effective_date,
+               expiration_date, status_code as status
+        from policy
+
+  Party:
+    description: A person or organization; on a policy it is the policy holder or the agent who sold it.
+    aliases: [person, customer]
+    key: party_id
+    properties:
+      party_id: {type: int, description: The party's id (the "agent id" or "policy holder id").}
+      name: str
+      type: str
+    bind:
+      sql: select party_identifier as party_id, party_name as name, party_type_code as type from party
+
+  Coverage:
+    description: One coverage period of a policy (policy coverage detail), with its own dates.
+    key: coverage_id
+    properties:
+      coverage_id: int
+      policy_id: int
+      effective_date: {type: date, description: When this coverage period starts.}
+      expiration_date: {type: date, description: When this coverage period ends.}
+      description: str
+    bind:
+      sql: >-
+        select policy_coverage_detail_identifier as coverage_id, policy_identifier as policy_id,
+               effective_date, expiration_date, coverage_description as description
+        from policy_coverage_detail
+
+  Premium:
+    description: A premium paid on a policy for one coverage period.
+    key: premium_id
+    properties:
+      premium_id: int
+      policy_id: int
+      coverage_id: int
+      amount: {type: decimal, description: The premium amount paid.}
+      effective_date: date
+    bind:
+      sql: >-
+        select pa.policy_amount_identifier as premium_id, pa.policy_identifier as policy_id,
+               pa.policy_coverage_detail_identifier as coverage_id,
+               pa.policy_amount as amount, pa.effective_date
+        from policy_amount pa
+        join premium p on p.policy_amount_identifier = pa.policy_amount_identifier
+
+  Claim:
+    description: >-
+      A claim made on a policy. Its loss is the sum of the loss payment, loss reserve,
+      expense payment and expense reserve amounts (total_loss).
+    key: claim_id
+    properties:
+      claim_id: int
+      claim_number: {type: str, description: The company claim number people use., aliases: [company_claim_number]}
+      catastrophe_id: int
+      open_date: date
+      close_date: date
+      reported_date: date
+      status: str
+      loss_payment: {type: decimal, description: Loss payment amount.}
+      loss_reserve: {type: decimal, description: Loss reserve amount.}
+      expense_payment: {type: decimal, description: Expense payment amount.}
+      expense_reserve: {type: decimal, description: Expense reserve amount.}
+      total_loss: {type: decimal, description: loss_payment + loss_reserve + expense_payment + expense_reserve.}
+      days_to_settle: {type: float, description: Days from opening to closing the claim (none while open).}
+    bind:
+      sql: >-
+        with amounts as (
+          select ca.claim_identifier as claim_id,
+                 sum(case when lp.claim_amount_identifier is not null then ca.claim_amount end) as loss_payment,
+                 sum(case when lr.claim_amount_identifier is not null then ca.claim_amount end) as loss_reserve,
+                 sum(case when ep.claim_amount_identifier is not null then ca.claim_amount end) as expense_payment,
+                 sum(case when er.claim_amount_identifier is not null then ca.claim_amount end) as expense_reserve
+          from claim_amount ca
+          left join loss_payment lp on lp.claim_amount_identifier = ca.claim_amount_identifier
+          left join loss_reserve lr on lr.claim_amount_identifier = ca.claim_amount_identifier
+          left join expense_payment ep on ep.claim_amount_identifier = ca.claim_amount_identifier
+          left join expense_reserve er on er.claim_amount_identifier = ca.claim_amount_identifier
+          group by ca.claim_identifier
+        )
+        select c.claim_identifier as claim_id, c.company_claim_number as claim_number,
+               c.catastrophe_identifier as catastrophe_id, c.claim_open_date as open_date,
+               c.claim_close_date as close_date, c.claim_reported_date as reported_date,
+               c.claim_status_code as status,
+               a.loss_payment, a.loss_reserve, a.expense_payment, a.expense_reserve,
+               coalesce(a.loss_payment, 0) + coalesce(a.loss_reserve, 0)
+                 + coalesce(a.expense_payment, 0) + coalesce(a.expense_reserve, 0) as total_loss,
+               julianday(c.claim_close_date) - julianday(c.claim_open_date) as days_to_settle
+        from claim c left join amounts a on a.claim_id = c.claim_identifier
+
+  Catastrophe:
+    description: A catastrophe (hurricane, flood ...) that caused claims.
+    key: catastrophe_id
+    properties:
+      catastrophe_id: int
+      name: str
+      type: str
+    bind:
+      sql: >-
+        select catastrophe_identifier as catastrophe_id, catastrophe_name as name,
+               catastrophe_type_code as type
+        from catastrophe
+
+links:
+  holder:
+    description: The party who holds the policy (the policy holder).
+    from: Policy
+    to: Party
+    many: false
+    inverse: policies_held
+    bind:
+      sql: >-
+        select agreement_identifier, party_identifier from agreement_party_role
+        where party_role_code = 'PH'
+  agent:
+    description: The agent who sold the policy.
+    from: Policy
+    to: Party
+    many: false
+    inverse: policies_sold
+    bind:
+      sql: >-
+        select agreement_identifier, party_identifier from agreement_party_role
+        where party_role_code = 'AG'
+  coverage_of:
+    from: Coverage
+    to: Policy
+    via: policy_id
+    inverse: coverages
+  premium_on:
+    description: The policy the premium was paid on.
+    from: Premium
+    to: Policy
+    via: policy_id
+    inverse: premiums
+  premium_for:
+    description: The coverage period the premium paid for.
+    from: Premium
+    to: Coverage
+    via: coverage_id
+    inverse: premiums
+  policy:
+    description: The policy the claim was made on (through the coverage it claims).
+    from: Claim
+    to: Policy
+    many: false
+    inverse: claims
+    bind:
+      sql: >-
+        select distinct cc.claim_identifier, pcd.policy_identifier
+        from claim_coverage cc
+        join policy_coverage_detail pcd
+          on pcd.policy_coverage_detail_identifier = cc.policy_coverage_detail_identifier
+  catastrophe:
+    from: Claim
+    to: Catastrophe
+    via: catastrophe_id
+    inverse: claims
