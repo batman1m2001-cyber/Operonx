@@ -196,7 +196,8 @@ def plan(spec: Spec, query: Dict[str, Any]) -> Plan:
             items.append(Item(text, None, ref))
 
     conds: List[Cond] = []
-    for i, raw in enumerate(_list(query.get("where"))):
+    wheres = [part for raw in _list(query.get("where")) for part in _split_and(raw)]
+    for i, raw in enumerate(wheres):
         parsed = _condition(raw)
         if isinstance(parsed, str):
             bad.append(Problem(parsed, where=f"where[{i}]"))
@@ -297,6 +298,31 @@ def _literal(text: str) -> Any:
         return text.strip("'\"")
 
 
+_AND = re.compile(r"\s+and\s+", re.IGNORECASE)
+
+
+def _split_and(raw: Any) -> List[Any]:
+    """``"a = 1 AND b > 2"`` → two conditions; an ``and`` inside quotes or a
+    ``between`` stays where it is."""
+    if not isinstance(raw, str):
+        return [raw]
+    pieces, start = [], 0
+    for m in _AND.finditer(raw):
+        before = raw[: m.start()]
+        if before.count("'") % 2 or before.count('"') % 2:
+            continue  # inside a quoted value
+        pieces.append(raw[start : m.start()])
+        start = m.end()
+    pieces.append(raw[start:])
+    out: List[str] = []
+    for piece in pieces:
+        if out and (not _COND.match(piece) or re.search(r"\bbetween\s+\S+\s*$", out[-1], re.I)):
+            out[-1] = f"{out[-1]} and {piece}"
+        else:
+            out.append(piece)
+    return out
+
+
 def _condition(raw: Any):
     if isinstance(raw, dict):
         if "path" not in raw:
@@ -317,6 +343,11 @@ def _condition(raw: Any):
             f"(ops: {', '.join(OPS)})"
         )
     path, op, rest = m.group(1), " ".join(m.group(2).lower().split()), m.group(3)
+    if re.search(r"\(\s*select\b", rest, re.IGNORECASE):
+        return (
+            f"{text!r}: a value is a literal, not a subquery. For the highest or lowest, "
+            "order_by ['-path'] with limit 1; otherwise query the value first, then use it"
+        )
     if op in ("is null", "is not null"):
         return path, op, None, text
     if op == "between":
@@ -430,6 +461,14 @@ class _Joins:
         return f"{self.of(ref)}.{_q(prop)}"
 
 
+def _text_if_date(spec: Spec, ref: PathRef, col: str) -> str:
+    """A date compares as text: SQLite gives a DATE column numeric affinity, so
+    ``birth_date < '1950'`` would compare the text dates with the number 1950."""
+    if ref.prop and _type(spec, ref) in ("date", "datetime"):
+        return f"CAST({col} AS TEXT)"
+    return col
+
+
 def _cond_sql(col: str, c: Cond, mark: str, params: List[Any]) -> str:
     op, v = c.op, c.value
     if op in ("=", "==") and v is None or op == "is null":
@@ -493,11 +532,11 @@ def compile_sql(spec: Spec, p: Plan, mark: str = "?") -> Tuple[str, List[Any], s
         many_at = max((i + 1 for i, h in enumerate(c.ref.hops) if h.many), default=0)
         shared = any(u[:many_at] == hops[:many_at] for u in used) if many_at else True
         if shared:
-            wheres.append(_cond_sql(j.col(c.ref), c, mark, params))
+            wheres.append(_cond_sql(_text_if_date(spec, c.ref, j.col(c.ref)), c, mark, params))
             continue
         # existence: roots that have a related row matching, without multiplying rows
         s = _Joins(spec, p.object, prefix="s")
-        col = s.col(c.ref)
+        col = _text_if_date(spec, c.ref, s.col(c.ref))
         inner: List[Any] = []
         test = _cond_sql(col, c, mark, inner)
         key = _q(spec.objects[p.object].key)

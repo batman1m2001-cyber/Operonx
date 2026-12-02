@@ -1,0 +1,198 @@
+{
+ "89": {
+  "object": "Account",
+  "select": [
+   "count()"
+  ],
+  "where": [
+   "district.region = 'east Bohemia'",
+   "frequency = 'POPLATEK PO OBRATU'"
+  ]
+ },
+ "92": {
+  "object": "District",
+  "select": [
+   "count()"
+  ],
+  "where": [
+   "clients.gender = 'F'",
+   "average_salary between 6000 and 10000"
+  ]
+ },
+ "93": {
+  "object": "Client",
+  "select": [
+   "count()"
+  ],
+  "where": [
+   "gender = 'M'",
+   "district.region = 'north Bohemia'",
+   "district.average_salary > 8000"
+  ]
+ },
+ "95": {
+  "object": "Disposition",
+  "select": [
+   "account_id"
+  ],
+  "order_by": [
+   "-client.birth_date",
+   "-account.district.average_salary"
+  ],
+  "limit": 1
+ },
+ "98": {
+  "object": "Loan",
+  "select": [
+   "account_id"
+  ],
+  "where": [
+   "date startswith '1997'",
+   "account.frequency = 'POPLATEK TYDNE'"
+  ],
+  "order_by": [
+   "amount"
+  ],
+  "limit": 1
+ },
+ "99": {
+  "object": "Loan",
+  "select": [
+   "account_id"
+  ],
+  "where": [
+   "account.date startswith '1993'",
+   "duration > 12"
+  ],
+  "order_by": [
+   "-amount"
+  ],
+  "limit": 1
+ },
+ "100": {
+  "object": "Client",
+  "select": [
+   "count()"
+  ],
+  "where": [
+   "gender = 'F'",
+   "birth_date < '1950'",
+   "district.name = 'Sokolov'"
+  ]
+ },
+ "112": {
+  "object": "Client",
+  "select": [
+   "district.name"
+  ],
+  "where": [
+   "gender = 'F'",
+   "birth_date = '1976-01-29'"
+  ]
+ },
+ "128": {
+  "object": "District",
+  "select": [
+   "name",
+   "count(clients)"
+  ],
+  "where": [
+   "clients.gender = 'F'"
+  ],
+  "order_by": [
+   "-count(clients)"
+  ],
+  "limit": 9
+ },
+ "136": {
+  "object": "Loan",
+  "select": [
+   "count()"
+  ],
+  "where": [
+   "date between '1995-01-01' and '1997-12-31'",
+   "account.frequency = 'POPLATEK MESICNE'",
+   "amount >= 250000"
+  ]
+ },
+ "129": {
+  "object": "District",
+  "select": [
+   "name"
+  ],
+  "where": [
+   "accounts.transactions.type = 'VYDAJ'",
+   "accounts.transactions.date startswith '1996-01'"
+  ],
+  "order_by": [
+   "name"
+  ],
+  "limit": 10
+ },
+ "137": {
+  "object": "Loan",
+  "select": [
+   "count()"
+  ],
+  "where": [
+   "account.district_id = 1",
+   "status in ('C','D')"
+  ]
+ },
+ "138": {
+  "object": "Client",
+  "select": [
+   "count()"
+  ],
+  "where": [
+   "gender = 'M'",
+   "district.crimes_1995 = 18782"
+  ]
+ },
+ "152": {
+  "object": "Account",
+  "select": [
+   "avg(district.crimes_1995)"
+  ],
+  "where": [
+   "date >= '1997'",
+   "district.crimes_1995 > 4000"
+  ]
+ },
+ "189": {
+  "object": "Disposition",
+  "select": [
+   "account_id"
+  ],
+  "where": [
+   "client.gender = 'F'"
+  ],
+  "order_by": [
+   "client.birth_date",
+   "account.district.average_salary"
+  ],
+  "limit": 1
+ },
+ "192": {
+  "object": "Loan",
+  "select": [
+   "avg(amount)"
+  ],
+  "where": [
+   "status in ('C','D')",
+   "account.frequency = 'POPLATEK PO OBRATU'"
+  ]
+ },
+ "119": {
+  "object": "Account",
+  "select": [
+   "account_id",
+   "district.name",
+   "district.region"
+  ],
+  "where": [
+   "frequency = 'POPLATEK PO OBRATU'",
+   "date startswith '1993'"
+  ]
+ }
+}
