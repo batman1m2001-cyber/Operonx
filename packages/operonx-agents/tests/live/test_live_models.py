@@ -48,12 +48,13 @@ async def test_qwen_tool_mode_validates_the_forced_call(live_hub):
 
 
 @pytest.mark.parametrize(
-    "resource,declare",
-    [("inhouse", "native"), ("qwen3.7-plus", "tool"), ("qwen-turbo", None)],
+    "resource,declare,declare_tools",
+    [("inhouse", "native", "schema"), ("qwen3.7-plus", "tool", "api"), ("qwen-turbo", None, None)],
 )
-async def test_probe_reproduces_the_a0_table(live_hub, resource, declare):
+async def test_probe_reproduces_the_a0_table(live_hub, resource, declare, declare_tools):
     report = await probe(resource, timeout=60)
     assert report.declare == declare, report.to_dict()
+    assert report.declare_tools == declare_tools, report.to_dict()
     if resource == "inhouse":
         assert report.json_schema.startswith("enforced")
         assert "--tool-call-parser" in report.forced_tool

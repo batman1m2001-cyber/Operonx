@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **operonx-agents `probe` measures tool calling too** (SCHEMA_TOOLS_PLAN T0). Two more requests: `api-tool` (tools with no `tool_choice`, what an agent sends) and `schema-union` (tool calls inside a json_schema: the tools listed in the system prompt, the reply constrained to one `{"tool": const, "args"}` branch per tool or `{"final"}`, under a prompt asking for a tool that does not exist). It prints what to declare as `tool_calling`: `api` when tools are accepted and a call comes back, else `schema` when json_schema is enforced and the union honoured, else `none`. Measured: `inhouse` (vLLM 0.30.0, no tool parser) → `schema`; `qwen3.7-plus` → `api`. The reply schema and the Tools block live in `operonx_agents/model/schema_tools.py`, for T2 to use as is. The field itself comes in T1.
+
 ## [1.53.0] - 2026-12-01
 
 ### Added

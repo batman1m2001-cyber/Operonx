@@ -1,6 +1,7 @@
 # Schema tools: agents with tools on endpoints that have no tool calling
 
-Status: **PLAN** (2026-12-02). Not started. Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
+Status: **T0 DONE** (2026-12-02): measured, `probe` declares `tool_calling`; D8 resolved to `role: tool`.
+T1 next. Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
 the in-house model), but useful on its own: any agent with tools on `inhouse`.
 
 ## 0. The problem, measured
@@ -59,7 +60,7 @@ the mechanism `schema` uses. Two different words for two different things.
 | D5 | Wire format. The system prompt gets a deterministic **Tools** block (each tool's name, description, parameter schema; byte-stable for prompt caching). `response_format` is a `json_schema` `anyOf` of one branch per tool, `{"tool": {"const": "<name>"}, "args": <its parameters>}`, plus `{"final": <output schema, or string>}`. | The model can only emit a known tool with schema-valid arguments, or a final answer. |
 | D6 | One tool call per turn under `schema`. | Small models; parallel calls can come later as a `calls` array if measured to help. |
 | D7 | The last budgeted turn (today `tool_choice: "none"`) sends a schema with only the `final` branch. | Same budget semantics as `api`. |
-| D8 | Past calls are rendered as the assistant's own JSON; results as a user message `Result of <name> (<id>): …`, errors marked. The `role: tool` form is used instead only if T0 measures that the parser-less endpoint accepts it. | Unknown today; measured, not guessed. |
+| D8 | ~~Past calls are rendered as the assistant's own JSON; results as a user message.~~ **Resolved by T0:** the history goes out canonical (assistant `tool_calls` + `role: tool`), not re-rendered: `inhouse` accepts it without a parser and answers from the result. The text rendering stays the fallback if another `schema` endpoint refuses it. | Measured, not guessed (§5). |
 | D9 | Validation is unchanged: tool arguments go through the tool's own validation in dispatch, the final answer through the output layer. A reply that is not one of the branches is re-asked (`REASK`), counted against `output_retries`. | No gateway is trusted alone (AGENTS_V2 §2c). |
 | D10 | Visible everywhere: each model span carries `tool_calling`; `Agent.describe()` and the studio agent card show it per resource; the call ids are `sc-<turn>-<n>`. | Nobody has to guess which path ran. |
 | D11 | `probe` learns two more requests: `api-tool` (tools with auto choice: a call, or a 400) and `schema-union` (the `anyOf`/`const` schema: a valid branch under a prompt that pushes outside it). It then also prints what to declare for `tool_calling`: `api` if a call came back, else `schema` if the union is honoured and json_schema is enforced, else `none`. | Declarations are measured, as for `structured_output`. |
@@ -80,3 +81,31 @@ the mechanism `schema` uses. Two different words for two different things.
 - 8192 tokens of context: the Tools block plus the conversation must fit; T0 measures the block, and agents on
   `inhouse` need a `ContextPolicy` window under 8192.
 - Constrained decoding with a large `anyOf` may be slower; T3 reports latency per turn next to `api`.
+
+## 5. T0 results (2026-12-02)
+
+`inhouse` = `google/gemma-4-E2B-it`, vLLM **0.30.0**, `http://192.168.1.32:8689/v1`. Raw requests
+(`temperature 0`), then the extended `probe` on `inhouse` and `qwen3.7-plus`
+(fixture `packages/operonx-agents/tests/fixtures/probe_t0.json`).
+
+| Measurement on `inhouse` | Result |
+|---|---|
+| D5 union (`anyOf` of `{"tool": {"const"}, "args"}` + `final`), a plain question | 200, `{"tool": "get_weather", "args": {"city": "Hanoi", "unit": "c"}}`, 241 ms |
+| Same union, prompt demands a tool that is not listed | 200, a valid branch (`search`); the unknown tool never comes out |
+| `enum` instead of `const` | Also honoured; `const` kept |
+| An invalid schema inside `anyOf` | 400 `Grammar error`: the union is compiled, not ignored |
+| D7 final-only schema | 200, `{"final": …}` |
+| History with assistant `tool_calls` + `role: tool`, no `tools=` sent | 200, `{"final": "The weather in Hanoi is 31°C, humid, with light rain."}` (154 prompt tokens) |
+| History rendered as text (assistant JSON + user "Result of …") | 200, same answer (167 prompt tokens) |
+| Tools block, 2 small tools | 80 tokens |
+| Tools block of the support eval agent (3 tools) | 189 tokens (726 chars); reply schema 960 chars |
+| Latency of a constrained union reply | 135–241 ms per turn |
+
+| `probe` verdict | `structured_output` | `tool_calling` | Why |
+|---|---|---|---|
+| `inhouse` | `native` | **`schema`** | `tools=` → 400 (no `--tool-call-parser`); json_schema enforced; the union honoured |
+| `qwen3.7-plus` | `tool` | **`api`** | `tools=` accepted and a call comes back |
+
+Note on the `api` verdict: a 200 alone is not enough (an auto choice may answer in text), so `api` needs a
+call back, from the auto request or the forced one. The first run used the adversarial "banana" prompt for the
+auto request and qwen answered in text; the auto request now uses a plain prompt.

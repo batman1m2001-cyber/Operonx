@@ -33,8 +33,11 @@ def _probe(args: argparse.Namespace) -> int:
             print(f"  json_schema   {report.json_schema}")
             print(f"  forced tool   {report.forced_tool}")
             print(f"  logprobs      {report.logprobs}")
+            print(f"  tool calls    {report.tool_calls}")
             if report.declare:
                 print(f"  declare       structured_output: {report.declare}")
+                if report.declare_tools:
+                    print(f"                tool_calling: {report.declare_tools}")
             else:
                 print("  declare       (endpoint not up; nothing to declare)")
     if args.json:
@@ -47,7 +50,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser(
         "probe",
-        help="measure an llm: resource's structured-output support and print what to declare",
+        help="measure an llm: resource's structured-output and tool-calling support and print "
+        "what to declare",
     )
     p.add_argument("resource", nargs="+", help="resources.yaml keys, without 'llm:'")
     p.add_argument("--resources", default="resources.yaml", help="path to resources.yaml")
