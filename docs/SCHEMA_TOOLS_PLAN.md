@@ -1,7 +1,8 @@
 # Schema tools: agents with tools on endpoints that have no tool calling
 
-Status: **T0–T2 DONE, T3 half run** (2026-12-02): the declaration, the wire and the tests are in;
-the `qwen3.7-plus` reference passed 19/20; the `inhouse` arm waits on the endpoint (§6). T4 ships it. Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
+Status: **SHIPPED** (2026-12-02) in operonx 1.54.0 + operonx-agents 0.4.0 (#354, on PyPI) and the studio
+agent card (studio #305). T3's `qwen3.7-plus` reference passed 19/20; **open: the `inhouse` arm of T3**,
+which waits on the endpoint (§6). Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
 the in-house model), but useful on its own: any agent with tools on `inhouse`.
 
 ## 0. The problem, measured
