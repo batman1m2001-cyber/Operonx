@@ -330,11 +330,27 @@ kb per kind:
 
 onto answered 1 question, a bridge, in either A or B.
 
-- **Why it lost:**
-  - On these documents, gemma-E2B finds about a fifth of the facts. When it does fill a cell, the value is
-    right (precision 0.94).
+- **Why it lost:** only the 40 Vietnamese documents state facts. Run 1, document by document:
+
+  | What the model returned | Documents | Facts kept |
+  |---|---|---|
+  | Facts outside the instance (`{"Unit": [{"name": …}], "leave_days": 12}`), refused as unknown types | 20 | 0 |
+  | An instance with its name and no facts | 6 | 0 |
+  | Facts inside the instance | 14 | 36 |
+
+  - Half the fact-bearing documents were lost to the JSON shape, even with the schema-derived example in
+    the prompt.
+  - The other 160 documents state no unit facts, but the model still made units from them: 31 rows that
+    match no unit. It also wrote invalid enum values: region `'không có'` 95 times, and English team
+    names (`Finance`, `HR`) 62 times.
+  - The facts it did write were right (precision 0.94). It just wrote few of them.
   - Every question needs two or more facts, so a table holding a fifth of them answers almost nothing.
   - kb reads the passages at question time and needs no table.
+- **Not tried: making the model return the right shape.** The `inhouse` endpoint enforces a json_schema
+  (`structured_output: native`), and the extraction did not use it. A schema built from the object types
+  would make the "facts outside the instance" shape impossible, which is up to 20 documents back.
+  - Even at double the recall (~0.4), a question needing two facts finds both about 16% of the time.
+  - So this would not be expected to beat kb's 34/60.
 - **What was tried:**
   - The first prompts put properties outside the instance object. A schema-derived example fixed that.
   - B asked for 5 properties per call, since a small model drops most of a long list. It made things worse:
@@ -343,8 +359,26 @@ onto answered 1 question, a bridge, in either A or B.
     - it cost 5× the calls.
   - The option was removed.
 - **Not measured:** a larger model. Extraction is the step a stronger model would change, and a paid run
-  needs an estimate and approval. Also not investigated: kb scores 34/60 here, while kb 0.2.8 reported 59/60
-  on this set.
+  needs an estimate and approval.
+- **Why kb scores 34/60 here and 59/60 in kb 0.2.8.** The documents, the questions and `searches=6` are
+  the same. Two things differ:
+  - **The model.** kb 0.2.8 was measured with deepseek-v4.1-flash; this run used gemma-E2B (2B).
+  - **The grading.** That run was judged. This one is mechanical: the numbers the answer needs must appear.
+  - kb's 26 misses here:
+    - **Compare, 10 misses.**
+      - 5 state both facts correctly but never subtract. compare-00 says "7 ngày … 3 ngày"; the answer is
+        "4".
+      - 5 get the second fact wrong. compare-01 has 40 and 40 for 40 and 16.
+    - **Bridge and hop, 14 misses.** The model stops after 1–3 searches and answers with the bridging fact
+      or with another unit's value. bridge-03 returns the backup city when the question asks for training
+      hours.
+    - **Argmax, 2 misses.** It compares 2 of the 3 units and misses the highest.
+  - On searches, gemma averages 1.7 per question and 25 of 60 questions stop after one. deepseek averaged
+    2.1.
+  - With the 5 right-facts compare answers counted, kb would be at about 39/60. So the gap is mostly the
+    smaller model deciding when to search again, and doing the arithmetic.
+  - The O4 comparison is unaffected: both arms used the same model and the same grader.
+  - Confirming on deepseek would be a paid run (about $0.06) and was not run.
 
 ### O5 as built
 
