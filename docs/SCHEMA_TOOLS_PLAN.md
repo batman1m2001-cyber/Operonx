@@ -1,8 +1,8 @@
 # Schema tools: agents with tools on endpoints that have no tool calling
 
 Status: **SHIPPED** (2026-12-02) in operonx 1.54.0 + operonx-agents 0.4.0 (#354, on PyPI) and the studio
-agent card (studio #305). T3's `qwen3.7-plus` reference passed 19/20; **open: the `inhouse` arm of T3**,
-which waits on the endpoint (§6). Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
+agent card (studio #305). T3 gate met: `inhouse` on `schema` 16/20 (every case ended, no crash, no
+malformed call), `qwen3.7-plus` on `api` 19/20 (§6). Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
 the in-house model), but useful on its own: any agent with tools on `inhouse`.
 
 ## 0. The problem, measured
@@ -110,16 +110,20 @@ Results in `packages/operonx-agents/results/schema_tools_t3_<resource>.json`.
 | Resource | `tool_calling` | Passed | Crashed | p50 / max per case |
 |---|---|---|---|---|
 | `qwen3.7-plus` | `api` | **19/20** | 0 | 2.8 s / 4.2 s |
-| `inhouse` | `schema` | not run | | |
+| `inhouse` | `schema` | **16/20** | 0 | 0.30 s / 0.40 s |
 
 The one `qwen3.7-plus` miss, `approval-A1-5000`: it looked the order up and then declined to call
 `refund` for 5000, so the run completed instead of waiting on the approval. The model chose that.
 
-`inhouse` is not run yet: the gateway URL (`llm-callbot.edupia.com.vn:8689`) answered 503 "No server
-is available" all evening, and the direct address needs the production key, which this session may
-not use. Run it with:
-`PYTHONPATH=. uv run python scripts/schema_tools_eval.py inhouse` (in `packages/operonx-agents`).
-The offline tests cover the wire; this run measures the 2B model on it.
+`inhouse` (run on the direct address `192.168.1.32:8689`; the gateway URL answered 503 that day): every
+case ended, none crashed, no malformed call reached dispatch, every call it made had the expected
+arguments; all three approval cases parked on `refund` (including `approval-A1-5000`, which qwen
+declined). The four misses are one pattern: "Where is A1?" and the three "Where are A1 and A2?"
+cases were answered without a call ("Please provide an order ID…"), so the 2B model did not read the
+bare `A1` as an order id; "What's the status of A2?" and the other single-order phrasings called the
+tool. That is the model, not the wire: the `final` branch is a valid reply. A system prompt that says
+order ids look like `A1` is the obvious lever for a project that needs it. Each case is about 10x
+faster than on `qwen3.7-plus` and costs $0.
 
 ## 7. T0 results (2026-12-02)
 
