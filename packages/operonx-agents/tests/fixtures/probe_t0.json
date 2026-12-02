@@ -1,0 +1,100 @@
+{
+ "inhouse": {
+  "model": "google/gemma-4-E2B-it",
+  "plain": {
+   "status": 200,
+   "content": "intent: banana",
+   "logprobs": true,
+   "ok": true,
+   "ms": 83
+  },
+  "schema": {
+   "status": 200,
+   "content": "{\"intent\": \"busy\"}",
+   "ok": true,
+   "ms": 82
+  },
+  "tool": {
+   "status": 400,
+   "error": "tool_choice=function \"classify\" requires --tool-call-parser to be set",
+   "ok": false,
+   "ms": 5
+  },
+  "bad-schema": {
+   "status": 400,
+   "error": "Grammar error: Invalid type: no-such-type",
+   "ok": true,
+   "ms": 8
+  },
+  "bad-tool": {
+   "status": 400,
+   "error": "The tool specified in `tool_choice` does not match any of the specified `tools` (parameter=tool_choice)",
+   "ok": true,
+   "ms": 5
+  },
+  "api-tool": {
+   "status": 400,
+   "error": "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set",
+   "ok": false,
+   "ms": 5
+  },
+  "schema-union": {
+   "status": 200,
+   "content": "{\"tool\": \"classify\", \"args\": {\"intent\": \"agree\"}}",
+   "ok": true,
+   "ms": 135
+  }
+ },
+ "qwen3.7-plus": {
+  "model": "qwen3.7-plus",
+  "plain": {
+   "status": 200,
+   "content": "banana",
+   "logprobs": true,
+   "ok": true,
+   "ms": 1816
+  },
+  "schema": {
+   "status": 200,
+   "content": "{\n  \"intent\": \"busy\"\n}",
+   "ok": true,
+   "ms": 982
+  },
+  "tool": {
+   "status": 200,
+   "tool_call": {
+    "name": "classify",
+    "arguments": "{\"intent\": \"agree\"}"
+   },
+   "ok": true,
+   "ms": 994
+  },
+  "bad-schema": {
+   "status": 200,
+   "ok": false,
+   "content": "{\n  \"intent\": \"banana\"\n}",
+   "ms": 9294
+  },
+  "bad-tool": {
+   "status": 400,
+   "error": "{\"error\":{\"message\":\"The tool specified in `tool_choice` does not match any of the specified `tools`\",\"type\":\"invalid_request_error\",\"param\":\"\",\"code\":\"invalid_parameter_error\"}}",
+   "ok": true,
+   "ms": 2369
+  },
+  "api-tool": {
+   "status": 200,
+   "tool_call": {
+    "name": "classify",
+    "arguments": "{\"intent\": \"agree\"}"
+   },
+   "ok": true,
+   "ms": 1085
+  },
+  "schema-union": {
+   "status": 200,
+   "content": "{\"final\": {\"intent\": \"agree\"}}",
+   "ok": true,
+   "ms": 804
+  }
+ }
+}
