@@ -1,0 +1,11 @@
+# The model the benchmarks run on (docs/ONTOLOGY_PLAN.md D6): the in-house
+# gemma on vLLM, $0. Values come from the environment; nothing secret here.
+llm:
+  inhouse:
+    api_type: openai
+    api_key: ${LLM_API_KEY}
+    base_url: ${LLM_API_URL}
+    model: ${LLM_MODEL_NAME:google/gemma-4-E2B-it}
+    structured_output: native
+    tool_calling: schema
+    timeout: 60

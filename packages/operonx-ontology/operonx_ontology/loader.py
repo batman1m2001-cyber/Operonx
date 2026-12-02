@@ -102,6 +102,8 @@ def _pydantic_all(exc: ValidationError, marks: Marks) -> List[Problem]:
                 known = ["sql", "table", "python", "source"]
             near = difflib.get_close_matches(str(field), known, n=1)
             msg = f"unknown field {field!r}" + (f"; did you mean {near[0]!r}?" if near else "")
+            if " " in str(field):
+                msg += " (a comma inside {...} starts a new field: quote the text)"
         elif err["type"] == "missing":
             msg = f"missing field {loc[-1]!r}"
             line, col = _line(marks, loc[:-1])

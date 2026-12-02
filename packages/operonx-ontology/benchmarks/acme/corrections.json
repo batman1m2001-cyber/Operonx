@@ -1,0 +1,14 @@
+{
+  "923f5d4ed19c": {
+    "why": "SQLite divides integers: the gold loss ratio 13600 / 20000 came out 0; it is 0.68",
+    "rows": [[31003000336, 20000, 2, 13600, 0.68]]
+  },
+  "03fc5a5571db": {
+    "why": "SQLite divides integers: the gold loss ratio 13600 / 20000 came out 0; it is 0.68",
+    "rows": [[31003000336, 2, 0.68]]
+  },
+  "6da3f7fcefcd": {
+    "why": "the gold SQL subtracts the close date from the open date (DATE_DIFF(open, close)), so the time to settle came out -20.5; it is 20.5 days",
+    "rows": [[31003000336, 20.5]]
+  }
+}

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Optional
 
-__all__ = ["OntologyError", "Problem", "QueryError"]
+__all__ = ["MissingExtraError", "OntologyError", "Problem", "QueryError"]
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,9 @@ class Problem:
     where: str = ""  # the dotted path in the file, e.g. objects.Claim.key
 
     def __str__(self) -> str:
-        at = f"line {self.line}" if self.line else "?"
+        if not self.line:
+            return f"{self.where}: {self.message}" if self.where else self.message
+        at = f"line {self.line}"
         if self.line and self.column:
             at += f", column {self.column}"
         loc = f" ({self.where})" if self.where else ""
@@ -44,3 +46,13 @@ class QueryError(ValueError):
     def __init__(self, issues):
         self.issues = list(issues)
         super().__init__("; ".join(str(i) for i in self.issues))
+
+
+class MissingExtraError(ImportError):
+    """An optional dependency is not installed; the message names the extra."""
+
+    def __init__(self, feature: str, extra: str, original: Optional[BaseException] = None):
+        super().__init__(
+            f"{feature} needs the '{extra}' extra: pip install 'operonx-ontology[{extra}]'"
+            + (f" ({original})" if original else "")
+        )
