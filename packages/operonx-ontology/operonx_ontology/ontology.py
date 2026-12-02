@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import sqlite3
 from typing import Any, Dict, List, Optional, Set
 
@@ -28,10 +29,18 @@ class Ontology:
         spec: The parsed ontology.
         sources: Source name → a DB-API connection, or a path to a SQLite
             file. Bindings name a source (``default`` when they do not).
+        today: The date rules read as today (``today()``, ``days_since``);
+            the real date when None.
     """
 
-    def __init__(self, spec: Spec, sources: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        spec: Spec,
+        sources: Optional[Dict[str, Any]] = None,
+        today: Optional[_dt.date] = None,
+    ):
         self.spec = spec
+        self.today = today
         self.sources = Sources(sources)
         self._mem: Optional[sqlite3.Connection] = None
         self._copied: Set[str] = set()
@@ -121,10 +130,22 @@ class Ontology:
 
     # -- checking ------------------------------------------------------------------------------
 
-    def check(self, query: Optional[Dict[str, Any]] = None) -> List[Problem]:
+    def check(
+        self,
+        query: Optional[Dict[str, Any]] = None,
+        *,
+        action: Optional[str] = None,
+        key: Any = None,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> List[Problem]:
         """With a query: every issue it has against the ontology (empty when
-        it can run). Without: run every binding once and report the columns
-        a property names that its binding does not give."""
+        it can run). With ``action=``: every rule the call on instance ``key``
+        breaks (empty when it may run). Without either: run every binding once
+        and report the columns a property names that its binding does not give."""
+        if action is not None:
+            from operonx_ontology.actions import check_call
+
+            return check_call(self, action, key, params)[0]
         if query is not None:
             try:
                 plan(self.spec, query)
@@ -164,6 +185,30 @@ class Ontology:
             bad.append(Problem(f"the binding fails: {type(exc).__name__}: {exc}", where=where))
             return None
 
+    # -- acting --------------------------------------------------------------------------------
+
+    def act(
+        self,
+        action: str,
+        key: Any,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        approved: bool = False,
+    ) -> Any:
+        """Run ``action`` on the instance ``key``, after its rules pass.
+
+        Args:
+            approved: A person approved this call; required by an action
+                declared ``approval: always``.
+
+        Raises:
+            ActionRefused: the rules refuse it (each broken rule's message),
+                or it needs an approval it does not have.
+        """
+        from operonx_ontology.actions import run_call
+
+        return run_call(self, action, key, params, approved)
+
     # -- for an agent --------------------------------------------------------------------------
 
     def context(self, question: str = "", budget: int = 1500) -> str:
@@ -173,8 +218,9 @@ class Ontology:
 
         return render(self.spec, question, budget)
 
-    def tools(self) -> list:
-        """The read tools: ``describe`` and ``query`` (:mod:`operonx_ontology.tools`)."""
-        from operonx_ontology.tools import read_tools
+    def tools(self, actions: bool = True) -> list:
+        """The read tools ``describe`` and ``query``, then one tool per action
+        (:mod:`operonx_ontology.tools`)."""
+        from operonx_ontology.tools import action_tools, read_tools
 
-        return read_tools(self)
+        return read_tools(self) + (action_tools(self) if actions else [])

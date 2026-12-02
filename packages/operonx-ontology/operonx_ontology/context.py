@@ -72,6 +72,17 @@ def block(spec: Spec, name: str) -> str:
         many = "many" if hop.many else "one"
         desc = f" — {link.description}" if link.description and hop.forward else ""
         lines.append(f"  .{step} → {hop.target} ({many}){desc}")
+    for aname, action in spec.actions.items():
+        if action.on != name:
+            continue
+        args = ", ".join(f"{k}: {v.type}" for k, v in action.params.items())
+        line = f"  action {aname}({args})"
+        line += f" — {action.description}" if action.description else ""
+        if action.rules:
+            line += "; allowed only when " + "; ".join(r.message or r.rule for r in action.rules)
+        if action.approval == "always":
+            line += "; a person approves it first"
+        lines.append(line)
     return "\n".join(lines)
 
 
