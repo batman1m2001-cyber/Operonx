@@ -1,0 +1,98 @@
+# operonx-ontology: a business ontology agents can read, query and act through
+
+Status: **PLAN** (2026-12-02). Not started. Needs [SCHEMA_TOOLS_PLAN.md](SCHEMA_TOOLS_PLAN.md) T3 first: every
+benchmark here runs on the in-house model.
+
+## 0. What it is for
+
+Businesses write down their domain (the things, how they link, what may be done to them) and give that to LLM
+agents. Libraries that do this today fall into two groups:
+
+| | Group 1: build a graph from documents | Group 2: describe the data you already have |
+|---|---|---|
+| Input | Unstructured text | Existing tables, APIs, functions |
+| The ontology is | A schema that guides extraction | The layer the agent works through |
+| Output | A knowledge graph to search | Context, typed query tools, checked actions |
+| Examples | Neo4j GraphRAG (`SimpleKGPipeline` schema: node types, relationship types, patterns); Graphiti (Pydantic entity and edge types + `edge_type_map`); Cognee (an OWL file grounds extracted entities) | Palantir Foundry (object, link and action types; actions carry submission criteria; agents call actions as tools); Microsoft Fabric IQ (entity types, relationships, bindings onto lakehouse tables) |
+| Overlaps | `operonx-kb` (it already builds a wiki from documents) | nothing in operonx today |
+
+The evidence that group 2 helps is real but thin. data.world's benchmark (43 questions over an insurance SQL
+database, vendor-run) reports GPT-4 at 16.7% on the raw schema and 54.2% with a knowledge graph over it, and a
+follow-up reports 4.2× the baseline after adding an ontology-based check of each query plus a repair step. So
+this plan **measures before it builds further**: phase O2 decides which use cases are worth it.
+
+Both groups are in scope; group 2 first, because it is new to operonx and the benchmark exists.
+
+## 1. Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | Package `packages/operonx-ontology` in the Operon monorepo, own pyproject, version, tests, lock, tag `operonx-ontology-vX.Y.Z` (as [MONOREPO_PACKAGES_PLAN.md](MONOREPO_PACKAGES_PLAN.md)). | Same home and release path as `operonx-kb` and `operonx-agents`. |
+| D2 | Two layers. `operonx_ontology` (core) imports nothing from operonx; a test fails if it does. `operonx_ontology.operonx` (extra `[operonx]`) turns the ontology into ops and `operonx-agents` tools. | The format and checks are useful without the runtime; the runtime is how we use it. |
+| D3 | Own small YAML format, parsed into Pydantic models. OWL / LinkML **export** later as an extra, never the source format. | LinkML and OWL are complete but heavy for an agent's context and for the people writing the file. Graphiti and Palantir both use a small typed schema. |
+| D4 | No Rust. Instances stay where they live (group 2 binds to them); group 1 writes to SQLite tables generated from the schema. `pyoxigraph` only if a phase proves SPARQL is needed. | operonx-rs is dropped; nothing here is CPU-bound. |
+| D5 | Four calls, nothing else public at first: `onto.context(question)` (the relevant slice as text), `onto.tools()` (typed read tools and action tools), `onto.check(...)` (validate a query, a call or an answer against the schema and rules), `onto.extract(docs)` (group 1). | Each maps to one benchmark arm or phase; anything else waits for a measured need. |
+| D6 | Benchmarks run on `inhouse` (gemma-4-E2B, $0) through `tool_calling: schema`. A small paid sample on one API model is run only after an estimate the owner approves. | The in-house model is free and is the hard case: if a small model gains, the use case is real. |
+
+### The format (sketch)
+
+```yaml
+ontology: insurance
+objects:
+  Policy:
+    key: policy_id
+    properties: {policy_id: str, holder: str, premium: decimal, status: {enum: [active, lapsed]}}
+    bind: {sql: "select * from policy"}        # group 2: where instances live
+  Claim:
+    key: claim_id
+    properties: {claim_id: str, amount: decimal, filed: date}
+    bind: {sql: "select * from claim"}
+links:
+  claim_on: {from: Claim, to: Policy, many: true, bind: {sql_join: "claim.policy_id = policy.policy_id"}}
+actions:
+  approve_claim:
+    on: Claim
+    rules:                                       # submission criteria, checked before the action runs
+      - "Claim.amount <= 50000"
+      - "Claim.claim_on.status == 'active'"
+    run: {python: insurance.actions:approve}
+```
+
+## 2. Benchmark: does the agent do better with it?
+
+Three arms on the same questions and the same model:
+
+| Arm | The agent gets |
+|---|---|
+| A | The raw schema or documents only |
+| B | A hand-written system prompt describing the domain (today's practice) |
+| C | The ontology: `context()` + `tools()` + `check()` |
+
+Measured per arm: accuracy, rule violations (actions that should have been refused), cost and latency, each over
+repeated runs (in-house sampling varies). C must beat **B**, not only A, or the ontology is just a long prompt.
+
+| Set | Group | Why |
+|---|---|---|
+| data.world insurance (43 questions, public) | 2 | The published numbers to compare with |
+| BIRD mini-dev subset, with and without its evidence hints | 2 | Evidence hints are a hand-written domain layer: B vs C directly |
+| A τ-bench-style set with written policies (retail-like, our own if licensing blocks) | 2 (actions) | Rule violations, not only answers |
+| MuSiQue / HotpotQA subset, or the kb eval set | 1 | Extraction vs `kb.ask` (59/60 multi-step today) |
+| mr-finance and tcb-wepro questions | both | Our own domains: the use case has to show up here too |
+
+## 3. Phases
+
+| Phase | Work | Gate |
+|---|---|---|
+| **O0 Format** | Package skeleton, the YAML → Pydantic models, schema errors with line numbers, the no-operonx-import test. | The insurance and one mr-finance ontology load; bad files give readable errors. |
+| **O1 Read side** | SQL and Python bindings; `context()` (slice by question, fits the 8192 budget of `inhouse`); read `tools()` (find, get, follow a link, aggregate per object type); `check()` for queries; the `[operonx]` adapter. | Offline tests on SQLite fixtures; a tools-only agent answers the insurance sample on `inhouse`. |
+| **O2 Measure** ($0) | The three-arm harness and the group-2 sets above on `inhouse`. Estimate the paid sample; run it only on approval. | A results table per set, with variance. The owner decides which use cases go on; O3/O4 are re-scoped from it. |
+| **O3 Actions** | Action types with rules; `check()` refuses before `run`; action tools go through operonx-agents approvals when declared. | The policy set: violations in arm C at 0, and fewer than arm B. |
+| **O4 Extraction** | `extract(docs)` into SQLite tables from the schema; entities resolved against existing instances; built on `operonx-kb` loaders, no new parsers. | Group-1 set vs `kb.ask`: report both; extraction ships only if it wins on some question type. |
+| **O5 Ship** | Guide page under `operonx/guide/`, CHANGELOG, `operonx-ontology` 0.1.0. | Ask before merging the version bump: merging a bump publishes. |
+
+## 4. Budget and risks
+
+- Every O2–O4 run on `inhouse` is $0. Paid runs: estimate first, owner approves, counted in the results.
+- The 8192-token window of `inhouse` is the main limit for arm C: `context()` must slice, never dump.
+- Benchmark sets may not license redistribution: download at run time, keep only our questions in the repo.
+- If O2 shows C ≈ B everywhere, the package stops at O2 and the result is the deliverable.
