@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from operonx_agents.model.schema_tools import reply_schema, tools_block
+import pytest
+
+from operonx_agents.model.schema_tools import read_reply, reply_format, reply_schema, tools_block
 
 WEATHER = {
     "type": "function",
@@ -49,3 +51,29 @@ def test_tools_block_is_deterministic_and_lists_every_tool():
     assert "- search\n" in block
     # sorted keys: byte-stable whatever order the schema was written in
     assert '"properties":{"city":{"type":"string"},"unit":{"enum":["c","f"]}}' in block
+
+
+# --- read_reply (T2) --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ('{"tool": "a", "args": {"x": 1}}', (("a", {"x": 1}), None, None)),
+        (' {"final": "done"} ', (None, "done", None)),
+        ('{"final": {"ok": true}}', (None, {"ok": True}, None)),
+        ("plain words", (None, None, "the reply is not a JSON object")),
+        ("[1, 2]", (None, None, "the reply is not a JSON object")),
+        ('{"tool": "zzz", "args": {}}', (None, None, "there is no tool 'zzz' (tools: a, b)")),
+        ('{"tool": "a", "args": 3}', (None, None, "the \"args\" of 'a' are not a JSON object")),
+        ('{"answer": 1}', (None, None, 'the reply has neither "tool" nor "final"')),
+    ],
+)
+def test_read_reply(content, expected):
+    assert read_reply(content, ["a", "b"]) == expected
+
+
+def test_reply_format_is_named_and_strict():
+    fmt = reply_format([], None)
+    assert fmt["type"] == "json_schema" and fmt["json_schema"]["name"] == "reply"
+    assert fmt["json_schema"]["strict"] is True

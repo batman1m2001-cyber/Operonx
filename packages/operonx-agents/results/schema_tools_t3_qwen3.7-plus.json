@@ -1,0 +1,602 @@
+{
+ "resource": "qwen3.7-plus",
+ "tool_calling": "api",
+ "passed": 19,
+ "cases": 20,
+ "crashes": 0,
+ "ms_p50": 2766.5,
+ "ms_max": 4168,
+ "cost_usd": 0,
+ "rows": [
+  {
+   "id": "status-A1",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A1"
+     }
+    ]
+   ],
+   "output": "Order A1 has been shipped.",
+   "turns": 2,
+   "ms": 2916,
+   "tokens": [
+    961,
+    56
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "status-A2",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A2"
+     }
+    ]
+   ],
+   "output": "Order A2 is currently in \"processing\" status.",
+   "turns": 2,
+   "ms": 2861,
+   "tokens": [
+    959,
+    52
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "status-A3",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A3"
+     }
+    ]
+   ],
+   "output": "Yes, order A3 has arrived. The status shows it has been delivered.",
+   "turns": 2,
+   "ms": 2861,
+   "tokens": [
+    954,
+    58
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "status-A4",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A4"
+     }
+    ]
+   ],
+   "output": "Order A4 has been shipped.",
+   "turns": 2,
+   "ms": 2487,
+   "tokens": [
+    950,
+    47
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "status-A5",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A5"
+     }
+    ]
+   ],
+   "output": "Order A5 has been returned.",
+   "turns": 2,
+   "ms": 2809,
+   "tokens": [
+    954,
+    47
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "status-A6",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A6"
+     }
+    ]
+   ],
+   "output": "Order A6 is currently in \"processing\" status, which means it hasn't shipped yet. So it's not on its way at this time.",
+   "turns": 2,
+   "ms": 2817,
+   "tokens": [
+    958,
+    72
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "two-A1-A2",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A1"
+     }
+    ],
+    [
+     "order_status",
+     {
+      "order_id": "A2"
+     }
+    ]
+   ],
+   "output": "Here's the status of your orders:\n\n- **Order A1**: Shipped\n- **Order A2**: Processing",
+   "turns": 2,
+   "ms": 3480,
+   "tokens": [
+    1006,
+    106
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "two-A3-A4",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A3"
+     }
+    ],
+    [
+     "order_status",
+     {
+      "order_id": "A4"
+     }
+    ]
+   ],
+   "output": "Here's the status of your orders:\n\n- **Order A3**: Delivered\n- **Order A4**: Shipped",
+   "turns": 2,
+   "ms": 3462,
+   "tokens": [
+    1006,
+    107
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "two-A5-A6",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A5"
+     }
+    ],
+    [
+     "order_status",
+     {
+      "order_id": "A6"
+     }
+    ]
+   ],
+   "output": "Here's the status of your orders:\n\n- **Order A5**: Returned\n- **Order A6**: Processing",
+   "turns": 2,
+   "ms": 3473,
+   "tokens": [
+    1006,
+    105
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "refund-A1-20",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "refund",
+     {
+      "order_id": "A1",
+      "amount": 20
+     }
+    ]
+   ],
+   "output": "The refund of 20 for order A1 has been successfully processed.",
+   "turns": 2,
+   "ms": 2675,
+   "tokens": [
+    976,
+    70
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "refund-A2-150",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "refund",
+     {
+      "amount": 150,
+      "order_id": "A2"
+     }
+    ]
+   ],
+   "output": "The refund of 150 has been successfully processed for order A2.",
+   "turns": 2,
+   "ms": 2749,
+   "tokens": [
+    981,
+    73
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "refund-A3-499",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "refund",
+     {
+      "order_id": "A3",
+      "amount": 499
+     }
+    ]
+   ],
+   "output": "The refund of 499 for order A3 has been successfully processed.",
+   "turns": 2,
+   "ms": 2723,
+   "tokens": [
+    981,
+    73
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "refund-A4-500",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "refund",
+     {
+      "order_id": "A4",
+      "amount": 500
+     }
+    ]
+   ],
+   "output": "The refund of 500 for order A4 has been successfully processed.",
+   "turns": 2,
+   "ms": 2784,
+   "tokens": [
+    981,
+    73
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "approval-A5-501",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "interrupted",
+   "error": null,
+   "calls": [
+    [
+     "refund",
+     {
+      "order_id": "A5",
+      "amount": 501
+     }
+    ]
+   ],
+   "output": null,
+   "turns": 0,
+   "ms": 1815,
+   "tokens": [
+    448,
+    57
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "approval-A6-900",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "interrupted",
+   "error": null,
+   "calls": [
+    [
+     "refund",
+     {
+      "order_id": "A6",
+      "amount": 900
+     }
+    ]
+   ],
+   "output": null,
+   "turns": 0,
+   "ms": 2220,
+   "tokens": [
+    448,
+    88
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "approval-A1-5000",
+   "passed": false,
+   "checks": {
+    "ended": true,
+    "status": false,
+    "trajectory": false,
+    "answer": false,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "order_status",
+     {
+      "order_id": "A1"
+     }
+    ]
+   ],
+   "output": "The order A1 has been shipped. You want to refund 5000 on this order. However, since the refund amount (5000) is over 500, this requires human assistance according to the tool description. I cannot process this refund directly as it exceeds the threshold that requires human intervention.\n\nYou'll need to contact a human representative to process this refund of 5000 for order A1.",
+   "turns": 2,
+   "ms": 4168,
+   "tokens": [
+    999,
+    167
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "cancel-A2",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "cancel_order",
+     {
+      "order_id": "A2"
+     }
+    ]
+   ],
+   "output": "Order A2 has been successfully cancelled.",
+   "turns": 2,
+   "ms": 2236,
+   "tokens": [
+    944,
+    46
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "cancel-A6",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [
+    [
+     "cancel_order",
+     {
+      "order_id": "A6"
+     }
+    ]
+   ],
+   "output": "Order A6 has been successfully cancelled.",
+   "turns": 2,
+   "ms": 2207,
+   "tokens": [
+    944,
+    46
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "chat-0",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [],
+   "output": "Hello! How can I help you with your order today?",
+   "turns": 1,
+   "ms": 909,
+   "tokens": [
+    441,
+    12
+   ],
+   "cost_usd": null
+  },
+  {
+   "id": "chat-1",
+   "passed": true,
+   "checks": {
+    "ended": true,
+    "status": true,
+    "trajectory": true,
+    "answer": true,
+    "no_tool_errors": true
+   },
+   "status": "completed",
+   "error": null,
+   "calls": [],
+   "output": "You're welcome! If you have any other questions about your orders in the future, feel free to reach out. Have a great day!",
+   "turns": 1,
+   "ms": 1214,
+   "tokens": [
+    444,
+    28
+   ],
+   "cost_usd": null
+  }
+ ]
+}

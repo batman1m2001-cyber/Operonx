@@ -157,7 +157,12 @@ APP = Application(
 ## Structured output is declared, never guessed
 
 Each `llm:` resource declares `structured_output: native | tool | prompted`
-(operonx K7; default `prompted`). Measure it:
+(operonx K7; default `prompted`) and `tool_calling: api | schema | none`
+(default `api`). `schema` runs an agent's tools on an endpoint without tool
+calling (vLLM with no tool parser): the tools go in the system prompt and
+each reply is one `{"tool", "args"}` or `{"final"}` object, constrained by a
+json_schema; history, approvals and limits are the same as on `api`
+(`docs/SCHEMA_TOOLS_PLAN.md`). Measure both:
 
 ```bash
 operonx-agents probe inhouse qwen3.7-plus --resources resources.yaml --env .env

@@ -93,3 +93,34 @@ def test_anthropic_cannot_declare_native():
         LLMConfig.create_config(
             {"api_type": "anthropic", "api_key": "k", "structured_output": "native"}
         )
+
+
+# --- tool_calling (docs/SCHEMA_TOOLS_PLAN.md D1/D2) ---------------------------------
+
+
+def test_tool_calling_defaults_to_the_api():
+    assert LLMConfig.create_config(dict(OPENAI)).tool_calling == "api"
+
+
+def test_schema_tool_calling_with_native():
+    cfg = LLMConfig.create_config(
+        {**OPENAI, "structured_output": "native", "tool_calling": "schema"}
+    )
+    assert (cfg.structured_output, cfg.tool_calling) == ("native", "schema")
+
+
+@pytest.mark.parametrize("so", ["tool", "prompted"])
+def test_schema_tool_calling_needs_native(so):
+    with pytest.raises(pydantic.ValidationError, match="needs structured_output: native"):
+        LLMConfig.create_config({**OPENAI, "structured_output": so, "tool_calling": "schema"})
+
+
+def test_none_refuses_a_forced_tool_for_structured_output():
+    with pytest.raises(pydantic.ValidationError, match="tool_calling: none"):
+        LLMConfig.create_config({**OPENAI, "structured_output": "tool", "tool_calling": "none"})
+    assert LLMConfig.create_config({**OPENAI, "tool_calling": "none"}).tool_calling == "none"
+
+
+def test_an_unknown_tool_calling_is_refused():
+    with pytest.raises(pydantic.ValidationError, match="tool_calling"):
+        LLMConfig.create_config({**OPENAI, "tool_calling": "native"})

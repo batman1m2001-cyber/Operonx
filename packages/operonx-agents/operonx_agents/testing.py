@@ -182,6 +182,7 @@ class ScriptedLLM:
         *script: Any,
         delay: float = 0.0,
         structured_output: str = "prompted",
+        tool_calling: str = "api",
         stream_script: Optional[List[Any]] = None,
         cost: Optional[tuple] = None,
         max_retries: int = 0,
@@ -193,6 +194,7 @@ class ScriptedLLM:
         self.calls = 0
         self.config = SimpleNamespace(
             structured_output=structured_output,
+            tool_calling=tool_calling,
             cost_per_input_token=cost[0] if cost else None,
             cost_per_output_token=cost[1] if cost else None,
             max_retries=max_retries,

@@ -177,6 +177,8 @@ class Agent:
         return {
             "name": self.name,
             "model": list(self.model.resources),
+            # how each resource carries the tool calls (docs/SCHEMA_TOOLS_PLAN.md)
+            "tool_calling": _tool_calling(self.model),
             "instructions": {
                 "text": None if dynamic else getattr(self.instructions, "text", self.instructions),
                 # asked for by name (operonx.prompts): which prompt, which version
@@ -208,3 +210,15 @@ class Agent:
                 f"Agent {self.name!r}: instructions(ctx) returned {type(text).__name__}, not str."
             )
         return text
+
+
+def _tool_calling(model: Any) -> Dict[str, Optional[str]]:
+    """``{resource: api|schema|none}``; ``None`` where the resource cannot
+    be resolved here (no resources.yaml loaded: a card, not a run)."""
+    out: Dict[str, Optional[str]] = {}
+    for r in model.resources:
+        try:
+            out[r] = model.tool_calling(r)
+        except Exception:  # noqa: BLE001 - describe never fails on a missing resource
+            out[r] = None
+    return out

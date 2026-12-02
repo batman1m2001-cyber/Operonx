@@ -239,7 +239,10 @@ asyncio.run(main())
 - An `llm:` resource takes `timeout:` (seconds for each network wait of a
   request; without it a silent gateway holds a call for 120 s) and
   `structured_output: native | tool | prompted` (how the layer above asks
-  it for schema-shaped answers; default `prompted`).
+  it for schema-shaped answers; default `prompted`), and `tool_calling:
+  api | schema | none` (how it carries tool calls: `tools=`, inside a
+  json_schema for an endpoint without tool calling, or not at all; default
+  `api`; `schema` needs `structured_output: native`).
 - **Tests need no model:** `api_type: fake` answers from a `script:` of
   turns, in order (the last repeats) — a string, `{tool_calls: [{name:
   lookup, args: {id: 7}}]}`, `{status: 429}` (raises the SDK's error),

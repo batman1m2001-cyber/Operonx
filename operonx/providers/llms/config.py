@@ -8,6 +8,8 @@ from operonx.core.utils import YamlModel
 
 #: How a resource produces an answer that must match a schema.
 StructuredOutput = Literal["native", "tool", "prompted"]
+#: How a resource carries an agent's tool calls.
+ToolCalling = Literal["api", "schema", "none"]
 
 
 class LLMType(Enum):
@@ -134,6 +136,24 @@ class LLMConfig(YamlModel):
     # <resource>` measures an endpoint and prints what to declare.
     structured_output: StructuredOutput = "prompted"
 
+    # ---- Tool calling ------------------------------------------------------
+    #
+    # How an agent's tool calls travel to and from this endpoint
+    # (docs/SCHEMA_TOOLS_PLAN.md). A property of the endpoint, never of
+    # the agent or the tool: the same tools run on either wire.
+    #   api     the API's own `tools=` / `tool_choice=` (the default)
+    #   schema  no `tools=` is ever sent: the tools are listed in the
+    #           system prompt and each reply is constrained by a
+    #           json_schema to one tool call or the final answer. For an
+    #           endpoint that enforces json_schema but has no tool calling
+    #           (vLLM without --tool-call-parser); needs
+    #           `structured_output: native`.
+    #   none    the endpoint carries no tools; an agent with tools is
+    #           refused before its first request.
+    # `operonx-agents probe <resource>` measures it and prints what to
+    # declare.
+    tool_calling: ToolCalling = "api"
+
     @model_validator(mode="after")
     def _retry_builds(self) -> "LLMConfig":
         from operonx.core.policy import check_resource_retry
@@ -148,6 +168,19 @@ class LLMConfig(YamlModel):
                 "structured_output: native is not available on an anthropic resource: its "
                 "backend sends no response_format. Declare structured_output: tool (a forced "
                 "tool call) or prompted."
+            )
+        if self.tool_calling == "schema" and self.structured_output != "native":
+            raise ValueError(
+                "tool_calling: schema carries tool calls inside a json_schema, so it needs "
+                f"structured_output: native (this resource declares {self.structured_output!r}). "
+                "Declare native only where the endpoint enforces json_schema: `operonx-agents "
+                "probe <resource>` measures both."
+            )
+        if self.tool_calling == "none" and self.structured_output == "tool":
+            raise ValueError(
+                "structured_output: tool forces a call through the API's tools=, which "
+                "tool_calling: none says this endpoint lacks. Declare structured_output: native "
+                "or prompted."
             )
         return self
 

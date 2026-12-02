@@ -192,6 +192,11 @@ class Model:
         """What the resource declares: ``native``, ``tool`` or ``prompted``."""
         return getattr(getattr(self.llm(resource), "config", None), "structured_output", "prompted")
 
+    def tool_calling(self, resource: Optional[str] = None) -> str:
+        """How the resource carries tool calls: ``api``, ``schema`` or
+        ``none`` (``docs/SCHEMA_TOOLS_PLAN.md``)."""
+        return getattr(getattr(self.llm(resource), "config", None), "tool_calling", "api")
+
     def __repr__(self) -> str:
         return f"Model({self.resource!r}, fallback={list(self.fallback)}, deadline={self.deadline})"
 
@@ -469,6 +474,7 @@ def _gen_ai_attrs(llm: Any, resource: str, reply: ModelResponse, used: Usage) ->
         "gen_ai.usage.input_tokens": used.input_tokens,
         "gen_ai.usage.output_tokens": used.output_tokens,
         "operonx.resource": resource,
+        "operonx.tool_calling": getattr(getattr(llm, "config", None), "tool_calling", "api"),
     }
 
 
