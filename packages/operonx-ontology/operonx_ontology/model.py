@@ -15,7 +15,7 @@ from __future__ import annotations
 import difflib
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -189,8 +189,14 @@ class Spec(_Strict):
                 out[link.inverse] = Hop(link.inverse, name, obj, link.from_, False, link.from_many)
         return out
 
-    def resolve(self, obj: str, path: str) -> PathRef:
+    def resolve(self, obj: str, path: str, prefer: Sequence[str] = ()) -> PathRef:
         """``"claim_on.status"`` from ``Claim`` → its hops and property.
+
+        Forgiving where only one reading exists: a step may be named in any
+        case, singular or plural, or by the object type it reaches; a step or
+        a property one or two steps further away resolves to the one path that
+        reaches it (a property: one step away). When several do, the one starting with a step in
+        ``prefer`` (the steps the rest of the query takes) wins.
 
         Raises:
             KeyError: with a message that names what exists instead.
@@ -198,13 +204,14 @@ class Spec(_Strict):
         if obj not in self.objects:
             raise KeyError(_unknown("object type", obj, self.objects))
         parts = [p for p in path.split(".") if p] if path else []
-        if parts and parts[0] == obj and len(parts) > 1:
-            parts = parts[1:]  # "Claim.amount" from Claim
+        first = parts[0] if parts else ""
+        own = first in self.objects[obj].properties or first in self.hops_from(obj)
+        if len(parts) > 1 and not own and self._names_type(first) == obj:
+            parts = parts[1:]  # "Claim.amount" (or "claim.amount") from Claim
         hops: List[Hop] = []
         here = obj
         for i, part in enumerate(parts):
             props = self.objects[here].properties
-            steps = self.hops_from(here)
             last = i == len(parts) - 1
             if part in props:
                 if not last:
@@ -212,15 +219,78 @@ class Spec(_Strict):
                         f"{here}.{part} is a property, not a link: nothing follows it in {path!r}"
                     )
                 return PathRef(obj, tuple(hops), part)
-            if part in steps:
-                hops.append(steps[part])
-                here = steps[part].target
-                continue
             alias = _alias(self.objects[here], part)
             if alias and last:
                 return PathRef(obj, tuple(hops), alias)
-            raise KeyError(_unknown(f"property or link of {here}", part, [*props, *steps]))
+            typ = self._names_type(part)
+            found = self._reach(here, part, lambda n, h: _same(part, n) or h.target == typ, prefer)
+            if found:
+                hops.extend(found)
+                here = found[-1].target
+                continue
+            if last:
+                found = self._reach(
+                    here, part, lambda n, h: _alias(self.objects[h.target], part), prefer, 1
+                )
+                if found:
+                    owner = self.objects[found[-1].target]
+                    return PathRef(obj, (*hops, *found), _alias(owner, part))
+            steps = self.hops_from(here)
+            raise KeyError(
+                _unknown(f"property or link of {here}", part, [*props, *steps])
+                + self._elsewhere(here, part)
+            )
         return PathRef(obj, tuple(hops), None)
+
+    def _names_type(self, word: str) -> Optional[str]:
+        """The object type ``word`` names: its name or an alias, any case, singular or plural."""
+        for name, o in self.objects.items():
+            if any(_same(word, w) for w in (name, *o.aliases)):
+                return name
+        return None
+
+    def _reach(
+        self, here: str, part: str, fits, prefer: Sequence[str], depth: int = 2
+    ) -> List[Hop]:
+        """The one path of one step (else two) from ``here`` whose last step
+        ``fits(name, hop)``; [] for none. Several readings raise, naming them,
+        unless exactly one starts with a step in ``prefer``."""
+        steps = self.hops_from(here)
+        if part in steps:
+            return [steps[part]]
+        ways = [[h] for n, h in steps.items() if fits(n, h)]
+        if not ways and depth > 1:
+            ways = [
+                [h1, h2]
+                for h1 in steps.values()
+                for n2, h2 in self.hops_from(h1.target).items()
+                if h2.target != here and fits(n2, h2)
+            ]
+        if len(ways) > 1:
+            liked = [w for w in ways if w[0].name in prefer]
+            if len(liked) != 1:
+                said = " or ".join(".".join(h.name for h in w) for w in ways)
+                raise KeyError(f"{part!r} from {here} is ambiguous: say {said}")
+            ways = liked
+        return ways[0] if ways else []
+
+    def _elsewhere(self, here: str, prop: str) -> str:
+        """Where ``prop`` lives when it is not on ``here``: the object types
+        that have it, and the step from ``here`` that reaches each."""
+        owners = [n for n, o in self.objects.items() if prop in o.properties and n != here]
+        if not owners:
+            return ""
+        notes = []
+        for owner in owners:
+            steps = [s for s, h in self.hops_from(here).items() if h.target == owner]
+            via = f", or from {here} use {steps[0]}.{prop}" if steps else ""
+            notes.append(f"{prop} is a property of {owner}: query object {owner}{via}")
+        return ". " + "; ".join(notes)
+
+
+def _same(a: str, b: str) -> bool:
+    a, b = a.lower(), b.lower()
+    return a == b or a.rstrip("s") == b.rstrip("s")
 
 
 def _alias(obj: ObjectType, word: str) -> Optional[str]:

@@ -27,6 +27,8 @@ from operonx_ontology.model import (
     Rule,
     Spec,
 )
+from operonx_ontology.ontology import Ontology
+from operonx_ontology.query import Result
 
 __version__ = "0.0.0"
 
@@ -42,36 +44,12 @@ __all__ = [
     "Problem",
     "Property",
     "QueryError",
+    "Result",
     "Rule",
     "Spec",
     "load",
     "__version__",
 ]
-
-
-class Ontology:
-    """A checked ontology and the data sources its bindings name.
-
-    Args:
-        spec: The parsed ontology.
-        sources: Source name → a DB-API connection, or a path to a SQLite
-            file. Bindings name a source (``default`` when they do not).
-    """
-
-    def __init__(self, spec: Spec, sources: Optional[Dict[str, Any]] = None):
-        self.spec = spec
-        self.sources: Dict[str, Any] = dict(sources or {})
-
-    @property
-    def name(self) -> str:
-        return self.spec.name
-
-    def __repr__(self) -> str:
-        s = self.spec
-        return (
-            f"<Ontology {s.name}: {len(s.objects)} objects, {len(s.links)} links, "
-            f"{len(s.actions)} actions>"
-        )
 
 
 def load(

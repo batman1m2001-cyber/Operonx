@@ -106,6 +106,52 @@ repeated runs (in-house sampling varies). C must beat **B**, not only A, or the 
   44 questions with gold rows (`DATE_DIFF` rewritten for SQLite).
 - 14 offline tests, including a subprocess check that importing the core loads no `operonx` module.
 
+### O1 as built
+
+- **Bindings** (`source.py`): `bind: {table}`, `{sql}` (key pairs by position for a link) or
+  `{python: "module:fn"}`. When every binding is SQL on one source the query runs there; otherwise the bindings are
+  copied into an in-memory SQLite. `check()` with no argument runs every binding and reports missing columns.
+- **Queries** (`query.py`): `{object, select, where, order_by, limit}`, with paths (`policy.holder.name`) and
+  aggregates (`count()`, `count(claims)`, `sum/avg/min/max`, `count_distinct`). Each object binding becomes a CTE
+  and each step a `LEFT JOIN`. A `where` on a to-many path the select does not read is an existence test, so it
+  never multiplies the sums. Listing a to-many path's items keeps only the objects that have one. Enum values
+  match in any case. Every problem is reported at once, with what exists instead.
+- **Forgiving paths** (`Spec.resolve`), but only where one reading exists. A step may be named in any case or
+  number, or by the type it reaches (`Claim.total_loss` from Policy). A step two hops away takes the one path
+  there. A property one step away resolves too (`sum(total_loss)` from Policy → `claims.total_loss`). With
+  several readings, the one that starts with a step the query already takes wins; otherwise the error names
+  each reading.
+- **`context(question, budget)`** (`context.py`): the whole ontology when it fits. Otherwise types are ranked
+  by the question's words, the best written out in full, and the rest as one line each.
+- **Tools** (`tools.py`): `describe(object)` and `query(...)` (one query tool covers find/get/follow/aggregate),
+  as plain `ToolDef`s. `operonx_ontology.operonx.ontology_tools(onto, prefix=)` turns them into an operonx-agents
+  `Toolset` (extra `[operonx]`; without it, `MissingExtraError` names the pip line).
+- **ACME** (`examples/acme.yaml`):
+  - derived metrics are computed columns in the bind SQL: `total_premium`, coverage `premium`, `loss`,
+    `expense`, `loss_ratio`;
+  - `benchmarks/acme/reference.json` has a hand query for each of the 44 questions, and all 44 grade
+    correct;
+  - `corrections.json` fixes three gold rows, each with its reason: SQLite integer division twice, and a
+    reversed date difference.
+- **Harness** (`benchmarks/run.py`, `grade.py`): arms A/B/C on `inhouse` (gemma-4-E2B), with column-multiset
+  execution accuracy. A and B get the DDL and `run_sql`; B also gets `hand_prompt.md`. C gets `context()` and
+  the two tools. All arms share the answer instruction.
+- 33 offline tests.
+
+First live runs on the 44 ACME questions, one run each (O2 repeats them):
+
+| Arm | Correct | Answered | Note |
+|---|---|---|---|
+| A (DDL + `run_sql`) | 4/44 | 13 | 30 SQL errors; the model stops at the first one |
+| B (+ analyst notes) | 6/44 | 26 | |
+| C (ontology) | 19/44 | 41 | 3 tool errors; the first C run was 14/44 before forgiving paths and the listing rule |
+
+The model never retries a failed call; it replies instead, even when the error names the fix. So what moved
+arm C was removing errors at the source, not better error text. The misses left in C:
+- the gold drops groups with nothing in them, while C counts them as 0 (`count(claims)` by policy);
+- the gold wants ids where C gives names;
+- C adds extra rows for the premium join.
+
 ## 4. Budget and risks
 
 - Every O2–O4 run on `inhouse` is $0. Paid runs: estimate first, owner approves, counted in the results.

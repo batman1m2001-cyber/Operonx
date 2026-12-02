@@ -17,11 +17,15 @@ objects:
       effective_date: date
       expiration_date: date
       status: str
+      total_premium: {type: decimal, description: The sum of every premium paid on the policy (its size).}
     bind:
       sql: >-
-        select policy_identifier as policy_id, policy_number, effective_date,
-               expiration_date, status_code as status
-        from policy
+        select p.policy_identifier as policy_id, cast(p.policy_number as text) as policy_number, p.effective_date,
+               p.expiration_date, p.status_code as status,
+               (select sum(pa.policy_amount) from policy_amount pa
+                join premium pr on pr.policy_amount_identifier = pa.policy_amount_identifier
+                where pa.policy_identifier = p.policy_identifier) as total_premium
+        from policy p
 
   Party:
     description: A person or organization; on a policy it is the policy holder or the agent who sold it.
@@ -29,10 +33,19 @@ objects:
     key: party_id
     properties:
       party_id: {type: int, description: The party's id (the "agent id" or "policy holder id").}
-      name: str
-      type: str
+      name: {type: str, description: "A person's first and last name, or an organization's name."}
+      first_name: str
+      last_name: str
+      type: {enum: [person, organization]}
     bind:
-      sql: select party_identifier as party_id, party_name as name, party_type_code as type from party
+      sql: |
+        select p.party_identifier as party_id,
+               coalesce(p.party_name, pe.first_name || ' ' || pe.last_name, o.organization_name) as name,
+               pe.first_name, pe.last_name,
+               case when pe.person_identifier is not null then 'person' else 'organization' end as type
+        from party p
+        left join person pe on pe.person_identifier = p.party_identifier
+        left join organization o on o.organization_identifier = p.party_identifier
 
   Coverage:
     description: One coverage period of a policy (policy coverage detail), with its own dates.
@@ -43,11 +56,15 @@ objects:
       effective_date: {type: date, description: When this coverage period starts.}
       expiration_date: {type: date, description: When this coverage period ends.}
       description: str
+      premium: {type: decimal, description: The premium paid for this coverage period.}
     bind:
       sql: >-
-        select policy_coverage_detail_identifier as coverage_id, policy_identifier as policy_id,
-               effective_date, expiration_date, coverage_description as description
-        from policy_coverage_detail
+        select d.policy_coverage_detail_identifier as coverage_id, d.policy_identifier as policy_id,
+               d.effective_date, d.expiration_date, d.coverage_description as description,
+               (select sum(pa.policy_amount) from policy_amount pa
+                join premium pr on pr.policy_amount_identifier = pa.policy_amount_identifier
+                where pa.policy_coverage_detail_identifier = d.policy_coverage_detail_identifier) as premium
+        from policy_coverage_detail d
 
   Premium:
     description: A premium paid on a policy for one coverage period.
@@ -83,7 +100,10 @@ objects:
       loss_reserve: {type: decimal, description: Loss reserve amount.}
       expense_payment: {type: decimal, description: Expense payment amount.}
       expense_reserve: {type: decimal, description: Expense reserve amount.}
+      loss: {type: decimal, description: loss_payment + loss_reserve.}
+      expense: {type: decimal, description: expense_payment + expense_reserve.}
       total_loss: {type: decimal, description: loss_payment + loss_reserve + expense_payment + expense_reserve.}
+      loss_ratio: {type: float, description: "total_loss divided by the premium of the coverage claimed; sum it over a policy's claims for the policy's loss ratio."}
       days_to_settle: {type: float, description: Days from opening to closing the claim (none while open).}
     bind:
       sql: >-
@@ -100,13 +120,21 @@ objects:
           left join expense_reserve er on er.claim_amount_identifier = ca.claim_amount_identifier
           group by ca.claim_identifier
         )
-        select c.claim_identifier as claim_id, c.company_claim_number as claim_number,
+        select c.claim_identifier as claim_id, cast(c.company_claim_number as text) as claim_number,
                c.catastrophe_identifier as catastrophe_id, c.claim_open_date as open_date,
                c.claim_close_date as close_date, c.claim_reported_date as reported_date,
                c.claim_status_code as status,
                a.loss_payment, a.loss_reserve, a.expense_payment, a.expense_reserve,
+               coalesce(a.loss_payment, 0) + coalesce(a.loss_reserve, 0) as loss,
+               coalesce(a.expense_payment, 0) + coalesce(a.expense_reserve, 0) as expense,
                coalesce(a.loss_payment, 0) + coalesce(a.loss_reserve, 0)
                  + coalesce(a.expense_payment, 0) + coalesce(a.expense_reserve, 0) as total_loss,
+               (coalesce(a.loss_payment, 0) + coalesce(a.loss_reserve, 0)
+                 + coalesce(a.expense_payment, 0) + coalesce(a.expense_reserve, 0)) * 1.0
+                 / (select sum(pa.policy_amount) from claim_coverage cc
+                    join policy_amount pa on pa.policy_coverage_detail_identifier = cc.policy_coverage_detail_identifier
+                    join premium pr on pr.policy_amount_identifier = pa.policy_amount_identifier
+                    where cc.claim_identifier = c.claim_identifier) as loss_ratio,
                julianday(c.claim_close_date) - julianday(c.claim_open_date) as days_to_settle
         from claim c left join amounts a on a.claim_id = c.claim_identifier
 
@@ -149,18 +177,26 @@ links:
     to: Policy
     via: policy_id
     inverse: coverages
-  premium_on:
+  paid_on:
     description: The policy the premium was paid on.
     from: Premium
     to: Policy
     via: policy_id
     inverse: premiums
-  premium_for:
+  pays_for:
     description: The coverage period the premium paid for.
     from: Premium
     to: Coverage
     via: coverage_id
     inverse: premiums
+  coverage:
+    description: The coverage period the claim is made under.
+    from: Claim
+    to: Coverage
+    many: false
+    inverse: claims
+    bind:
+      sql: select claim_identifier, policy_coverage_detail_identifier from claim_coverage
   policy:
     description: The policy the claim was made on (through the coverage it claims).
     from: Claim

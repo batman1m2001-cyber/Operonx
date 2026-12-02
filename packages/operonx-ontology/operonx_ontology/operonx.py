@@ -1,0 +1,53 @@
+"""The ontology as operonx-agents tools (extra ``[operonx]``)::
+
+    from operonx_ontology.operonx import ontology_tools
+
+    agent = Agent(name="analyst", model=Model("assistant"),
+                  instructions=onto.context(question), tools=[ontology_tools(onto)])
+
+The tools are :meth:`Ontology.tools <operonx_ontology.Ontology.tools>`
+(``describe`` and ``query``), read-only, with the ontology's own JSON
+schemas: the object types an enum, select / where / order_by lists of
+strings, which small models fill reliably. A query the ontology refuses
+reaches the model as the error, which names what exists.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from operonx_ontology.errors import MissingExtraError
+
+if TYPE_CHECKING:
+    from operonx_ontology.ontology import Ontology
+
+__all__ = ["ontology_tools"]
+
+
+def ontology_tools(onto: "Ontology", prefix: str = "") -> Any:
+    """An operonx-agents ``Toolset`` of the ontology's tools.
+
+    Args:
+        onto: The ontology.
+        prefix: Put before each tool's name (``"acme_"`` → ``acme_query``),
+            when an agent has two ontologies.
+
+    Raises:
+        MissingExtraError: operonx-agents is not installed.
+    """
+    try:
+        from operonx_agents import Toolset, tool
+    except ImportError as exc:
+        raise MissingExtraError("Agent tools (operonx_ontology.operonx)", "operonx", exc) from exc
+    return Toolset(
+        [
+            tool(
+                d.fn,
+                name=prefix + d.name,
+                description=d.description,
+                schema=d.schema,
+                readonly=d.readonly,
+            )
+            for d in onto.tools()
+        ]
+    )
