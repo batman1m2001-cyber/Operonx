@@ -346,6 +346,22 @@ onto answered 1 question, a bridge, in either A or B.
   needs an estimate and approval. Also not investigated: kb scores 34/60 here, while kb 0.2.8 reported 59/60
   on this set.
 
+### O5 as built
+
+- **Guide:** `packages/operonx-ontology/operonx_ontology/guide/` (`01-ontology.md`).
+  - It lives in the package, not in operonx's own `operonx/guide/`, the same way operonx-kb ships its guide.
+    It is registered under the `operonx.guides` entry point as `ontology`, so `operonx guide` copies it to
+    `.operonx/guide/ontology/`.
+  - It covers the file and its bindings, `query`, `check` and `act`, `context`, `tools` and
+    `ontology_tools`. `extract` is not in it (O4).
+  - Five of its snippets run in tests (`tests/test_guide.py`, slow). One more, the agent wiring, is `norun`.
+- **Release:** `operonx-ontology` 0.1.0.
+  - The package README, which is the PyPI page, shows query, check, act, context and tools.
+  - `__version__` is checked against `pyproject.toml`.
+  - The publish workflow's matrix has `packages/operonx-ontology` with tags `operonx-ontology-v*`.
+  - There is a root CHANGELOG entry.
+- 55 tests pass, slow ones included.
+
 ## 4. Budget and risks
 
 - Every O2–O4 run on `inhouse` is $0. Paid runs: estimate first, owner approves, counted in the results.

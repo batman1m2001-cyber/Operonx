@@ -30,6 +30,7 @@ jobs:
           - { dir: ".", tag_prefix: "v" }
           - { dir: "packages/operonx-agents", tag_prefix: "operonx-agents-v" }
           - { dir: "packages/operonx-kb", tag_prefix: "operonx-kb-v" }
+          - { dir: "packages/operonx-ontology", tag_prefix: "operonx-ontology-v" }
     steps:
       - uses: actions/checkout@v4
         with:

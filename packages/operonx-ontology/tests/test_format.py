@@ -171,5 +171,6 @@ def test_the_core_imports_nothing_from_operonx():
     assert out.returncode == 0, out.stdout + out.stderr
 
 
-def test_version():
-    assert onto.__version__ == "0.0.0"
+def test_version_matches_pyproject():
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'version = "{onto.__version__}"' in text

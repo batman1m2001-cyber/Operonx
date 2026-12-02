@@ -1,0 +1,160 @@
+# Ontology: operonx-ontology
+
+```bash
+uv add operonx-ontology              # extra operonx: the ontology as operonx-agents tools
+```
+
+An ontology names the things a business talks about (object types with
+typed properties), how they connect (links) and what may be done to them
+(actions, each with the rules that allow it). It binds to the data you
+already have, so an agent reads and acts through it instead of writing SQL
+against tables it has to guess. The core imports nothing from operonx; it
+needs Pydantic and PyYAML.
+
+## A file, bound to your data
+
+```yaml file=shop.yaml
+ontology: shop
+objects:
+  Customer:
+    key: id
+    description: A person who buys from the shop.
+    properties: {id: int, name: str, tier: {enum: [basic, gold]}}
+    bind: {table: customers}
+  Order:
+    key: id
+    properties:
+      id: int
+      customer_id: int
+      status: {enum: [pending, shipped, delivered, cancelled]}
+      total: decimal
+    bind: {table: orders}
+links:
+  customer: {from: Order, to: Customer, via: customer_id, inverse: orders}
+actions:
+  cancel_order:
+    on: Order
+    description: Cancel an order that has not shipped.
+    params: {reason: str}
+    rules:
+      - {rule: "status == 'pending'", message: only a pending order can be cancelled}
+    run: {python: "shop_actions:cancel"}
+```
+
+A binding is a `table`, an `sql` query or a `python` function, on the
+source named `default` unless it says another. The ontology only reads:
+a SQLite path opens read-only, and an action writes through your own code.
+
+```python file=shop_actions.py
+import sqlite3
+
+
+def cancel(onto, key, reason):
+    with sqlite3.connect("shop.db") as c:
+        c.execute("update orders set status = 'cancelled' where id = ?", (key,))
+    return f"order {key} cancelled: {reason}"
+```
+
+```python
+import sqlite3
+
+with sqlite3.connect("shop.db") as c:
+    c.execute("create table customers (id int, name text, tier text)")
+    c.execute("create table orders (id int, customer_id int, status text, total real)")
+    c.executemany("insert into customers values (?,?,?)", [(1, "Ann", "gold"), (2, "Bo", "basic")])
+    c.executemany(
+        "insert into orders values (?,?,?,?)",
+        [(7, 1, "pending", 40.0), (8, 1, "delivered", 100.0), (9, 2, "shipped", 25.0)],
+    )
+```
+
+`load` checks the whole file and raises `OntologyError` listing every
+problem with its line (and a suggestion when a name is close).
+
+## Query
+
+A query names an object type and reads paths from it; a link is a step
+(`customer.name`, `orders.total`). `select` takes aggregates (`count()`,
+`sum(x)`, `avg`, `min`, `max`, `count_distinct`) and the other items are
+the groups. It compiles to SQL and runs on the source when it can.
+
+```python
+import operonx_ontology as onto
+
+o = onto.load("shop.yaml", sources={"default": "shop.db"})
+r = o.query(
+    {
+        "object": "Customer",
+        "select": ["name", "count(orders)", "sum(orders.total)"],
+        "order_by": ["-sum(orders.total)"],
+    }
+)
+assert r.rows == [("Ann", 2, 140.0), ("Bo", 1, 25.0)]
+r = o.query(
+    {
+        "object": "Order",
+        "select": ["id"],
+        "where": ["customer.tier = 'gold'", "status != 'delivered'"],
+    }
+)
+assert r.rows == [(7,)]
+o.sources.close()
+```
+
+A query that does not fit raises `QueryError` with every issue and a hint;
+the agent tools return that text to the model instead of raising.
+
+## Actions: checked, then run
+
+`check` returns every reason a call may not run, each with what the
+instance holds; `act` checks, runs the function, and re-reads the data.
+
+```python
+import operonx_ontology as onto
+from operonx_ontology import ActionRefused
+
+o = onto.load("shop.yaml", sources={"default": "shop.db"})
+(p,) = o.check(action="cancel_order", key=9, params={"reason": "late"})
+assert p.message == "only a pending order can be cancelled (status is 'shipped')"
+print(o.act("cancel_order", 7, {"reason": "late"}))
+try:
+    o.act("cancel_order", 7, {"reason": "again"})  # now cancelled
+except ActionRefused as e:
+    print(e)
+o.sources.close()
+```
+
+`approval: always` on an action makes `act` refuse until it is called with
+`approved=True`; as an agent tool, the runner stops and asks a person.
+
+## For an agent
+
+`context(question)` is a short text for the system prompt: the object
+types the question is about, their properties, links and actions, cut to
+a token budget. `tools()` gives `describe`, `query` and one tool per
+action, plain functions with JSON schemas.
+
+```python
+import operonx_ontology as onto
+
+o = onto.load("shop.yaml", sources={"default": "shop.db"})
+print(o.context("which gold customers have open orders?", budget=600))
+assert [t.name for t in o.tools()] == ["describe", "query", "cancel_order"]
+o.sources.close()
+```
+
+With operonx-agents (extra `operonx`), `ontology_tools(o)` is a `Toolset`
+whose action tools carry `readonly=False` and the action's `approval`:
+
+```python norun
+from operonx_agents import Agent, Model
+
+from operonx_ontology.operonx import ontology_tools
+
+agent = Agent(
+    name="shop",
+    model=Model("assistant"),
+    instructions="Answer from the shop's data.\n\n" + o.context(question),
+    tools=ontology_tools(o),
+)
+```
