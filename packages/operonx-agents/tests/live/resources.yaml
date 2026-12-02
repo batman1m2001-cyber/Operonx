@@ -9,6 +9,7 @@ llm:
     base_url: ${LLM_API_URL:https://llm-callbot.edupia.com.vn:8689/v1}
     model: ${LLM_MODEL_NAME:google/gemma-4-E2B-it}
     structured_output: native   # probe: json_schema enforced, invalid schema rejected
+    tool_calling: schema        # probe: tools= is a 400 (no parser); the anyOf union is honoured
     timeout: 5
   qwen3.7-plus:
     api_type: openai

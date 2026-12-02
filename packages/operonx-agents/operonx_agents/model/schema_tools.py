@@ -15,9 +15,9 @@ See ``docs/SCHEMA_TOOLS_PLAN.md`` (D5).
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 
-__all__ = ["reply_schema", "tools_block"]
+__all__ = ["read_reply", "reply_format", "reply_schema", "tools_block"]
 
 STRING: Dict[str, Any] = {"type": "string"}
 
@@ -67,6 +67,49 @@ def reply_schema(
             }
         )
     return {"anyOf": [*branches, final]}
+
+
+def reply_format(
+    definitions: Sequence[Dict[str, Any]],
+    output: Optional[Dict[str, Any]] = None,
+    *,
+    final_only: bool = False,
+) -> Dict[str, Any]:
+    """The ``response_format`` carrying :func:`reply_schema` (as ``probe``
+    measured it: named ``reply``, strict)."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "reply",
+            "schema": reply_schema(definitions, output, final_only=final_only),
+            "strict": True,
+        },
+    }
+
+
+def read_reply(
+    content: str, names: Collection[str]
+) -> Tuple[Optional[Tuple[str, Dict[str, Any]]], Any, Optional[str]]:
+    """Read one reply: ``((tool, args), None, None)`` for a call,
+    ``(None, final, None)`` for the answer, ``(None, None, why)`` when it is
+    neither (re-asked, D9). ``names``: the tools this turn offered."""
+    try:
+        obj = json.loads((content or "").strip())
+    except ValueError:
+        return None, None, "the reply is not a JSON object"
+    if not isinstance(obj, dict):
+        return None, None, "the reply is not a JSON object"
+    if "tool" in obj:
+        name, args = obj.get("tool"), obj.get("args")
+        if name not in names:
+            known = ", ".join(sorted(names)) or "none this turn"
+            return None, None, f"there is no tool {name!r} (tools: {known})"
+        if not isinstance(args, dict):
+            return None, None, f'the "args" of {name!r} are not a JSON object'
+        return (name, args), None, None
+    if "final" in obj:
+        return None, obj["final"], None
+    return None, None, 'the reply has neither "tool" nor "final"'
 
 
 def tools_block(definitions: Sequence[Dict[str, Any]]) -> str:

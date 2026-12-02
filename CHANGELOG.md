@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.54.0] - 2026-12-02
+
+operonx-agents 0.4.0 ships with it (needs `operonx>=1.54.0`).
+
 ### Added
+- **`tool_calling: api | schema | none` on an `llm:` resource** (SCHEMA_TOOLS_PLAN T1). How the endpoint carries tool calls: `tools=` (`api`, the default), inside a json_schema (`schema`, for a server with no tool calling, such as vLLM without `--tool-call-parser`), or not at all (`none`). Refused when the config loads: `schema` without `structured_output: native`, and `none` with `structured_output: tool`. Guide page 01.
+- **operonx-agents 0.4.0: agents run their tools on a `tool_calling: schema` resource** (SCHEMA_TOOLS_PLAN T2). The tools are listed in the system prompt (same bytes every turn) and each reply is constrained to one `{"tool", "args"}` branch per tool or `{"final"}`; no `tools`/`tool_choice` is sent. A call is stored as the usual `tool_calls` entry and `role: tool` result (call id `sc-<run8>-<turn>-1`), so history, approvals, limits, compaction and streaming are the same as on `api`; the last budgeted turn may only answer; a reply that is neither is re-asked and counts against `output_retries`. Refused at run start, before any request: a `fallback=` whose resources declare different values, and an agent with tools on a `none` resource. `Model.tool_calling()`, `Agent.describe()["tool_calling"]` (per resource), the span attribute `operonx.tool_calling`; `ScriptedLLM(tool_calling=...)`. `scripts/schema_tools_eval.py` runs the support eval on a resource: `qwen3.7-plus` (`api`) passes 19/20.
 - **operonx-agents 0.3.3: `probe` measures tool calling too** (SCHEMA_TOOLS_PLAN T0). Two more requests: `api-tool` (tools with no `tool_choice`, what an agent sends) and `schema-union` (tool calls inside a json_schema: the tools listed in the system prompt, the reply constrained to one `{"tool": const, "args"}` branch per tool or `{"final"}`, under a prompt asking for a tool that does not exist). It prints what to declare as `tool_calling`: `api` when tools are accepted and a call comes back, else `schema` when json_schema is enforced and the union honoured, else `none`. Measured: `inhouse` (vLLM 0.30.0, no tool parser) → `schema`; `qwen3.7-plus` → `api`. The reply schema and the Tools block live in `operonx_agents/model/schema_tools.py`, for T2 to use as is. The field itself comes in T1.
 
 ## [1.53.0] - 2026-12-01

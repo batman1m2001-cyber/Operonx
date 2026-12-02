@@ -84,6 +84,7 @@ from operonx_agents.model.output import (
     shape_for,
     validation_errors,
 )
+from operonx_agents.model.schema_tools import read_reply, reply_format, tools_block
 from operonx_agents.model.usage import Usage
 from operonx_agents.run.context import RunContext
 from operonx_agents.run.events import (
@@ -405,6 +406,8 @@ class _Run:
         self.emit: Optional[Emit] = None
         self.shape: Optional[Shape] = None
         self.strategy: Optional[str] = None
+        self.calling = "api"  # how tool calls travel: api | schema (tool_calling)
+        self.bad_reply: Optional[str] = None  # a schema reply that is no branch
         self.system = ""
         self.skip = 0  # session items a crashed commit already wrote
         self.lock = asyncio.Lock()
@@ -480,6 +483,7 @@ class _Run:
             result = self._result()
             self._emit(RunFinished(result))
             return result
+        self.calling = self._transport()
         s.status, s.error = "running", None
         if agent.limits.wall_s is not None:
             self.wall = time.monotonic() + agent.limits.wall_s
@@ -509,9 +513,34 @@ class _Run:
         self._emit(RunFinished(result))
         return result
 
+    def _transport(self) -> str:
+        """The run's one tool transport (D3), checked before any request:
+        every resource of the model declares the same ``tool_calling``, and
+        an agent with tools does not run on ``none``."""
+        model, agent = self.agent.model, self.agent
+        declared = {r: model.tool_calling(r) for r in model.resources}
+        if len(set(declared.values())) > 1:
+            raise ValueError(
+                f"agent {agent.name!r}: {model!r} mixes tool_calling values ({declared}). A "
+                "fallback taking over mid-run would change how the conversation's tool calls "
+                "travel. Use fallback resources that declare the same tool_calling."
+            )
+        calling = declared[model.resource]
+        if calling == "none" and len(agent.tools) > 0:
+            raise ValueError(
+                f"agent {agent.name!r} has tools, but {model.resource!r} declares tool_calling: "
+                "none. Use a resource that carries tool calls (api, or schema where the endpoint "
+                "enforces json_schema: `operonx-agents probe <resource>` measures it)."
+            )
+        return calling
+
     def _prompt(self) -> Tuple[str, Optional[Shape], Optional[str]]:
         agent = self.agent
         system = agent.system_prompt(self.ctx)
+        if self.calling == "schema" and len(agent.tools) > 0:
+            # The tools travel in the prompt (D5); byte-stable across turns.
+            block = tools_block(agent.tools.definitions())
+            system = f"{system}\n\n{block}" if system.strip() else block
         if agent.output_type is str or agent.output_type is None:
             return system, None, None
         shape = shape_for(agent.output_type)
@@ -594,6 +623,9 @@ class _Run:
             answers = self._unrun(calls, NOT_RUN["limit"].format(cap=hit))
             await self._commit(items + answers, convo + answers, reply)
             return _Stop("limit", hit)
+        if self.bad_reply is not None:  # schema: neither a call nor an answer (D9)
+            fix = {"role": "user", "content": REASK.format(error=self.bad_reply)}
+            return await self._reask(self.bad_reply, items + [fix], convo + [fix], reply)
 
         if self.strategy == "tool":
             answer = next((c for c in calls if c["name"] == FINAL_TOOL), None)
@@ -694,6 +726,9 @@ class _Run:
         tools = agent.tools.definitions() if offers_tools else None
         tool_choice: Any = None
         response_format = None
+        self.bad_reply = None
+        if self.calling == "schema" and tools:
+            return await self._call_schema(convo, tools, last)
         if self.strategy == "tool":
             tools = (tools or []) + [final_tool(self.shape, FINAL_DESCRIPTION)]
             if last:
@@ -728,6 +763,59 @@ class _Run:
         assert reply is not None  # a stream always ends with one
         self.meter.add(reply.usage)
         self.state.last_input = reply.usage.input_tokens
+        if hooks is not None and hooks.after_model:
+            reply = await hooks.model_response(self.ctx, reply)
+        return reply
+
+    async def _call_schema(self, convo: List[dict], tools: List[dict], last: bool) -> ModelResponse:
+        """One turn under ``tool_calling: schema`` (D5–D9): no ``tools=``;
+        the reply is constrained to one call or the final answer and read
+        back into the canonical :class:`ModelResponse`, so everything after
+        this (dispatch, approvals, the session) is the ``api`` path."""
+        agent, hooks = self.agent, self.hooks
+        if hooks is not None and hooks.before_model:
+            request = await hooks.model_request(self.ctx, ModelRequest(convo, tools))
+            convo, tools = request.messages, request.tools or []
+        output = self.shape.schema() if self.shape is not None else None
+        messages = assemble(self.system, convo)
+        reply: Optional[ModelResponse] = None
+        async for piece in agent.model.stream(
+            messages,
+            response_format=reply_format(tools, output, final_only=last or not tools),
+            settings=agent.settings,
+            reasoning=self.emit is not None,
+            redact=self.redact,
+        ):
+            if isinstance(piece, ModelResponse):
+                reply = piece
+            elif isinstance(piece, Reasoning) and self.emit is not None:
+                self.emit(ReasoningDelta(piece.text))
+            # the text pieces are the reply's JSON, not words: the answer
+            # goes out as one delta once it is read
+        assert reply is not None  # a stream always ends with one
+        self.meter.add(reply.usage)
+        self.state.last_input = reply.usage.input_tokens
+        names = [] if last else [t.get("function", t)["name"] for t in tools]
+        call, final, error = read_reply(reply.content, names)
+        if call is not None:
+            name, args = call
+            # unique across the session's runs: ids pair calls with results
+            cid = f"sc-{self.state.run_id[:8]}-{self.ctx.turn}-1"
+            reply = dataclasses.replace(
+                reply,
+                content="",
+                tool_calls=[{"id": cid, "name": name, "args": args}],
+                finish_reason="tool_calls",
+            )
+        elif error is None:
+            text = final if isinstance(final, str) and self.shape is None else None
+            if text is None:
+                text = json.dumps(final, ensure_ascii=False)
+            reply = dataclasses.replace(reply, content=text)
+            if self.emit is not None and text:
+                self.emit(TextDelta(text))
+        else:
+            self.bad_reply = error
         if hooks is not None and hooks.after_model:
             reply = await hooks.model_response(self.ctx, reply)
         return reply

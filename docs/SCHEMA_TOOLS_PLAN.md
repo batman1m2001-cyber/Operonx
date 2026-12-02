@@ -1,7 +1,7 @@
 # Schema tools: agents with tools on endpoints that have no tool calling
 
-Status: **T0 DONE** (2026-12-02): measured, `probe` declares `tool_calling`; D8 resolved to `role: tool`.
-T1 next. Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
+Status: **T0–T2 DONE, T3 half run** (2026-12-02): the declaration, the wire and the tests are in;
+the `qwen3.7-plus` reference passed 19/20; the `inhouse` arm waits on the endpoint (§6). T4 ships it. Part of [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md) (its benchmarks run on
 the in-house model), but useful on its own: any agent with tools on `inhouse`.
 
 ## 0. The problem, measured
@@ -60,9 +60,9 @@ the mechanism `schema` uses. Two different words for two different things.
 | D5 | Wire format. The system prompt gets a deterministic **Tools** block (each tool's name, description, parameter schema; byte-stable for prompt caching). `response_format` is a `json_schema` `anyOf` of one branch per tool, `{"tool": {"const": "<name>"}, "args": <its parameters>}`, plus `{"final": <output schema, or string>}`. | The model can only emit a known tool with schema-valid arguments, or a final answer. |
 | D6 | One tool call per turn under `schema`. | Small models; parallel calls can come later as a `calls` array if measured to help. |
 | D7 | The last budgeted turn (today `tool_choice: "none"`) sends a schema with only the `final` branch. | Same budget semantics as `api`. |
-| D8 | ~~Past calls are rendered as the assistant's own JSON; results as a user message.~~ **Resolved by T0:** the history goes out canonical (assistant `tool_calls` + `role: tool`), not re-rendered: `inhouse` accepts it without a parser and answers from the result. The text rendering stays the fallback if another `schema` endpoint refuses it. | Measured, not guessed (§5). |
+| D8 | ~~Past calls are rendered as the assistant's own JSON; results as a user message.~~ **Resolved by T0:** the history goes out canonical (assistant `tool_calls` + `role: tool`), not re-rendered: `inhouse` accepts it without a parser and answers from the result. The text rendering stays the fallback if another `schema` endpoint refuses it. | Measured, not guessed (§7). |
 | D9 | Validation is unchanged: tool arguments go through the tool's own validation in dispatch, the final answer through the output layer. A reply that is not one of the branches is re-asked (`REASK`), counted against `output_retries`. | No gateway is trusted alone (AGENTS_V2 §2c). |
-| D10 | Visible everywhere: each model span carries `tool_calling`; `Agent.describe()` and the studio agent card show it per resource; the call ids are `sc-<turn>-<n>`. | Nobody has to guess which path ran. |
+| D10 | Visible everywhere: each model span carries `tool_calling`; `Agent.describe()` and the studio agent card show it per resource; the call ids are `sc-<run8>-<turn>-1` (the run id's first 8 characters). | Nobody has to guess which path ran. Built: the run id is in the call id because a session carries many runs and `sc-<turn>-<n>` repeats in every one of them; `-1` because D6 gives one call per turn. |
 | D11 | `probe` learns two more requests: `api-tool` (tools with auto choice: a call, or a 400) and `schema-union` (the `anyOf`/`const` schema: a valid branch under a prompt that pushes outside it). It then also prints what to declare for `tool_calling`: `api` if a call came back, else `schema` if the union is honoured and json_schema is enforced, else `none`. | Declarations are measured, as for `structured_output`. |
 
 ## 3. Phases
@@ -82,7 +82,45 @@ the mechanism `schema` uses. Two different words for two different things.
   `inhouse` need a `ContextPolicy` window under 8192.
 - Constrained decoding with a large `anyOf` may be slower; T3 reports latency per turn next to `api`.
 
-## 5. T0 results (2026-12-02)
+## 5. T1/T2 as built (2026-12-02)
+
+- `LLMConfig.tool_calling: api | schema | none` (default `api`). Refused when the config loads: `schema`
+  without `structured_output: native` (D2), and also `none` with `structured_output: tool` (that
+  pairing forces a call through the `tools=` that `none` says is missing).
+- At run start (outside the run's own error handling, so the caller gets the `ValueError`, before any
+  request): a `fallback=` list whose resources disagree (D3), and an agent with tools on a `none`
+  resource. An agent without tools on `none` runs.
+- `schema` with tools: the Tools block is appended to the system prompt once (same bytes every turn),
+  `response_format` is the named, strict `reply` union, `tools`/`tool_choice` are never sent. A call
+  becomes the canonical `tool_calls` entry and `role: tool` result, so the stored conversation has the
+  same shape as an `api` run. The streamed text is the answer, never the JSON. A reply that is no
+  branch is re-asked with the reason and counts against `output_retries`.
+- An agent without tools on a `schema` resource sends a plain request.
+- Tests: `tests/test_schema_runner.py` (17) and `tests/test_schema_tools.py`; core
+  `tests/internal/providers/test_llm_structured_output.py`.
+
+## 6. T3 results (2026-12-02)
+
+`packages/operonx-agents/scripts/schema_tools_eval.py`: the 20 cases of `evals/datasets/support.jsonl`,
+the eval's agent and tools, checked per case for: ended, expected status, the expected calls with the
+expected args (a call parked for approval counts), the answer carries the tool's fact, no tool error.
+Results in `packages/operonx-agents/results/schema_tools_t3_<resource>.json`.
+
+| Resource | `tool_calling` | Passed | Crashed | p50 / max per case |
+|---|---|---|---|---|
+| `qwen3.7-plus` | `api` | **19/20** | 0 | 2.8 s / 4.2 s |
+| `inhouse` | `schema` | not run | | |
+
+The one `qwen3.7-plus` miss, `approval-A1-5000`: it looked the order up and then declined to call
+`refund` for 5000, so the run completed instead of waiting on the approval. The model chose that.
+
+`inhouse` is not run yet: the gateway URL (`llm-callbot.edupia.com.vn:8689`) answered 503 "No server
+is available" all evening, and the direct address needs the production key, which this session may
+not use. Run it with:
+`PYTHONPATH=. uv run python scripts/schema_tools_eval.py inhouse` (in `packages/operonx-agents`).
+The offline tests cover the wire; this run measures the 2B model on it.
+
+## 7. T0 results (2026-12-02)
 
 `inhouse` = `google/gemma-4-E2B-it`, vLLM **0.30.0**, `http://192.168.1.32:8689/v1`. Raw requests
 (`temperature 0`), then the extended `probe` on `inhouse` and `qwen3.7-plus`

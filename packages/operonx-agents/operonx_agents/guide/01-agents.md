@@ -440,3 +440,57 @@ asyncio.run(main())
 
 A script item may also be a function `(messages, params) -> reply`, for a
 model that answers by rule.
+
+## Tools on an endpoint without tool calling: `tool_calling`
+
+An `llm:` resource says how it carries tool calls: `tool_calling: api`
+(the default: `tools=` on the request), `schema`, or `none`. A vLLM server
+started without `--tool-call-parser` answers 400 to `tools=` but enforces
+a json_schema; declare it `schema` (with `structured_output: native`) and
+the same agent runs its tools there:
+
+```yaml
+llm:inhouse:
+  api_type: openai
+  model: google/gemma-4-E2B-it
+  base_url: ${LLM_API_URL}
+  structured_output: native
+  tool_calling: schema
+```
+
+On `schema` the tools are listed in the system prompt and each reply is
+one JSON object, `{"tool": "order_status", "args": {...}}` or
+`{"final": ...}`, constrained by the schema; the last budgeted turn may
+only answer. The stored history, approvals, limits, compaction and the
+streamed text are the same as on `api`. A reply that is neither is
+re-asked (it counts against `output_retries`). `operonx-agents probe`
+measures which value an endpoint needs.
+
+Refused before any request: a `Model(..., fallback=[...])` whose resources
+declare different values, and an agent with tools on a `none` resource.
+`agent.describe()["tool_calling"]` shows the value per resource.
+
+```python
+import asyncio
+
+from operonx.agents import Runner
+from operonx.agents.testing import ScriptedLLM, says, scripted
+
+from orders import support
+
+
+async def main():
+    model = ScriptedLLM(
+        says('{"tool": "order_status", "args": {"order_id": "A2"}}'),
+        says('{"final": "A2 is on its way."}'),
+        structured_output="native",
+        tool_calling="schema",
+    )
+    with scripted(assistant=model):
+        res = await Runner.run(support, "where is A2?")
+    assert res.output == "A2 is on its way."
+    assert "tools" not in model.requests[0]  # the tools went in the system prompt
+
+
+asyncio.run(main())
+```
