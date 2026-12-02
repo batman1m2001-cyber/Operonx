@@ -3,7 +3,8 @@
 Arms, same model and questions:
 
 - **A**: the raw schema (the database's DDL) and ``run_sql``.
-- **B**: A plus a hand-written note on the domain (``<set>/hand_prompt.md``): today's practice.
+- **B**: A plus what a person would add: a hand-written note on the domain
+  (``<set>/hand_prompt.md``), or for BIRD each question's own evidence (its hint).
 - **C**: the ontology: ``context(question)`` as instructions and its ``describe``/``query`` tools.
 
 An answer is the last tool result that returned rows; it is graded against
@@ -37,7 +38,16 @@ from grade import correct, load_questions  # noqa: E402
 import operonx_ontology as onto  # noqa: E402
 
 SETS = {
-    "acme": {"db": HERE / "acme" / "acme.db", "ontology": HERE.parent / "examples" / "acme.yaml"},
+    "acme": {
+        "db": HERE / "acme" / "acme.db",
+        "ontology": HERE.parent / "examples" / "acme.yaml",
+        "rows_about": "one row per claim → object Claim",
+    },
+    "bird_financial": {
+        "db": HERE / "bird_financial" / "financial.db",
+        "ontology": HERE.parent / "examples" / "financial.yaml",
+        "rows_about": "one row per account → object Account",
+    },
 }
 MAX_ROWS = 50
 
@@ -87,23 +97,25 @@ ANSWER = (
 )
 
 
-def build_agent(arm: str, name: str, question: str):
+def build_agent(arm: str, name: str, q: dict):
     from operonx_agents import Agent, Model, UsageLimits, tool
 
     s = SETS[name]
     if arm in ("A", "B"):
         text = f"You answer questions from a SQLite database. Its schema:\n\n{schema(s['db'])}"
-        if arm == "B":
+        if arm == "B" and q.get("evidence"):
+            text += f"\n\nHint for this question: {q['evidence']}"
+        elif arm == "B":
             text += "\n\n" + (HERE / name / "hand_prompt.md").read_text()
         tools = [tool(_record(sql_tool(s["db"])), name="run_sql", readonly=True)]
     else:
         o = _ontology(name)
         text = "You answer questions from data described by this ontology.\n\n" + o.context(
-            question
+            q["question"]
         )
         text += (
-            "\n\nCall `query` with the object type the answer's rows are about (one row per "
-            "claim → object Claim) and paths from it; `describe` shows one type."
+            "\n\nCall `query` with the object type the answer's rows are about "
+            f"({s['rows_about']}) and paths from it; `describe` shows one type."
         )
         tools = [
             tool(
@@ -139,7 +151,7 @@ async def one(arm: str, name: str, q: dict, sem: asyncio.Semaphore) -> dict:
         t = time.perf_counter()
         row: Dict[str, Any] = {"id": q["id"]}
         try:
-            res = await Runner.run(build_agent(arm, name, q["question"]), q["question"].strip(),
+            res = await Runner.run(build_agent(arm, name, q), q["question"].strip(),
                                    store=InMemoryStateStore())  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - a crash is a result
             row.update(correct=False, crash=f"{type(exc).__name__}: {exc}")

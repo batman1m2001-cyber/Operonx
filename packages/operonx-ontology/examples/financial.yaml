@@ -1,0 +1,184 @@
+# A Czech bank's accounts, clients, loans and transactions (1993–1998): the
+# ontology over BIRD's `financial` database (benchmarks/bird_financial). The
+# data keeps its Czech codes; each one's meaning is in the description, taken
+# from the PKDD'99 data description and BIRD's own evidence. District columns
+# A2–A16 get names.
+ontology: czech_bank
+description: Bank accounts, the clients who own or use them, their cards, loans, payment orders and transactions, and the districts they are in.
+
+objects:
+  District:
+    description: A district (the bank's "branch" location) with its demographics.
+    aliases: [branch]
+    key: district_id
+    properties:
+      district_id: int
+      name: {type: str, description: "The district's name (A2), e.g. Sokolov, Hl.m. Praha."}
+      region: {type: str, description: "The region (A3): Prague, central Bohemia, south Bohemia, west Bohemia, north Bohemia, east Bohemia, south Moravia, north Moravia."}
+      inhabitants: {type: int, description: Number of inhabitants (A4).}
+      municipalities_under_500: {type: int, description: Municipalities with fewer than 500 inhabitants (A5).}
+      municipalities_500_1999: {type: int, description: Municipalities with 500–1999 inhabitants (A6).}
+      municipalities_2000_9999: {type: int, description: Municipalities with 2000–9999 inhabitants (A7).}
+      municipalities_over_10000: {type: int, description: Municipalities with 10000 or more inhabitants (A8).}
+      cities: {type: int, description: Number of cities (A9).}
+      urban_ratio: {type: float, description: Percent of inhabitants who live in cities (A10).}
+      average_salary: {type: int, description: Average salary (A11).}
+      unemployment_1995: {type: float, description: "Unemployment rate in 1995, percent (A12)."}
+      unemployment_1996: {type: float, description: "Unemployment rate in 1996, percent (A13)."}
+      entrepreneurs_per_1000: {type: int, description: Entrepreneurs per 1000 inhabitants (A14).}
+      crimes_1995: {type: int, description: Number of crimes committed in 1995 (A15).}
+      crimes_1996: {type: int, description: Number of crimes committed in 1996 (A16).}
+    bind:
+      sql: >-
+        select district_id, A2 as name, A3 as region, cast(A4 as integer) as inhabitants,
+               cast(A5 as integer) as municipalities_under_500,
+               cast(A6 as integer) as municipalities_500_1999,
+               cast(A7 as integer) as municipalities_2000_9999,
+               A8 as municipalities_over_10000, A9 as cities, A10 as urban_ratio,
+               A11 as average_salary, A12 as unemployment_1995, A13 as unemployment_1996,
+               A14 as entrepreneurs_per_1000, A15 as crimes_1995, A16 as crimes_1996
+        from district
+
+  Account:
+    description: A bank account, opened in a district (its branch).
+    key: account_id
+    properties:
+      account_id: {type: int, description: The account number.}
+      district_id: int
+      frequency:
+        enum: [POPLATEK MESICNE, POPLATEK TYDNE, POPLATEK PO OBRATU]
+        description: "How often statements are issued: POPLATEK MESICNE monthly, POPLATEK TYDNE weekly, POPLATEK PO OBRATU after each transaction."
+      date: {type: date, description: The day the account was opened.}
+    bind: {table: account}
+
+  Client:
+    description: A client (customer) of the bank, living in a district.
+    aliases: [customer]
+    key: client_id
+    properties:
+      client_id: int
+      gender: {enum: [F, M], description: "F female (woman), M male (man)."}
+      birth_date: {type: date, description: The day the client was born (a later birth date is a younger client).}
+      district_id: int
+    bind: {table: client}
+
+  Disposition:
+    description: A client's right to an account; the OWNER may also apply for loans, a DISPONENT only uses the account.
+    key: disp_id
+    properties:
+      disp_id: int
+      client_id: int
+      account_id: int
+      type: {enum: [OWNER, DISPONENT], description: OWNER owns the account (and is eligible for loans); DISPONENT is a user.}
+    bind: {table: disp}
+
+  Card:
+    description: A credit card issued to the client of a disposition.
+    key: card_id
+    properties:
+      card_id: int
+      disp_id: int
+      type: {enum: [junior, classic, gold], description: The card's level; gold is the high level.}
+      issued: {type: date, description: The day the card was issued.}
+    bind: {table: card}
+
+  Loan:
+    description: A loan granted on an account.
+    key: loan_id
+    properties:
+      loan_id: int
+      account_id: int
+      date: {type: date, description: The day the loan was approved.}
+      amount: {type: int, description: The approved amount.}
+      duration: {type: int, description: "How long the loan runs, in months (its validity)."}
+      payments: {type: float, description: The monthly payment.}
+      status:
+        enum: [A, B, C, D]
+        description: "A contract finished, no problems; B contract finished, loan not paid; C running contract, OK so far; D running contract, client in debt."
+    bind: {table: loan}
+
+  Order:
+    description: A standing payment order (a debit) from an account.
+    aliases: [payment order]
+    key: order_id
+    properties:
+      order_id: int
+      account_id: int
+      bank_to: {type: str, description: The receiving bank.}
+      account_to: {type: int, description: The receiving account.}
+      amount: {type: float, description: The amount debited.}
+      k_symbol:
+        enum: ["", LEASING, POJISTNE, SIPO, UVER]
+        description: "The payment's purpose: POJISTNE insurance, SIPO household, LEASING leasing, UVER loan payment; empty when not given."
+    bind: {table: order}
+
+  Transaction:
+    description: A transaction on an account, with the balance after it.
+    key: trans_id
+    properties:
+      trans_id: int
+      account_id: int
+      date: {type: date, description: The day of the transaction.}
+      type: {enum: [PRIJEM, VYDAJ, VYBER], description: "PRIJEM credit (money in); VYDAJ withdrawal (debit, non-credit-card); VYBER cash withdrawal."}
+      operation:
+        enum: [VYBER KARTOU, VKLAD, PREVOD Z UCTU, VYBER, PREVOD NA UCET]
+        description: "VYBER KARTOU credit card withdrawal, VKLAD credit in cash, PREVOD Z UCTU collection from another bank, VYBER withdrawal in cash, PREVOD NA UCET remittance to another bank."
+      amount: int
+      balance: {type: int, description: The account's balance after the transaction.}
+      k_symbol:
+        enum: [POJISTNE, SLUZBY, UROK, SANKC. UROK, SIPO, DUCHOD, UVER]
+        description: "The purpose: POJISTNE insurance payment, SLUZBY payment for statement, UROK interest credited, SANKC. UROK sanction interest (negative balance), SIPO household, DUCHOD old-age pension, UVER loan payment."
+      bank: {type: str, description: The partner's bank.}
+      account: {type: int, description: The partner's account.}
+    bind: {table: trans}
+
+links:
+  account_district:
+    description: The district (branch) where the account was opened.
+    from: Account
+    to: District
+    via: district_id
+    inverse: accounts
+  client_district:
+    description: The district the client lives in.
+    from: Client
+    to: District
+    via: district_id
+    inverse: clients
+  client:
+    from: Disposition
+    to: Client
+    via: client_id
+    inverse: dispositions
+  account:
+    from: Disposition
+    to: Account
+    via: account_id
+    inverse: dispositions
+  owner:
+    description: The client who owns the account.
+    from: Account
+    to: Client
+    many: false
+    inverse: accounts_owned
+    bind: {sql: "select account_id, client_id from disp where type = 'OWNER'"}
+  disposition:
+    from: Card
+    to: Disposition
+    via: disp_id
+    inverse: cards
+  loan_account:
+    from: Loan
+    to: Account
+    via: account_id
+    inverse: loans
+  order_account:
+    from: Order
+    to: Account
+    via: account_id
+    inverse: orders
+  transaction_account:
+    from: Transaction
+    to: Account
+    via: account_id
+    inverse: transactions

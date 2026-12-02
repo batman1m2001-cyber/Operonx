@@ -220,3 +220,53 @@ def test_a_property_one_step_away_and_the_path_the_query_takes(acme):
         {"object": "Party", "select": ["policies_sold.policy_number", "claims.claim_number"]}
     )
     assert sorted(r.rows) == [("31003000336", "12312701"), ("31003000336", "12312702")]
+
+
+def test_a_date_compares_as_text_whatever_the_column_affinity(tmp_path):
+    db = tmp_path / "d.db"
+    with sqlite3.connect(db) as c:
+        c.execute("create table person (id int, born DATE)")  # numeric affinity
+        c.executemany("insert into person values (?, ?)", [(1, "1949-05-01"), (2, "1976-01-29")])
+    o = onto.load(
+        "ontology: d\nobjects:\n  Person:\n    key: id\n"
+        "    properties: {id: int, born: date}\n    bind: {table: person}\n",
+        sources={"default": db},
+    )
+    assert o.query({"object": "Person", "select": ["id"], "where": ["born < '1950'"]}).rows == [
+        (1,)
+    ]
+    assert o.query({"object": "Person", "select": ["id"], "where": ["born >= '1976'"]}).rows == [
+        (2,)
+    ]
+
+
+def test_and_inside_one_where_string_is_several_conditions(acme):
+    one = acme.query({"object": "Premium", "select": ["count()"],
+                      "where": ["amount >= 16000 AND amount < 20000"]}).rows  # fmt: skip
+    two = acme.query({"object": "Premium", "select": ["count()"],
+                      "where": ["amount >= 16000", "amount < 20000"]}).rows  # fmt: skip
+    assert one == two and one[0][0] > 0
+    between = acme.query({"object": "Premium", "select": ["count()"],
+                          "where": ["amount between 16000 and 19999"]}).rows  # fmt: skip
+    assert between == one
+
+
+def test_a_subquery_value_says_what_to_do_instead(acme):
+    (p,) = acme.check({"object": "Claim", "select": ["claim_number"],
+                       "where": ["total_loss = (SELECT MAX(total_loss) FROM claim)"]})  # fmt: skip
+    assert "not a subquery" in p.message and "limit 1" in p.message
+
+
+BIRD = ROOT / "benchmarks" / "bird_financial"
+
+
+@pytest.mark.skipif(
+    not (BIRD / "financial.db").exists(), reason="run benchmarks/bird_financial/build.py"
+)
+def test_reference_answers_the_bird_questions_it_can_express():
+    o = onto.load(ROOT / "examples" / "financial.yaml", sources={"default": BIRD / "financial.db"})
+    assert o.check() == []
+    ref = json.loads((BIRD / "reference.json").read_text())
+    qs = {q["id"]: q for q in load_questions(BIRD)}
+    assert len(qs) == 27 and len(ref) == 17
+    assert [k for k, q in ref.items() if not correct(qs[k]["rows"], o.query(q).rows)] == []

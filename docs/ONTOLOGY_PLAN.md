@@ -152,6 +152,69 @@ arm C was removing errors at the source, not better error text. The misses left 
 - the gold wants ids where C gives names;
 - C adds extra rows for the premium join.
 
+### O2 as built
+
+- **BIRD financial** (`benchmarks/bird_financial/`):
+  - `build.py` downloads the `financial` SQLite database and the mini-dev questions (CC BY-SA 4.0, see
+    `NOTICE`) and keeps the 27 SQLite questions on it. It drops 5: four whose gold has more than 50 rows,
+    and one whose gold age depends on today's date.
+  - `examples/financial.yaml` gives the Czech columns names (district `A2`–`A16` → `name`, `average_salary`,
+    `crimes_1995`, …) and describes every Czech code (`POPLATEK MESICNE` monthly, status `A`–`D`, …). It has
+    8 objects and 9 links, including `owner` (account → client through `disp` where type is OWNER).
+  - `reference.json` has a hand query for the 17 questions the query language can express, and all 17 grade
+    correct. The other 10 need arithmetic between aggregates or columns (9, e.g. a percentage of women, or
+    unemployment 1996 − 1995) or a HAVING (1).
+- **Arm B on BIRD** gets that question's own evidence hint ("Hint for this question: …"), as the plan says:
+  a hand-written domain layer, per question.
+- **Fixes found on the way:**
+  - SQLite gives a `DATE` column numeric affinity, so `birth_date < '1950'` compared text with the number 1950.
+    A date or datetime property now compares as text.
+  - One `where` string holding several conditions joined by AND (`"a = 1 AND b > 2"`) is now that many
+    conditions; an `and` inside quotes or a `between` stays put.
+  - A SQL subquery as a value now says what to write instead (order_by + limit 1).
+- **Determinism:** `inhouse` gave the same correct set in all 3 runs of every arm, so the stdev is 0. Variance is
+  measured instead by pairing the arms per question (exact two-sided sign test on the questions only one arm
+  gets right).
+
+Results, 3 runs per arm on `inhouse` (gemma-4-E2B), $0:
+
+| Set | Arm | Correct (mean ± sd) | Answered | p50 latency |
+|---|---|---|---|---|
+| ACME (44) | A DDL + `run_sql` | 4/44 = 9.1% ± 0 | 14 | 1.08 s |
+| | B + analyst notes | 6/44 = 13.6% ± 0 | 25 | 1.27 s |
+| | **C ontology** | **20/44 = 45.5% ± 0** | 42 | 0.88 s |
+| BIRD financial (27) | A DDL + `run_sql` | 2/27 = 7.4% ± 0 | 24 | 1.71 s |
+| | B + evidence hint | 3/27 = 11.1% ± 0 | 23 | 1.29 s |
+| | C ontology | 2/27 = 7.4% ± 0 | 16 | 0.94 s |
+
+| Set | C only / B only | Sign test p | C only / A only | p |
+|---|---|---|---|---|
+| ACME | 15 / 1 | 0.0005 | 16 / 0 | < 0.0001 |
+| BIRD financial | 2 / 3 | 1.0 | 2 / 2 | 1.0 |
+
+What it says:
+- **ACME: C beats B clearly.** It gets 3× the answers right, the paired test is far past chance, and it is also
+  the fastest arm. Here the hand notes describe the domain the same way for every question, which is the case
+  the ontology is for.
+- **BIRD: C ≈ B ≈ A, all near the floor.** The 2B model's misses are not about the domain:
+  - it starts at the wrong object or leaves out a filter (Account ordered by `amount`, which is a Loan property);
+  - it writes SQL inside the query (subqueries, `count(x) where …`, arithmetic in `select`);
+  - it stops at the first error. 11 of 27 C questions end on a tool error, and the model replies instead of
+    retrying.
+
+  The AND split and the subquery message are correct behaviour, but they did not move the score, because the
+  model does not retry. C's ceiling on this set is 17/27, since the query language has no arithmetic.
+- **Stop rule:** C ≈ B on BIRD, but not everywhere: on ACME C is far ahead. So the package goes on.
+  - O3 and O4 are not re-scoped by this.
+  - Arithmetic in `select` (ratios and differences) is the one query feature BIRD asks for. It is backlog,
+    not 0.1.0.
+- **Not run:**
+  - **Paid sample:** one pass of all 6 set × arm runs took 0.69M input and 0.05M output tokens on `inhouse`.
+    At $3/$15 per M that is about $3 a pass, or $9 for ×3. A stronger model retries, so it would spend more.
+    Owner's call.
+  - **mr-finance and tcb-wepro sets:** O2 did not run them. Those questions live in the live projects, and
+    the live mr-finance is off-limits during its refactor.
+
 ## 4. Budget and risks
 
 - Every O2–O4 run on `inhouse` is $0. Paid runs: estimate first, owner approves, counted in the results.

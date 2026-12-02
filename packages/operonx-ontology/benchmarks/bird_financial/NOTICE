@@ -1,0 +1,6 @@
+financial.db and questions.json are built by build.py from BIRD
+(https://bird-bench.github.io): the `financial` database and the financial
+questions of the 2025-07-04 mini-dev release, licensed CC BY-SA 4.0.
+Changes: questions with more than 50 gold rows or a date-dependent answer
+are left out (build.py EXCLUDED); gold rows are the gold SQL run on the
+database. financial.db is not committed; build.py downloads it.
