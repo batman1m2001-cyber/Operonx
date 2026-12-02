@@ -280,6 +280,72 @@ Results, 3 runs per arm on `inhouse`, $0:
 - **Not measured:** approval. Unit tests cover that an `always` action refuses without approval and that the
   adapter passes `approval` through. The runner's pause-and-resume is operonx-agents' own, with its own tests.
 
+### O4 as built
+
+**Gate failed: extraction does not ship.** `kb.ask` answered more questions on every type, so `extract()`
+stays in the code marked experimental. It is left out of `__all__` and out of the guide.
+
+- **What was built** (`operonx_ontology/extract.py`):
+  - `extract(docs, llm, into=)` and `aextract` take documents as paths, `(name, text)` pairs or text. Files
+    are read with operonx-kb's parsers (extra `kb`); there are no new parsers.
+  - The model gets one prompt per document part, listing the types' properties with their enums and
+    descriptions, plus an example made from the schema.
+  - Each value is checked against its property: enums, types, and numbers such as `250.000 đồng`.
+  - Instances merge by key regardless of case, spacing and diacritics. When values differ, the first is
+    kept and the clash is reported as a conflict. A link column is rewritten to its target's spelling.
+  - The output is one SQLite table per type, with a `_docs` column. A second run fills rows that already
+    exist.
+  - `llm` is any callable, so the core calls no model. `operonx_ontology.operonx.llm_fn()` wraps an
+    operonx `llm:` resource.
+- **The set** (`benchmarks/run_extract.py`, `benchmarks/corpus_vi/unit.yaml`):
+  - The documents are kb's multi-step set: 60 questions over 200 documents in md, html, txt, docx and pdf.
+    The 40 Vietnamese documents state 160 seeded facts about 40 units.
+  - The questions are 15 each of `compare`, `bridge`, `hop` and `argmax`, and every one needs two or more
+    facts.
+  - Both arms run on `inhouse` at $0, and grading is mechanical:
+    - **kb**: `kb.ask(searches=6)` over a hybrid collection.
+    - **onto**: `extract()` into table `Unit`, then an agent answering with `context()` and the `query`
+      tool.
+  - The extraction is also scored per fact against the seeded facts.
+
+Results:
+
+| Run | Extraction recall / precision | Rows (no unit, duplicates) | Calls, time | onto | kb |
+|---|---|---|---|---|---|
+| 1: all 21 properties per call | 0.21 / 0.94 | 73 (31, 2) | 255, 77 s | 0/60 * | **34/60** |
+| A: run 1's table, bind fixed | same table | | | 1/60 | |
+| B: 5 properties per call | 0.18 / 0.83 | 195 (135, 20) | 1275, 331 s | 1/60 | |
+
+\* `unit.yaml` had no `bind`, so every query failed with "Unit has no bind". A is run 1's table re-asked
+with the bind added.
+
+kb per kind:
+
+| Kind | kb | Sign test vs onto |
+|---|---|---|
+| argmax | 13/15 | p = 0.0002 |
+| hop | 9/15 | p = 0.004 |
+| bridge | 7/15 | p = 0.016 |
+| compare | 5/15 | p = 0.06 |
+
+onto answered 1 question, a bridge, in either A or B.
+
+- **Why it lost:**
+  - On these documents, gemma-E2B finds about a fifth of the facts. When it does fill a cell, the value is
+    right (precision 0.94).
+  - Every question needs two or more facts, so a table holding a fifth of them answers almost nothing.
+  - kb reads the passages at question time and needs no table.
+- **What was tried:**
+  - The first prompts put properties outside the instance object. A schema-derived example fixed that.
+  - B asked for 5 properties per call, since a small model drops most of a long list. It made things worse:
+    - recall fell, from 0.21 to 0.18;
+    - the model invented units from the English documents (135 rows matched no unit);
+    - it cost 5× the calls.
+  - The option was removed.
+- **Not measured:** a larger model. Extraction is the step a stronger model would change, and a paid run
+  needs an estimate and approval. Also not investigated: kb scores 34/60 here, while kb 0.2.8 reported 59/60
+  on this set.
+
 ## 4. Budget and risks
 
 - Every O2–O4 run on `inhouse` is $0. Paid runs: estimate first, owner approves, counted in the results.
