@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **IN PROGRESS** (2026-12-03). B0, B1 and B2 done; B3 measured, nothing kept; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0, B1 and B2 done; B3 measured, nothing kept; B6 measured, already there; B4 and B5 (studio) are not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -241,3 +241,36 @@ flowchart LR
 
 **Code changes.** None. The examples patch (model `Example`, loader check, `context.examples`, the
 benchmark's hold-out) is not committed.
+
+### B6: Postgres (measured 2026-12-03, already there; one fix)
+
+**Plan result.** Nothing to build. The plan assumed a Postgres table is copied into SQLite before a
+query. It is not: since 0.1.0 a query whose bindings are all `table` or `sql` on one source runs in that
+source, whatever DB-API driver it is. What was missing was proof on a real Postgres, and the proof found
+one bug.
+
+| Measured on Postgres 16 (psycopg 3), against SQLite | Result |
+|---|---|
+| ACME, 44 reference queries | 44 the same rows |
+| BIRD financial, 17 reference queries (1,056,320 transactions) | 17 the same rows; 2.1 s against 1.7 s in total |
+| `check()` | no finding on either, as on SQLite |
+| ACME file as written | fails: its bindings use SQLite's `julianday`. A binding's SQL is the author's, in the source's dialect; with that one expression rewritten, the 44 pass |
+| ACME timing | 64 ms a query against 5 ms: every binding goes in as a `WITH` clause and Postgres plans them all. Small data, not chased |
+
+```mermaid
+flowchart LR
+  Q[query] --> B{every binding it touches:<br/>table or sql, one source?}
+  B -- yes --> S[WITH ... SELECT, run in the source<br/>SQLite, Postgres, any DB-API driver]
+  B -- no: python, or two sources --> M[rows read into memory, run there]
+```
+
+**Code changes.**
+
+| File | Change |
+|---|---|
+| `source.py` | `Sources.run` sends SQL with no parameters as written. A binding holding `%` (`like '%promo%'`) broke `check()` on a `%s` driver |
+| `tests/test_postgres.py` | new, runs with `OPERONX_TEST_PG_DSN`: a query, a scoped query and `check()` on Postgres, with the in-memory copy forbidden |
+| guide | a source is any DB-API connection; when the query runs in the database |
+
+**Differs from the plan.** `draft` still reads SQLite and CSV only; a Postgres `draft` waits for someone
+who needs it.

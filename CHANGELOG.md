@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **operonx-ontology: an action's `run` is a plain string**, `run: module:function`. The 0.1 form `run: {python: module:function}` still loads.
 
+### Fixed
+- **operonx-ontology: `check()` on a `%s` driver (Postgres, MySQL) with a `%` in a binding's SQL** (ONTOLOGY_BUILD_PLAN B6). `bind: {sql: "... like '%promo%' ..."}` failed with "only '%s', '%b', '%t' are allowed as placeholders": the binding was sent with an empty parameter list, so the driver read its `%` as a mark. SQL with no parameters is now sent as written.
+
 ### Added
 - **operonx-ontology: `draft`, a starting file from the data** (ONTOLOGY_BUILD_PLAN B2). `draft("shop.db")` (a SQLite file or connection, a `.csv` file or a folder of them) returns the YAML of one object type per table, a property per column and a link per foreign key. Where the database declares nothing it guesses a key, a type, an enum or a link from the names and values, and says so in a comment; a guessed key the data does not hold to is marked `not a key in the data`.
 - **operonx-ontology: `check()` reads the data.** With no argument it now also reports rows with no key, repeated keys, values outside an enum (case and blank strings ignored), `via` links pointing at no instance, and link-table pairs naming a missing end, each with a count and examples.
