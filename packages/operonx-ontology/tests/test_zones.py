@@ -196,3 +196,39 @@ def test_admin_serves_a_directory(shop):
     status, spec = call(app, "GET", "/spec")  # any file of the tree changing reloads it
     (p,) = spec["problems"]
     assert p["file"].endswith("sales/orders/types.yaml") and "party/more.yaml" in p["message"]
+
+
+def big(tmp_path, n=70):
+    """A shop with ``n`` more stock types: past tools.ENUM_MAX (docs/ONTOLOGY_ZONES_PLAN.md §3)."""
+    many = "".join(f"  Part{i}: {{key: id, properties: {{id: int}}}}\n" for i in range(n))
+    many += "  LateFee: {description: A fee for a late payment., key: id, properties: {id: int}}\n"
+    return onto.load(write(tmp_path / "big", {**FILES, "stock/more.yaml": "objects:\n" + many}))
+
+
+def test_describe_navigates_past_sixty_types(tmp_path):
+    from operonx_ontology.tools import read_tools
+
+    describe, query = read_tools(big(tmp_path))
+    assert "enum" not in describe.schema["properties"]["object"]
+    assert "enum" not in query.schema["properties"]["object"]
+    assert describe.fn() == (
+        "party (1 types): People and companies.\nsales (1 types): Selling.\nstock (72 types)"
+    )
+    assert describe.fn("sales") == "sales.orders (1 types): Orders and their lines."
+    assert describe.fn("sales.orders").startswith("Order: id, customer_id, status")
+    assert describe.fn("Order").startswith("Order\n  key id")
+    assert describe.fn("late payment fee") == "LateFee: A fee for a late payment. [zone stock]"
+    with pytest.raises(QueryError, match="no object type, zone or match for 'Ordr'; did you mean"):
+        describe.fn("Ordr")
+    with pytest.raises(QueryError, match=r"did you mean 'Order'\? \(74 of them: describe finds"):
+        query.fn("Ordr", ["id"])
+
+
+def test_context_ends_with_zones_when_it_does_not_fit(tmp_path):
+    text = big(tmp_path, 400).context("orders", budget=300)
+    assert text.endswith(
+        "Zones (describe one to see what is in it):\n"
+        "  party (1 types): People and companies.\n  sales (1 types): Selling.\n"
+        "  stock (402 types)"
+    )
+    assert "… and" not in text and text.index("Order\n  key id") < text.index("Zones")

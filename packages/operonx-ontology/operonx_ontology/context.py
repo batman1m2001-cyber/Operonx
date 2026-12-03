@@ -17,7 +17,7 @@ from typing import Dict, FrozenSet, List, Set
 
 from operonx_ontology.model import Hop, ObjectType, Spec
 
-__all__ = ["block", "outline", "render", "score"]
+__all__ = ["block", "outline", "render", "score", "zone_line"]
 
 CHARS_PER_TOKEN = 3.5
 _WORD = re.compile(r"[a-z0-9]+")
@@ -136,6 +136,12 @@ def _tokens_of(chars: int) -> int:
     return int(chars / CHARS_PER_TOKEN) + 1
 
 
+def zone_line(spec: Spec, path: str) -> str:
+    """``retail.lending (47 types): Lending in retail.``"""
+    about = spec.zones[path].description
+    return f"{path} ({len(spec.in_zone(path))} types)" + (f": {about}" if about else "")
+
+
 def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
     head = f"Ontology {spec.name}" + (f": {spec.description}" if spec.description else "")
     head += (
@@ -166,9 +172,15 @@ def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
     # Best first: a full block while it fits, else the one-line outline, so the
     # objects the question names are never dropped for smaller ones it does not.
     order += [n for n in ranked if n not in seen]
+    # With zones the tail lists the top ones, so the model can describe its way in.
+    tops = [p for p, z in spec.zones.items() if z.parent not in spec.zones]
+    tail = "\n".join(
+        ["Zones (describe one to see what is in it):"] + ["  " + zone_line(spec, p) for p in tops]
+    )
     blocks: List[str] = []
     lines: List[str] = []
-    used = _tokens(head) + 16  # the "Other object types" heading and a "… more" line
+    # the "Other object types" heading, and the zones or a "… more" line
+    used = _tokens(head) + 16 + (_tokens(tail) + 1 if tops else 0)
     for i, n in enumerate(order):
         b = block(spec, n) if not lines else ""
         line = "  " + outline(spec, n)
@@ -179,11 +191,12 @@ def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
             lines.append(line)
             used += _tokens(line) + 1
         else:
-            lines.append(f"  … and {len(order) - i} more")
+            if not tops:
+                lines.append(f"  … and {len(order) - i} more")
             break
     parts = [head, *blocks]
     if lines:
         parts.append(
             "\n".join(["Other object types (describe them to see their properties):", *lines])
         )
-    return "\n\n".join(parts)
+    return "\n\n".join(parts + [tail] * bool(tops))

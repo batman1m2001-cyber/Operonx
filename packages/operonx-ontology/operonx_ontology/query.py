@@ -278,6 +278,10 @@ def _no(what: str, name: str, known) -> str:
     known = list(known)
     near = difflib.get_close_matches(name, known, n=2, cutoff=0.5)
     hint = f"; did you mean {' or '.join(map(repr, near))}?" if near else ""
+    from operonx_ontology.tools import ENUM_MAX
+
+    if len(known) > ENUM_MAX:  # too many to list: describe finds them
+        return f"no {what}{hint} ({len(known)} of them: describe finds them)"
     return f"no {what}{hint} (there are: {', '.join(known)})"
 
 
