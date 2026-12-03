@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built); **Z-D gate FAILED, fallback Z5 taken** (its tools and navigation merged, see Z-D as built); **Z-E DONE** (studio #310); **Z-F built**, 0.3.0 waiting on the owner's merge (it publishes) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built); **Z-D gate FAILED, fallback Z5 taken** (its tools and navigation merged, see Z-D as built); **Z-E DONE** (studio #310); **Z-F DONE** (#383, operonx-ontology 0.3.0 on PyPI): **plan complete** (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -396,7 +396,8 @@ Gate met before publishing: the 0.3.0 wheel (`uv build --wheel`) installed with 
 `python -m venv`, nothing else in it, loads the generated bank as a directory: **1,000 types, 143
 zones, 2.4 s**. `zone("insurance")` holds the six ACME types, and
 `python -m operonx_ontology check bank/ acme.db --zone insurance` reports 0 problems. The same check
-from PyPI follows the merge.
+from PyPI after the merge (`pip install operonx-ontology==0.3.0` in a new venv): the same 1,000 types,
+143 zones, 2.4 s, 0 problems. No other project depends on operonx-ontology, so none was bumped.
 
 - **Chapter 01, "Many types: a directory of zones".** The shop split into two zones as files
   (`ontology.yaml`, a `zone.yaml`, two `types.yaml`), the three ownership rules (unique type names,
