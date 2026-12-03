@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **IN PROGRESS** (2026-12-03). B0, B1, B2 and B4 done; B3 measured, nothing kept; B6 measured, already there; B5 (build with the assistant) is built; its gate (§3) waits for the owner to approve the paid build session. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0, B1, B2 and B4 done; B3 measured, nothing kept; B6 measured, already there; B5 (build with the assistant) is built; its gate (§3) ran and **failed** (5/44 against 20/44), the guide chapter is fixed, and a second build session has not run. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -320,11 +320,11 @@ flowchart LR
 the admin app, and a bump publishes, so it waits for the owner's word. The Services screen has no link
 to the hub; the tab's own "Open Services" covers the other direction.
 
-### B5: build with the assistant (built 2026-12-03; gate not run)
+### B5: build with the assistant (built 2026-12-03; gate failed, guide fixed)
 
 **Plan result.** The owner opens Data → Ontology, presses "Build from documents", names the documents (and
 the database, when the file does not bind one yet) and the assistant takes it from there. Nothing else in the
-studio edits the file. The gate of §3 has not run: its build session is paid and waits for approval.
+studio edits the file. The gate of §3 ran once and failed; see "Gate" below.
 
 ```mermaid
 flowchart LR
@@ -350,3 +350,30 @@ flowchart LR
 
 **Not done.** The gate; picking files from a file browser (the form takes paths as text; the assistant's
 attachments take images and text files only).
+
+**Gate (2026-12-03): failed.** One assistant session (Claude Sonnet through the studio's assistant command,
+16 turns, 46 s, $0.22) got the ACME database and its written notes and nothing else; it read neither
+`examples/acme.yaml` nor `benchmarks/`.
+
+| | hand-written file | assistant's file |
+|---|---|---|
+| loads, `check` | clean | clean (0 problems) |
+| object types / links / properties | 6 / 8 / 41 | 28 / 34 / 162 |
+| ACME arm C on `inhouse`, 3 runs | 20/44 each | 5/44 each |
+
+What the assistant got wrong, all from one cause: it kept the draft's shape.
+
+- One object type per table (28), where the notes talk about six things. Role, amount and lookup tables
+  stayed as types of their own instead of being folded into `Policy`, `Party` and `Claim` with `sql` bindings.
+- No computed measure. It said so itself: total loss, loss ratio and time to settle "are computed by queries,
+  not stored, so nothing in the file defines them". The hand-written file has them as properties.
+- The draft's link names (`claim_amount_claim`), not names by meaning (`holder`, `policy`).
+- The file is long: some questions' prompts passed the model's 8,192-token limit.
+
+The chapter told it to do this: "`draft` writes one object type per table", then "write objects". It had no
+step for modelling. Fixed in this change: step 3, "Model what the documents talk about, not the tables" (fold
+plumbing tables in with `sql`, compute the documents' measures there, name links by meaning, keep it small),
+with a tested measure in the shop example; the studio's guide page says the same (studio #308).
+
+Not done: a second build session on the fixed chapter. It is paid (about $0.25) and needs the owner's word.
+
