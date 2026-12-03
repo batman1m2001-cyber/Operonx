@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **IN PROGRESS** (2026-12-03). B0 and B1 done; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0, B1 and B2 done; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -156,3 +156,55 @@ row is "no Order with id 9" before any rule runs.
 - `...` on a `via` link was added: "an item is mine when its order is mine" could not be said with a value.
 - A type the scope does not name stays open. The guide says to name every type that holds a caller's rows;
   a "closed unless named" mode is not built until someone needs it.
+
+### B2: draft and check (done 2026-12-03)
+
+**Result.** A person starts from their data instead of an empty file, and the file is checked against
+the rows it describes. Gate met: the drafts of ACME (28 tables), BIRD financial and the policy shop all
+load; `check` finds the six faults planted in a test database, on the source and on the in-memory copy.
+71 tests pass (9 new). The guide has a runnable section.
+
+```bash
+python -m operonx_ontology draft shop.db -o shop.yaml
+python -m operonx_ontology check shop.yaml shop.db
+# objects.Order.key: Order: 1 row(s) repeat a id (the key), e.g. 7
+# links.customer: link customer: 1 Order row(s) have a customer_id that is no Customer, e.g. 99
+```
+
+**Code changes.**
+
+| Change | Where |
+|---|---|
+| `draft(source, name=)`: tables or CSV headers → YAML text, with a comment on every guess | `draft.py` (new) |
+| `check()` with no argument also reads the data: keys, enums, both kinds of link | `ontology.py` (`_data_faults`) |
+| `query` and the data checks share one way to run SQL over the object tables | `ontology.py` (`_execute`) |
+| `python -m operonx_ontology draft\|check` | `__main__.py` (new) |
+| `draft` at the top level | `__init__.py` |
+| tests: draft, guesses, CSV, the three benchmark databases, planted faults, the command line | `tests/test_draft.py` |
+
+```mermaid
+flowchart LR
+  D[("tables, or CSV files")] --> DR["draft"]
+  DR --> Y["shop.yaml<br/>guesses marked in comments"]
+  Y --> P["a person reviews: names,<br/>descriptions, rules, actions"]
+  P --> C["check"]
+  D --> C
+  C --> F["problems: where, how many rows, examples"]
+  F --> P
+```
+
+**What check found on real data.**
+
+- ACME: three tables whose guessed key is not a key (two repeat it, one has 820 rows without it). The
+  draft now tests a guessed key and writes `not a key in the data: ...` next to it.
+- BIRD: `Transaction.k_symbol` holds a blank string in 53,433 rows. A blank counts as no value.
+- The first draft linked any column called `name` to a table keyed by `name`. A link is now guessed only
+  from a column ending in `_id` or `_identifier`, or one named like such a key of exactly one other table.
+
+**Differs from the plan.**
+
+- "How many rows break each rule" is not built. A rule is the condition of an action, not something every
+  row must hold; counting rows that fail it would report every shipped order as a fault of `cancel_order`.
+- `draft` reads SQLite and CSV. Another database raises `TypeError`; B6 (Postgres) is where that grows.
+- An object type keeps the table's name (`orders` → `Orders`). Singular names are the reviewer's choice.
+- A CSV draft has no binding, only a comment: the package has no CSV source.
