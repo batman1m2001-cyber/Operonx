@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "operonx-ontology"
-version = "0.2.0"
+version = "0.3.0"
 description = "A business ontology agents can read, query and act through: typed objects, links and rule-checked actions over the data you already have"
 readme = "README.md"
 license = "Apache-2.0"

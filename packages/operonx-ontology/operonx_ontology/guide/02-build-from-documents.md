@@ -47,6 +47,34 @@ learn becomes the file.
    each term the documents use that the data does not hold, each rule that
    is unclear. A short list the owner can answer line by line.
 
+## A large business: one zone at a time
+
+When the documents name more than a few dozen things, write a directory of
+zones (chapter 01) and build it one zone at a time.
+
+1. **Lay out the zones before any type.** Use the business's own division:
+   its departments, or its product lines (`retail/lending`). Put a type
+   every zone uses (`Customer`, `Branch`) in a `shared` zone, once. Give
+   each zone a `zone.yaml` with its `description` and its `owner`, the team
+   whose documents it comes from.
+2. **Do steps 1 to 6 for one zone**, from that zone's documents only. A
+   link to a type of another zone is written here, in its `from` type's
+   zone. If the type it points at is not written yet, note it in step 6
+   rather than inventing the type.
+3. **Check that zone alone** after every edit, then the whole directory
+   once the zone is done:
+
+   ```bash norun
+   python -m operonx_ontology check bank/ bank.db --zone retail.lending
+   python -m operonx_ontology check bank/ bank.db
+   ```
+4. **Hand the owner one zone's open questions at a time**, addressed to
+   that zone's `owner`.
+
+A second `Customer` in another zone is a load error naming both files.
+Do not rename one to get past it: the two documents disagree about one
+thing, so ask the owners which one the business means.
+
 ## The same steps on a small shop
 
 The database, and two lines of the shop's policy: *"A customer may cancel an

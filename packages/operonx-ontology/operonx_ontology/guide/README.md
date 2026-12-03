@@ -7,9 +7,11 @@ function). Every example here is tested against the installed
 operonx-ontology.
 
 1. [Ontology](01-ontology.md): the file and its bindings; `query`;
-   `check` and `act`; `context` and `tools` for an agent.
+   `check` and `act`; `context` and `tools` for an agent; a directory of
+   zones for hundreds of types.
 2. [Build from documents](02-build-from-documents.md): the steps an
-   assistant follows to write the file from a business's documents and data.
+   assistant follows to write the file from a business's documents and data,
+   one zone at a time for a large business.
 
 ## When to suggest it
 

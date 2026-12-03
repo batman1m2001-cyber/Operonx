@@ -59,6 +59,11 @@ o.context(
 o.tools()  # describe, query, and one tool per action
 ```
 
+Past a few dozen types, write a directory instead of one file: one folder per
+zone (`retail/lending/`), loaded with `onto.load("bank/")`. An agent is given
+one zone, `o.zone("retail.lending")`, and `check(zone=...)` checks one zone. The
+generated 1,000-type bank loads in about 2 s.
+
 The guide (`operonx guide` copies it into a project, every snippet tested) is
 in `operonx_ontology/guide/`. The core needs only Pydantic and PyYAML; `pip install operonx-ontology[operonx]`
 adds the ontology as operonx-agents tools. Design and status:
