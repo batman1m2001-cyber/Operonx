@@ -28,7 +28,7 @@ actions:
   approve_claim:
     on: Claim
     rules: ["amount <= 50000", "claim_on.status == 'active'"]
-    run: {python: "insurance_actions:approve"}
+    run: insurance_actions:approve
 ```
 
 ```python

@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **PLANNED** (2026-12-03). Nothing here is built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0 done; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -81,3 +81,37 @@ B0 → B1 → B2 → B4 → B5, with B3 and B6 whenever a free slot comes, since
 
 Risks: scope has to hold on every path, so B1's tests enumerate the paths before the code is written; the
 studio screen must not grow an editor (B4 is read-only by decision B4).
+
+## 5. Write-ups
+
+### B0: trim (done 2026-12-03)
+
+**Result.** `extract` is removed and nothing measured moved: 48 tests pass, the rules bench is still
+0/15 forbidden requests carried out (14/15 allowed ones completed), ACME is still 20/44 on `inhouse` ($0).
+The package lost 1,109 lines of `extract` code, tests and bench and gained about 50.
+
+**Code changes.**
+
+| Change | Where |
+|---|---|
+| `extract.py`, its tests, `benchmarks/run_extract.py`, `benchmarks/corpus_vi/` deleted | 4 files, 1,109 lines |
+| `Ontology.extract` / `aextract`, `llm_fn`, the `[kb]` extra removed | `ontology.py`, `operonx.py`, `pyproject.toml`, `uv.lock` |
+| `run: module:function` as a string; `{python: ...}` still loads; a string with no `:` is a load problem | `model.py`, `loader.py`, `actions.py` |
+| one `python_target()` resolves `module:function` for bindings and actions | `source.py` |
+| top-level exports cut from 16 names to 8 | `__init__.py` |
+| guide, README, examples, CHANGELOG | the 12/60 row stays in the guide as the reason |
+
+```
+operonx_ontology/            before          after
+  extract.py                 495 lines       (gone)
+  ontology.py                extract()       query / check / act / context / tools
+  operonx.py                 llm_fn          ontology_tools only
+  pyproject extras           operonx, kb     operonx
+```
+
+**Differs from the plan.**
+
+- The version stays 0.1.0. Merging a version change publishes to PyPI, so B0–B2 land unreleased and
+  0.2.0 is one bump at the end of the package phases, with the owner's word.
+- "Merge the duplicated helpers (about 40 lines)" found one real duplicate, the `module:function`
+  import (4 lines). The rest of the guess did not hold up when read.

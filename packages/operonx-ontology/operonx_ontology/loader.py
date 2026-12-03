@@ -98,7 +98,7 @@ def _pydantic_all(exc: ValidationError, marks: Marks) -> List[Problem]:
             known = _FIELDS.get(parent, [])
             if len(loc) == 5 and loc[2] in ("properties", "params"):
                 known = ["type", "description", "enum", "aliases"]
-            elif loc[-2:-1] in (("bind",), ("run",)):
+            elif loc[-2:-1] == ("bind",):
                 known = ["sql", "table", "python", "source"]
             near = difflib.get_close_matches(str(field), known, n=1)
             msg = f"unknown field {field!r}" + (f"; did you mean {near[0]!r}?" if near else "")
@@ -160,8 +160,8 @@ def _semantics(onto: Spec, marks: Marks) -> List[Problem]:
             p(loc, f"{name!r} is the name of a read tool; call the action something else")
         if not known(action.on, "on", loc + ("on",)):
             continue
-        if action.run and not action.run.python:
-            p(loc + ("run",), "an action runs a python function: run: {python: module:function}")
+        if action.run is not None and not all(action.run.partition(":")[::2]):
+            p(loc + ("run",), "an action runs a python function: run: module:function")
 
         def resolve(path: str, on=action.on) -> bool:
             return onto.resolve(on, path).many

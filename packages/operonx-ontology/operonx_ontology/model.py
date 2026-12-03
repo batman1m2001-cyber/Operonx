@@ -136,8 +136,17 @@ class Action(_Strict):
     description: str = ""
     params: Dict[str, Property] = Field(default_factory=dict)
     rules: List[Rule] = Field(default_factory=list)
-    run: Optional[Binding] = None
+    #: ``module:function``; called as ``function(onto, key, **params)``.
+    run: Optional[str] = None
     approval: Literal["never", "always"] = "never"
+
+    @field_validator("run", mode="before")
+    @classmethod
+    def _run(cls, value: Any) -> Any:
+        """``{python: module:function}`` (0.1) still loads."""
+        if isinstance(value, dict) and set(value) == {"python"}:
+            return value["python"]
+        return value
 
 
 @dataclass(frozen=True)

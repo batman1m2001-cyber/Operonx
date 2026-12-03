@@ -39,7 +39,7 @@ actions:
     params: {reason: str}
     rules:
       - {rule: "status == 'pending'", message: "only a pending order can be cancelled; once it ships it cannot"}
-    run: {python: "acts:cancel_order"}
+    run: acts:cancel_order
   refund_order:
     on: Order
     description: Refund money on an order.
@@ -49,11 +49,11 @@ actions:
       - {rule: "days_since(delivered_on) <= 30", message: refunds close 30 days after delivery}
       - {rule: "params.amount <= total", message: a refund is at most what the customer paid}
       - {rule: "params.amount <= 200 or customer.tier == 'gold'", message: a refund over 200 needs a gold customer}
-    run: {python: "acts:refund_order"}
+    run: acts:refund_order
   change_address:
     on: Order
     description: Change where an order ships.
     params: {address: str}
     rules:
       - {rule: "status == 'pending'", message: "only a pending order's address can change; once it ships it cannot"}
-    run: {python: "acts:change_address"}
+    run: acts:change_address

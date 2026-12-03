@@ -38,7 +38,7 @@ actions:
     params: {reason: str}
     rules:
       - {rule: "status == 'pending'", message: only a pending order can be cancelled}
-    run: {python: "shop_actions:cancel"}
+    run: shop_actions:cancel
 ```
 
 A binding is a `table`, an `sql` query or a `python` function, on the
