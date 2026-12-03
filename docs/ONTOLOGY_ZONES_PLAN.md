@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **Z-A, Z-B DONE; Z-C built, gate FAILED (owner to decide)** (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -243,7 +243,7 @@ building the index; 2.5 ms after that) and `describe()` 2 ms. Before: 630 ms and
   halves, so adding them per word instead of per type gives the same floats.
 - Not touched: `load()` (2.2 s at 1,000, §7) and what the output says (Z-D).
 
-## Z-C as built (gate FAILED)
+## Z-C as built
 
 **Gate not met.** `onto.zone("insurance")` inside the 1,000-type bank, inhouse model, 3 runs:
 **14, 15, 15 / 44** (33.3% ± 1.3%). ACME alone today: 19, 19, 19. Needed: within 1 (≥ 18).
@@ -297,3 +297,10 @@ questions are lost. Ablation on those five (inhouse, 2 runs each, the rest of th
 The inhouse model answers the same way every run (± 0), and these five flip on any change to the
 prompt, the ontology's name included. Owner decides: hide other zones from what the model sees
 (steps and tail) and name the head after the zone, or change how the gate is measured.
+
+**Final (owner's pick): gate MET, 19, 19, 19 / 44**, the same as ACME alone. A zone view is named
+after its zone and shows the model only its own types: no step into another zone in a block or an
+outline, no other zone's types in `describe()` or the tool enums. The links stay in the view, so a
+query that steps into another zone still runs. The insurance context differs from ACME alone only
+in its head ("Ontology insurance" for "Ontology acme_insurance"). This replaces Z5's "one link
+away" for what a model sees; Z-D's describe navigation is where other zones get found.

@@ -112,10 +112,11 @@ class Ontology:
 
             ins = o.zone("insurance")          # or "retail.lending"
 
-        Its object types are the zone's and those of the zones below it, the
-        types one link away, the links that touch the zone's types and the
-        actions on them. Queries, context and tools of the returned ontology
-        read only those; data, sources and scoping are shared with this one.
+        It is named ``path``. Its object types are the zone's and those of the
+        zones below it, the types one link away, the links that touch the
+        zone's types and the actions on them. Its context and tools show only
+        the zone's own types (``spec.outside`` are the others, which a query
+        may still step into); data, sources and scoping are shared with this one.
 
         Raises:
             QueryError: no zone ``path`` (with the closest names).
@@ -134,7 +135,7 @@ class Ontology:
         below = path + "."
         sub = Spec.model_validate(
             {
-                "ontology": s.name,
+                "ontology": path,
                 "description": s.zones[path].description or s.description,
                 "objects": {n: o for n, o in s.objects.items() if n in keep},
                 "links": links,

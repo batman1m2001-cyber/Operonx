@@ -62,10 +62,10 @@ def read_tools(onto: "Ontology") -> List[ToolDef]:
     def describe(object: str = "") -> str:  # noqa: A002 - the model's word for it
         """One object type's properties and steps; with no object, all of them in one line each."""
         if not object:
-            return "\n".join(outline(spec, n) for n in names)
+            return "\n".join(outline(spec, n) for n in starts)
         if object not in spec.objects:
             raise QueryError(
-                [Problem(f"no object type {object!r} (there are: {', '.join(names)})")]
+                [Problem(f"no object type {object!r} (there are: {', '.join(starts)})")]
             )
         return block(spec, object)
 
