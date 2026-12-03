@@ -1,7 +1,7 @@
 # operonx-ontology: a business ontology agents can read, query and act through
 
-Status: **PLAN** (2026-12-02). Not started. Needs [SCHEMA_TOOLS_PLAN.md](SCHEMA_TOOLS_PLAN.md) T3 first: every
-benchmark here runs on the in-house model.
+Status: **DONE** (2026-12-03). operonx-ontology 0.1.0 on PyPI (#362); extraction stays experimental (#364).
+What it is good for, against `operonx-kb`: [§5](#5-results-where-the-ontology-helps-and-where-kb-does).
 
 ## 0. What it is for
 
@@ -426,3 +426,38 @@ onto answered 1 question, a bridge, in either A or B.
 - The 8192-token window of `inhouse` is the main limit for arm C: `context()` must slice, never dump.
 - Benchmark sets may not license redistribution: download at run time, keep only our questions in the repo.
 - If O2 shows C ≈ B everywhere, the package stops at O2 and the result is the deliverable.
+
+## 5. Results: where the ontology helps, and where kb does
+
+All on `inhouse` (gemma-4-E2B, $0), each against the best non-ontology arm on the same questions.
+
+| Task | Without the ontology | With it | Verdict |
+|---|---|---|---|
+| Act under business rules (O3, 15 forbidden requests) | written policy: 15/15 broken | **0/15 broken** | ontology |
+| Questions over a database it describes (O2 ACME, 44) | analyst notes: 6/44 | **20/44** | ontology |
+| Questions needing arithmetic (O2 BIRD, 27) | evidence hint: 3/27 | 2/27 | no gain |
+| Questions over documents (O4, 60) | **kb.ask: 34/60** | extract + query: 12/60 | kb |
+
+What the ontology gives that kb does not:
+- **Rules the agent cannot skip.** A rule lives in the action tool, so a forbidden call is refused with the
+  reason and what the data holds. A small model ignores a policy written as text.
+- **The domain's meaning over existing tables.** Names, links, enums and descriptions turn "which customer
+  spent most" into one checked query, instead of guessed SQL over raw columns.
+- **Exact answers from data that is already structured:** counts, sums, top-N, joins across links. kb ranks
+  passages; it does not aggregate a table.
+
+What kb gives that the ontology does not:
+- **Answers from documents as they are.** No table to fill first. Extraction from text is the ontology's weak
+  step: with the schema enforced it recovers 96% of the facts, but rows invented from documents that state
+  none still cost it (12/60).
+
+Where to use which:
+- **Ontology**: an agent that reads and **changes** business data under rules: orders, refunds, approvals,
+  account or ticket changes (a support or back-office agent over the company's DB/API); and Q&A over
+  structured data where the domain needs explaining (reporting, "which unit / how many / top").
+- **kb**: Q&A over policies, manuals, contracts, FAQs: the facts live in prose.
+- **Both** in one agent: kb for "what does the policy say", the ontology for "what does this customer's
+  order hold, and may I refund it". The policy's enforceable rules go in the ontology's actions, not only
+  in the text kb returns.
+- **Not yet**: questions that need arithmetic across rows (ratios, differences: BIRD), or building the
+  tables from documents (extraction is experimental).
