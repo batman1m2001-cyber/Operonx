@@ -1,0 +1,83 @@
+# Ontology, second pass: lean core, production guards, and help building one
+
+Status: **PLANNED** (2026-12-03). Nothing here is built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+(operonx-ontology 0.1.0, #362/#364).
+
+## 0. Where 0.1.0 stands
+
+The core holds up and is not redesigned: YAML → `load()` → `Ontology` → `query` / `check` / `act` /
+`context` / `tools`. Measured in ONTOLOGY_PLAN §5: forbidden requests carried out 15 → 0, ACME questions
+6 → 20/44, a keyed query with a join 0.48 ms.
+
+Three gaps:
+
+| Gap | Evidence |
+|---|---|
+| `extract` (rows out of documents) does not earn its place | 12/60 against kb's 34/60; about 700 lines with tests, the `[kb]` extra and `llm_fn` exist only for it |
+| Nothing a production deployment needs around the core | every caller sees every row; an action leaves no record; data is copied into SQLite |
+| The YAML is written by hand from nothing | no helper in the package, no screen in studio |
+
+## 1. Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| B1 | Remove `extract`. Documents are answered by `operonx-kb`; the two go together in one agent. | The measured result, and the owner's rule: remove more than you add. |
+| B2 | **The assistant builds the schema from documents; it never fills rows from text.** Objects, links, rules, metrics and action stubs come from the documents (a BRD, a policy, a data dictionary, a CSV header). Rows keep coming from tables, CSV files or an API. | Reading a schema out of a document is a small task a person reviews in one sitting. Filling rows from text is what scored 12/60. |
+| B3 | No model call inside the package. Building from documents is the studio assistant (headless Claude Code, already there) following a guide chapter and running `check`. | The assistant already reads files, edits YAML and shows its diff. A second pipeline in the package would be `extract` again. |
+| B4 | The YAML file stays the only source. Studio shows and tries an ontology; it has no form or drag-and-drop editor. Edits go through the assistant or a text editor. | One place to edit. An editor is the most expensive part and the least used. |
+| B5 | Each addition that claims better answers (metrics, examples, value matching) lands only with a $0 ACME/BIRD run on `inhouse` showing it. | They are unmeasured guesses today. |
+| B6 | The keys and calls below are sketches. Each phase settles its own and writes them into the guide. | They have not been tried against real files yet. |
+
+## 2. Phases
+
+One branch and PR per phase; each finished phase gets its write-up here.
+
+| Phase | What | Repo | Gate |
+|---|---|---|---|
+| B0 | **Trim** → 0.2.0. Remove `extract`, the `[kb]` extra, `llm_fn`; shrink the exports; merge the duplicated helpers (about 40 lines); `run: "module:function"` as a plain string. | Operon | tests pass; rules bench still 0/15, ACME still 20/44; guide and the operonx guide table updated |
+| B1 | **Scope and audit.** `onto.scoped(Order={"customer_id": user.id})` adds the condition to every query, link step and action of that caller. `on_act` receives one record per action call: who, action, params, allowed or refused and the rule, result, time. | Operon | a scoped caller cannot read or act on another's row through any path (query, link, inverse, action), proven by tests; a refused action leaves a record |
+| B2 | **`draft` and `check`.** `draft(source)` reads a database's tables, columns and foreign keys (or CSV headers) and prints starting YAML. `check(onto)` runs the file against the real data: missing columns, links pointing at keys that do not exist, how many rows break each rule. Both also as `python -m operonx_ontology draft|check`. | Operon | `draft` on the ACME and BIRD databases loads with no error; `check` finds three planted faults |
+| B3 | **Better answers**: metrics declared once (`revenue: sum(total) where status = 'delivered'`), verified question → query examples put into `context()`, known values listed and `=` compared without case. Three separate changes, each kept only if it gains. | Operon | each: ACME or BIRD up, none down, on `inhouse` ($0) |
+| B4 | **Studio screen.** One Ontology screen per project: the map (objects and links; click one for its properties, rules, actions), a query box showing the SQL and the rows, the action record from B1, and `check`'s findings. Read-only. | studio | layout check 0 at 1280/800/400; shown on two projects; screenshots in the PR |
+| B5 | **Build with the assistant.** A guide chapter "Build an ontology from documents" (steps: read the documents, `draft` if there is a database, write objects → links → rules, run `check`, fix, list what it could not decide). The Ontology screen gets one "Build from documents" entry that starts an assistant session with the chosen files; the assistant's tools gain `ontology_check` and `open_ontology`, so the map redraws as the file changes. | Operon (guide), studio | see §3 |
+| B6 | **Postgres pushdown**: plain-table objects query the database directly instead of a SQLite copy. | Operon | measured first: only built if the copy costs more than it saves on a real table size |
+
+### What B5 looks like
+
+```
+owner: picks  docs/policy.pdf, docs/data_dictionary.xlsx   → "Build from documents"
+assistant: reads both, runs draft on the project's database
+           writes ontology.yaml  (Order, Customer, link customer, rule "only a pending order can be cancelled")
+           runs ontology_check   → "Order.customer_id: 3 rows point at no Customer"
+           fixes what it can; the screen shows the map and the diff
+           ends with the open questions: "Is 'tier' gold/silver only? the policy mentions platinum once"
+owner: reads the diff, answers, keeps or reverts
+```
+
+## 3. The B5 gate: is an assistant-built ontology good enough?
+
+Give the assistant only the ACME database and its written description, no hand-made file, and let it build.
+Then run the ACME bench on `inhouse` with its file.
+
+- Pass: within 3 of the hand-written file (20/44), the file loads, and `check` is clean.
+- The bench run is $0. The build is one assistant session on Sonnet; its cost is estimated and approved by
+  the owner before it runs.
+- If it fails, the write-up says which parts the assistant got wrong, and the guide chapter is fixed before
+  any more code.
+
+## 4. Order and cost
+
+B0 → B1 → B2 → B4 → B5, with B3 and B6 whenever a free slot comes, since each stands alone.
+
+| Phase | Size (guess) |
+|---|---|
+| B0 | half a day, mostly deletions |
+| B1 | one day |
+| B2 | one day |
+| B3 | half a day each, three of them |
+| B4 | two days |
+| B5 | one day plus the gate run |
+| B6 | decided after its measurement |
+
+Risks: scope has to hold on every path, so B1's tests enumerate the paths before the code is written; the
+studio screen must not grow an editor (B4 is read-only by decision B4).
