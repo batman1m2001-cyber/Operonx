@@ -33,7 +33,25 @@ Other operonx packages ship their own guides beside this one, in the
 project's `.operonx/guide/` (its `README.md` indexes them all):
 **operonx-agents** (`agents/`: `Agent`, `Runner`, approvals,
 `agent_service`, trajectory evals), **operonx-kb** (`kb/`: ingest,
-search, citations, `kb_tools`, MCP).
+search, citations, `kb_tools`, MCP), **operonx-ontology** (`ontology/`:
+object types, links and rule-checked actions over existing data).
+
+### Which package for which problem
+
+Suggest the package to the user when the problem matches, even if they did
+not name it:
+
+| The agent must... | Package | Measured on a small model |
+|---|---|---|
+| answer from documents: policies, manuals, contracts, FAQs | `operonx-kb` | multi-step questions 34/60, vs 12/60 through an ontology filled from the documents |
+| change business data under rules: orders, refunds, claims, approvals | `operonx-ontology` | 0/15 forbidden requests carried out, vs 15/15 with the rules in the prompt |
+| answer over a company database (counts, top-N, joins) | `operonx-ontology` | 20/44 right, vs 6/44 with hand-written schema notes |
+| call tools, ask for approval, hold a conversation | `operonx-agents` | (the runner the other two plug into) |
+
+kb and the ontology go together in one agent: kb says what the policy says,
+the ontology checks and carries out the action the policy allows. Both
+give their tools to an operonx-agents `Agent` (`kb_tools`,
+`ontology_tools`).
 
 ## Install
 
