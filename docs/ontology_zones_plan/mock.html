@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ontology Zones Mock</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #13111b; --panel: #1b1828; --edge: #312c49; --fg: #ece9f7; --mut: #9c96b8;
+  --lav: #b7a4f5; --lav2: #7c68d6; --z1: #191627; --z2: #221e36; --z3: #2c2746; --line: #6a6196;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  padding: 18px max(16px, env(safe-area-inset-right, 0px)) 28px max(16px, env(safe-area-inset-left, 0px)); }
+.wrap { max-width: 1060px; margin: 0 auto; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+h1 { font-size: 18px; margin: 0; font-weight: 650; }
+.stats { color: var(--mut); font-size: 12.5px; flex: 1 1 260px; min-width: 0; }
+.search { position: relative; flex: 0 1 260px; min-width: 180px; }
+.search input { width: 100%; background: var(--panel); border: 1px solid var(--edge); color: var(--fg); border-radius: 8px; padding: 7px 10px; font: inherit; }
+.search input:focus { outline: 2px solid var(--lav2); outline-offset: 1px; }
+.hits { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin-top: 4px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; }
+.crumbs { margin: 12px 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-height: 28px; color: var(--mut); font-size: 13px; }
+.crumbs button { color: var(--lav); padding: 3px 6px; border-radius: 6px; }
+.crumbs button:hover { background: var(--panel); }
+.crumbs .here { color: var(--fg); padding: 3px 6px; }
+button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+button:focus-visible { outline: 2px solid var(--lav2); outline-offset: -2px; }
+main { display: grid; grid-template-columns: minmax(0, 640px) minmax(260px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+.canvas { background: var(--panel); border: 1px solid var(--edge); border-radius: 12px; min-width: 0; }
+svg { display: block; width: 100%; height: auto; }
+.side { background: var(--panel); border: 1px solid var(--edge); border-radius: 12px; padding: 14px 14px 10px; min-width: 0; }
+.kind { color: var(--lav); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+.side h2 { font-size: 16px; margin: 2px 0 2px; overflow-wrap: anywhere; }
+.side .path, .side .meta { color: var(--mut); font-size: 12.5px; overflow-wrap: anywhere; }
+.side p { margin: 8px 0; }
+.side h3 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--mut); margin: 14px 0 4px; font-weight: 600; }
+.row { display: flex; gap: 8px; width: 100%; padding: 4px 6px; border-radius: 6px; white-space: nowrap; font-size: 13px; }
+.row span:first-child { overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+.row span + span { color: var(--mut); flex: none; font-variant-numeric: tabular-nums; }
+button.row:hover { background: var(--z3); }
+.more { color: var(--mut); font-size: 12px; padding: 4px 6px; }
+.note { color: var(--mut); font-size: 12px; margin-top: 12px; }
+
+.bgr { fill: transparent; }
+#svg { cursor: grab; touch-action: none; } #svg.drag { cursor: grabbing; }
+.z { stroke: var(--edge); stroke-width: 1; }
+.z.d1 { fill: var(--z1); } .z.d2 { fill: var(--z2); } .z.d3 { fill: var(--z3); }
+.z.child { cursor: pointer; }
+.z.in { pointer-events: none; stroke-opacity: .5; }
+.mini { fill: var(--line); opacity: .55; stroke: var(--edge); pointer-events: none; }
+.z.child:hover, .z.hot { stroke: var(--lav); stroke-width: 1.5; }
+.dim { opacity: .3; }
+.ah { fill: var(--lav); }
+.tb.dim { opacity: .2; }
+.tl.far { stroke-dasharray: 4 3; }
+.tb.out rect { stroke: var(--lav); stroke-dasharray: 4 3; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 2px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 8px; font-size: 12.5px; }
+.facts dt { color: var(--mut); } .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; } .facts button { color: var(--lav); }
+.row i { color: var(--mut); font-style: normal; } .row .else { color: var(--lav); }
+.key { font-size: 10px; font-weight: 600; color: var(--lav); border: 1px solid var(--lav2); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+details.away u { text-decoration: none; color: var(--mut); display: inline-block; width: 12px; transition: transform .12s; } details.away[open] u { transform: rotate(90deg); }
+details.away summary { list-style: none; cursor: pointer; } details.away summary::-webkit-details-marker { display: none; }
+details.away[open] summary { color: var(--lav); } details.away > button.row, details.away > .more { padding-left: 24px; font-size: 12.5px; }
+.agg { stroke: var(--line); fill: none; stroke-linecap: round; }
+.agg { opacity: .6; } .agg.hot { stroke: var(--lav); opacity: 1; } .agg.dim { opacity: .15; }
+.count { display: none; pointer-events: none; } .count.show { display: inline; }
+.pill rect { fill: var(--bg); stroke: var(--edge); }
+.pill text, .rim text { font-size: 11.5px; text-anchor: middle; fill: var(--fg); }
+.pill text { fill: var(--mut); font-size: 10.5px; }
+.rim { cursor: pointer; }
+.rim rect { fill: var(--bg); stroke: var(--line); }
+.rim tspan { fill: var(--mut); }
+.tl { stroke: var(--line); stroke-width: 1; opacity: .7; } .tl.on { stroke: var(--lav); stroke-width: 1.6; opacity: 1; }
+.tb { cursor: pointer; }
+.tb rect { fill: var(--bg); stroke: var(--edge); }
+.tb text { font-size: 11.5px; text-anchor: middle; fill: var(--fg); }
+.tb tspan { fill: var(--mut); }
+.tb.base rect { stroke: var(--lav2); }
+.tb:hover rect, .tb.near rect { stroke: var(--lav); }
+.tb.on rect { fill: var(--lav2); stroke: var(--lav); }
+.tb.on tspan { fill: var(--fg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Ontology</h1>
+    <div class="stats" id="stats"></div>
+    <div class="search">
+      <input id="q" type="search" placeholder="Find a type or a zone" autocomplete="off" aria-label="Find a type or a zone">
+      <div class="hits" id="hits" hidden></div>
+    </div>
+  </header>
+  <nav class="crumbs" id="crumbs" aria-label="Zone path"></nav>
+  <main>
+    <div class="canvas"><svg id="svg" viewBox="0 0 640 640" role="img" aria-label="Map of ontology zones"></svg></div>
+    <aside class="side" id="side"></aside>
+  </main>
+  <div class="note">Mock with generated bank data. A circle is a zone, a name tag is a type. Click a circle to go in, the empty area to go out; drag to move the view. Pointing at a zone or a type shows what it links to; clicking a type keeps it.</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script>
+const W = 640, NS = 'http://www.w3.org/2000/svg';
+const hash = s => { let x = 2166136261; for (const c of s) x = Math.imul(x ^ c.charCodeAt(0), 16777619); return x >>> 0; };
+const words = s => s.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+const kebab = s => words(s).replace(/ /g, '-');
+const snake = s => words(s).replace(/ /g, '_');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const SUF = ['Application', 'Schedule', 'Limit', 'Fee', 'Event', 'Document', 'Status', 'History', 'Rule', 'Report', 'Type'];
+const BLOCKS = {
+  retail: ['Products and service for individual customers.', 'Retail Banking', {
+    lending: ['Loan', 'Mortgage', 'Overdraft', 'Collateral'], cards: ['CreditCard', 'DebitCard', 'Statement', 'Reward'],
+    deposits: ['Account', 'TermDeposit', 'Transaction', 'Interest'], wealth: ['Portfolio', 'Fund', 'Advisory', 'Insurance'],
+    channels: ['MobileSession', 'BranchVisit', 'AtmUse', 'CallCenter'], onboarding: ['Prospect', 'KycCheck', 'Consent', 'Welcome'] }],
+  corporate: ['Credit, trade and cash services for companies.', 'Corporate Banking', {
+    credit: ['Facility', 'Syndication', 'Guarantee', 'Covenant'], trade: ['LetterOfCredit', 'Shipment', 'Invoice', 'Factoring'],
+    cash: ['Sweep', 'Payroll', 'Collection', 'Liquidity'], leasing: ['Lease', 'Asset', 'Residual', 'Vendor'],
+    coverage: ['Relationship', 'Pitch', 'Mandate', 'Pricing'] }],
+  treasury: ['Markets, funding and the balance sheet.', 'Treasury', {
+    markets: ['FxDeal', 'Bond', 'Swap', 'Repo'], funding: ['Issuance', 'Interbank', 'Reserve', 'Maturity'],
+    alm: ['Gap', 'Hedge', 'Curve', 'Stress'], positions: ['Position', 'Book', 'Valuation', 'Margin'] }],
+  risk: ['Credit, market and operational risk, compliance and fraud.', 'Risk Management', {
+    credit: ['Rating', 'Exposure', 'Provision', 'Watchlist'], market: ['ValueAtRisk', 'Sensitivity', 'Scenario', 'Backtest'],
+    operational: ['Incident', 'Control', 'Loss', 'Audit'], compliance: ['Sanction', 'Alert', 'Case', 'Filing'],
+    fraud: ['Detection', 'Chargeback', 'Blocklist', 'Device'] }],
+  operations: ['Payments, reconciliation and servicing.', 'Operations', {
+    payments: ['Payment', 'Clearing', 'Settlement', 'Reversal'], reconciliation: ['Ledger', 'Break', 'Match', 'Adjustment'],
+    servicing: ['Request', 'Complaint', 'Refund', 'Closure'], documents: ['Contract', 'Scan', 'Signature', 'Archive'],
+    vendors: ['Supplier', 'PurchaseOrder', 'Sla', 'Bill'] }],
+  shared: ['Types every other zone uses.', 'Data Office', {
+    party: ['Customer', 'Household', 'Company', 'Employee'], reference: ['Currency', 'Country', 'Product', 'Calendar'],
+    org: ['Branch', 'Region', 'CostCenter', 'Team'], identity: ['User', 'Role', 'Permission', 'Session'] }],
+};
+
+// ---- data: zones, types, links
+const types = [], links = [], bases = [];
+const root = { name: 'All zones', desc: 'Every zone of the ontology.', children: Object.entries(BLOCKS).map(([b, [desc, owner, depts]]) => ({
+  name: b, desc, owner, children: Object.entries(depts).map(([d, groups]) => ({
+    name: d, desc: `The ${d} area of ${b}.`, owner, children: groups.map(base => {
+      const g = { name: kebab(base), desc: `A ${words(base)} and the records around it.`, owner, types: [] };
+      const n = 6 + hash(b + d + base) % 5, start = hash(base) % SUF.length;
+      const names = [base, ...Array.from({ length: n }, (_, i) => base + SUF[(start + i) % SUF.length])];
+      names.forEach((name, i) => {
+        const extra = ['amount decimal', 'currency str', 'owner_id int', 'score float'][hash(name) % 4];
+        const t = { name, g, base: i === 0, id: `${b}.${d}.${g.name}.${name}`,
+          desc: i ? `The ${words(name.slice(base.length))} of a ${words(base)}.` : `A ${words(base)}.`,
+          props: i ? ['id int', `${snake(base)}_id int`, 'at date', extra] : ['id int', 'name str', 'status enum', 'created_at date', extra] };
+        g.types.push(t); types.push(t);
+        if (i) links.push({ from: t, to: g.types[0], name: snake(base) });
+        if (i > 1 && hash(name) % 3 === 0) links.push({ from: t, to: g.types[i - 1], name: snake(g.types[i - 1].name.slice(base.length)) });
+      });
+      bases.push(g.types[0]);
+      return g;
+    }) })) })) };
+const customer = types.find(t => t.name === 'Customer');
+bases.forEach((t, i) => {
+  const block = t.id.split('.')[0];
+  if (block !== 'shared') links.push({ from: t, to: customer, name: 'holder' });
+  const sib = bases[i - i % 4 + (i + 1) % 4];
+  links.push({ from: t, to: sib, name: snake(sib.name) });
+  const far = bases[(i + 4 + hash(t.name) % (bases.length - 8)) % bases.length];
+  if (far !== t) links.push({ from: t, to: far, name: snake(far.name) });
+});
+
+const hier = d3.hierarchy(root).sum(d => d.types ? d.types.length : 0);
+d3.pack().size([W, W]).padding(d => [84, 34, 14][d.depth] || 4)(hier);
+// divisions sit apart: each one shrinks about its own centre
+hier.children.forEach(c => c.descendants().forEach(n => { n.x = c.x + (n.x - c.x) * 0.84; n.y = c.y + (n.y - c.y) * 0.84; n.r *= 0.84; }));
+const zones = hier.descendants();
+zones.forEach(n => { n.path = n.ancestors().reverse().slice(1).map(a => a.data.name).join('.'); if (n.data.types) n.data.node = n; });
+const zoneAt = Object.fromEntries(zones.map(n => [n.path, n])), typeAt = Object.fromEntries(types.map(t => [t.id, t]));
+links.forEach(l => { l.fg = l.from.g.node; l.tg = l.to.g.node; });
+const KIND = ['Ontology', 'Division', 'Department', 'Group'];
+const childOf = (F, n) => { while (n && n.parent !== F) n = n.parent; return n; };
+const inside = (Z, n) => n.ancestors().includes(Z);
+
+document.getElementById('stats').textContent =
+  `${types.length.toLocaleString()} types · ${links.length.toLocaleString()} links · ${hier.children.length} divisions · ` +
+  `${zones.filter(n => n.depth === 2).length} departments · ${zones.filter(n => n.depth === 3).length} groups`;
+
+// ---- drawing
+const svg = document.getElementById('svg');
+const el = (tag, attrs, parent, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  (parent || svg).appendChild(e); return e;
+};
+el('rect', { class: 'bgr', width: W, height: W }).addEventListener('click', () => focus.parent && go(focus.parent));
+const mk = el('marker', { id: 'ah', viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 9, markerHeight: 9, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' }, el('defs', {}));
+el('path', { d: 'M0 0L8 4L0 8z', class: 'ah' }, mk);
+const gBack = el('g', {}), gLines = el('g', {}), gZones = el('g', {}), gHover = el('g', { 'pointer-events': 'none' }), gOver = el('g', {});
+zones.slice(1).forEach(n => {
+  n.el = el('circle', { class: `z d${n.depth}` }, gZones);
+  n.el.addEventListener('click', () => go(childOf(focus, n) || focus.parent || focus));
+  n.el.addEventListener('mouseenter', () => n.parent === focus && hot(n));
+  n.el.addEventListener('mouseleave', () => hot(null));
+});
+
+let focus = hier, picked = null, view = [W / 2, W / 2, W], scene = [], aggs = [], raf = 0;
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function spot(g, i) {            // where a type sits inside its group, in map units
+  if (!i) return [g.x, g.y];
+  const a = -Math.PI / 2 + (i - 1) / (g.data.types.length - 1) * 2 * Math.PI;
+  return [g.x + Math.cos(a) * g.r * 0.5, g.y + Math.sin(a) * g.r * 0.56];
+}
+// the point where the line from A meets the name tag around B (hw wide each side, 10 high)
+const clip = (A, B, hw) => { const dx = B[0] - A[0], dy = B[1] - A[1], t = Math.min(1, (hw + 3) / (Math.abs(dx) || 1e-9), 13 / (Math.abs(dy) || 1e-9)); return [B[0] - dx * t, B[1] - dy * t]; };
+const tagw = (t, mute) => ((t.name + (mute || '')).length * 6.3 + 16) / 2;
+function pill(cls, parent, text, mute) {
+  const g = el('g', { class: cls }, parent), w = (text.length + (mute ? mute.length : 0)) * 6.3 + 16;
+  el('rect', { x: -w / 2, y: -10, width: w, height: 20, rx: 10 }, g);
+  const t = el('text', { y: 4 }, g, text);
+  if (mute) el('tspan', {}, t, mute);
+  return g;
+}
+function hot(n) {
+  const near = new Set(n ? [n] : []);
+  aggs.forEach(a => { const on = n && (a.a === n || a.b === n); if (on) near.add(a.a).add(a.b);
+    a.line.classList.toggle('hot', !!on); a.line.classList.toggle('dim', !!n && !on); a.pill.classList.toggle('show', !!on); });
+  (focus.children || []).forEach(c => { c.el.classList.toggle('dim', !!n && !near.has(c)); c.rim && c.rim.classList.toggle('dim', !!n && !near.has(c)); });
+}
+function build(kEnd) {
+  gOver.replaceChildren(); gLines.replaceChildren(); gHover.replaceChildren(); scene = []; aggs = [];
+  const kids = focus.children || [];
+  zones.slice(1).forEach(n => {
+    const rel = n.depth - focus.depth, show = n === focus || (inside(focus, n) && rel <= 2);
+    n.el.style.display = show ? '' : 'none';
+    n.el.setAttribute('class', `z d${n.depth}${rel === 1 && show ? ' child' : rel === 2 ? ' in' : ''}`);
+    (n === focus ? gBack : gZones).appendChild(n.el);   // lines run over the focus, under its children
+  });
+  // one line per pair of child zones, with the number of links it stands for
+  const pairs = new Map();
+  links.forEach(l => {
+    const a = childOf(focus, l.fg), b = childOf(focus, l.tg);
+    if (!a || !b || a === b) return;
+    const key = a.path < b.path ? a.path + '|' + b.path : b.path + '|' + a.path;
+    pairs.set(key, (pairs.get(key) || 0) + 1);
+  });
+  pairs.forEach((n, key) => {
+    const [a, b] = key.split('|').map(p => zoneAt[p]);
+    const line = el('line', { class: 'agg', 'stroke-width': (1 + Math.log2(n) * 0.55).toFixed(2) }, gLines);
+    const p = pill('pill count', gOver, String(n));
+    aggs.push({ a, b, line, pill: p });
+    scene.push((P, k) => {
+      const A = P(a.x, a.y), B = P(b.x, b.y), d = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, u = [(B[0] - A[0]) / d, (B[1] - A[1]) / d];
+      const s = [A[0] + u[0] * a.r * k, A[1] + u[1] * a.r * k], e = [B[0] - u[0] * b.r * k, B[1] - u[1] * b.r * k];
+      line.setAttribute('x1', s[0]); line.setAttribute('y1', s[1]); line.setAttribute('x2', e[0]); line.setAttribute('y2', e[1]);
+      p.setAttribute('transform', `translate(${(s[0] + e[0]) / 2},${(s[1] + e[1]) / 2})`);
+    });
+  });
+  kids.forEach(c => {
+    c.rim = pill('rim', gOver, c.data.name, ' · ' + c.value);
+    c.rim.addEventListener('click', () => go(c));
+    c.rim.addEventListener('mouseenter', () => hot(c)); c.rim.addEventListener('mouseleave', () => hot(null));
+    scene.push((P, k) => { const p = P(c.x, c.y - c.r); c.rim.setAttribute('transform', `translate(${p[0]},${Math.max(12, p[1])})`); });
+  });
+  // a group seen from outside: its types as small blank tags, so no circle is empty
+  kids.filter(c => c.data.types).forEach(c => c.data.types.forEach((t, i) => {
+    const m = el('rect', { class: 'mini', rx: 2 }, gHover);
+    scene.push((P, k) => { const p = P(...spot(c, i)), w = Math.min(22, c.r * k * 0.3), h = w * 0.36;
+      m.setAttribute('x', p[0] - w / 2); m.setAttribute('y', p[1] - h / 2); m.setAttribute('width', w); m.setAttribute('height', h); });
+  }));
+  if (!focus.data.types) return;
+  // inside a group: every type is a box, links inside the group are lines
+  const ts = focus.data.types, at = new Map(ts.map((t, i) => [t, i]));
+  const outN = t => links.filter(l => (l.from === t) !== (l.to === t) && !(at.has(l.from) && at.has(l.to))).length;
+  const hw = new Map(ts.map(t => [t, tagw(t, outN(t) ? ` ↗${outN(t)}` : '')]));
+  const gl = el('g', {}, gOver), gb = el('g', {}, gOver), gn = el('g', { 'pointer-events': 'none' }, gOver), tls = [], tbs = [];
+  links.filter(l => at.has(l.from) && at.has(l.to)).forEach(l => {
+    const line = el('line', { class: 'tl', 'marker-end': 'url(#ah)' }, gl), name = pill('pill count', gn, l.name);
+    tls.push({ l, line, name });
+    scene.push(P => {
+      const a = P(...spot(focus, at.get(l.from))), b = P(...spot(focus, at.get(l.to)));
+      const s0 = clip(b, a, hw.get(l.from)), e = clip(a, b, hw.get(l.to));
+      line.setAttribute('x1', s0[0]); line.setAttribute('y1', s0[1]); line.setAttribute('x2', e[0]); line.setAttribute('y2', e[1]);
+      name.setAttribute('transform', `translate(${(a[0] + b[0]) / 2},${(a[1] + b[1]) / 2})`);
+    });
+  });
+  const outs = [];
+  ts.forEach((t, i) => {
+    const mine = links.filter(l => (l.from === t) !== (l.to === t) && !(at.has(l.from) && at.has(l.to))).slice(0, 10);
+    mine.forEach((l, j) => {
+      const o = l.from === t ? l.to : l.from, half = Math.ceil(mine.length / 2), top = j < half, n = top ? half : mine.length - half, a = (top ? -1 : 1) * (Math.PI / 4 + ((top ? j : j - half) + 0.5) / n * Math.PI / 2);
+      const g = el('g', { class: 'tb out', display: 'none' }, gb), line = el('line', { class: 'tl on far', display: 'none' }, gl);
+      line.setAttribute(l.from === t ? 'marker-end' : 'marker-start', 'url(#ah)');
+      const zone = o.g.node.parent.path, w = (o.name.length + zone.length + 3) * 6.3 + 16;
+      pill('tag', g, o.name, ' · ' + zone);
+      g.addEventListener('click', () => go(o.g.node, o));
+      outs.push({ t, g, line });
+      scene.push(P => {
+        const A = P(...spot(focus, i)), B = P(focus.x + Math.cos(a) * focus.r * 0.62, focus.y + Math.sin(a) * focus.r * 0.86);
+        B[0] = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, B[0]));
+        B[1] += (top ? -1 : 1) * ((top ? j : j - half) % 2) * 24;     // neighbours step apart, their tags are wide
+        const s0 = clip(B, A, hw.get(t)), e = clip(A, B, w / 2);
+        line.setAttribute('x1', s0[0]); line.setAttribute('y1', s0[1]); line.setAttribute('x2', e[0]); line.setAttribute('y2', e[1]);
+        g.setAttribute('transform', `translate(${B[0]},${B[1]})`);
+      });
+    });
+  });
+  const mark = t => {
+    outs.forEach(o => { const d = o.t === t ? '' : 'none'; o.g.setAttribute('display', d); o.line.setAttribute('display', d); });            // the hovered type, or the picked one: its links named, the rest dimmed
+    const nb = new Set(t ? [t] : []);
+    tls.forEach(x => { const on = !!t && (x.l.from === t || x.l.to === t); if (on) nb.add(x.l.from).add(x.l.to);
+      x.line.classList.toggle('on', on); x.name.classList.toggle('show', on && x.l.name.replace(/_/g, '') !== x.l.to.name.toLowerCase()); x.line.style.opacity = t && !on ? .2 : ''; });
+    tbs.forEach(b => { b.g.classList.toggle('near', nb.has(b.t) && b.t !== picked); b.g.classList.toggle('dim', !!t && !nb.has(b.t)); });
+  };
+  ts.forEach((t, i) => {
+    const out = outN(t), g = el('g', { class: 'tb' + (t.base ? ' base' : '') + (t === picked ? ' on' : '') }, gb);
+    pill('tag', g, t.name, out ? ` ↗${out}` : '');
+    g.addEventListener('click', () => go(focus, t === picked ? null : t));
+    g.addEventListener('mouseenter', () => mark(t)); g.addEventListener('mouseleave', () => mark(picked));
+    tbs.push({ t, g });
+    scene.push(P => { const p = P(...spot(focus, i)); g.setAttribute('transform', `translate(${p[0]},${p[1]})`); });
+  });
+  mark(picked);
+}
+function render() {
+  const k = W / view[2], P = (x, y) => [(x - view[0]) * k + W / 2, (y - view[1]) * k + W / 2];
+  zones.slice(1).forEach(n => {
+    if (n.el.style.display === 'none') return;
+    const p = P(n.x, n.y); n.el.setAttribute('cx', p[0]); n.el.setAttribute('cy', p[1]); n.el.setAttribute('r', n.r * k);
+  });
+  scene.forEach(f => f(P, k));
+}
+function go(node, type) {
+  focus = node; picked = type || null;
+  let target = [node.x, node.y, node.r * 2 * 1.14];
+  if (!node.depth) {             // the top level fits its divisions, not the circle around them
+    const c = node.children, x0 = Math.min(...c.map(n => n.x - n.r)), x1 = Math.max(...c.map(n => n.x + n.r));
+    const y0 = Math.min(...c.map(n => n.y - n.r)), y1 = Math.max(...c.map(n => n.y + n.r));
+    target = [(x0 + x1) / 2, (y0 + y1) / 2 - 6, Math.max(x1 - x0, y1 - y0 + 24) * 1.03];
+  }
+  build(W / target[2]);
+  const i = d3.interpolateZoom(view, target), dur = still ? 0 : 420, t0 = performance.now();
+  cancelAnimationFrame(raf);
+  (function step(now) {
+    const u = dur ? Math.min(1, Math.max(0, (now - t0) / dur)) : 1;
+    view = i(d3.easeCubicInOut(u)); render();
+    if (u < 1) raf = requestAnimationFrame(step);
+  })(t0);
+  crumbs(); side();
+}
+
+// ---- crumbs and the side panel
+function crumbs() {
+  const chain = focus.ancestors().reverse();
+  document.getElementById('crumbs').innerHTML = chain.map((n, i) => {
+    const name = esc(i ? n.data.name : 'All zones'), last = i === chain.length - 1 && !picked;
+    return last ? `<span class="here">${name}</span>` : `<button data-zone="${esc(n.path)}">${name}</button>`;
+  }).concat(picked ? [`<span class="here">${esc(picked.name)}</span>`] : []).join('<span>›</span>');
+}
+const rows = (items, max = 12) => items.slice(0, max).join('') + (items.length > max ? `<div class="more">and ${items.length - max} more</div>` : '');
+function side() {
+  const box = document.getElementById('side');
+  const facts = o => `<dl class="facts">${Object.entries(o).filter(e => e[1]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  const trail = n => n.ancestors().reverse().slice(1).map(z => `<button data-zone="${esc(z.path)}">${esc(z.data.name)}</button>`).join(' › ');
+  if (picked) {
+    const t = picked, out = links.filter(l => l.from === t), inn = links.filter(l => l.to === t);
+    const link = (l, o, arrow) => `<button class="row" data-type="${esc(o.id)}"><span>${arrow} ${esc(o.name)}${l.name.replace(/_/g, '') !== l.to.name.toLowerCase() ? ` <i>as ${esc(l.name)}</i>` : ''}</span>${o.g === t.g ? '<span>same group</span>' : `<span class="else">${esc(o.g.node.parent.path)}</span>`}</button>`;
+    box.innerHTML = `<div class="kind">Object type</div><h2>${esc(t.name)}</h2><p>${esc(t.desc)}</p>
+      ${facts({ Zone: trail(t.g.node), Owner: esc(t.g.node.data.owner || ''), Links: `${out.length} to other types · ${inn.length} from other types` })}
+      <h3>Properties · ${t.props.length}</h3>${t.props.map((p, i) => { const [n, ty] = p.split(' '); return `<div class="row"><span>${n}${i ? '' : ' <b class="key">key</b>'}</span><span>${ty}</span></div>`; }).join('')}
+      <h3>Links to · ${out.length}</h3>${rows(out.map(l => link(l, l.to, '→'))) || '<div class="more">This type links to nothing.</div>'}
+      <h3>Linked from · ${inn.length}</h3>${rows(inn.map(l => link(l, l.from, '←')), 8) || '<div class="more">Nothing links to this type.</div>'}`;
+    return;
+  }
+  const Z = focus, anc = new Set(Z.ancestors()), away = new Map(), list = new Map();
+  links.forEach(l => {
+    const a = inside(Z, l.fg), b = inside(Z, l.tg);
+    if (a === b) return;
+    const other = (a ? l.tg : l.fg).ancestors().reverse().find(n => !anc.has(n));
+    away.set(other, (away.get(other) || 0) + 1);
+    if (!list.has(other)) list.set(other, []);
+    list.get(other).push(`<button class="row" data-type="${esc((a ? l.from : l.to).id)}"><span>${esc(l.from.name)} → ${esc(l.to.name)}</span><span>${esc(l.name)}</span></button>`);
+  });
+  const kids = Z.children
+    ? Z.children.slice().sort((a, b) => b.value - a.value).map(c => `<button class="row" data-zone="${esc(c.path)}"><span>${esc(c.data.name)}</span><span>${c.value} types</span></button>`)
+    : Z.data.types.map(t => `<button class="row" data-type="${esc(t.id)}"><span>${esc(t.name)}</span><span>${t.props.length} properties</span></button>`);
+  const far = [...away].sort((a, b) => b[1] - a[1]).map(([n, c]) => `<details class="away"><summary class="row"><span><u>▸</u> ${esc(n.path)}</span><span>${c} ${c > 1 ? 'links' : 'link'}</span></summary>${rows(list.get(n), 8)}<button class="row" data-zone="${esc(n.path)}"><span>Open ${esc(n.path)}</span><span>›</span></button></details>`);
+  box.innerHTML = `<div class="kind">${KIND[Z.depth]}</div><h2>${esc(Z.path || 'All zones')}</h2>
+    <p>${esc(Z.data.desc)}</p>
+    ${facts({ Owner: esc(Z.data.owner || ''), Holds: `${Z.value.toLocaleString()} types${Z.children ? ` in ${Z.leaves().length} groups` : ''}`, Outside: Z.depth ? `${[...away.values()].reduce((x, y) => x + y, 0)} links to ${away.size} other zones` : '' })}
+    <h3>Inside · ${kids.length}</h3>${rows(kids, 14)}
+    ${Z.depth ? `<h3>Links to other zones · open one to see them</h3>${rows(far, 8) || '<div class="more">none</div>'}` : ''}`;
+}
+function jump(e) {
+  const b = e.target.closest('[data-zone],[data-type]');
+  if (!b) return;
+  if (b.dataset.type) { const t = typeAt[b.dataset.type]; go(t.g.node, t); } else go(zoneAt[b.dataset.zone]);
+  hits.hidden = true;
+}
+// drag the map to move the view; a drag is not a click
+{ const svg = document.getElementById('svg'); let d = null, moved = false;
+  svg.addEventListener('pointerdown', e => { d = [e.clientX, e.clientY, view[0], view[1]]; moved = false; });
+  addEventListener('pointermove', e => {
+    if (!d) return;
+    const dx = e.clientX - d[0], dy = e.clientY - d[1];
+    if (!moved && Math.hypot(dx, dy) < 5) return;
+    moved = true; svg.classList.add('drag'); cancelAnimationFrame(raf);
+    const u = view[2] / svg.getBoundingClientRect().width;
+    view = [d[2] - dx * u, d[3] - dy * u, view[2]]; render();
+  });
+  addEventListener('pointerup', () => { d = null; svg.classList.remove('drag'); });
+  svg.addEventListener('click', e => { if (moved) { e.stopPropagation(); moved = false; } }, true);
+}
+document.getElementById('side').addEventListener('click', jump);
+document.getElementById('crumbs').addEventListener('click', jump);
+
+// ---- search
+const q = document.getElementById('q'), hits = document.getElementById('hits');
+function find() {
+  const s = q.value.trim().toLowerCase();
+  if (!s) { hits.hidden = true; return; }
+  const zs = zones.slice(1).filter(n => n.data.name.includes(s)).slice(0, 3)
+    .map(n => `<button class="row" data-zone="${esc(n.path)}"><span>${esc(n.data.name)}</span><span>${KIND[n.depth].toLowerCase()} · ${esc(n.parent.path || 'top')}</span></button>`);
+  const ts = types.filter(t => t.name.toLowerCase().includes(s)).sort((a, b) => a.name.length - b.name.length).slice(0, 7)
+    .map(t => `<button class="row" data-type="${esc(t.id)}"><span>${esc(t.name)}</span><span>${esc(t.g.node.parent.path)}</span></button>`);
+  hits.innerHTML = zs.concat(ts).join('') || '<div class="more">Nothing found</div>';
+  hits.hidden = false;
+}
+q.addEventListener('input', find);
+q.addEventListener('focus', find);
+q.addEventListener('keydown', e => {
+  if (e.key === 'Escape') hits.hidden = true;
+  if (e.key === 'Enter') { const b = hits.querySelector('button'); if (b && !hits.hidden) b.click(); }
+});
+hits.addEventListener('click', jump);
+document.addEventListener('click', e => { if (!e.target.closest('.search')) hits.hidden = true; });
+
+go(hier);
+</script>
+</body>
+</html>
