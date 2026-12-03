@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built); **Z-D gate FAILED, fallback Z5 taken** (its tools and navigation merged, see Z-D as built) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -304,3 +304,51 @@ outline, no other zone's types in `describe()` or the tool enums. The links stay
 query that steps into another zone still runs. The insurance context differs from ACME alone only
 in its head ("Ontology insurance" for "Ontology acme_insurance"). This replaces Z5's "one link
 away" for what a model sees; Z-D's describe navigation is where other zones get found.
+
+## Z-D as built
+
+**Gate not met; the fallback is taken.** ACME inside the 1,000-type bank, whole ontology, inhouse,
+3 runs, needed within 2 of ACME alone:
+
+| build | inside 1,000 | ACME alone | needed |
+|---|---|---|---|
+| the three changes of §3 | 13, 13, 13 / 44 | 19, 19, 19 | ≥ 17 |
+| plus plurals in the word score (`policies` → `policy`) | 14, 14, 14 / 44 | 20, 20, 19 | ≥ 18 |
+
+Why, from the runs (the model answers the same way every run):
+
+- **The word score cannot pick ACME's types out of 1,000.** "How many policies do we have?" scored
+  every type 0 (`policies` did not match `Policy`), so the context opened on the first types in file
+  order. With plurals matched, generated look-alikes (`CorporatePremiumDocument`, `OperationsClaim…`)
+  still outscore `Party` and `Premium` on about 18 questions, which then lack the block they need.
+- **Some prompts pass 8,192 tokens** on the inhouse model and get a 400.
+- **The zones tail misleads:** "insurance (6 types)" led the model to `query(object="insurance")`.
+
+Per §3 the fallback is Z5 alone: an agent is given a zone (`onto.zone("insurance")`: 19/44, Z-C).
+The plurals change is not kept: it did not pass the gate and it reordered blocks below 60 types.
+
+What is merged, because a whole ontology must still be usable by a model, even if not as well as a
+zone:
+
+- **No `enum` of type names past 60** (`tools.ENUM_MAX`). Tool schemas: **341 tokens** at 300 and at
+  1,000 types (13,260 before); a wrong name says "(N of them: describe finds them)".
+- **`describe` navigates past 60:** no argument lists the top zones (138 tokens at 1,000; 49,354
+  before), a zone lists its child zones and own types, other words list the 10 best-scoring types
+  with their zone, and a miss suggests the closest name.
+- **`context` ends with the top zones** instead of "… and N more" when the ontology has zones and
+  does not fit.
+- **Below 60 types nothing changes:** the 1,503 Z-B snapshot outputs are byte-identical except
+  `describe("Nope")` on the 300-type bank (it no longer lists 300 names). `zone("insurance")`'s
+  context for all 44 questions and its tool schemas are byte-identical to main, so Z-C's 19/44 holds.
+- `benchmarks/run.py --inside N` loads the bank as a directory (zones), as an agent would.
+
+```
+before (1,000 types)                       after
+describe+query schemas   13,260 tokens  →  341
+describe()               49,354 tokens  →  138: "corporate (190 types): Products and services for companies." …
+describe("claim payment") error         →  10 best types, "Claim: A claim made on a policy. … [zone insurance]"
+context tail             "… and 9xx more" → "Zones (describe one to see what is in it): …"
+```
+
+If a whole-ontology agent is wanted later, the measured gap is choosing types, not fitting them:
+§4's embedding index is the next thing to measure, and it costs credit.

@@ -148,12 +148,11 @@ def _ontology(name: str, inside: int = 0, zone: str = ""):
     s = SETS[name]
     if inside and name != "acme":
         raise SystemExit("--inside is built for acme only")
-    if zone:
+    if inside:  # the bank as a directory of zones, the whole of it or one zone
         root = Path(tempfile.mkdtemp(prefix="bank")) / "bank"
         scale.write_dir(scale.bank(inside, acme=True), root)
-        return onto.load(root, sources={"default": s["db"]}).zone(zone)
-    if inside:
-        return onto.load(scale.flat(scale.bank(inside, acme=True)), sources={"default": s["db"]})
+        whole = onto.load(root, sources={"default": s["db"]})
+        return whole.zone(zone) if zone else whole
     return onto.load(s["ontology"], sources={"default": s["db"]})
 
 

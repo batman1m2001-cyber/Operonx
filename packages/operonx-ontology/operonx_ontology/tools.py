@@ -1,7 +1,8 @@
 """The ontology's tools, as plain functions with JSON schemas.
 
 ``describe(object)`` gives one object type's properties and steps (or the
-list of object types); ``query(object, select, where, order_by, limit)``
+list of object types; past :data:`ENUM_MAX` types it also takes a zone or
+words, and lists zones); ``query(object, select, where, order_by, limit)``
 runs a structured query (:mod:`operonx_ontology.query`). A query the
 ontology refuses raises :class:`~operonx_ontology.errors.QueryError`
 whose message names what exists, so the model can fix the call.
@@ -19,14 +20,16 @@ operonx-agents tools.
 
 from __future__ import annotations
 
+import difflib
 import inspect
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
-from operonx_ontology.context import block, outline
+from operonx_ontology.context import block, outline, score, zone_line
 from operonx_ontology.errors import Problem, QueryError
 
 if TYPE_CHECKING:
+    from operonx_ontology.model import Spec
     from operonx_ontology.ontology import Ontology
 
 __all__ = ["ToolDef", "action_tools", "read_tools"]
@@ -53,21 +56,51 @@ QUERY_HELP = (
 )
 
 
+ENUM_MAX = 60
+DESCRIBE_HELP = (
+    "Show an object type's properties and steps (paths to related objects). "
+    "Without an object, list the object types."
+)
+DESCRIBE_FIND = (
+    "Show an object type's properties and steps (paths to related objects). `object` is an "
+    "object type, a zone (lists what is in it) or a few words (finds the object types they "
+    "name). Without it, list the zones."
+)
+
+
+def _navigate(spec: "Spec", arg: str, starts: List[str]) -> str:
+    """``describe`` past ENUM_MAX types: the top zones, a zone's contents, or the
+    object types the words name best (docs/ONTOLOGY_ZONES_PLAN.md §3)."""
+    zones, where = spec.zones, spec.zone_of
+    if not arg or arg in zones:
+        kids = [p for p, z in zones.items() if (z.parent == arg if arg else z.parent not in zones)]
+        own = [outline(spec, n) for n in starts if where.get(n, "") == arg]
+        return "\n".join([*(zone_line(spec, p) for p in kids), *own])
+    scores = score(spec, arg)
+    found = sorted((n for n in starts if scores[n] > 0), key=lambda n: -scores[n])[:10]
+    if not found:
+        near = difflib.get_close_matches(arg, [*starts, *zones], n=1)
+        hint = f"; did you mean {near[0]!r}?" if near else ""
+        raise QueryError([Problem(f"no object type, zone or match for {arg!r}{hint}")])
+    return "\n".join(outline(spec, n) + (f" [zone {where[n]}]" * (n in where)) for n in found)
+
+
 def read_tools(onto: "Ontology") -> List[ToolDef]:
     spec = onto.spec
-    names = list(spec.objects)
     away = set(spec.outside)  # a zone view's neighbours: reachable by steps, not started from
-    starts = [n for n in names if n not in away]
+    starts = [n for n in spec.objects if n not in away]
+    # Up to ENUM_MAX types the schemas name them; above, describe finds them (Z-D).
+    big = len(starts) > ENUM_MAX
 
     def describe(object: str = "") -> str:  # noqa: A002 - the model's word for it
         """One object type's properties and steps; with no object, all of them in one line each."""
+        if object in spec.objects:
+            return block(spec, object)
+        if big:
+            return _navigate(spec, object, starts)
         if not object:
             return "\n".join(outline(spec, n) for n in starts)
-        if object not in spec.objects:
-            raise QueryError(
-                [Problem(f"no object type {object!r} (there are: {', '.join(starts)})")]
-            )
-        return block(spec, object)
+        raise QueryError([Problem(f"no object type {object!r} (there are: {', '.join(starts)})")])
 
     def query(
         object: str,  # noqa: A002
@@ -82,15 +115,12 @@ def read_tools(onto: "Ontology") -> List[ToolDef]:
         return onto.query(q).as_dict()
 
     strings = {"type": "array", "items": {"type": "string"}}
+    names: Dict[str, Any] = {} if big else {"enum": starts}
     return [
         ToolDef(
             "describe",
-            "Show an object type's properties and steps (paths to related objects). "
-            "Without an object, list the object types.",
-            {
-                "type": "object",
-                "properties": {"object": {"type": "string", "enum": starts}},
-            },
+            DESCRIBE_FIND if big else DESCRIBE_HELP,
+            {"type": "object", "properties": {"object": {"type": "string", **names}}},
             describe,
         ),
         ToolDef(
@@ -99,7 +129,7 @@ def read_tools(onto: "Ontology") -> List[ToolDef]:
             {
                 "type": "object",
                 "properties": {
-                    "object": {"type": "string", "enum": starts},
+                    "object": {"type": "string", **names},
                     "select": strings,
                     "where": strings,
                     "order_by": strings,
