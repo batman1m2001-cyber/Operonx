@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **NOT STARTED** (written 2026-12-03). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A DONE** (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -9,26 +9,27 @@ last. This plan makes the package and the studio hold that many. It does not wri
 
 ## 0. Where 0.2.0 stands at 1,000 types
 
-Measured on a generated bank, no model call ([probe.py](ontology_zones_plan/probe.py), run from
-`packages/operonx-ontology` with `env -u VIRTUAL_ENV uv run python ../../docs/ontology_zones_plan/probe.py 1000`):
+Measured on a generated bank, no model call ([scale.py](../packages/operonx-ontology/benchmarks/scale.py),
+run from `packages/operonx-ontology` with `env -u VIRTUAL_ENV uv run python benchmarks/scale.py 30 300 1000`;
+the plan was first written from a rougher probe with the same shape, numbers within 2×):
 
-| Object types (links) | 30 (45) | 300 (450) | 1,000 (1,500) |
+| Object types (links) | 30 (43) | 300 (418) | 1,000 (1,389) |
 |---|---|---|---|
-| `load()` | 0.07 s | 0.75 s | 2.5 s |
-| `context(question, 1500)` | 4 ms | 90 ms | **797 ms** |
-| object types `context` writes in full | 16 | 17 | 16 |
-| `describe` + `query` tool schemas | 516 tokens | 4,016 | **13,067** |
-| `describe()` with no object | 757 tokens | 7,676 | **25,913** |
-| one file | 529 lines | 5,254 | **17,504** |
+| `load()` | 0.08 s | 0.63 s | 2.2 s |
+| `context(question, 1500)` | 5 ms | 74 ms | **630 ms** |
+| object types `context` writes in full | 8 | 9 | 9 |
+| `describe` + `query` tool schemas | 448 tokens | 3,951 | **13,260** |
+| `describe()` with no object | 1,377 tokens | 14,595 | **49,354** |
+| one file | 819 lines | 7,516 | **24,913** |
 
 Four things break, and nothing else was found:
 
 | # | What breaks | Evidence |
 |---|---|---|
-| 1 | The model cannot be handed the tools. | Both tool schemas list every type name as an `enum`: 13,067 tokens, over the in-house model's 8,192 window before a word of the question. |
-| 2 | The model cannot look around. | `describe()` returns one line per type: 25,913 tokens. `context` ends with "… and 9xx more", which names nothing. |
-| 3 | `context` is quadratic. | `Spec.hops_from` scans every link on each call and `block` calls it per type: 4 → 90 → 797 ms. |
-| 4 | Nobody can own or review the file. | One YAML file of 17,504 lines; one flat list of names in the studio map. |
+| 1 | The model cannot be handed the tools. | Both tool schemas list every type name as an `enum`: 13,260 tokens, over the in-house model's 8,192 window before a word of the question. |
+| 2 | The model cannot look around. | `describe()` returns one line per type: 49,354 tokens. `context` ends with "… and 9xx more", which names nothing. |
+| 3 | `context` is quadratic. | `Spec.hops_from` scans every link on each call and `block` calls it per type: 5 → 74 → 630 ms. |
+| 4 | Nobody can own or review the file. | One YAML file of 24,913 lines; one flat list of names in the studio map. |
 
 `load()` grows in a straight line and stays; `tools()` takes 2 ms.
 
@@ -183,5 +184,34 @@ Check a leaf zone of 40 types for overlapping tags before calling it done: the m
 - **Writing 1,000 types.** The assistant-built file failed its gate in B5 (5/44 against 20/44) and
   the rerun is still open. Z-F makes the assistant build one zone at a time, which is the size it was
   measured at; whether that is good enough is B5's gate, not this plan's.
-- **Past 1,000.** `load()` is the first thing to grow (2.5 s at 1,000, in a straight line). A cache of
+- **Past 1,000.** `load()` is the first thing to grow (2.2 s at 1,000, in a straight line). A cache of
   the parsed tree is the known answer and is not built until a number asks for it.
+
+## Z-A as built
+
+`benchmarks/scale.py` and `benchmarks/run.py --inside N`.
+
+- **The bank.** Six divisions (retail, corporate, treasury, risk, operations, shared), 25 departments,
+  groups of nine types on average (111 groups at 1,000), every type with a key,
+  status, amount, date and up to three more properties, bound to a table of its own. Each type in a
+  group links to the group's head; half as many links again cross groups, a third of them into
+  `shared`. Group nouns include `claim`, `agent`, `premium` and `policy` on purpose: they are what
+  makes the ACME questions hard to place among bank types.
+- **ACME inside.** `bank(n, acme=True)` adds the six ACME types as zone `insurance`, so `n` counts
+  them. Its queries return the same rows inside the bank as alone (checked on `holder.name`).
+- **Two writers.** `flat()` gives the one file 0.2.0 reads; `write_dir()` gives the zones directory of
+  §1 (143 `zone.yaml`, 112 `types.yaml` at 1,000: 111 groups and `insurance`), which nothing reads until Z-C.
+- The §0 table is now this script's output; the first probe is removed.
+
+| ACME, arm C, `inhouse`, 3 repeats | r1 | r2 | r3 |
+|---|---|---|---|
+| alone (6 types) | 19/44 | 19/44 | 19/44 |
+| inside 1,000 types | 0/44 | 0/44 | 0/44 |
+
+- **Inside 1,000, every question fails before the model writes a token:** vLLM answers 400, "prompt
+  contains at least 8193 input tokens". The tool schemas alone are 13,260 tokens (fault 1).
+- **Alone is 19/44, not 20/44.** One question ("agents and the policy they have sold that have had a
+  claim…") was right 3/3 on 2026-12-03 00:07 and wrong 3/3 today. Its context and tool schemas are
+  byte-identical between the code of that run (40280284) and main (md5 `ae732b96` / `3ad0fc93`): the
+  model now writes `policy.` where it wrote `policies_sold.`, so the change is on the model side.
+  **The Z-C and Z-D gates compare against today's 19/44.**

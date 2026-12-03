@@ -14,6 +14,9 @@ accuracy per arm, mean ± stdev over repeats, and median latency::
 
     source inhouse_env.sh  # LLM_API_KEY, LLM_API_URL
     env -u VIRTUAL_ENV uv run python benchmarks/run.py acme --arms A,B,C --repeat 3
+
+``--inside N`` (arm C only) puts the set's ontology inside a generated bank of
+N object types (:mod:`scale`); results go to ``<set>_C_in<N>_r<n>.json``.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from typing import Any, Dict, List, Optional
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import scale  # noqa: E402
 from grade import correct, load_questions  # noqa: E402
 
 import operonx_ontology as onto  # noqa: E402
@@ -97,7 +101,7 @@ ANSWER = (
 )
 
 
-def build_agent(arm: str, name: str, q: dict):
+def build_agent(arm: str, name: str, q: dict, inside: int = 0):
     from operonx_agents import Agent, Model, UsageLimits, tool
 
     s = SETS[name]
@@ -109,7 +113,7 @@ def build_agent(arm: str, name: str, q: dict):
             text += "\n\n" + (HERE / name / "hand_prompt.md").read_text()
         tools = [tool(_record(sql_tool(s["db"])), name="run_sql", readonly=True)]
     else:
-        o = _ontology(name)
+        o = _ontology(name, inside)
         text = "You answer questions from data described by this ontology.\n\n" + o.context(
             q["question"]
         )
@@ -137,12 +141,16 @@ def build_agent(arm: str, name: str, q: dict):
 
 
 @functools.lru_cache(maxsize=None)
-def _ontology(name: str):
+def _ontology(name: str, inside: int = 0):
     s = SETS[name]
+    if inside:
+        if name != "acme":
+            raise SystemExit("--inside is built for acme only")
+        return onto.load(scale.flat(scale.bank(inside, acme=True)), sources={"default": s["db"]})
     return onto.load(s["ontology"], sources={"default": s["db"]})
 
 
-async def one(arm: str, name: str, q: dict, sem: asyncio.Semaphore) -> dict:
+async def one(arm: str, name: str, q: dict, sem: asyncio.Semaphore, inside: int = 0) -> dict:
     from operonx_agents import InMemoryStateStore, Runner
 
     async with sem:
@@ -151,7 +159,7 @@ async def one(arm: str, name: str, q: dict, sem: asyncio.Semaphore) -> dict:
         t = time.perf_counter()
         row: Dict[str, Any] = {"id": q["id"]}
         try:
-            res = await Runner.run(build_agent(arm, name, q), q["question"].strip(),
+            res = await Runner.run(build_agent(arm, name, q, inside), q["question"].strip(),
                                    store=InMemoryStateStore())  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - a crash is a result
             row.update(correct=False, crash=f"{type(exc).__name__}: {exc}")
@@ -188,7 +196,10 @@ async def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="only the first N questions")
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--out", default=str(HERE / "results"))
+    ap.add_argument("--inside", type=int, default=0, help="arm C inside a bank of N types")
     a = ap.parse_args()
+    if a.inside and a.arms != "C":
+        raise SystemExit("--inside goes with --arms C")
 
     import operonx
     from operonx.core.registry.resource_hub import ResourceHub
@@ -204,23 +215,24 @@ async def main() -> None:
     summary: Dict[str, List[dict]] = {}
     for arm in a.arms.split(","):
         for r in range(1, a.repeat + 1):
-            rows = await asyncio.gather(*(one(arm, a.set, q, sem) for q in qs))
+            rows = await asyncio.gather(*(one(arm, a.set, q, sem, a.inside) for q in qs))
+            tag = f"{arm}_in{a.inside}" if a.inside else arm
             report = {
                 "set": a.set,
-                "arm": arm,
+                "arm": tag,
                 "repeat": r,
                 "correct": sum(x["correct"] for x in rows),
                 "questions": len(rows),
                 "crashes": sum("crash" in x for x in rows),
                 "rows": rows,
             }
-            (out / f"{a.set}_{arm}_r{r}.json").write_text(
+            (out / f"{a.set}_{tag}_r{r}.json").write_text(
                 json.dumps(report, indent=1, default=str) + "\n"
             )
-            summary.setdefault(arm, []).append(report)
+            summary.setdefault(tag, []).append(report)
             ms = [x["ms"] for x in rows if "ms" in x]
             sys.stdout.write(
-                f"{a.set} {arm} r{r}: {report['correct']}/{len(rows)} correct, "
+                f"{a.set} {tag} r{r}: {report['correct']}/{len(rows)} correct, "
                 f"{report['crashes']} crashed, p50 {statistics.median(ms) if ms else '-'} ms\n"
             )
             sys.stdout.flush()
