@@ -15,6 +15,7 @@ from __future__ import annotations
 import difflib
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -186,17 +187,60 @@ class Spec(_Strict):
     links: Dict[str, Link] = Field(default_factory=dict)
     actions: Dict[str, Action] = Field(default_factory=dict)
 
+    # -- indexes (a Spec never changes, so each is built once) ---------------
+
+    @cached_property
+    def _memo(self) -> Dict[str, Any]:
+        """Other modules' per-spec caches (context's word index and blocks)."""
+        return {}
+
+    @cached_property
+    def _hops(self) -> Dict[str, Dict[str, Hop]]:
+        out: Dict[str, Dict[str, Hop]] = {n: {} for n in self.objects}
+        for name, link in self.links.items():
+            out.setdefault(link.from_, {})[name] = Hop(
+                name, name, link.from_, link.to, True, link.to_many
+            )
+            if link.inverse:
+                out.setdefault(link.to, {})[link.inverse] = Hop(
+                    link.inverse, name, link.to, link.from_, False, link.from_many
+                )
+        return out
+
+    @cached_property
+    def _type_words(self) -> Dict[str, str]:
+        """``word.lower().rstrip("s")`` → the first object type it names."""
+        out: Dict[str, str] = {}
+        for name, o in self.objects.items():
+            for w in (name, *o.aliases):
+                out.setdefault(w.lower().rstrip("s"), name)
+        return out
+
+    @cached_property
+    def _owners(self) -> Dict[str, List[str]]:
+        """Property name → the object types that have it."""
+        out: Dict[str, List[str]] = {}
+        for name, o in self.objects.items():
+            for p in o.properties:
+                out.setdefault(p, []).append(name)
+        return out
+
+    @cached_property
+    def _actions_on(self) -> Dict[str, List[str]]:
+        out: Dict[str, List[str]] = {}
+        for name, a in self.actions.items():
+            out.setdefault(a.on, []).append(name)
+        return out
+
     # -- navigation ---------------------------------------------------------
 
     def hops_from(self, obj: str) -> Dict[str, Hop]:
         """Every link step out of ``obj``, by the name a path uses."""
-        out: Dict[str, Hop] = {}
-        for name, link in self.links.items():
-            if link.from_ == obj:
-                out[name] = Hop(name, name, obj, link.to, True, link.to_many)
-            if link.to == obj and link.inverse:
-                out[link.inverse] = Hop(link.inverse, name, obj, link.from_, False, link.from_many)
-        return out
+        return dict(self._hops.get(obj, {}))
+
+    def actions_on(self, obj: str) -> List[str]:
+        """The actions declared on ``obj``, in file order."""
+        return list(self._actions_on.get(obj, []))
 
     def resolve(self, obj: str, path: str, prefer: Sequence[str] = ()) -> PathRef:
         """``"claim_on.status"`` from ``Claim`` → its hops and property.
@@ -253,10 +297,7 @@ class Spec(_Strict):
 
     def _names_type(self, word: str) -> Optional[str]:
         """The object type ``word`` names: its name or an alias, any case, singular or plural."""
-        for name, o in self.objects.items():
-            if any(_same(word, w) for w in (name, *o.aliases)):
-                return name
-        return None
+        return self._type_words.get(word.lower().rstrip("s"))
 
     def _reach(
         self, here: str, part: str, fits, prefer: Sequence[str], depth: int = 2
@@ -286,7 +327,7 @@ class Spec(_Strict):
     def _elsewhere(self, here: str, prop: str) -> str:
         """Where ``prop`` lives when it is not on ``here``: the object types
         that have it, and the step from ``here`` that reaches each."""
-        owners = [n for n, o in self.objects.items() if prop in o.properties and n != here]
+        owners = [n for n in self._owners.get(prop, ()) if n != here]
         if not owners:
             return ""
         notes = []

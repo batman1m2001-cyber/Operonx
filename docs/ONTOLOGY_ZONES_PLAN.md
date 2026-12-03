@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **Z-A DONE** (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A, Z-B DONE** (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -215,3 +215,30 @@ Check a leaf zone of 40 types for overlapping tags before calling it done: the m
   byte-identical between the code of that run (40280284) and main (md5 `ae732b96` / `3ad0fc93`): the
   model now writes `policy.` where it wrote `policies_sold.`, so the change is on the model side.
   **The Z-C and Z-D gates compare against today's 19/44.**
+
+## Z-B as built
+
+Gate met: at 1,000 types `context` takes 20 ms (mean of the three bank questions, the first one
+building the index; 2.5 ms after that) and `describe()` 2 ms. Before: 630 ms and 245 ms.
+
+| types | context_ms before → after | describe_all_ms before → after |
+|---|---|---|
+| 30 | 4.9 → 1.6 | 0.4 → 0.0 |
+| 300 | 73.6 → 5.8 | 20.7 → 0.6 |
+| 1,000 | 630 → 20 | 245 → 2 |
+
+- **`Spec` indexes** (`model.py`), each a `cached_property` built on first use (a `Spec` never
+  changes): the steps out of each type (`hops_from` was a scan of every link per call), the type a
+  word names (`_names_type`), the types that own each property name (`_elsewhere`), the actions on
+  each type (`actions_on`, new; `block` scanned every action).
+- **`context.py`:** `score` reads a word → {type: weight} index built once per spec instead of
+  splitting every description on every question; `_words` is cached (names and descriptions repeat
+  across types). `block` and `outline` are cached per spec. `render` stops adding up blocks once the
+  whole ontology cannot fit (it built all 1,000 first), and keeps a set beside its order list
+  (two `not in list` scans were quadratic).
+- **Byte-identical:** 1,503 outputs compared before and after with `cmp`: `describe` with no
+  argument, of every type and of an unknown one, `context` at budgets 300/1,500/4,000 for every
+  ACME and BIRD question on the four `examples/*.yaml`, a bank of 300 for six questions, and
+  `resolve` of seven paths (errors included) from eight types per ontology. Scores are sums of
+  halves, so adding them per word instead of per type gives the same floats.
+- Not touched: `load()` (2.2 s at 1,000, §7) and what the output says (Z-D).

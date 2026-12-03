@@ -12,7 +12,8 @@ remains. Tokens are estimated at 3.5 characters each.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Set
+from functools import lru_cache
+from typing import Dict, FrozenSet, List, Set
 
 from operonx_ontology.model import ObjectType, Spec
 
@@ -20,45 +21,65 @@ __all__ = ["block", "outline", "render", "score"]
 
 CHARS_PER_TOKEN = 3.5
 _WORD = re.compile(r"[a-z0-9]+")
+_CAMEL = re.compile(r"([a-z])([A-Z])")
 
 
-def _words(text: str) -> Set[str]:
-    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text).replace("_", " ").lower()
+@lru_cache(maxsize=65536)  # names and descriptions repeat across types
+def _words(text: str) -> FrozenSet[str]:
+    text = _CAMEL.sub(r"\1 \2", text).replace("_", " ").lower()
     out = set()
     for w in _WORD.findall(text):
         out.add(w)
         if len(w) > 3 and w.endswith("s"):
             out.add(w[:-1])
-    return out
+    return frozenset(out)
+
+
+_STOP = {"the", "a", "of", "and", "or", "in", "is", "are", "for", "what", "how"}
+
+
+def _index(spec: Spec) -> Dict[str, Dict[str, float]]:
+    """Word → {object type: weight}: what each word of a question is worth to
+    each type (its name and aliases 3, a property's name or alias 1.5, an enum
+    value 2, descriptions 1 and 0.5). Built once per spec."""
+    memo = spec._memo
+    if "index" in memo:
+        return memo["index"]
+    idx: Dict[str, Dict[str, float]] = {}
+
+    def add(name: str, weight: float, text: str) -> None:
+        for w in _words(text):
+            per = idx.setdefault(w, {})
+            per[name] = per.get(name, 0.0) + weight
+
+    for name, obj in spec.objects.items():
+        add(name, 3.0, " ".join([name, *obj.aliases]))
+        add(name, 1.0, obj.description)
+        for pname, prop in obj.properties.items():
+            add(name, 1.5, " ".join([pname, *prop.aliases]))
+            add(name, 0.5, prop.description)
+            add(name, 2.0, " ".join(map(str, prop.enum or ())))
+    memo["index"] = idx
+    return idx
 
 
 def score(spec: Spec, question: str) -> Dict[str, float]:
-    asked = _words(question) - {
-        "the",
-        "a",
-        "of",
-        "and",
-        "or",
-        "in",
-        "is",
-        "are",
-        "for",
-        "what",
-        "how",
-    }
-    out: Dict[str, float] = {}
-    for name, obj in spec.objects.items():
-        s = 3.0 * len(asked & _words(" ".join([name, *obj.aliases])))
-        s += 1.0 * len(asked & _words(obj.description))
-        for pname, prop in obj.properties.items():
-            s += 1.5 * len(asked & _words(" ".join([pname, *prop.aliases])))
-            s += 0.5 * len(asked & _words(prop.description))
-            s += 2.0 * len(asked & _words(" ".join(map(str, prop.enum or ()))))
-        out[name] = s
+    out = dict.fromkeys(spec.objects, 0.0)
+    idx = _index(spec)
+    for w in _words(question) - _STOP:
+        for name, weight in idx.get(w, {}).items():
+            out[name] += weight
     return out
 
 
 def block(spec: Spec, name: str) -> str:
+    memo = spec._memo.setdefault("block", {})
+    if name not in memo:
+        memo[name] = _block(spec, name)
+    return memo[name]
+
+
+def _block(spec: Spec, name: str) -> str:
     obj: ObjectType = spec.objects[name]
     head = name + (f": {obj.description}" if obj.description else "")
     if obj.aliases:
@@ -72,9 +93,8 @@ def block(spec: Spec, name: str) -> str:
         many = "many" if hop.many else "one"
         desc = f" — {link.description}" if link.description and hop.forward else ""
         lines.append(f"  .{step} → {hop.target} ({many}){desc}")
-    for aname, action in spec.actions.items():
-        if action.on != name:
-            continue
+    for aname in spec.actions_on(name):
+        action = spec.actions[aname]
         args = ", ".join(f"{k}: {v.type}" for k, v in action.params.items())
         line = f"  action {aname}({args})"
         line += f" — {action.description}" if action.description else ""
@@ -87,6 +107,13 @@ def block(spec: Spec, name: str) -> str:
 
 
 def outline(spec: Spec, name: str) -> str:
+    memo = spec._memo.setdefault("outline", {})
+    if name not in memo:
+        memo[name] = _outline(spec, name)
+    return memo[name]
+
+
+def _outline(spec: Spec, name: str) -> str:
     obj = spec.objects[name]
     steps = ", ".join(spec.hops_from(name))
     return f"{name}: {obj.description or ', '.join(list(obj.properties)[:6])}" + (
@@ -95,7 +122,11 @@ def outline(spec: Spec, name: str) -> str:
 
 
 def _tokens(text: str) -> int:
-    return int(len(text) / CHARS_PER_TOKEN) + 1
+    return _tokens_of(len(text))
+
+
+def _tokens_of(chars: int) -> int:
+    return int(chars / CHARS_PER_TOKEN) + 1
 
 
 def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
@@ -106,28 +137,33 @@ def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
     )
     scores = score(spec, question)
     ranked = sorted(spec.objects, key=lambda n: -scores[n])
-    text = "\n\n".join([head, *(block(spec, n) for n in ranked)])
-    if _tokens(text) <= budget:
-        return text
+    # The whole ontology when it fits; stop adding up as soon as it cannot.
+    size = len(head)
+    for n in ranked:
+        size += 2 + len(block(spec, n))
+        if _tokens_of(size) > budget:
+            break
+    else:
+        return "\n\n".join([head, *(block(spec, n) for n in ranked)])
     order: List[str] = []
+    seen: Set[str] = set()
     for n in ranked:
         if scores[n] <= 0 and order:
             break
-        if n not in order:
-            order.append(n)
-        for hop in spec.hops_from(n).values():
-            if hop.target not in order and scores[n] > 0:
-                order.append(hop.target)
+        for m in (n, *(h.target for h in spec.hops_from(n).values() if scores[n] > 0)):
+            if m not in seen:
+                seen.add(m)
+                order.append(m)
     # Best first: a full block while it fits, else the one-line outline, so the
     # objects the question names are never dropped for smaller ones it does not.
-    order += [n for n in ranked if n not in order]
+    order += [n for n in ranked if n not in seen]
     blocks: List[str] = []
     lines: List[str] = []
     used = _tokens(head) + 16  # the "Other object types" heading and a "… more" line
     for i, n in enumerate(order):
-        b = block(spec, n)
+        b = block(spec, n) if not lines else ""
         line = "  " + outline(spec, n)
-        if not lines and used + _tokens(b) + 1 <= budget:
+        if b and used + _tokens(b) + 1 <= budget:
             blocks.append(b)
             used += _tokens(b) + 1  # and the blank line before it
         elif used + _tokens(line) + 1 <= budget:
