@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built); **Z-D gate FAILED, fallback Z5 taken** (its tools and navigation merged, see Z-D as built) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built); **Z-D gate FAILED, fallback Z5 taken** (its tools and navigation merged, see Z-D as built); **Z-E DONE** (studio #310) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -352,3 +352,41 @@ context tail             "… and 9xx more" → "Zones (describe one to see what
 
 If a whole-ontology agent is wanted later, the measured gap is choosing types, not fitting them:
 §4's embedding index is the next thing to measure, and it costs credit.
+
+## Z-E as built
+
+Studio #310, `ontology.js` and `studio.css` only. Gate met: layout check **0 findings at
+1280/800/400** in six views of the generated bank (top, a department, a group, a leaf, a 40-type
+leaf, a type picked) and on the shop demo, whose map is **pixel-identical to main** at all three
+widths. Screenshots are in the PR (`docs/data_hub/zones_*.png` in the studio repo).
+
+```mermaid
+flowchart LR
+  spec["/spec"] --> many{"more than one zone?"}
+  many -- no --> map["drawMap: the one-file map, unchanged"]
+  many -- yes --> tree["zoneTree + pack: circles sized by types"]
+  tree --> level{"focus is a leaf?"}
+  level -- no --> zmap["zoneMap: one level, rim tags, link-count lines"] --> zside["zoneSide: owner, inside, links to other zones"]
+  level -- yes --> leaf["drawMap(spec, types, zone): + dashed tags to other zones"] --> tside["detail: zone path, Links to / Linked from"]
+```
+
+As §5 says, with these differences, each found on the screenshots:
+
+- **Fit, not a 56 px floor.** With the floor, the top level zoomed until `insurance` (6 types) was
+  56 px, and the six big zones fell off the frame with one tag showing. Now a zone fits its own
+  circle in the frame, the top fits its children, and a child is never under **30% of its biggest
+  sibling's radius** (set in `pack`, before placing, so circles still never overlap).
+- **Link counts show on hover**, on the line between two circles; at rest only the line's width
+  tells the count (`1 + 0.6·log2 n`). Ten numbers at once on the top level were noise.
+- **A type's dashed neighbours**: at most 6 (3 per band, the nearer band first), then "+N more in
+  the panel" under the bottom band.
+- **Search** ranks an exact name first, then names that start with the query: "AuditRea" picked
+  `CorporateAuditReason` before `AuditReason` until then.
+- Long names in the side panel: a link row wraps its zone path under the type, and a folded zone
+  path ends in "…" with the full path on hover (the layout check flagged both at 1280 and 400).
+
+The 40-type leaf was a copy of the bank with 22 types added to one group: no tags overlap; names
+over 24 characters end in "…" with the full name on hover. Interactions were driven in Playwright
+(in, out, hover, a dashed tag jumping to another zone, a drag that does not click, search) with no
+page errors. pytest 762 passed, node tests 230 passed.
+
