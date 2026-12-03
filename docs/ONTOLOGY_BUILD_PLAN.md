@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **IN PROGRESS** (2026-12-03). B0, B1 and B2 done; B3 measured, nothing kept; B6 measured, already there; B4 and B5 (studio) are not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0, B1, B2 and B4 done; B3 measured, nothing kept; B6 measured, already there; B5 (build with the assistant) is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -290,3 +290,32 @@ flowchart LR
 
 **Differs from the plan.** `draft` still reads SQLite and CSV only; a Postgres `draft` waits for someone
 who needs it.
+
+### B4: the Data hub (done 2026-12-03)
+
+**Result.** The studio rail has a fifth hub, **Data**, with two tabs that are always there: Knowledge
+(moved from the Flow hub) and Ontology (new, read-only). Layout rules give 0 findings at 1280/800/400
+on the five views; shown on two projects (one with an ontology, one with neither); screenshots are in
+studio PR #306. 761 studio tests and 230 JS tests pass; the package has 74.
+
+```mermaid
+flowchart LR
+  F[shop.yaml + sources] --> A[ontology_admin_app<br/>an asgi service of the project]
+  L[record_to acts.jsonl<br/>on_act] --> A
+  S[studio] -- "GET /.well-known/operonx-ontology" --> A
+  S -- "spec, query, check, record" --> A
+  S --> T[Data hub: Knowledge, Ontology<br/>Map, Query, Check, Record]
+```
+
+**Code changes.**
+
+| Where | Change |
+|---|---|
+| `operonx_ontology/admin.py` | new: `ontology_admin_app(file, sources, record=)`, contract `operonx-ontology/1` (`/spec`, `/query`, `/check`, `/record`); loads the file again when it changes; a file that does not load answers with its problems. `record_to(path)` is an `on_act` that appends JSON lines |
+| `tests/test_admin.py`, guide | the contract, tested; guide section "See it in a studio" |
+| studio `knowledge.py`, `access.py` | discovery takes a contract (kb or ontology); routes `/api/p/{pid}/ontology` and `/onto/{service}/...`, all read access |
+| studio `ontology.js`, `project.html`, `studio.css` | the Data hub and the Ontology tab; Knowledge no longer hides when a project has no knowledge base |
+
+**Differs from the plan.** Nothing is released: a project needs operonx-ontology 0.3.0 from PyPI to serve
+the admin app, and a bump publishes, so it waits for the owner's word. The Services screen has no link
+to the hub; the tab's own "Open Services" covers the other direction.
