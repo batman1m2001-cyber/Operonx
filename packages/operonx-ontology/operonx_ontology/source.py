@@ -63,10 +63,17 @@ class Sources:
         module = sys.modules.get(type(conn).__module__.split(".")[0])
         return _MARKS.get(getattr(module, "paramstyle", ""))
 
-    def run(self, name: str, sql: str, params: Sequence[Any] = ()) -> Tuple[List[str], List[tuple]]:
+    def run(
+        self, name: str, sql: str, params: Optional[Sequence[Any]] = None
+    ) -> Tuple[List[str], List[tuple]]:
+        """Run ``sql``. With no ``params`` the text is sent as written: a ``%``
+        in a binding is not a parameter mark to a ``%s`` driver."""
         cur = self.connection(name).cursor()
         try:
-            cur.execute(sql, tuple(params))
+            if params is None:
+                cur.execute(sql)
+            else:
+                cur.execute(sql, tuple(params))
             cols = [d[0] for d in cur.description or ()]
             return cols, [tuple(r) for r in cur.fetchall()]
         finally:

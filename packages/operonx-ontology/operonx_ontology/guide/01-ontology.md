@@ -44,6 +44,10 @@ actions:
 A binding is a `table`, an `sql` query or a `python` function, on the
 source named `default` unless it says another. The ontology only reads:
 a SQLite path opens read-only, and an action writes through your own code.
+A source is also any DB-API connection (`sources={"default": psycopg.connect(dsn)}`):
+when every binding a query touches is a `table` or `sql` on one source, the
+query runs in that database, so write the bindings' SQL in its dialect.
+Bindings on several sources, or a `python` one, are read into memory first.
 
 ```python file=shop_actions.py
 import sqlite3
