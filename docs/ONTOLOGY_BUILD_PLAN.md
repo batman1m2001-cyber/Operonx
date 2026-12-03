@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **IN PROGRESS** (2026-12-03). B0, B1, B2 and B4 done; B3 measured, nothing kept; B6 measured, already there; B5 (build with the assistant) is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0, B1, B2 and B4 done; B3 measured, nothing kept; B6 measured, already there; B5 (build with the assistant) is built; its gate (§3) waits for the owner to approve the paid build session. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -319,3 +319,34 @@ flowchart LR
 **Differs from the plan.** Nothing is released: a project needs operonx-ontology 0.3.0 from PyPI to serve
 the admin app, and a bump publishes, so it waits for the owner's word. The Services screen has no link
 to the hub; the tab's own "Open Services" covers the other direction.
+
+### B5: build with the assistant (built 2026-12-03; gate not run)
+
+**Plan result.** The owner opens Data → Ontology, presses "Build from documents", names the documents (and
+the database, when the file does not bind one yet) and the assistant takes it from there. Nothing else in the
+studio edits the file. The gate of §3 has not run: its build session is paid and waits for approval.
+
+```mermaid
+flowchart LR
+    O[owner: Build from documents<br/>docs + data] -->|one message| A[assistant]
+    A -->|reads| G[guide: ontology.md →<br/>02-build-from-documents.md]
+    A -->|draft, then edits| F[(ontology.yaml)]
+    F -->|reloads on change| S[ontology service]
+    A -->|ontology_check| S
+    A -->|open_ontology| T[Ontology tab: map / check]
+    S --> T
+    A -->|open questions| O
+```
+
+**Code changes.**
+
+| Where | What |
+|---|---|
+| Operon `operonx_ontology/guide/02-build-from-documents.md` | The method: five steps, one worked example (draft → file → check → open questions), every snippet tested. Indexed in the guide's README. |
+| studio `mcp.py` | `ontology_check` (the served file: what stops it loading, or what the data does not hold to; shows the Check view) and `open_ontology` (view, object). Both are read tools. With no service they say how to check from a shell. |
+| studio `guide/ontology.md`, `knowledge.md` | The assistant's page: read the package's two chapters, the six steps, the limits (`src/` is not its to edit, never write to the database, never delete a guess to pass the check). |
+| studio `ontology.js` | "Build from documents": a two-field form (documents, data) in the empty state and behind one button in the tab's head. It sends one message to the assistant. |
+| studio `shell.js`, `app.py` | The `open_ontology` screen action. |
+
+**Not done.** The gate; picking files from a file browser (the form takes paths as text; the assistant's
+attachments take images and text files only).

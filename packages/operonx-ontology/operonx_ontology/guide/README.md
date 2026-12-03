@@ -8,6 +8,8 @@ operonx-ontology.
 
 1. [Ontology](01-ontology.md): the file and its bindings; `query`;
    `check` and `act`; `context` and `tools` for an agent.
+2. [Build from documents](02-build-from-documents.md): the steps an
+   assistant follows to write the file from a business's documents and data.
 
 ## When to suggest it
 
