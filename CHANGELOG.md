@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **operonx-ontology: an action's `run` is a plain string**, `run: module:function`. The 0.1 form `run: {python: module:function}` still loads.
 
 ### Added
+- **operonx-ontology: one caller's rows** (ONTOLOGY_BUILD_PLAN B1). `onto.scoped({"Order": {"customer_id": 7}, "Item": {"order": ...}}, actor="ann")` returns the same ontology for one caller. A value keeps the rows whose property equals it; `...` on a `via` link keeps the rows whose link leads to a row the caller sees. The conditions hold on every path: a query, a step along a link or its inverse, a link table, an action's check, and the tools. Scoping again only narrows. A type the scope does not name stays open.
+- **operonx-ontology: a record of every action.** `load(..., on_act=fn)` (or `Ontology(..., on_act=fn)`) calls `fn` once per `act` call with `at`, `actor`, `action`, `key`, `params`, `outcome` (`done`, `refused`, `failed`) and `result`, `reasons` or `error`. An `on_act` that raises is logged and does not change the action's outcome.
 - **operonx-ontology 0.1.0, a new package** (ONTOLOGY_PLAN O0–O5). It is a business ontology an agent reads, queries and acts through.
   - **The ontology file.** A YAML file declares object types with typed properties, the links between them, and actions with the rules that allow them.
   - **Bindings.** Each type binds to the data you already have: a table, an SQL query, or a Python function.

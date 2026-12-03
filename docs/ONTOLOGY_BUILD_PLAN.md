@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **IN PROGRESS** (2026-12-03). B0 done; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0 and B1 done; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -115,3 +115,44 @@ operonx_ontology/            before          after
   0.2.0 is one bump at the end of the package phases, with the owner's word.
 - "Merge the duplicated helpers (about 40 lines)" found one real duplicate, the `module:function`
   import (4 lines). The rest of the guess did not hold up when read.
+
+### B1: scope and audit (done 2026-12-03)
+
+**Result.** A scoped caller cannot read or act on another caller's row through any path, and every
+`act` call leaves a record. 62 tests pass (7 new, each run twice: queries on the source, and on the
+in-memory copy). The guide has a runnable section for both.
+
+```python
+ann = o.scoped({"Order": {"customer_id": 1}, "Item": {"order": ...}}, actor="ann")
+ann.query({"object": "Order", "select": ["count()"]})   # her orders only
+ann.act("cancel_order", 9)                              # ActionRefused: no Order with id 9
+```
+
+**Code changes.**
+
+| Change | Where |
+|---|---|
+| `scoped(scope, actor=)`: a view sharing the base's sources and copy; conditions only add up | `ontology.py` |
+| a scoped type is a CTE named like its table, so every compiled query reads through it unchanged | `ontology.py` (`_seen_through`, `_ctes`); `query.py` untouched |
+| `on_act` on `Ontology` and `load`; `act` records done / refused / failed | `ontology.py`, `__init__.py` |
+| tests for each path: type, filter, aggregate, link, inverse, link table both ways, action, tools | `tests/test_scope.py` |
+
+```mermaid
+flowchart LR
+  Q["query on Item"] --> P["plan + compile (unchanged)"]
+  P --> S["SELECT ... FROM o__Item JOIN o__Order"]
+  SC["scope: Order.customer_id = 1, Item.order = ..."] --> C["WITH o__Order AS (rows WHERE customer_id = ?),<br/>o__Item AS (rows WHERE order_id IN (SELECT id FROM o__Order))"]
+  C --> S
+  S --> R["rows of this caller only"]
+```
+
+An action needs no code of its own: its check reads the instance through `query`, so another caller's
+row is "no Order with id 9" before any rule runs.
+
+**Differs from the plan.**
+
+- The call takes a dict, not keyword arguments (`scoped(Order={...})`), so a scope can be built from data
+  and `actor` stays a plain argument.
+- `...` on a `via` link was added: "an item is mine when its order is mine" could not be said with a value.
+- A type the scope does not name stays open. The guide says to name every type that holds a caller's rows;
+  a "closed unless named" mode is not built until someone needs it.

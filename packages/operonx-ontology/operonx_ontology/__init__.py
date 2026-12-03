@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Callable, Dict, Optional, Union
 
 from operonx_ontology.actions import ActionRefused
 from operonx_ontology.errors import OntologyError, Problem, QueryError
@@ -41,6 +41,7 @@ def load(
     source: Union[str, Path],
     sources: Optional[Dict[str, Any]] = None,
     today: Optional[datetime.date] = None,
+    on_act: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Ontology:
     """Load an ontology from a file path or from YAML text.
 
@@ -52,4 +53,4 @@ def load(
         spec = parse(path.read_text(encoding="utf-8"), str(path))
     else:
         spec = parse(str(source))
-    return Ontology(spec, sources, today)
+    return Ontology(spec, sources, today, on_act)
