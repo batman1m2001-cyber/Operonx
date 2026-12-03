@@ -2,7 +2,8 @@
 
 Experimental: not part of the documented API. On the O4 benchmark (a small
 inhouse model, 200 documents, 60 multi-fact questions) it recovered 21% of the
-facts and the agent answered 1/60 from them, against 34/60 for
+facts and the agent answered 1/60 from them; with ``schema=True`` (the server
+enforces the answer's JSON schema) 96% and 12/60, against 34/60 for
 ``operonx_kb``'s ``kb.ask`` on the same documents (docs/ONTOLOGY_PLAN.md, O4).
 
 A model reads each document with the object types' properties in front of
@@ -46,7 +47,7 @@ from operonx_ontology.model import Binding, ObjectType, Property
 if TYPE_CHECKING:
     from operonx_ontology.ontology import Ontology
 
-__all__ = ["Extraction", "load_document", "normalize_key"]
+__all__ = ["Extraction", "json_schema", "load_document", "normalize_key"]
 
 Doc = Union[str, Path, Tuple[str, str]]
 _TEXT = {".md", ".markdown", ".txt", ".text", ".csv", ".json", ".yaml", ".yml"}
@@ -185,6 +186,45 @@ def prompt(
         f"{json.dumps(example, ensure_ascii=False)}; {{}} when it states none.\n\n"
         f"Document {doc}:\n\n{text}"
     )
+
+
+_JSON_TYPE = {"int": "integer", "float": "number", "decimal": "number", "bool": "boolean"}
+
+
+def json_schema(onto: "Ontology", names: List[str]) -> Dict[str, Any]:
+    """The JSON schema of the answer for the object types *names*: each
+    type's instances as a list, every property inside its instance (none
+    other), an enum's values only. For a model server that enforces it
+    (``response_format: json_schema``), so the answer cannot take another shape."""
+    types = {}
+    for n in names:
+        o = onto.spec.objects[n]
+        props = {}
+        for k, p in o.properties.items():
+            if p.enum:
+                prop: Dict[str, Any] = {"enum": [*p.enum, None]}
+            else:
+                prop = {"type": [_JSON_TYPE.get(p.type, "string"), "null"]}
+            if k == o.key:
+                prop = {"type": "string"}
+            props[k] = prop
+        types[n] = {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": props,
+                # every property required (null when not stated): with only the key
+                # required, the O4 model wrote names alone (recall 7.5% against 96%)
+                "required": list(props),
+                "additionalProperties": False,
+            },
+        }
+    return {
+        "type": "object",
+        "properties": types,
+        "required": list(types),
+        "additionalProperties": False,
+    }
 
 
 def _json(answer: str) -> Any:
@@ -372,6 +412,7 @@ async def run(
     objects: Optional[List[str]] = None,
     chunk_chars: int = 12000,
     concurrency: int = 4,
+    schema: bool = False,
 ) -> Extraction:
     names = _targets(onto, objects)
     path = into if into is not None else onto.sources._given.get("default")
@@ -396,11 +437,13 @@ async def run(
         getattr(llm, "__call__", None)
     )
 
+    kw = {"schema": json_schema(onto, names)} if schema else {}
+
     async def one(doc: str, part: str, text: str) -> Tuple[str, Optional[Any]]:
         async with sem:
             msg = prompt(onto, names, doc + part, text)
             try:
-                out = await llm(msg) if is_async else await asyncio.to_thread(llm, msg)
+                out = await llm(msg, **kw) if is_async else await asyncio.to_thread(llm, msg, **kw)
                 report.calls += 1
                 return doc, _json(str(out))
             except Exception as exc:  # noqa: BLE001 - one document's failure is reported

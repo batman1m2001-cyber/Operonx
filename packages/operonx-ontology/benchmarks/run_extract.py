@@ -213,14 +213,16 @@ def score_extraction(db: Path) -> Dict[str, Any]:
 # -- the arms ---------------------------------------------------------------------------------
 
 
-async def extract(corpus: Path, db: Path, concurrency: int) -> dict:
+async def extract(corpus: Path, db: Path, concurrency: int, schema: bool = False) -> dict:
     from operonx_ontology.operonx import llm_fn
 
     db.unlink(missing_ok=True)
     o = onto.load(HERE / "corpus_vi" / "unit.yaml")
     t = time.perf_counter()
-    rep = await o.aextract(sorted(corpus.iterdir()), llm_fn("llm:inhouse", max_tokens=1500),
-                           into=db, chunk_chars=6000, concurrency=concurrency)  # fmt: skip
+    # with the schema every property is written (null when not stated): more tokens
+    llm = llm_fn("llm:inhouse", max_tokens=3000 if schema else 1500)
+    rep = await o.aextract(sorted(corpus.iterdir()), llm, into=db, chunk_chars=6000,
+                           concurrency=concurrency, schema=schema)  # fmt: skip
     o.sources.close()
     return {"rows": rep.rows, "calls": rep.calls, "conflicts": [p.message for p in rep.conflicts],
             "problems": [p.message for p in rep.problems],
@@ -346,6 +348,7 @@ async def main() -> None:
     ap.add_argument("--reuse", action="store_true", help="keep an extracted units.db")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--schema", action="store_true", help="the server enforces the answer's schema")
     a = ap.parse_args()
 
     import operonx
@@ -365,7 +368,7 @@ async def main() -> None:
         if arm == "onto":
             db = work / "units.db"
             if not (a.reuse and db.exists()):
-                rep = await extract(set_dir / "corpus", db, a.concurrency)
+                rep = await extract(set_dir / "corpus", db, a.concurrency, a.schema)
                 (work / "extract_report.json").write_text(
                     json.dumps(rep, indent=1, ensure_ascii=False)
                 )
