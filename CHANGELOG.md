@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**operonx-ontology 0.3.0** is the zones entries (ONTOLOGY_ZONES_PLAN Z-B–Z-F) and the two marked "after 0.2.0" (the admin app, the "Build from documents" chapter).
+
 **operonx-ontology 0.2.0** is every `operonx-ontology:` entry below (ONTOLOGY_BUILD_PLAN B0–B3, B6); it replaces 0.1.0, whose `extract` it removes.
 
 ### Removed
@@ -20,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **operonx-ontology: `check()` on a `%s` driver (Postgres, MySQL) with a `%` in a binding's SQL** (ONTOLOGY_BUILD_PLAN B6). `bind: {sql: "... like '%promo%' ..."}` failed with "only '%s', '%b', '%t' are allowed as placeholders": the binding was sent with an empty parameter list, so the driver read its `%` as a mark. SQL with no parameters is now sent as written.
 
 ### Added
+- **operonx-ontology: an ontology can be a directory of zones** (ONTOLOGY_ZONES_PLAN Z-C). `load("bank/")` reads one folder per zone (`retail/lending` is zone `retail.lending`), `ontology.yaml` at the top and an optional `zone.yaml` (`description`, `owner`, inherited downward) per zone. Type names stay unique across the tree; a link lives in its `from` type's zone and an action in its `on` type's zone. Each break is reported with its file and line. One file loads as before. `Spec.zones`, `Spec.zone_of`, `Spec.in_zone()`.
+- **operonx-ontology: `onto.zone(path)`**, the ontology as one zone's agent sees it: named after the zone, its context and tools show only its own types (and those of the zones below), and its queries can still step into other zones. On ACME inside a 1,000-type bank it answers 19/44, the same as ACME alone (inhouse).
+- **operonx-ontology: `check(zone=...)` and `python -m operonx_ontology check DIR [db] --zone PATH`** check one zone's types and links. The admin app's `/spec` adds `zones` and `zone_of` (contract `operonx-ontology/1`, additions only) and reloads a directory when any YAML in it changes.
+- **operonx-ontology: a whole ontology past 60 types fits a model's tools** (Z-D). Tool schemas stop listing type names (341 tokens at 1,000 types, was 13,260). `describe` navigates: no argument lists the top zones, a zone lists what is in it, other words list the 10 best-matching types with their zone. `context` ends with the top zones. Below 60 types nothing changes.
+- **operonx-ontology: `context` and `describe` are fast at 1,000 types** (Z-B): 20 ms and 2 ms, were 630 ms and 245 ms. The output is byte-identical.
+- **operonx-ontology: guide** — chapter 01 gains "a directory of zones"; chapter 02 builds a large business one zone at a time.
+- **operonx-ontology: `benchmarks/scale.py`** writes a bank of N types as one file or as zones, with ACME inside as zone `insurance` (Z-A).
 - **operonx-ontology (after 0.2.0, not released): a guide chapter, "Build from documents"** (ONTOLOGY_BUILD_PLAN B5). `guide/02-build-from-documents.md` gives a coding assistant the steps to write an ontology file from a business's documents and data: read the documents, `draft` from the database, write objects, then links, then rules, `check` after every edit, and end with what it could not decide. After the B5 gate failed (an assistant-built ACME file of one type per table answered 5/44 against the hand-written 20/44), it gained a modelling step: object types are what the documents name, plumbing tables fold into `sql` bindings, the documents' measures are computed properties. Its example is tested like the rest of the guide.
 - **operonx-ontology (after 0.2.0, not released): `operonx_ontology.admin`** (ONTOLOGY_BUILD_PLAN B4). `ontology_admin_app(file, sources, record=)` is a plain ASGI app speaking `operonx-ontology/1`: `/.well-known/operonx-ontology`, `/spec`, `POST /query`, `/check`, `/record`. A studio's Ontology tab reads it without importing the project. It reloads the file when it changes and answers a file that does not load with its problems. `record_to(path)` is an `on_act` that writes the JSON-lines file `record=` reads.
 - **operonx-ontology: `draft`, a starting file from the data** (ONTOLOGY_BUILD_PLAN B2). `draft("shop.db")` (a SQLite file or connection, a `.csv` file or a folder of them) returns the YAML of one object type per table, a property per column and a link per foreign key. Where the database declares nothing it guesses a key, a type, an enum or a link from the names and values, and says so in a comment; a guessed key the data does not hold to is marked `not a key in the data`.

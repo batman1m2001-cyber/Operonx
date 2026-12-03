@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built); **Z-D gate FAILED, fallback Z5 taken** (its tools and navigation merged, see Z-D as built); **Z-E DONE** (studio #310) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built); **Z-D gate FAILED, fallback Z5 taken** (its tools and navigation merged, see Z-D as built); **Z-E DONE** (studio #310); **Z-F built**, 0.3.0 waiting on the owner's merge (it publishes) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -389,4 +389,33 @@ The 40-type leaf was a copy of the bank with 22 types added to one group: no tag
 over 24 characters end in "…" with the full name on hover. Interactions were driven in Playwright
 (in, out, hover, a dashed tag jumping to another zone, a drag that does not click, search) with no
 page errors. pytest 762 passed, node tests 230 passed.
+
+## Z-F as built
+
+Gate met before publishing: the 0.3.0 wheel (`uv build --wheel`) installed with `pip` into a new
+`python -m venv`, nothing else in it, loads the generated bank as a directory: **1,000 types, 143
+zones, 2.4 s**. `zone("insurance")` holds the six ACME types, and
+`python -m operonx_ontology check bank/ acme.db --zone insurance` reports 0 problems. The same check
+from PyPI follows the merge.
+
+- **Chapter 01, "Many types: a directory of zones".** The shop split into two zones as files
+  (`ontology.yaml`, a `zone.yaml`, two `types.yaml`), the three ownership rules (unique type names,
+  a link in its `from` type's zone, an action in its `on` type's zone), `o.zone(path)` and
+  `check(zone=...)` in one tested snippet, the `--zone` command, and what `describe` and `context`
+  do past 60 types. The snippet asserts the zone's context leaves out the other zone's type and that
+  its query still steps across.
+- **Chapter 02, "A large business: one zone at a time".** Zones first, from the business's own
+  division, with `shared` for types every zone uses; steps 1–6 per zone; `check --zone` after each
+  edit and the whole directory at the end; open questions to each zone's owner; a duplicate name is
+  a question for the owners, never a rename.
+- The guide index and the package README name zones; CHANGELOG gives 0.3.0 its entries (Z-B–Z-F,
+  and the admin app and chapter 02 that were waiting since 0.2.0).
+- Package tests, guide snippets included: 93 passed, 2 skipped.
+
+```
+operonx_ontology/guide/
+  README.md                    + zones in the two chapter lines
+  01-ontology.md               + Many types: a directory of zones
+  02-build-from-documents.md   + A large business: one zone at a time
+```
 

@@ -196,6 +196,89 @@ python -m operonx_ontology draft shop.db -o shop.yaml
 python -m operonx_ontology check shop.yaml shop.db     # exit 1 when it finds a problem
 ```
 
+## Many types: a directory of zones
+
+Past a few dozen types, write the ontology as a directory. Each folder is a
+zone, and folders nest (`retail/lending/loan` is zone `retail.lending.loan`).
+`ontology.yaml` at the top names the ontology. A zone's optional
+`zone.yaml` holds its `description` and `owner`; the owner passes down to the
+zones below. Every other `*.yaml` holds `objects`, `links` and `actions`,
+written as in one file.
+
+```yaml file=shop/ontology.yaml
+ontology: shop
+description: The shop's customers and their orders.
+```
+
+```yaml file=shop/customers/zone.yaml
+description: Who buys from the shop.
+owner: Customer Care
+```
+
+```yaml file=shop/customers/types.yaml
+objects:
+  Customer:
+    key: id
+    description: A person who buys from the shop.
+    properties: {id: int, name: str, tier: {enum: [basic, gold]}}
+    bind: {table: customers}
+```
+
+```yaml file=shop/orders/types.yaml
+objects:
+  Order:
+    key: id
+    properties:
+      id: int
+      customer_id: int
+      status: {enum: [pending, shipped, delivered, cancelled]}
+      total: decimal
+    bind: {table: orders}
+links:
+  customer: {from: Order, to: Customer, via: customer_id, inverse: orders}
+actions:
+  cancel_order:
+    on: Order
+    params: {reason: str}
+    rules:
+      - {rule: "status == 'pending'", message: only a pending order can be cancelled}
+    run: shop_actions:cancel
+```
+
+Three rules keep every name with one owner. A type name is unique across
+the whole tree, and queries use the short name (`Customer`, never
+`customers.Customer`). A link is written in its `from` type's zone; an
+action is written in its `on` type's zone. It may point at any other zone.
+`load` names the file and line of each break.
+
+An agent is given **a zone**, not the whole ontology: `o.zone(path)` is an
+`Ontology` whose context and tools show that zone's types (and those of the
+zones below it). Its queries can still step out along a link.
+
+```python
+import operonx_ontology as onto
+
+o = onto.load("shop", sources={"default": "shop.db"})
+assert o.spec.zone_of == {"Customer": "customers", "Order": "orders"}
+orders = o.zone("orders")
+assert "Customer" not in orders.context("open orders")
+r = orders.query({"object": "Order", "select": ["customer.name", "sum(total)"]})
+assert r.rows == [("Ann", 140.0), ("Bo", 25.0)]
+assert o.check(zone="orders") == []
+o.sources.close()
+```
+
+```bash norun
+python -m operonx_ontology check shop/ shop.db --zone orders
+```
+
+A whole ontology of more than 60 types still works for an agent, though
+less well than a zone. Its tools stop listing every type name, and
+`describe` finds its way. With no argument it lists the top zones. Given a
+zone, it lists that zone's child zones and types. Other words return the 10
+best-matching types, each with its zone. `context` then ends with the top
+zones instead of "… and N more".
+
 ## See it in a studio
 
 `ontology_admin_app` is an ASGI app a studio's Ontology tab reads: the map
