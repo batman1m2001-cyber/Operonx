@@ -15,9 +15,23 @@ learn becomes the file.
    pending order can be cancelled": an action's rule). Keep where each one
    is written.
 2. **`draft` when there is a database.** It writes one object type per
-   table and marks every guess with a comment. Extend an existing file;
-   never start over.
-3. **Write objects, then links, then rules**, in that order, so each step
+   table and marks every guess with a comment. The draft is the list of
+   columns, not the file. Extend an existing file; never start over.
+3. **Model what the documents talk about, not the tables.** This step
+   decides how well an agent answers.
+   - An object type is a thing the documents name. A table they never
+     name (a role table, an amounts table, a lookup) is plumbing: fold it
+     into the object it serves with an `sql` binding and give it no type
+     of its own. A table nobody mentions stays out.
+   - A measure the documents define (a total, a ratio, days between two
+     dates) is a property computed in that `sql`, with the definition as
+     its `description`. An agent cannot use a definition left in prose.
+   - Name a link by what it is to the type it starts from (`holder`,
+     `policy`), never the draft's `orders_customers`.
+   - Keep it small. An agent reads the file inside a token budget: a
+     file of every table is long, and its small model picks the wrong
+     type.
+4. **Write objects, then links, then rules**, in that order, so each step
    has names to refer to.
    - Name things as the documents do (`Customer`, not `Customers` or
      `tbl_cust`); keep the column in the binding.
@@ -26,17 +40,18 @@ learn becomes the file.
    - Close a set of values as `enum` only when a document or the data
      says it is closed.
    - A rule comes from a document, with its `message`. Never invent one.
-4. **Run `check` after every edit and fix what it lists.** First the file
+5. **Run `check` after every edit and fix what it lists.** First the file
    (`load` raises every problem with its line), then the file against the
    data (`check()`).
-5. **End with what you could not decide**: each guess still in the file,
+6. **End with what you could not decide**: each guess still in the file,
    each term the documents use that the data does not hold, each rule that
    is unclear. A short list the owner can answer line by line.
 
 ## The same steps on a small shop
 
-The database, and one line of the shop's policy: *"A customer may cancel an
-order only while it is pending."*
+The database, and two lines of the shop's policy: *"A customer may cancel an
+order only while it is pending."* and *"A customer's spend is the total of
+their orders."*
 
 ```python
 import sqlite3
@@ -62,8 +77,9 @@ assert "orders_customers:  # guessed from the column's name" in text
 print(text)
 ```
 
-Step 3, the file after the documents: the documents' names, descriptions,
-the link the policy confirms, and its one rule as an action.
+Steps 3 and 4, the file after the documents: the documents' names and
+descriptions, the measure the policy defines (`spent`, computed in the
+binding), the link it confirms, and its one rule as an action.
 
 ```yaml file=shop.yaml
 ontology: shop
@@ -71,8 +87,16 @@ objects:
   Customer:
     key: id
     description: A person who buys from the shop.
-    properties: {id: int, name: str, tier: {enum: [basic, gold]}}
-    bind: {table: customers}
+    properties:
+      id: int
+      name: str
+      tier: {enum: [basic, gold]}
+      spent: {type: float, description: The total of the customer's orders (policy §3).}
+    bind:
+      sql: >-
+        select c.id, c.name, c.tier,
+               (select sum(o.total) from orders o where o.customers_id = c.id) as spent
+        from customers c
   Order:
     key: id
     description: One purchase by one customer.
@@ -99,14 +123,15 @@ def cancel(onto, key, reason):
     return f"order {key} cancelled: {reason}"
 ```
 
-Step 4, the check: the file loads, the data holds to it, and the rule
-refuses what the policy forbids.
+Step 5, the check: the file loads, the data holds to it, the measure
+answers, and the rule refuses what the policy forbids.
 
 ```python
 import operonx_ontology as onto
 
 o = onto.load("shop.yaml", sources={"default": "shop.db"})
 assert o.check() == []
+assert o.query({"object": "Customer", "select": ["name", "spent"]}).rows == [("Ann", 140.0), ("Bo", 25.0)]
 (p,) = o.check(action="cancel_order", key=9, params={"reason": "late"})
 assert p.message == "only a pending order can be cancelled (status is 'shipped')"
 o.sources.close()
@@ -116,7 +141,7 @@ o.sources.close()
 python -m operonx_ontology check shop.yaml shop.db     # exit 1 when it finds a problem
 ```
 
-Step 5, what this file leaves open, as you would write it to the owner:
+Step 6, what this file leaves open, as you would write it to the owner:
 
 - `Customer.tier`: the data holds `basic` and `gold`; no document says the
   set is closed.
