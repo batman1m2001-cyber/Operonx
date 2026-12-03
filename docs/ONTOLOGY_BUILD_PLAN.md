@@ -38,9 +38,25 @@ One branch and PR per phase; each finished phase gets its write-up here.
 | B1 | **Scope and audit.** `onto.scoped(Order={"customer_id": user.id})` adds the condition to every query, link step and action of that caller. `on_act` receives one record per action call: who, action, params, allowed or refused and the rule, result, time. | Operon | a scoped caller cannot read or act on another's row through any path (query, link, inverse, action), proven by tests; a refused action leaves a record |
 | B2 | **`draft` and `check`.** `draft(source)` reads a database's tables, columns and foreign keys (or CSV headers) and prints starting YAML. `check(onto)` runs the file against the real data: missing columns, links pointing at keys that do not exist, how many rows break each rule. Both also as `python -m operonx_ontology draft|check`. | Operon | `draft` on the ACME and BIRD databases loads with no error; `check` finds three planted faults |
 | B3 | **Better answers**: metrics declared once (`revenue: sum(total) where status = 'delivered'`), verified question → query examples put into `context()`, known values listed and `=` compared without case. Three separate changes, each kept only if it gains. | Operon | each: ACME or BIRD up, none down, on `inhouse` ($0) |
-| B4 | **Studio screen.** One Ontology screen per project: the map (objects and links; click one for its properties, rules, actions), a query box showing the SQL and the rows, the action record from B1, and `check`'s findings. Read-only. | studio | layout check 0 at 1280/800/400; shown on two projects; screenshots in the PR |
-| B5 | **Build with the assistant.** A guide chapter "Build an ontology from documents" (steps: read the documents, `draft` if there is a database, write objects → links → rules, run `check`, fix, list what it could not decide). The Ontology screen gets one "Build from documents" entry that starts an assistant session with the chosen files; the assistant's tools gain `ontology_check` and `open_ontology`, so the map redraws as the file changes. | Operon (guide), studio | see §3 |
+| B4 | **The Data hub.** The studio rail gets a fifth hub, **Data**, with two tabs: **Knowledge** (the screen that exists, moved out of the Flow hub) and **Ontology** (new): the map (objects and links; click one for its properties, rules, actions), a query box showing the SQL and the rows, the action record from B1, and `check`'s findings. Read-only. The studio finds an ontology the way it finds a knowledge base: by asking the project's `asgi` services, here for `operonx-ontology/1`, served by `operonx_ontology.admin`. | Operon (admin app), studio | layout check 0 at 1280/800/400; shown on two projects; screenshots in the PR |
+| B5 | **Build with the assistant.** A guide chapter "Build an ontology from documents" (steps: read the documents, `draft` if there is a database, write objects → links → rules, run `check`, fix, list what it could not decide). The Ontology tab gets one "Build from documents" entry that starts an assistant session with the chosen files; the assistant's tools gain `ontology_check` and `open_ontology`, so the map redraws as the file changes. | Operon (guide), studio | see §3 |
 | B6 | **Postgres pushdown**: plain-table objects query the database directly instead of a SQLite copy. | Operon | measured first: only built if the copy costs more than it saves on a real table size |
+
+### What B4 looks like (owner's decision, 2026-12-03)
+
+```
+rail:   Flow · Runs · Monitor · Data · Settings
+Data:   [ Knowledge ] [ Ontology ]            both tabs always there; an empty one says how to add it
+
+project (app.py)                                    studio
+  Service("ontology", asgi("/ontology", port=8022),   GET <path>/.well-known/operonx-ontology
+          app=ontology_admin_app("shop.yaml", ...))   → {"api": "operonx-ontology/1"}  → the Ontology tab
+```
+
+The other screens point into the hub instead of copying it: a run's tool call to an ontology
+tool opens the Ontology tab on that object or action, and the reverse (an action's record row
+opens its run) when the record carries a run id. Those links are added where the data already
+carries the name; none is a new store. The assistant is the only editor (B5).
 
 ### What B5 looks like
 
