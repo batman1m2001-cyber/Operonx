@@ -205,6 +205,11 @@ class Spec(_Strict):
         below = path + "."
         return [n for n, z in self.zone_of.items() if z == path or z.startswith(below)]
 
+    @cached_property
+    def outside(self) -> List[str]:
+        """In a zone view, the types of other zones one link away; empty otherwise."""
+        return [n for n, z in self.zone_of.items() if z not in self.zones]
+
     # -- indexes (a Spec never changes, so each is built once) ---------------
 
     @cached_property

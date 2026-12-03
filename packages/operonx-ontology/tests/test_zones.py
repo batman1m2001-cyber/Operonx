@@ -147,6 +147,20 @@ def test_a_zone_view(shop):
         o.zone("sale")
 
 
+def test_other_zones_are_one_line_and_not_a_start(shop):
+    from operonx_ontology.tools import read_tools
+
+    o = onto.load(shop[0], sources={"default": shop[1]})
+    v = o.zone("sales")
+    assert v.spec.outside == ["Customer"] and o.spec.outside == []
+    text = v.context("orders")
+    assert text.endswith("Other zones, one step away:\n  Customer: id, name (steps: orders)")
+    assert "  key id\n  name" not in text  # no Customer block
+    describe, query = read_tools(v)
+    assert query.schema["properties"]["object"]["enum"] == ["Order"]
+    assert "Customer" in describe.fn()  # still listed and reachable by steps
+
+
 def test_check_a_zone(shop):
     o = onto.load(shop[0], sources={"default": shop[1]})
     every = {p.where for p in o.check()}

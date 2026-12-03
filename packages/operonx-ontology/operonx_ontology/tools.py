@@ -56,6 +56,8 @@ QUERY_HELP = (
 def read_tools(onto: "Ontology") -> List[ToolDef]:
     spec = onto.spec
     names = list(spec.objects)
+    away = set(spec.outside)  # a zone view's neighbours: reachable by steps, not started from
+    starts = [n for n in names if n not in away]
 
     def describe(object: str = "") -> str:  # noqa: A002 - the model's word for it
         """One object type's properties and steps; with no object, all of them in one line each."""
@@ -87,7 +89,7 @@ def read_tools(onto: "Ontology") -> List[ToolDef]:
             "Without an object, list the object types.",
             {
                 "type": "object",
-                "properties": {"object": {"type": "string", "enum": names}},
+                "properties": {"object": {"type": "string", "enum": starts}},
             },
             describe,
         ),
@@ -97,7 +99,7 @@ def read_tools(onto: "Ontology") -> List[ToolDef]:
             {
                 "type": "object",
                 "properties": {
-                    "object": {"type": "string", "enum": names},
+                    "object": {"type": "string", "enum": starts},
                     "select": strings,
                     "where": strings,
                     "order_by": strings,

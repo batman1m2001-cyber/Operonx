@@ -280,3 +280,20 @@ Options for the owner (each needs a gate rerun, inhouse $0):
 1. Neighbours as one-line outlines (name + the step), not full blocks, and not in the enums.
 2. No neighbours in the view: links leaving the zone show only as steps.
 3. Keep the zone view as is and name the head after the zone, not the ontology.
+
+**Option 1 built (owner's pick), gate FAILED again: 14, 14, 14 / 44.** Neighbours are one line each
+under "Other zones, one step away:" and out of the tool enums (`Spec.outside`). The same five
+questions are lost. Ablation on those five (inhouse, 2 runs each, the rest of the prompt fixed):
+
+| what the model sees | right |
+|---|---|
+| ACME alone | 10/10 |
+| ACME alone, head named "bank" | 6/10 |
+| zone, head "acme_insurance", no steps out, no tail | 10/10 |
+| zone, head "acme_insurance", steps out, no tail | 6/10 |
+| zone, head "acme_insurance", tail, no steps out | 2/10 |
+| zone, no steps out, no tail, head "insurance" / "bank" | 8/10 / 6/10 |
+
+The inhouse model answers the same way every run (± 0), and these five flip on any change to the
+prompt, the ontology's name included. Owner decides: hide other zones from what the model sees
+(steps and tail) and name the head after the zone, or change how the gate is measured.

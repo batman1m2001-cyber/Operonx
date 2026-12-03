@@ -135,8 +135,21 @@ def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
         "\nEach object type lists its properties and its steps (.step → Type). A path follows "
         "steps with dots and may end on a property, from the object a query starts at."
     )
+    # A zone view's types of other zones: one line each at the end, never a block.
+    away = set(spec.outside)
+    tail = ""
+    if away:
+        lines = ["  " + outline(spec, n) for n in spec.outside]
+        tail = "Other zones, one step away:\n"
+        tail += "\n".join(lines)
+        budget -= _tokens(tail) + 1
+    text = _render(spec, question, head, budget, away)
+    return text + "\n\n" + tail if tail else text
+
+
+def _render(spec: Spec, question: str, head: str, budget: int, away: Set[str]) -> str:
     scores = score(spec, question)
-    ranked = sorted(spec.objects, key=lambda n: -scores[n])
+    ranked = sorted((n for n in spec.objects if n not in away), key=lambda n: -scores[n])
     # The whole ontology when it fits; stop adding up as soon as it cannot.
     size = len(head)
     for n in ranked:
@@ -151,7 +164,7 @@ def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
         if scores[n] <= 0 and order:
             break
         for m in (n, *(h.target for h in spec.hops_from(n).values() if scores[n] > 0)):
-            if m not in seen:
+            if m not in seen and m not in away:
                 seen.add(m)
                 order.append(m)
     # Best first: a full block while it fits, else the one-line outline, so the
