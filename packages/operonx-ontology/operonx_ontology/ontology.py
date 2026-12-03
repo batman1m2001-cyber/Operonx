@@ -127,6 +127,22 @@ class Ontology:
         """
         p = plan(self.spec, query)
         sql, params, objects, links = compile_sql(self.spec, p)
+        full, rows = self._execute(
+            objects, links, sql, params, lambda mark: compile_sql(self.spec, p, mark=mark)[:2]
+        )
+        return Result(columns(p), rows[: p.limit], len(rows) > p.limit, full)
+
+    def _execute(
+        self,
+        objects: Set[str],
+        links: Set[str],
+        sql: str,
+        params: Any = (),
+        again: Optional[Callable[[str], Tuple[str, Any]]] = None,
+    ) -> Tuple[str, List[tuple]]:
+        """Run SQL written over the object and link tables: on the source when
+        one source gives every binding as SQL, else on the in-memory copy.
+        ``again(mark)`` rewrites it for a driver whose parameter mark is not ``?``."""
         objects = self._seen_through(objects, links)
         binds = self._binds(objects, links)
         names = {b.source for b in binds.values()}
@@ -135,8 +151,8 @@ class Ontology:
             self.sources.mark(src) if src and all(binding_sql(b) for b in binds.values()) else None
         )
         if mark:
-            if mark != "?":
-                sql, params, _, _ = compile_sql(self.spec, p, mark=mark)
+            if mark != "?" and again:
+                sql, params = again(mark)
 
             def body(name: str) -> str:
                 text = binding_sql(binds[name])
@@ -144,19 +160,13 @@ class Ontology:
 
             ctes, head = self._ctes(objects, links, body, mark, every=True)
             full = with_clause(ctes) + sql
-            _, rows = self.sources.run(src, full, head + list(params))
-        else:
-            mem = self._materialize(binds)
-            ctes, head = self._ctes(
-                objects,
-                links,
-                lambda name: f"SELECT * FROM main.{name.split('(')[0]}",
-                "?",
-                every=False,
-            )
-            full = with_clause(ctes) + sql
-            rows = [tuple(r) for r in mem.execute(full, head + list(params)).fetchall()]
-        return Result(columns(p), rows[: p.limit], len(rows) > p.limit, full)
+            return full, self.sources.run(src, full, head + list(params))[1]
+        mem = self._materialize(binds)
+        ctes, head = self._ctes(
+            objects, links, lambda name: f"SELECT * FROM main.{name.split('(')[0]}", "?", False
+        )
+        full = with_clause(ctes) + sql
+        return full, [tuple(r) for r in mem.execute(full, head + list(params)).fetchall()]
 
     def _seen_through(self, objects: Set[str], links: Set[str]) -> Set[str]:
         """``objects`` plus the scoped types their conditions read: the ends
@@ -288,8 +298,10 @@ class Ontology:
     ) -> List[Problem]:
         """With a query: every issue it has against the ontology (empty when
         it can run). With ``action=``: every rule the call on instance ``key``
-        breaks (empty when it may run). Without either: run every binding once
-        and report the columns a property names that its binding does not give."""
+        breaks (empty when it may run). Without either, the file against its
+        data: a binding that fails or lacks a property's column, a key that is
+        empty or repeated, a link value that points at no instance, a value
+        outside a property's enum (a blank string counts as no value)."""
         if action is not None:
             from operonx_ontology.actions import check_call
 
@@ -300,7 +312,10 @@ class Ontology:
             except QueryError as exc:
                 return list(exc.issues)
             return []
+        if self is not self._root:
+            return self._root.check()  # the data's faults are the same for every caller
         bad: List[Problem] = []
+        whole: Set[str] = set()  # the object types whose binding gives every property
         for name, obj in self.spec.objects.items():
             where = f"objects.{name}.bind"
             if obj.bind is None:
@@ -309,7 +324,9 @@ class Ontology:
             if cols is None:
                 continue
             missing = [p for p in obj.properties if p not in cols]
-            if missing:
+            if not missing:
+                whole.add(name)
+            else:
                 bad.append(Problem(f"{name}: the binding gives no column {', '.join(missing)} "
                                    f"(it gives: {', '.join(cols)})", where=where))  # fmt: skip
         for name, link in self.spec.links.items():
@@ -320,6 +337,91 @@ class Ontology:
             if cols is not None and len(cols) < 2:
                 bad.append(Problem(f"link {name}: a bind returns key pairs (from key, to key); "
                                    f"it gives {len(cols)} column(s)", where=where))  # fmt: skip
+            elif cols is not None:
+                whole.add(f"link:{name}")
+        return bad + self._data_faults(whole)
+
+    def _data_faults(self, whole: Set[str]) -> List[Problem]:
+        """What the rows hold that the file says they cannot."""
+        bad: List[Problem] = []
+
+        def ask(objects: Set[str], links: Set[str], sql: str, where: str) -> List[tuple]:
+            try:
+                return self._execute(objects, links, sql)[1]
+            except Exception as exc:  # noqa: BLE001 - reported, with the place checked
+                msg = f"could not be checked: {type(exc).__name__}: {exc}"
+                bad.append(Problem(msg, where=where))
+                return []
+
+        def keys(name: str) -> str:
+            key = _q(self.spec.objects[name].key)
+            return f"(SELECT {key} FROM {obj_table(name)} WHERE {key} IS NOT NULL)"
+
+        for name, obj in self.spec.objects.items():
+            if name not in whole:
+                continue
+            t, k = obj_table(name), _q(obj.key)
+            where = f"objects.{name}.key"
+            sql = f"SELECT COUNT(*), COUNT({k}), COUNT(DISTINCT {k}), MIN({k}) FROM {t}"
+            for total, filled, distinct, _ in ask({name}, set(), sql, where):
+                if total > filled:
+                    msg = f"{name}: {total - filled} row(s) have no {obj.key} (the key)"
+                    bad.append(Problem(msg, where=where))
+                if filled > distinct:
+                    sql = (
+                        f"SELECT {k} FROM {t} GROUP BY {k} HAVING COUNT(*) > 1 ORDER BY {k} LIMIT 3"
+                    )
+                    eg = ", ".join(repr(r[0]) for r in ask({name}, set(), sql, where))
+                    msg = f"{name}: {filled - distinct} row(s) repeat a {obj.key} (the key)"
+                    msg += f", e.g. {eg}"
+                    bad.append(Problem(msg, where=where))
+            for prop, spec in obj.properties.items():
+                if not spec.enum:
+                    continue
+                c, where = _q(prop), f"objects.{name}.properties.{prop}"
+                sql = (
+                    f"SELECT {c}, COUNT(*) FROM {t} WHERE {c} IS NOT NULL "
+                    f"GROUP BY {c} ORDER BY COUNT(*) DESC LIMIT 200"
+                )
+                allowed = {str(e).lower() for e in spec.enum} | {""}  # blank: no value
+                got = ask({name}, set(), sql, where)
+                out = [(v, n) for v, n in got if str(v).strip().lower() not in allowed]
+                if out:
+                    eg = ", ".join(f"{v!r} ({n})" for v, n in out[:5])
+                    msg = (
+                        f"{name}.{prop}: {sum(n for _, n in out)} row(s) hold a value outside "
+                        f"the enum: {eg}"
+                    )
+                    bad.append(Problem(msg, where=where))
+        for name, link in self.spec.links.items():
+            ends = {link.from_, link.to}
+            where = f"links.{name}"
+            if link.via:
+                if not ends <= whole:
+                    continue
+                v = _q(link.via)
+                sql = (
+                    f"SELECT COUNT(*), MIN({v}) FROM {obj_table(link.from_)} "
+                    f"WHERE {v} IS NOT NULL AND {v} NOT IN {keys(link.to)}"
+                )
+                for n, eg in ask(ends, set(), sql, where):
+                    if n:
+                        msg = (
+                            f"link {name}: {n} {link.from_} row(s) have a {link.via} that is "
+                            f"no {link.to}, e.g. {eg!r}"
+                        )
+                        bad.append(Problem(msg, where=where))
+            elif f"link:{name}" in whole and ends <= whole:
+                for col, end in (("src", link.from_), ("dst", link.to)):
+                    sql = (
+                        f"SELECT COUNT(*), MIN({col}) FROM {link_table(name)} "
+                        f"WHERE {col} IS NOT NULL AND {col} NOT IN {keys(end)}"
+                    )
+                    for n, eg in ask(ends, {name}, sql, where):
+                        if n:
+                            msg = f"link {name}: {n} pair(s) name a {end} that is not there"
+                            msg += f", e.g. {eg!r}"
+                            bad.append(Problem(msg, where=where))
         return bad
 
     def _columns(self, b: Binding, where: str, bad: List[Problem]) -> Optional[List[str]]:

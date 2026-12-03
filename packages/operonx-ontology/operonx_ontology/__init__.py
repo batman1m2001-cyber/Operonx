@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
 from operonx_ontology.actions import ActionRefused
+from operonx_ontology.draft import draft
 from operonx_ontology.errors import OntologyError, Problem, QueryError
 from operonx_ontology.loader import parse
 from operonx_ontology.model import Spec
@@ -32,6 +33,7 @@ __all__ = [
     "QueryError",
     "Result",
     "Spec",
+    "draft",
     "load",
     "__version__",
 ]

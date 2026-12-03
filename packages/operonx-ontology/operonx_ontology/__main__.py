@@ -1,0 +1,49 @@
+"""``python -m operonx_ontology draft <db or csv>`` and ``... check <file> [db]``."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from operonx_ontology import OntologyError, draft, load
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m operonx_ontology")
+    sub = parser.add_subparsers(dest="command", required=True)
+    d = sub.add_parser("draft", help="a starting ontology file from a SQLite file or CSV files")
+    d.add_argument("source", help="a SQLite file, a .csv file or a folder of .csv files")
+    d.add_argument("-o", "--out", help="write the file here instead of printing it")
+    d.add_argument("--name", help="the ontology's name (default: the source's name)")
+    c = sub.add_parser("check", help="an ontology file against its data")
+    c.add_argument("file", help="the ontology YAML")
+    c.add_argument("db", nargs="?", help="the SQLite file of the source named default")
+    c.add_argument("--source", action="append", default=[], metavar="NAME=PATH")
+    args = parser.parse_args(argv)
+    if args.command == "draft":
+        text = draft(args.source, args.name)
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+        else:
+            sys.stdout.write(text)
+        return 0
+    sources = dict(pair.split("=", 1) for pair in args.source)
+    if args.db:
+        sources["default"] = args.db
+    try:
+        onto = load(Path(args.file), sources=sources)
+    except OntologyError as exc:
+        sys.stdout.write(f"{exc}\n")
+        return 1
+    problems = onto.check()
+    onto.sources.close()
+    for p in problems:
+        sys.stdout.write(f"{p}\n")
+    sys.stdout.write(f"{len(problems)} problem(s) in {args.file}\n")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

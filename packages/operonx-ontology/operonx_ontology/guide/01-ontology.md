@@ -159,6 +159,39 @@ is that caller's. The record is a dict: `at`, `actor`, `action`, `key`,
 `params`, `outcome` (`done`, `refused`, `failed`), then `result`,
 `reasons` or `error`; write it where you keep your audit trail.
 
+## Start from the data, then check the file against it
+
+`draft` writes a starting file from a SQLite database or CSV files: one
+object type per table, a property per column, a link per foreign key.
+Where the database declares nothing it guesses (a key, a type, an enum, a
+link from a column named after another table) and says so in a comment.
+Review it, rename what reads badly, then add descriptions, rules and
+actions; a CSV draft has no binding until the rows are in a table.
+
+`check()` with no argument runs the file against the data: a column the
+binding does not give, rows with no key or a repeated one, a value outside
+an enum, a link pointing at a row that is not there.
+
+```python
+import operonx_ontology as onto
+
+text = onto.draft("shop.db")
+assert "key: id  # guessed: the table declares no primary key" in text
+assert "orders_customer:  # guessed from the column's name" in text
+drafted = onto.load(text, sources={"default": "shop.db"})
+assert sorted(drafted.spec.objects) == ["Customers", "Orders"]
+drafted.sources.close()
+
+o = onto.load("shop.yaml", sources={"default": "shop.db"})
+assert o.check() == []
+o.sources.close()
+```
+
+```bash norun
+python -m operonx_ontology draft shop.db -o shop.yaml
+python -m operonx_ontology check shop.yaml shop.db     # exit 1 when it finds a problem
+```
+
 ## For an agent
 
 `context(question)` is a short text for the system prompt: the object
