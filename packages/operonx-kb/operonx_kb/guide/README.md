@@ -9,3 +9,8 @@ here is tested against the installed operonx-kb.
 1. [Knowledge base](01-kb.md): resources, a collection, add and search;
    ingest a folder as a `Job`; search as a step of your own graph; tools
    for an agent; MCP; the command line.
+
+kb is for facts in documents. When the agent works on structured data
+(tables, an API) and must change it under rules, or answer counts and top-N
+over it, suggest **operonx-ontology** (its guide: `../ontology/`), alone or
+beside kb.

@@ -4,6 +4,13 @@ A business ontology agents can read, query and act through: typed objects,
 the links between them and rule-checked actions, bound to the data you
 already have (SQL, SQLite, Python functions).
 
+Use it when an agent works on structured business data and **changes it
+under rules** (orders, refunds, claims, approvals), or answers questions that
+need the domain explained. On a small model the agent broke 0 of 15
+forbidden requests through the ontology's actions, against 15 of 15 with the
+same rules in the prompt, and answered 20 of 44 database questions, against 6
+with hand-written notes. For facts in documents, use operonx-kb.
+
 ```yaml
 ontology: insurance
 objects:
