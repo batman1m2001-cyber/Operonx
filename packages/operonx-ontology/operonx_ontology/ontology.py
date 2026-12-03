@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import datetime as _dt
+import difflib
 import logging
 import sqlite3
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -58,6 +59,7 @@ class Ontology:
         self.actor: Optional[str] = None
         self._scope: Dict[str, List[Tuple[str, Any]]] = {}
         self._root = self  # a scoped view reads the same in-memory copies
+        self._zone: Optional[str] = None  # set on a zone(path) view
         self._mem: Optional[sqlite3.Connection] = None
         self._copied: Set[str] = set()
 
@@ -103,6 +105,47 @@ class Ontology:
         view = copy.copy(self)
         view._scope = {n: self._scope.get(n, []) + added.get(n, []) for n in {*self._scope, *added}}
         view.actor = actor if actor is not None else self.actor
+        return view
+
+    def zone(self, path: str) -> "Ontology":
+        """The ontology as zone ``path`` sees it::
+
+            ins = o.zone("insurance")          # or "retail.lending"
+
+        It is named ``path``. Its object types are the zone's and those of the
+        zones below it, the types one link away, the links that touch the
+        zone's types and the actions on them. Its context and tools show only
+        the zone's own types (``spec.outside`` are the others, which a query
+        may still step into); data, sources and scoping are shared with this one.
+
+        Raises:
+            QueryError: no zone ``path`` (with the closest names).
+        """
+        s = self.spec
+        if path not in s.zones:
+            near = difflib.get_close_matches(path, list(s.zones), n=3)
+            hint = f"; did you mean {', '.join(near)}?" if near else ""
+            known = (
+                "no zones: the ontology is one file" if not s.zones else f"zones: {len(s.zones)}"
+            )
+            raise QueryError([Problem(f"no zone {path!r} ({known}){hint}")])
+        mine = set(s.in_zone(path))
+        links = {n: k for n, k in s.links.items() if k.from_ in mine or k.to in mine}
+        keep = mine | {e for k in links.values() for e in (k.from_, k.to)}
+        below = path + "."
+        sub = Spec.model_validate(
+            {
+                "ontology": path,
+                "description": s.zones[path].description or s.description,
+                "objects": {n: o for n, o in s.objects.items() if n in keep},
+                "links": links,
+                "actions": {n: a for n, a in s.actions.items() if a.on in mine},
+                "zones": {p: z for p, z in s.zones.items() if p == path or p.startswith(below)},
+                "zone_of": {n: z for n, z in s.zone_of.items() if n in keep},
+            }
+        )
+        view = copy.copy(self)
+        view.spec, view._zone = sub, path
         return view
 
     @property
@@ -295,13 +338,16 @@ class Ontology:
         action: Optional[str] = None,
         key: Any = None,
         params: Optional[Dict[str, Any]] = None,
+        zone: Optional[str] = None,
     ) -> List[Problem]:
         """With a query: every issue it has against the ontology (empty when
         it can run). With ``action=``: every rule the call on instance ``key``
         breaks (empty when it may run). Without either, the file against its
         data: a binding that fails or lacks a property's column, a key that is
         empty or repeated, a link value that points at no instance, a value
-        outside a property's enum (a blank string counts as no value)."""
+        outside a property's enum (a blank string counts as no value). With
+        ``zone=``, only that zone's types and the links written in it (a
+        :meth:`zone` view checks its own zone)."""
         if action is not None:
             from operonx_ontology.actions import check_call
 
@@ -312,25 +358,33 @@ class Ontology:
             except QueryError as exc:
                 return list(exc.issues)
             return []
-        if self is not self._root:
-            return self._root.check()  # the data's faults are the same for every caller
+        if self is not self._root:  # the data's faults are the same for every caller
+            return self._root.check(zone=zone or self._zone)
+        if zone is not None:
+            self.zone(zone)  # raises on a zone that is not there
+            mine: Set[str] = set(self.spec.in_zone(zone))
+            links = {n for n, k in self.spec.links.items() if k.from_ in mine}
+            ends = {e for n in links for e in (self.spec.links[n].from_, self.spec.links[n].to)}
+        else:
+            mine, links, ends = set(self.spec.objects), set(self.spec.links), set()
         bad: List[Problem] = []
         whole: Set[str] = set()  # the object types whose binding gives every property
         for name, obj in self.spec.objects.items():
             where = f"objects.{name}.bind"
-            if obj.bind is None:
+            if obj.bind is None or name not in mine | ends:
                 continue
-            cols = self._columns(obj.bind, where, bad)
+            # A neighbour is read for the zone's links; its own faults are its zone's.
+            cols = self._columns(obj.bind, where, bad if name in mine else [])
             if cols is None:
                 continue
             missing = [p for p in obj.properties if p not in cols]
             if not missing:
                 whole.add(name)
-            else:
+            elif name in mine:
                 bad.append(Problem(f"{name}: the binding gives no column {', '.join(missing)} "
                                    f"(it gives: {', '.join(cols)})", where=where))  # fmt: skip
         for name, link in self.spec.links.items():
-            if link.bind is None:
+            if link.bind is None or name not in links:
                 continue
             where = f"links.{name}.bind"
             cols = self._columns(link.bind, where, bad)
@@ -339,10 +393,11 @@ class Ontology:
                                    f"it gives {len(cols)} column(s)", where=where))  # fmt: skip
             elif cols is not None:
                 whole.add(f"link:{name}")
-        return bad + self._data_faults(whole)
+        return bad + self._data_faults(whole, mine, links)
 
-    def _data_faults(self, whole: Set[str]) -> List[Problem]:
-        """What the rows hold that the file says they cannot."""
+    def _data_faults(self, whole: Set[str], mine: Set[str], links: Set[str]) -> List[Problem]:
+        """What the rows of the types ``mine`` and the links ``links`` hold
+        that the file says they cannot."""
         bad: List[Problem] = []
 
         def ask(objects: Set[str], links: Set[str], sql: str, where: str) -> List[tuple]:
@@ -358,7 +413,7 @@ class Ontology:
             return f"(SELECT {key} FROM {obj_table(name)} WHERE {key} IS NOT NULL)"
 
         for name, obj in self.spec.objects.items():
-            if name not in whole:
+            if name not in whole or name not in mine:
                 continue
             t, k = obj_table(name), _q(obj.key)
             where = f"objects.{name}.key"
@@ -394,6 +449,8 @@ class Ontology:
                     )
                     bad.append(Problem(msg, where=where))
         for name, link in self.spec.links.items():
+            if name not in links:
+                continue
             ends = {link.from_, link.to}
             where = f"links.{name}"
             if link.via:

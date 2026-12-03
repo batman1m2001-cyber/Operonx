@@ -15,7 +15,7 @@ import re
 from functools import lru_cache
 from typing import Dict, FrozenSet, List, Set
 
-from operonx_ontology.model import ObjectType, Spec
+from operonx_ontology.model import Hop, ObjectType, Spec
 
 __all__ = ["block", "outline", "render", "score"]
 
@@ -88,7 +88,7 @@ def _block(spec: Spec, name: str) -> str:
     for pname, p in obj.properties.items():
         t = p.type + (f" [{'|'.join(map(str, p.enum))}]" if p.enum else "")
         lines.append(f"  {pname}: {t}" + (f" — {p.description}" if p.description else ""))
-    for step, hop in spec.hops_from(name).items():
+    for step, hop in _steps(spec, name).items():
         link = spec.links[hop.link]
         many = "many" if hop.many else "one"
         desc = f" — {link.description}" if link.description and hop.forward else ""
@@ -106,6 +106,13 @@ def _block(spec: Spec, name: str) -> str:
     return "\n".join(lines)
 
 
+def _steps(spec: Spec, name: str) -> Dict[str, Hop]:
+    """The steps a model is shown: in a zone view, none into another zone."""
+    hops = spec.hops_from(name)
+    away = spec.outside
+    return {k: h for k, h in hops.items() if h.target not in away} if away else hops
+
+
 def outline(spec: Spec, name: str) -> str:
     memo = spec._memo.setdefault("outline", {})
     if name not in memo:
@@ -115,7 +122,7 @@ def outline(spec: Spec, name: str) -> str:
 
 def _outline(spec: Spec, name: str) -> str:
     obj = spec.objects[name]
-    steps = ", ".join(spec.hops_from(name))
+    steps = ", ".join(_steps(spec, name))
     return f"{name}: {obj.description or ', '.join(list(obj.properties)[:6])}" + (
         f" (steps: {steps})" if steps else ""
     )
@@ -135,8 +142,10 @@ def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
         "\nEach object type lists its properties and its steps (.step → Type). A path follows "
         "steps with dots and may end on a property, from the object a query starts at."
     )
+    # A zone view's types of other zones are not shown (queries may still step into them).
+    away = set(spec.outside)
     scores = score(spec, question)
-    ranked = sorted(spec.objects, key=lambda n: -scores[n])
+    ranked = sorted((n for n in spec.objects if n not in away), key=lambda n: -scores[n])
     # The whole ontology when it fits; stop adding up as soon as it cannot.
     size = len(head)
     for n in ranked:
@@ -150,8 +159,8 @@ def render(spec: Spec, question: str = "", budget: int = 1500) -> str:
     for n in ranked:
         if scores[n] <= 0 and order:
             break
-        for m in (n, *(h.target for h in spec.hops_from(n).values() if scores[n] > 0)):
-            if m not in seen:
+        for m in (n, *(h.target for h in _steps(spec, n).values() if scores[n] > 0)):
+            if m not in seen and m not in away:
                 seen.add(m)
                 order.append(m)
     # Best first: a full block while it fits, else the one-line outline, so the

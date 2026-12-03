@@ -12,13 +12,15 @@ contract below, which is versioned (:data:`API`) so the two release apart.
 
     o = onto.load("shop.yaml", sources=..., on_act=record_to("acts.jsonl"))  # the agent's own
 
-The app only reads. It loads the file again when the file changes, so the
-studio shows an edit (a person's or an assistant's) on its next request; a
-file that does not load is answered with its problems, not an error.
+The app only reads. It loads the file (or a directory of zones) again when
+any of its files changes, so the studio shows an edit (a person's or an
+assistant's) on its next request; a file that does not load is answered with
+its problems, not an error.
 
 ======================================  ===========================================
 ``GET  /.well-known/operonx-ontology``  ``{"api", "name", "file", "ok"}``
-``GET  /spec``                          objects, links, actions, load ``problems``
+``GET  /spec``                          objects, links, actions, ``zones``, ``zone_of``,
+                                        load ``problems`` (each with its ``file``)
 ``POST /query``                         ``{"columns", "rows", "sql"}``; 400 ``issues``
 ``GET  /check``                         the file against its data: ``{"problems"}``
 ``GET  /record``                        ``?limit``: the newest action records
@@ -38,7 +40,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from operonx_ontology.errors import OntologyError, Problem, QueryError
-from operonx_ontology.loader import parse
+from operonx_ontology.loader import parse_path
 from operonx_ontology.ontology import Ontology
 
 __all__ = ["API", "ontology_admin_app", "record_to"]
@@ -59,7 +61,21 @@ def record_to(path: Union[str, Path]) -> Callable[[Dict[str, Any]], None]:
 
 
 def _problem(p: Problem) -> Dict[str, Any]:
-    return {"where": p.where, "message": p.message, "line": p.line}
+    return {"where": p.where, "message": p.message, "line": p.line, "file": p.file}
+
+
+def _stamp(path: Path) -> Any:
+    """What changes when the file, or any YAML file of a zones directory, changes."""
+    if path.is_dir():
+        files = sorted(path.rglob("*.yaml"))
+        stats = [f.stat() for f in files]
+        return (
+            len(files),
+            max((s.st_mtime_ns for s in stats), default=0),
+            sum(s.st_size for s in stats),
+        )
+    stat = path.stat()
+    return (stat.st_mtime_ns, stat.st_size)
 
 
 class _Admin:
@@ -73,8 +89,7 @@ class _Admin:
     def load(self) -> Optional[Ontology]:
         """The ontology as the file is now, or ``None`` with ``problems`` set."""
         try:
-            stat = self.file.stat()
-            stamp: Any = (stat.st_mtime_ns, stat.st_size)
+            stamp: Any = _stamp(self.file)
         except OSError:
             stamp = "missing"
         if stamp == self.stamp:
@@ -86,7 +101,7 @@ class _Admin:
             self.problems = [Problem(f"no file {self.file}")]
             return None
         try:
-            spec = parse(self.file.read_text(encoding="utf-8"), str(self.file))
+            spec = parse_path(self.file)
             self.onto = Ontology(spec, self.sources, self.today)
         except OntologyError as exc:
             self.problems = exc.problems

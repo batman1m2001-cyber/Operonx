@@ -1,6 +1,6 @@
 # Ontology at 1,000 object types: zones
 
-Status: **Z-A, Z-B DONE** (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
+Status: **Z-A, Z-B, Z-C DONE** (Z-C after two failed gates, see Z-C as built) (written 2026-12-03; phases as built at the end). Follows [ONTOLOGY_BUILD_PLAN.md](ONTOLOGY_BUILD_PLAN.md)
 (operonx-ontology 0.2.0 on PyPI; the admin app of B4 is on main, unreleased).
 
 The owner's target: one ontology holding **1,000 object types**, as the next milestone and not the
@@ -242,3 +242,65 @@ building the index; 2.5 ms after that) and `describe()` 2 ms. Before: 630 ms and
   `resolve` of seven paths (errors included) from eight types per ontology. Scores are sums of
   halves, so adding them per word instead of per type gives the same floats.
 - Not touched: `load()` (2.2 s at 1,000, §7) and what the output says (Z-D).
+
+## Z-C as built
+
+**Gate not met.** `onto.zone("insurance")` inside the 1,000-type bank, inhouse model, 3 runs:
+**14, 15, 15 / 44** (33.3% ± 1.3%). ACME alone today: 19, 19, 19. Needed: within 1 (≥ 18).
+Not adjusted; Z-D not started.
+
+Per question, against today's alone runs (`$S/za/acme_C_r*.json`):
+
+| question | alone | zone | what the model wrote in the zone |
+|---|---|---|---|
+| b4236934056f, 39301bf92f7e, 66ee72a95208 | 3/3 | 0/3 | `party.name`, `policy.policy_number`, `claim.*` from Party, not `policies_sold.` / `claims.` |
+| ecee6bdd5000 | 3/3 | 0/3 | `catastrophe_id` instead of `catastrophe.name` |
+| 5b813c2c3d79 | 3/3 | 0/3 | `total_loss` instead of `loss` |
+| 6da3f7fcefcd | 0/3 | 2/3 | (the other way) |
+
+What differs between the two contexts (same budget; 4,602 chars in the zone vs 3,309 alone):
+the head names the ontology "bank" (not "acme_insurance"), and Z5's one-link-away rule adds three
+bank types as full blocks (CorporatePremiumDocument, OperationsOrderHistory, RiskLimitEvent), their
+steps on Claim/Coverage/Catastrophe and their names in the tool enums. Nothing else changes.
+
+Built (all tests pass, byte-identical to Z-B on the 1,503 snapshot outputs):
+
+- **Directory load** (`loader.parse_path`/`parse_dir`): `ontology.yaml` at the top, `zone.yaml`
+  (`description`, `owner`, inherited), one folder per zone; every problem carries its file, line and
+  column. Duplicate type names name both files; Z3 (a link in its `from` type's zone, an action in
+  its `on` type's zone) is checked, and skipped for a type already reported twice.
+- **`Spec.zones` / `zone_of` / `in_zone()`**; a one-file ontology has none and may not write them.
+- **`onto.zone(path)`** (Z5 view), **`check(zone=)`** (a zone's own objects and links only),
+  **CLI** `check DIR [db] --zone PATH`, **admin** reloads a directory when any YAML in it changes.
+- **Bank at 1,000** written as 143 zones loads in 2.28 s; planted errors each point at their file.
+- `benchmarks/run.py --inside 1000 --zone insurance`.
+
+Options for the owner (each needs a gate rerun, inhouse $0):
+
+1. Neighbours as one-line outlines (name + the step), not full blocks, and not in the enums.
+2. No neighbours in the view: links leaving the zone show only as steps.
+3. Keep the zone view as is and name the head after the zone, not the ontology.
+
+**Option 1 built (owner's pick), gate FAILED again: 14, 14, 14 / 44.** Neighbours are one line each
+under "Other zones, one step away:" and out of the tool enums (`Spec.outside`). The same five
+questions are lost. Ablation on those five (inhouse, 2 runs each, the rest of the prompt fixed):
+
+| what the model sees | right |
+|---|---|
+| ACME alone | 10/10 |
+| ACME alone, head named "bank" | 6/10 |
+| zone, head "acme_insurance", no steps out, no tail | 10/10 |
+| zone, head "acme_insurance", steps out, no tail | 6/10 |
+| zone, head "acme_insurance", tail, no steps out | 2/10 |
+| zone, no steps out, no tail, head "insurance" / "bank" | 8/10 / 6/10 |
+
+The inhouse model answers the same way every run (± 0), and these five flip on any change to the
+prompt, the ontology's name included. Owner decides: hide other zones from what the model sees
+(steps and tail) and name the head after the zone, or change how the gate is measured.
+
+**Final (owner's pick): gate MET, 19, 19, 19 / 44**, the same as ACME alone. A zone view is named
+after its zone and shows the model only its own types: no step into another zone in a block or an
+outline, no other zone's types in `describe()` or the tool enums. The links stay in the view, so a
+query that steps into another zone still runs. The insurance context differs from ACME alone only
+in its head ("Ontology insurance" for "Ontology acme_insurance"). This replaces Z5's "one link
+away" for what a model sees; Z-D's describe navigation is where other zones get found.

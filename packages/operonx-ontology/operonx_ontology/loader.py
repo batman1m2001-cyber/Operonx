@@ -3,11 +3,21 @@
 The file is composed into YAML nodes first, so each key and value keeps its
 position; a Pydantic error's ``loc`` and each semantic check map back to the
 line that caused it. All problems are collected and raised together.
+
+An ontology is one file or a directory (docs/ONTOLOGY_ZONES_PLAN.md §1): a
+folder is a zone, ``ontology.yaml`` at the top names the ontology, a
+``zone.yaml`` holds a zone's ``description`` and ``owner``, and every other
+``*.yaml`` holds ``objects``, ``links`` and ``actions``. Type names are
+unique across the tree; a link lives in its ``from`` type's zone and an
+action in its ``on`` type's zone.
 """
 
 from __future__ import annotations
 
 import difflib
+import os
+import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import yaml
@@ -17,10 +27,12 @@ from operonx_ontology.errors import OntologyError, Problem
 from operonx_ontology.model import NAME, Spec
 from operonx_ontology.rules import compile_rule
 
-__all__ = ["parse"]
+__all__ = ["parse", "parse_dir", "parse_path"]
 
 Loc = Tuple[Union[str, int], ...]
-Marks = Dict[Loc, Tuple[int, int]]
+Marks = Dict[Loc, Tuple[int, int, str]]  # line, column, file ("" in a one-file ontology)
+PARTS = ("objects", "links", "actions")
+ZONE_NAME = re.compile(r"^[a-z0-9_]+$")
 
 _FIELDS = {
     (): ["ontology", "description", "objects", "links", "actions"],
@@ -43,25 +55,25 @@ def _scalar(node: yaml.Node) -> Any:
     return yaml.SafeLoader("").construct_object(node, deep=True)
 
 
-def _to_python(node: yaml.Node, loc: Loc, marks: Marks) -> Any:
-    marks.setdefault(loc, (node.start_mark.line + 1, node.start_mark.column + 1))
+def _to_python(node: yaml.Node, loc: Loc, marks: Marks, file: str = "") -> Any:
+    marks.setdefault(loc, (node.start_mark.line + 1, node.start_mark.column + 1, file))
     if isinstance(node, yaml.MappingNode):
         out: Dict[Any, Any] = {}
         for k, v in node.value:
             key = k.value if isinstance(k, yaml.ScalarNode) else _scalar(k)
-            marks[loc + (key,)] = (k.start_mark.line + 1, k.start_mark.column + 1)
-            out[key] = _to_python(v, loc + (key,), marks)
+            marks[loc + (key,)] = (k.start_mark.line + 1, k.start_mark.column + 1, file)
+            out[key] = _to_python(v, loc + (key,), marks, file)
         return out
     if isinstance(node, yaml.SequenceNode):
-        return [_to_python(v, loc + (i,), marks) for i, v in enumerate(node.value)]
+        return [_to_python(v, loc + (i,), marks, file) for i, v in enumerate(node.value)]
     return _scalar(node)
 
 
-def _line(marks: Marks, loc: Loc) -> Tuple[Optional[int], Optional[int]]:
+def _line(marks: Marks, loc: Loc) -> Tuple[Optional[int], Optional[int], str]:
     for n in range(len(loc), -1, -1):
         if loc[:n] in marks:
             return marks[loc[:n]]
-    return None, None
+    return None, None, ""
 
 
 def _where(loc: Loc) -> str:
@@ -69,8 +81,8 @@ def _where(loc: Loc) -> str:
 
 
 def _problem(marks: Marks, loc: Loc, message: str) -> Problem:
-    line, col = _line(marks, loc)
-    return Problem(message, line, col, _where(loc))
+    line, col, file = _line(marks, loc)
+    return Problem(message, line, col, _where(loc), file)
 
 
 def _pydantic(exc: ValidationError, marks: Marks, data: Any) -> List[Problem]:
@@ -106,8 +118,8 @@ def _pydantic_all(exc: ValidationError, marks: Marks) -> List[Problem]:
                 msg += " (a comma inside {...} starts a new field: quote the text)"
         elif err["type"] == "missing":
             msg = f"missing field {loc[-1]!r}"
-            line, col = _line(marks, loc[:-1])
-            out.append(Problem(msg, line, col, _where(loc[:-1])))
+            line, col, file = _line(marks, loc[:-1])
+            out.append(Problem(msg, line, col, _where(loc[:-1]), file))
             continue
         out.append(_problem(marks, loc, msg))
     return out
@@ -174,24 +186,27 @@ def _semantics(onto: Spec, marks: Marks) -> List[Problem]:
     return bad
 
 
-def parse(text: str, source: str = "<ontology>") -> Spec:
-    """Parse and check an ontology document.
-
-    Raises:
-        OntologyError: every problem found, each with its line.
-    """
+def _compose(text: str, source: str, file: str = "") -> Tuple[Dict[str, Any], Marks]:
+    """One YAML document as a dict, with the line of every key and value."""
     try:
         node = yaml.compose(text)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line = mark.line + 1 if mark else None
         col = mark.column + 1 if mark else None
-        raise OntologyError([Problem(f"not YAML: {exc.problem or exc}", line, col)], source)
+        raise OntologyError(
+            [Problem(f"not YAML: {exc.problem or exc}", line, col, file=file)], source
+        )
     if node is None or not isinstance(node, yaml.MappingNode):
         msg = "the file must be a mapping with 'ontology:' and 'objects:'"
-        raise OntologyError([Problem(msg, 1)], source)
+        if file:
+            msg = "the file must be a mapping"
+        raise OntologyError([Problem(msg, 1, file=file)], source)
     marks: Marks = {}
-    data = _to_python(node, (), marks)
+    return _to_python(node, (), marks, file), marks
+
+
+def _build(data: Dict[str, Any], marks: Marks, source: str) -> Spec:
     try:
         onto = Spec.model_validate(data)
     except ValidationError as exc:
@@ -200,3 +215,127 @@ def parse(text: str, source: str = "<ontology>") -> Spec:
     if problems:
         raise OntologyError(problems, source)
     return onto
+
+
+def parse(text: str, source: str = "<ontology>") -> Spec:
+    """Parse and check an ontology document.
+
+    Raises:
+        OntologyError: every problem found, each with its line.
+    """
+    data, marks = _compose(text, source)
+    for key in ("zones", "zone_of"):  # a zone is a folder (Z1), never a field
+        if key in data:
+            raise OntologyError([_problem(marks, (key,), f"unknown field {key!r}")], source)
+    return _build(data, marks, source)
+
+
+def parse_path(path: Union[str, Path]) -> Spec:
+    """A file or a directory ontology."""
+    path = Path(path)
+    if path.is_dir():
+        return parse_dir(path)
+    return parse(path.read_text(encoding="utf-8"), str(path))
+
+
+def _known_keys(data: Dict[str, Any], marks: Marks, allowed: List[str], what: str) -> List[Problem]:
+    out = []
+    for key in data:
+        if key not in allowed:
+            near = difflib.get_close_matches(str(key), allowed, n=1)
+            msg = f"unknown field {key!r} in {what}"
+            msg += f"; did you mean {near[0]!r}?" if near else ""
+            out.append(_problem(marks, (key,), msg))
+    return out
+
+
+def parse_dir(root: Union[str, Path]) -> Spec:
+    """Parse and check a directory ontology: every problem, each with its file and line.
+
+    Raises:
+        OntologyError: every problem found.
+    """
+    root = Path(root)
+    source = str(root)
+    head_file = root / "ontology.yaml"
+    if not head_file.is_file():
+        msg = "a directory ontology has ontology.yaml at its top (ontology: <name>)"
+        raise OntologyError([Problem(msg)], source)
+    bad: List[Problem] = []
+    data: Dict[str, Any] = {part: {} for part in PARTS}
+    marks: Marks = {}
+    zones: Dict[str, Dict[str, Any]] = {}
+    home: Dict[Tuple[str, str], str] = {}  # (part, name) → the zone it is written in
+    twice: set = set()  # object types defined again: their zone is not known
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")))
+        here = Path(folder)
+        rel = here.relative_to(root).parts
+        path = ".".join(rel)
+        if rel:
+            if not ZONE_NAME.match(rel[-1]):
+                msg = f"zone folder {rel[-1]!r}: a zone name is lowercase letters, digits and _"
+                bad.append(Problem(msg, file=str(here)))
+            parent = ".".join(rel[:-1]) or None
+            zones[path] = {"parent": parent, "owner": zones[parent]["owner"] if parent else ""}
+        for name in sorted(f for f in files if f.endswith((".yaml", ".yml"))):
+            file = here / name
+            try:
+                doc, m = _compose(file.read_text(encoding="utf-8"), source, str(file))
+            except OntologyError as exc:
+                bad += exc.problems
+                continue
+            if name in ("zone.yaml", "zone.yml"):
+                if not rel:
+                    msg = "the top folder's description is in ontology.yaml"
+                    bad.append(Problem(msg, 1, file=str(file)))
+                    continue
+                bad += _known_keys(doc, m, ["description", "owner"], "zone.yaml")
+                for key in ("description", "owner"):
+                    if isinstance(doc.get(key), str):
+                        zones[path][key] = doc[key]
+                continue
+            header = not rel and name == "ontology.yaml"
+            allowed = ["ontology", "description", *PARTS] if header else list(PARTS)
+            for p in _known_keys(doc, m, allowed, "a zone file"):
+                if p.where == "ontology":
+                    msg = "only ontology.yaml at the top names the ontology"
+                    p = Problem(msg, p.line, p.column, p.where, p.file)
+                bad.append(p)
+            if header:
+                marks.update({k: v for k, v in m.items() if len(k) == 1})
+                data.update({k: doc[k] for k in ("ontology", "description") if k in doc})
+            for part in PARTS:
+                items = doc.get(part)
+                if not isinstance(items, dict):
+                    continue
+                for item, body in items.items():
+                    if item in data[part]:
+                        line, _, first = _line(marks, (part, item))
+                        what = {"objects": "object type", "links": "link", "actions": "action"}
+                        msg = f"{what[part]} {item!r} is also defined in {first}, line {line}: "
+                        msg += "names are unique across the ontology"
+                        bad.append(_problem(m, (part, item), msg))
+                        twice.add(item)
+                        continue
+                    data[part][item] = body
+                    home[part, item] = path
+                    marks.update({k: v for k, v in m.items() if k[:2] == (part, item)})
+    zone_of = {n: home["objects", n] for n in data["objects"]}
+    for part, end in (("links", "from"), ("actions", "on")):
+        for item, body in data[part].items():
+            owner = body.get(end) if isinstance(body, dict) else None
+            if owner in zone_of and owner not in twice and zone_of[owner] != home[part, item]:
+                kind, a = ("link", "a") if part == "links" else ("action", "an")
+                there = zone_of[owner] or "the top folder"
+                written = home[part, item] or "the top folder"
+                msg = f"{kind} {item!r} is written in zone {written} but its {end} type "
+                msg += f"{owner} lives in {there}: {a} {kind} lives in its {end} type's zone"
+                bad.append(_problem(marks, (part, item), msg))
+    if "ontology" not in data:
+        bad.append(Problem("missing field 'ontology'", 1, file=str(head_file)))
+    if bad:
+        raise OntologyError(bad, source)
+    data["zones"] = zones
+    data["zone_of"] = zone_of
+    return _build(data, marks, source)

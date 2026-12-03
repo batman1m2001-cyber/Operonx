@@ -1,4 +1,4 @@
-"""``python -m operonx_ontology draft <db or csv>`` and ``... check <file> [db]``."""
+"""``python -m operonx_ontology draft <db or csv>`` and ``... check <file or dir> [db]``."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from operonx_ontology import OntologyError, draft, load
+from operonx_ontology import OntologyError, QueryError, draft, load
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -17,8 +17,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     d.add_argument("source", help="a SQLite file, a .csv file or a folder of .csv files")
     d.add_argument("-o", "--out", help="write the file here instead of printing it")
     d.add_argument("--name", help="the ontology's name (default: the source's name)")
-    c = sub.add_parser("check", help="an ontology file against its data")
-    c.add_argument("file", help="the ontology YAML")
+    c = sub.add_parser("check", help="an ontology against its data")
+    c.add_argument("file", help="the ontology YAML, or a directory of zones")
+    c.add_argument("--zone", help="check only this zone (e.g. retail.lending)")
     c.add_argument("db", nargs="?", help="the SQLite file of the source named default")
     c.add_argument("--source", action="append", default=[], metavar="NAME=PATH")
     args = parser.parse_args(argv)
@@ -34,14 +35,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         sources["default"] = args.db
     try:
         onto = load(Path(args.file), sources=sources)
-    except OntologyError as exc:
+        problems = onto.check(zone=args.zone)
+    except (OntologyError, QueryError) as exc:
         sys.stdout.write(f"{exc}\n")
         return 1
-    problems = onto.check()
     onto.sources.close()
     for p in problems:
         sys.stdout.write(f"{p}\n")
-    sys.stdout.write(f"{len(problems)} problem(s) in {args.file}\n")
+    where = f"zone {args.zone} of {args.file}" if args.zone else args.file
+    sys.stdout.write(f"{len(problems)} problem(s) in {where}\n")
     return 1 if problems else 0
 
 

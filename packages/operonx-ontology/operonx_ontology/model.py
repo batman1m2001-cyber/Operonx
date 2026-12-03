@@ -31,6 +31,7 @@ __all__ = [
     "Property",
     "Rule",
     "TYPES",
+    "Zone",
 ]
 
 #: Property types. ``decimal`` is money: compared and summed exactly.
@@ -150,6 +151,14 @@ class Action(_Strict):
         return value
 
 
+class Zone(_Strict):
+    """A folder of a directory ontology (docs/ONTOLOGY_ZONES_PLAN.md Z1)."""
+
+    description: str = ""
+    owner: str = ""  # its own, else its nearest parent's
+    parent: Optional[str] = None  # the parent zone's path; None at the top
+
+
 @dataclass(frozen=True)
 class Hop:
     """One step along a path: the link followed, in which direction."""
@@ -186,6 +195,20 @@ class Spec(_Strict):
     objects: Dict[str, ObjectType]
     links: Dict[str, Link] = Field(default_factory=dict)
     actions: Dict[str, Action] = Field(default_factory=dict)
+    #: A directory ontology's zones by path (``retail.lending``); empty for one file.
+    zones: Dict[str, Zone] = Field(default_factory=dict)
+    #: Each object type's zone path ("" for the top folder); empty for one file.
+    zone_of: Dict[str, str] = Field(default_factory=dict)
+
+    def in_zone(self, path: str) -> List[str]:
+        """The object types of zone ``path`` and of the zones below it, in file order."""
+        below = path + "."
+        return [n for n, z in self.zone_of.items() if z == path or z.startswith(below)]
+
+    @cached_property
+    def outside(self) -> List[str]:
+        """In a zone view, the types of other zones one link away; empty otherwise."""
+        return [n for n, z in self.zone_of.items() if z not in self.zones]
 
     # -- indexes (a Spec never changes, so each is built once) ---------------
 
