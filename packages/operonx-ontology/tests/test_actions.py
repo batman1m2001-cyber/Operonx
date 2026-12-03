@@ -40,7 +40,7 @@ actions:
     params: {reason: str}
     rules:
       - {rule: "status == 'pending'", message: only a pending order can be cancelled}
-    run: {python: "shopacts:cancel"}
+    run: shopacts:cancel
   refund_order:
     on: Order
     description: Refund part or all of a delivered order.
@@ -50,7 +50,7 @@ actions:
       - {rule: "params.amount <= total", message: a refund is at most the order's total}
       - {rule: "days_since(delivered_on) <= 30", message: refunds close 30 days after delivery}
       - "count(items) >= 1"
-    run: {python: "shopacts:refund"}
+    run: {python: "shopacts:refund"}  # the 0.1 form still loads
     approval: always
 """
 

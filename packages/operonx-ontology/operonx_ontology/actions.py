@@ -1,8 +1,8 @@
 """Actions: a call is checked against its action's rules, then run.
 
 An action names the object type it acts ``on``, its ``params``, the
-``rules`` a call must pass, the function that does it (``run: {python:
-"module:function"}``, called as ``fn(onto, key, **params)``) and whether a
+``rules`` a call must pass, the function that does it (``run:
+module:function``, called as ``fn(onto, key, **params)``) and whether a
 person approves it first (``approval: always``). The ontology only reads
 (a SQLite path is opened read-only): the function writes through the
 host's own connection, and the ontology re-reads its data after it::
@@ -20,12 +20,12 @@ would. An unknown value never passes an ordering rule. ``today()`` and
 
 from __future__ import annotations
 
-import importlib
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from operonx_ontology.errors import Problem, QueryError
 from operonx_ontology.model import Action, Property
 from operonx_ontology.rules import Compiled, compile_rule, pinned_today
+from operonx_ontology.source import python_target
 
 if TYPE_CHECKING:
     from operonx_ontology.ontology import Ontology
@@ -147,7 +147,6 @@ def run_call(
         raise ActionRefused([Problem(f"{name} needs a person's approval first")])
     if action.run is None:
         raise ActionRefused([Problem(f"{name} has no run: nothing to do")])
-    module, _, fn = action.run.python.partition(":")
-    result = getattr(importlib.import_module(module), fn)(onto, key, **given)
+    result = python_target(action.run)(onto, key, **given)
     onto.refresh()
     return result

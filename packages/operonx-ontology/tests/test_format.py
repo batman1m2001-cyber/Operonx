@@ -137,6 +137,15 @@ def test_a_rule_cannot_call_or_import_anything():
     assert "is not allowed" in p.message
 
 
+def test_run_is_module_function_as_a_string_or_the_0_1_mapping():
+    old = '{python: "shop.actions:refund"}'
+    assert onto.load(textwrap.dedent(GOOD)).spec.actions["refund"].run == "shop.actions:refund"
+    new = onto.load(textwrap.dedent(GOOD.replace(old, "shop.actions:refund")))
+    assert new.spec.actions["refund"].run == "shop.actions:refund"
+    (p,) = problems(GOOD.replace(old, "refund"))
+    assert "run: module:function" in p.message
+
+
 def test_a_link_takes_via_or_bind_and_via_must_be_a_property():
     ps = problems(GOOD.replace("via: customer_id", "via: buyer"))
     assert any("via 'buyer' is not a property of Order" in p.message for p in ps)

@@ -30,4 +30,4 @@ actions:
       - {rule: "Claim.amount <= 50000", message: "claims over 50,000 go to a person"}
       - {rule: "claim_on.status == 'active'", message: the policy has lapsed}
       - "status == 'open'"
-    run: {python: "insurance_actions:approve"}
+    run: insurance_actions:approve

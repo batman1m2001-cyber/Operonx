@@ -87,10 +87,14 @@ class Sources:
         self._open.clear()
 
 
-def _python_rows(target: str) -> Tuple[List[str], List[tuple]]:
+def python_target(target: str) -> Any:
+    """The function a ``module:function`` string names."""
     module, _, attr = target.partition(":")
-    fn = getattr(importlib.import_module(module), attr)
-    got: Iterable[Any] = fn()
+    return getattr(importlib.import_module(module), attr)
+
+
+def _python_rows(target: str) -> Tuple[List[str], List[tuple]]:
+    got: Iterable[Any] = python_target(target)()
     rows = list(got)
     if not rows:
         return [], []

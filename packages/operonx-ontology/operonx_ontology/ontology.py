@@ -209,37 +209,6 @@ class Ontology:
 
         return run_call(self, action, key, params, approved)
 
-    # -- extracting ---------------------------------------------------------------------------
-
-    def extract(self, docs, llm, **kw: Any):
-        """Read ``docs`` with ``llm`` into the object types' tables
-        (:mod:`operonx_ontology.extract`); returns an
-        :class:`~operonx_ontology.extract.Extraction`.
-
-        Experimental: on the O4 benchmark ``kb.ask`` answered more questions
-        on every type (docs/ONTOLOGY_PLAN.md, O4); the API may change.
-
-        Args:
-            docs: Paths, ``(name, text)`` pairs or texts.
-            llm: A callable from a prompt to the model's text, sync or async.
-            into: The SQLite file to write (default: the ``default`` source).
-            objects: Only these object types.
-            chunk_chars: A longer document is read in parts of this size.
-            concurrency: Model calls at once.
-            schema: Ask the model server to enforce the answer's JSON schema
-                (:func:`~operonx_ontology.extract.json_schema`); ``llm`` then
-                takes ``schema=`` (``llm_fn`` does).
-        """
-        import asyncio
-
-        return asyncio.run(self.aextract(docs, llm, **kw))
-
-    async def aextract(self, docs, llm, **kw: Any):
-        """:meth:`extract` from async code."""
-        from operonx_ontology.extract import run
-
-        return await run(self, docs, llm, **kw)
-
     # -- for an agent --------------------------------------------------------------------------
 
     def context(self, question: str = "", budget: int = 1500) -> str:
