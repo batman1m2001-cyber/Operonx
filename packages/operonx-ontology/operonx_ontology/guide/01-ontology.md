@@ -127,6 +127,38 @@ o.sources.close()
 `approval: always` on an action makes `act` refuse until it is called with
 `approved=True`; as an agent tool, the runner stops and asks a person.
 
+## One caller's rows, and a record of every action
+
+`scoped` gives the same ontology to one caller, who reads and acts on
+their own rows only. A property with a value keeps the rows that hold it;
+a `via` link with `...` keeps the rows whose link leads to a row the caller
+sees (`"Item": {"order": ...}`). The conditions apply on every path: a
+query, a step along a link or its inverse, an action's rules. A type you
+do not name stays open, so name every type that holds a caller's rows.
+
+`on_act` receives one record per `act` call, run or refused.
+
+```python
+import operonx_ontology as onto
+from operonx_ontology import ActionRefused
+
+log = []
+o = onto.load("shop.yaml", sources={"default": "shop.db"}, on_act=log.append)
+ann = o.scoped({"Customer": {"id": 1}, "Order": {"customer_id": 1}}, actor="ann")
+assert ann.query({"object": "Order", "select": ["count()"]}).rows == [(2,)]
+try:
+    ann.act("cancel_order", 9, {"reason": "not mine"})  # Bo's order
+except ActionRefused as e:
+    assert str(e) == "no Order with id 9"
+assert (log[0]["actor"], log[0]["action"], log[0]["outcome"]) == ("ann", "cancel_order", "refused")
+o.sources.close()
+```
+
+Give an agent `ann.tools()` (or `ontology_tools(ann)`) and every tool call
+is that caller's. The record is a dict: `at`, `actor`, `action`, `key`,
+`params`, `outcome` (`done`, `refused`, `failed`), then `result`,
+`reasons` or `error`; write it where you keep your audit trail.
+
 ## For an agent
 
 `context(question)` is a short text for the system prompt: the object
