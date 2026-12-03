@@ -1,6 +1,6 @@
 # Ontology, second pass: lean core, production guards, and help building one
 
-Status: **IN PROGRESS** (2026-12-03). B0, B1 and B2 done; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
+Status: **IN PROGRESS** (2026-12-03). B0, B1 and B2 done; B3 measured, nothing kept; the rest is not built. Follows [ONTOLOGY_PLAN.md](ONTOLOGY_PLAN.md)
 (operonx-ontology 0.1.0, #362/#364).
 
 ## 0. Where 0.1.0 stands
@@ -208,3 +208,36 @@ flowchart LR
 - `draft` reads SQLite and CSV. Another database raises `TypeError`; B6 (Postgres) is where that grows.
 - An object type keeps the table's name (`orders` → `Orders`). Singular names are the reviewer's choice.
 - A CSV draft has no binding, only a comment: the package has no CSV source.
+
+### B3: better answers (measured 2026-12-03, nothing kept)
+
+**Plan result.** None of the three changes gains on `inhouse` ($0), so none is in the package. The gate
+did its job: no code changed.
+
+| Change | Measured | Result |
+|---|---|---|
+| Examples in `context()` | built; 4 ACME questions as examples, held out of the score; 3 runs | 21, 21 and 20 of 40, against 20 of 40 without: 5 questions gained, 4 lost. Not a gain. Removed. |
+| `=` without case, known values | read the 25 BIRD failures (baseline 2/27, run again today) | no failure is a value written in another case; the model already writes `'POPLATEK PO OBRATU'` and `'south Bohemia'` as stored. Not built. |
+| Metrics declared once | read the 20 ACME and 25 BIRD failures | no failure is a wrong formula; ACME already declares `total_loss` and `loss_ratio` as properties and the model uses them. Not built. |
+
+```mermaid
+flowchart LR
+  A[change] --> B{ACME or BIRD up,<br/>none down, at $0?}
+  B -- no, all three --> C[not in the package]
+  B -- yes --> D[keep]
+```
+
+**What the failures are instead** (what a later plan would aim at, not built here):
+
+- ACME, 20 failures: the answer's shape, not its content. The reference wants the holder's or agent's id
+  beside the policy number, and no row for a policy without a claim (`count(claims)` from `Policy` gives
+  a row with 0; the reference joins inward and has none).
+- BIRD, 25 failures: more than one step. Percentages (a conditional sum over a sum, or a rate between two sums: 8 questions), a value
+  taken from another query (4), a year as a range. The model reaches for
+  `count(loan_id) where status = 'C'` and for subqueries in `where`; the query language has neither.
+  A conditional aggregate and arithmetic between aggregates is the change the data points at.
+- With examples the weak model stops after one tool error more often (the 4 lost questions all end on
+  `party.party_id`, a step that does not exist); it copied the examples' form, not their paths.
+
+**Code changes.** None. The examples patch (model `Example`, loader check, `context.examples`, the
+benchmark's hold-out) is not committed.
