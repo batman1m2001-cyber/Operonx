@@ -16,7 +16,9 @@ accuracy per arm, mean ± stdev over repeats, and median latency::
     env -u VIRTUAL_ENV uv run python benchmarks/run.py acme --arms A,B,C --repeat 3
 
 ``--inside N`` (arm C only) puts the set's ontology inside a generated bank of
-N object types (:mod:`scale`); results go to ``<set>_C_in<N>_r<n>.json``.
+N object types (:mod:`scale`); results go to ``<set>_C_in<N>_r<n>.json``. With
+``--zone PATH`` the bank is loaded as a directory of zones and the agent gets
+``onto.zone(PATH)`` (``<set>_C_in<N>_z<PATH>_r<n>.json``).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ import json
 import sqlite3
 import statistics
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -101,7 +104,7 @@ ANSWER = (
 )
 
 
-def build_agent(arm: str, name: str, q: dict, inside: int = 0):
+def build_agent(arm: str, name: str, q: dict, inside: int = 0, zone: str = ""):
     from operonx_agents import Agent, Model, UsageLimits, tool
 
     s = SETS[name]
@@ -113,7 +116,7 @@ def build_agent(arm: str, name: str, q: dict, inside: int = 0):
             text += "\n\n" + (HERE / name / "hand_prompt.md").read_text()
         tools = [tool(_record(sql_tool(s["db"])), name="run_sql", readonly=True)]
     else:
-        o = _ontology(name, inside)
+        o = _ontology(name, inside, zone)
         text = "You answer questions from data described by this ontology.\n\n" + o.context(
             q["question"]
         )
@@ -141,16 +144,22 @@ def build_agent(arm: str, name: str, q: dict, inside: int = 0):
 
 
 @functools.lru_cache(maxsize=None)
-def _ontology(name: str, inside: int = 0):
+def _ontology(name: str, inside: int = 0, zone: str = ""):
     s = SETS[name]
+    if inside and name != "acme":
+        raise SystemExit("--inside is built for acme only")
+    if zone:
+        root = Path(tempfile.mkdtemp(prefix="bank")) / "bank"
+        scale.write_dir(scale.bank(inside, acme=True), root)
+        return onto.load(root, sources={"default": s["db"]}).zone(zone)
     if inside:
-        if name != "acme":
-            raise SystemExit("--inside is built for acme only")
         return onto.load(scale.flat(scale.bank(inside, acme=True)), sources={"default": s["db"]})
     return onto.load(s["ontology"], sources={"default": s["db"]})
 
 
-async def one(arm: str, name: str, q: dict, sem: asyncio.Semaphore, inside: int = 0) -> dict:
+async def one(
+    arm: str, name: str, q: dict, sem: asyncio.Semaphore, inside: int = 0, zone: str = ""
+) -> dict:
     from operonx_agents import InMemoryStateStore, Runner
 
     async with sem:
@@ -159,7 +168,7 @@ async def one(arm: str, name: str, q: dict, sem: asyncio.Semaphore, inside: int 
         t = time.perf_counter()
         row: Dict[str, Any] = {"id": q["id"]}
         try:
-            res = await Runner.run(build_agent(arm, name, q, inside), q["question"].strip(),
+            res = await Runner.run(build_agent(arm, name, q, inside, zone), q["question"].strip(),
                                    store=InMemoryStateStore())  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - a crash is a result
             row.update(correct=False, crash=f"{type(exc).__name__}: {exc}")
@@ -197,9 +206,12 @@ async def main() -> None:
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--out", default=str(HERE / "results"))
     ap.add_argument("--inside", type=int, default=0, help="arm C inside a bank of N types")
+    ap.add_argument("--zone", default="", help="with --inside: the agent gets onto.zone(ZONE)")
     a = ap.parse_args()
     if a.inside and a.arms != "C":
         raise SystemExit("--inside goes with --arms C")
+    if a.zone and not a.inside:
+        raise SystemExit("--zone goes with --inside")
 
     import operonx
     from operonx.core.registry.resource_hub import ResourceHub
@@ -215,8 +227,9 @@ async def main() -> None:
     summary: Dict[str, List[dict]] = {}
     for arm in a.arms.split(","):
         for r in range(1, a.repeat + 1):
-            rows = await asyncio.gather(*(one(arm, a.set, q, sem, a.inside) for q in qs))
+            rows = await asyncio.gather(*(one(arm, a.set, q, sem, a.inside, a.zone) for q in qs))
             tag = f"{arm}_in{a.inside}" if a.inside else arm
+            tag += f"_z{a.zone}" if a.zone else ""
             report = {
                 "set": a.set,
                 "arm": tag,

@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, Optional, Union
 from operonx_ontology.actions import ActionRefused
 from operonx_ontology.draft import draft
 from operonx_ontology.errors import OntologyError, Problem, QueryError
-from operonx_ontology.loader import parse
+from operonx_ontology.loader import parse, parse_path
 from operonx_ontology.model import Spec
 from operonx_ontology.ontology import Ontology
 from operonx_ontology.query import Result
@@ -45,14 +45,14 @@ def load(
     today: Optional[datetime.date] = None,
     on_act: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Ontology:
-    """Load an ontology from a file path or from YAML text.
+    """Load an ontology from a file, a directory of zones (one folder per
+    zone, ``ontology.yaml`` at the top) or YAML text.
 
     Raises:
-        OntologyError: every problem in the file, each with its line.
+        OntologyError: every problem found, each with its file and line.
     """
-    if isinstance(source, Path) or ("\n" not in str(source) and Path(str(source)).is_file()):
-        path = Path(source)
-        spec = parse(path.read_text(encoding="utf-8"), str(path))
+    if isinstance(source, Path) or ("\n" not in str(source) and Path(str(source)).exists()):
+        spec = parse_path(Path(source))
     else:
         spec = parse(str(source))
     return Ontology(spec, sources, today, on_act)
