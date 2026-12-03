@@ -30,8 +30,12 @@ def _words(text: str) -> FrozenSet[str]:
     out = set()
     for w in _WORD.findall(text):
         out.add(w)
-        if len(w) > 3 and w.endswith("s"):
+        if len(w) > 3 and w.endswith("s"):  # plurals: claims, losses, policies
             out.add(w[:-1])
+            if w.endswith("es"):
+                out.add(w[:-2])
+            if w.endswith("ies"):
+                out.add(w[:-3] + "y")
     return frozenset(out)
 
 

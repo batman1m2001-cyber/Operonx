@@ -232,3 +232,13 @@ def test_context_ends_with_zones_when_it_does_not_fit(tmp_path):
         "  stock (402 types)"
     )
     assert "… and" not in text and text.index("Order\n  key id") < text.index("Zones")
+
+
+def test_plurals_score_their_type():
+    from operonx_ontology.context import score
+
+    one = "{key: id, properties: {id: int}}"
+    kinds = "".join(f"  {n}: {one}\n" for n in ("Policy", "Loss", "Other"))
+    o = onto.load("ontology: x\nobjects:\n" + kinds)
+    s = score(o.spec, "how many policies and losses")
+    assert s["Policy"] > 0 and s["Loss"] > 0 and s["Other"] == 0
