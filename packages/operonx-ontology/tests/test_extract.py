@@ -151,3 +151,28 @@ def test_helpers(tmp_path):
     assert load_document(tmp_path / "n.txt") == ("n.txt", "hello")
     assert load_document(("n", "t")) == ("n", "t")
     assert load_document("just text\nhere", 3) == ("doc3", "just text\nhere")
+
+
+def test_schema_puts_every_property_inside_its_instance(tmp_path):
+    from operonx_ontology.extract import json_schema
+
+    o = onto.load(UNITS)
+    s = json_schema(o, ["Unit"])
+    item = s["properties"]["Unit"]["items"]
+    assert s["required"] == ["Unit"] and s["additionalProperties"] is False
+    assert item["additionalProperties"] is False
+    assert item["required"] == ["name", "region", "leave_days", "taxi_cap", "head"]
+    assert item["properties"]["name"] == {"type": "string"}
+    assert item["properties"]["region"] == {"enum": ["north", "south", None]}
+    assert item["properties"]["leave_days"] == {"type": ["integer", "null"]}
+
+    got = []
+
+    def llm(prompt, schema=None):
+        got.append(schema)
+        return json.dumps({"Unit": [{"name": "A", "region": None, "leave_days": 3,
+                                     "taxi_cap": None, "head": None}]})  # fmt: skip
+
+    rep = o.extract([("a.md", "text")], llm, into=tmp_path / "x.db", objects=["Unit"], schema=True)
+    assert got == [json_schema(o, ["Unit"])] and rep.rows == {"Unit": 1} and not rep.problems
+    o.extract([("b.md", "text")], fake_llm([]), into=tmp_path / "y.db")  # no schema= by default

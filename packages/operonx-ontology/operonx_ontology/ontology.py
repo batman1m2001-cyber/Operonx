@@ -226,6 +226,9 @@ class Ontology:
             objects: Only these object types.
             chunk_chars: A longer document is read in parts of this size.
             concurrency: Model calls at once.
+            schema: Ask the model server to enforce the answer's JSON schema
+                (:func:`~operonx_ontology.extract.json_schema`); ``llm`` then
+                takes ``schema=`` (``llm_fn`` does).
         """
         import asyncio
 

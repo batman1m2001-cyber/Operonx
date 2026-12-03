@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Guide.** `operonx guide` copies the guide to `.operonx/guide/ontology/`.
   - **Benchmarks:** on `inhouse`, an agent with the ontology's action tools broke no rule on 15 forbidden requests. With the same rules written in the prompt it broke all 15.
   - **`extract(docs, llm)` is experimental and undocumented.** It writes documents into the types' tables. On the O4 set it answered 1 of 60 questions, against `kb.ask`'s 34, so it did not pass the plan's gate.
+  - **`extract(..., schema=True)`** asks the model server to enforce the answer's JSON schema (`response_format: json_schema`). On the O4 set recall rose from 0.21 to 0.96 and it answered 12 of 60, still below `kb.ask`'s 34.
 
 ## [1.54.0] - 2026-12-02
 

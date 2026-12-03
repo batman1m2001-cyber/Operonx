@@ -346,11 +346,35 @@ onto answered 1 question, a bridge, in either A or B.
   - The facts it did write were right (precision 0.94). It just wrote few of them.
   - Every question needs two or more facts, so a table holding a fifth of them answers almost nothing.
   - kb reads the passages at question time and needs no table.
-- **Not tried: making the model return the right shape.** The `inhouse` endpoint enforces a json_schema
-  (`structured_output: native`), and the extraction did not use it. A schema built from the object types
-  would make the "facts outside the instance" shape impossible, which is up to 20 documents back.
-  - Even at double the recall (~0.4), a question needing two facts finds both about 16% of the time.
-  - So this would not be expected to beat kb's 34/60.
+- **Run C: the server enforces the shape (2026-12-03).** `extract(..., schema=True)` sends
+  `response_format: json_schema` built from the object types (`extract.json_schema`): the type's instances
+  as a list, every property inside its instance and none other, an enum's values plus null.
+  vLLM 0.30.0 on the `inhouse` endpoint enforces it (constrained decoding). Same set, same grader, kb's
+  34/60 from run 1:
+
+  | | run 1 (prompt only) | C1: every property required | C2: only the key required | kb |
+  |---|---|---|---|---|
+  | recall | 0.21 | **0.956** (153/160) | 0.075 | |
+  | precision | 0.94 | 0.26 (591 cells filled) | 0.80 (15 cells) | |
+  | units found | | 40/40 | 40/40 | |
+  | argmax | 0/15 | 3/15 | 0/15 | 13/15 |
+  | bridge | 0/15 | **9/15** | 1/15 | 7/15 |
+  | compare | 0/15 | 0/15 | 0/15 | 5/15 |
+  | hop | 0/15 | 0/15 | 0/15 | 9/15 |
+  | all | 0/60 | **12/60** | 1/60 | 34/60 |
+
+  - The shape was the recall problem: required in the schema, the facts land in the instance.
+  - Left optional, the model writes the name alone (C2). So every property is required (null when the
+    document does not state it), and C1 is what ships behind `schema=True`.
+  - C1's precision is low because of the documents with no facts, not the fact documents:
+    - on rows from fact documents 145 of 201 filled cells are right (0.72);
+    - the 160 no-fact documents gave 38 rows with 390 wrong cells, nearly all `0` where null was
+      meant (27 rows with `0` in every number). Those rows sit beside the real units, so argmax and
+      compare read zeros.
+  - Bridge beats kb (9 vs 7); the other kinds stay below. 2 of the 60 questions overflowed the 8192
+    window.
+  - Still experimental. What would move it next, not tried: drop a row whose every number is 0 or null
+    (or ask "does this document state facts about a unit" first), and treat `0` as unstated.
 - **What was tried:**
   - The first prompts put properties outside the instance object. A schema-derived example fixed that.
   - B asked for 5 properties per call, since a small model drops most of a long list. It made things worse:
