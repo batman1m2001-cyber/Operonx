@@ -7,7 +7,7 @@ import datetime as _dt
 import difflib
 import logging
 import sqlite3
-from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from operonx_ontology.errors import Problem, QueryError
 from operonx_ontology.loader import check_function_names
@@ -322,14 +322,20 @@ class Ontology:
             table = name.split("(")[0]
             if name.endswith("(src, dst)"):
                 cols, rows = ["src", "dst"], [r[:2] for r in rows]
-            if not cols:
-                cols = ["_empty"]
+            if not cols:  # a python binding with no rows: an empty table of the type's own columns
+                cols = self._declared(table) or ["_empty"]
             quoted = ", ".join('"' + c.replace('"', '""') + '"' for c in cols)
             self._mem.execute(f"CREATE TABLE {table} ({quoted})")
             marks = ", ".join("?" for _ in cols)
             self._mem.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
             self._copied.add(name)
         return self._mem
+
+    def _declared(self, table: str) -> List[str]:
+        """The properties of the type whose in-memory table is ``table`` (none for a link's)."""
+        return next(
+            (list(o.properties) for n, o in self.spec.objects.items() if obj_table(n) == table), []
+        )
 
     def refresh(self) -> None:
         """Forget the in-memory copies of bindings (read them again next query)."""
@@ -384,7 +390,8 @@ class Ontology:
             if obj.bind is None or name not in mine | ends:
                 continue
             # A neighbour is read for the zone's links; its own faults are its zone's.
-            cols = self._columns(obj.bind, where, bad if name in mine else [])
+            given = bad if name in mine else []
+            cols = self._columns(obj.bind, where, given, declared=list(obj.properties))
             if cols is None:
                 continue
             missing = [p for p in obj.properties if p not in cols]
@@ -499,11 +506,15 @@ class Ontology:
                             bad.append(Problem(msg, where=where))
         return bad
 
-    def _columns(self, b: Binding, where: str, bad: List[Problem]) -> Optional[List[str]]:
+    def _columns(
+        self, b: Binding, where: str, bad: List[Problem], declared: Sequence[str] = ()
+    ) -> Optional[List[str]]:
         try:
             sql = binding_sql(b)
             if sql is None:
-                return self.sources.rows(b)[0]
+                cols, rows = self.sources.rows(b)
+                # a python binding that gives no rows names no columns: nothing there to be wrong
+                return cols if rows else list(declared)
             cols, _ = self.sources.run(b.source, f"WITH b AS ({sql}) SELECT * FROM b LIMIT 0")
             return cols
         except Exception as exc:  # noqa: BLE001 - reported, with the binding's place
