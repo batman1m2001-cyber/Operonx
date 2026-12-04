@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **operonx-ontology: an action's `run` is a plain string**, `run: module:function`. The 0.1 form `run: {python: module:function}` still loads.
 
 ### Fixed
+- **claude-code: a call answers at the CLI's `result`, not when the process ends.** `claude -p` (2.1.x) takes 0.8–1.0 s to exit after it has written its answer, and `generate` / `stream` waited for that: every call was about a second slower than the model, two calls in a row two seconds. Both now return at the `result` event; the process is left to end in the background (stopped after 10 s, or when the loop shuts down), and its place under `parallel` is given back only once it has ended. Measured on sonnet: 2.4–2.9 s → 1.5–1.8 s a call.
 - **operonx-ontology: `check()` on a `%s` driver (Postgres, MySQL) with a `%` in a binding's SQL** (ONTOLOGY_BUILD_PLAN B6). `bind: {sql: "... like '%promo%' ..."}` failed with "only '%s', '%b', '%t' are allowed as placeholders": the binding was sent with an empty parameter list, so the driver read its `%` as a mark. SQL with no parameters is now sent as written.
 
 ### Added
