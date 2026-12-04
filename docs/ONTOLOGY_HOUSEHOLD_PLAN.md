@@ -25,7 +25,7 @@ a hand-written file loaded 12 types in 6 zones and answered on the data. Six thi
 - [x] H2 `context()` shows a param's enum and whether it is optional
 - [x] H3 `functions=` at load (`load`, `Ontology`, `parse*`, admin app, CLI `--functions`); `matches`
 - [x] H4 `exists(Type, value)`
-- [ ] H5 composite keys (model, loader, query, check, actions, tools, context, draft)
+- [x] H5 composite keys (model, loader, query, check, actions, tools, context, draft)
 - [ ] H6 `draft` lists the `*_id` columns it left; `links=` / `--link`
 - [ ] guide chapter 01 and CHANGELOG for each; tests for each
 

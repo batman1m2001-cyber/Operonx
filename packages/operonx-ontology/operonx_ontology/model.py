@@ -16,7 +16,7 @@ import difflib
 import re
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -99,9 +99,30 @@ class Binding(_Strict):
 class ObjectType(_Strict):
     description: str = ""
     aliases: List[str] = Field(default_factory=list)
-    key: str
+    #: A property's name, or several for a composite key (``[goal_id, asset_id]``).
+    key: Union[str, List[str]]
     properties: Dict[str, Property]
     bind: Optional[Binding] = None
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, value: Union[str, List[str]]) -> Union[str, List[str]]:
+        if isinstance(value, list):
+            if not value:
+                raise ValueError("a key names at least one property")
+            if len(set(value)) != len(value):
+                raise ValueError(f"the key {value} names a property twice")
+            return value[0] if len(value) == 1 else value
+        return value
+
+    @property
+    def key_parts(self) -> Tuple[str, ...]:
+        """The key's properties, in order: one, or several for a composite key."""
+        return (self.key,) if isinstance(self.key, str) else tuple(self.key)
+
+    @property
+    def composite(self) -> bool:
+        return not isinstance(self.key, str)
 
 
 class Link(_Strict):

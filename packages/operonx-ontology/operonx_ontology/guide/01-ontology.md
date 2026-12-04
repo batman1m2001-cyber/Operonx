@@ -292,6 +292,41 @@ python -m operonx_ontology draft shop.db -o shop.yaml
 python -m operonx_ontology check shop.yaml shop.db     # exit 1 when it finds a problem
 ```
 
+## A key of several properties
+
+`key: [sku, day]` makes a composite key, for a table whose primary key is
+several columns (`draft` writes it so). `count()` counts each instance
+once, and `check()` reads the key whole. A path that ends on such an object
+names a property of it. An action's key, and `exists`'s, is a list in key
+order or a dict by property; `run` receives a tuple. A link may start at
+such a type (`via` one of its columns) but not end at one.
+
+```yaml file=stock.yaml
+ontology: stock
+objects:
+  Stock:
+    key: [sku, day]
+    properties: {sku: str, day: date, units: int}
+    bind: {table: stock}
+```
+
+```python
+import sqlite3
+
+import operonx_ontology as onto
+
+with sqlite3.connect("stock.db") as c:
+    c.execute("create table stock (sku text, day text, units int, primary key (sku, day))")
+    rows = [("tea", "2026-12-01", 5), ("tea", "2026-12-02", 3), ("cup", "2026-12-02", 9)]
+    c.executemany("insert into stock values (?,?,?)", rows)
+o = onto.load("stock.yaml", sources={"default": "stock.db"})
+r = o.query({"object": "Stock", "select": ["sku", "count()", "max(day)"], "order_by": ["sku"]})
+assert r.rows == [("cup", 1, "2026-12-02"), ("tea", 2, "2026-12-02")]
+assert o.check() == []
+assert "key: [sku, day]" in onto.draft("stock.db")
+o.sources.close()
+```
+
 ## Many types: a directory of zones
 
 Past a few dozen types, write the ontology as a directory. Each folder is a

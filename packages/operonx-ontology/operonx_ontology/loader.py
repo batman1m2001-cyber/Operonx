@@ -146,8 +146,9 @@ def _semantics(onto: Spec, marks: Marks, functions: Functions = None) -> List[Pr
             if not NAME.match(name):
                 p((kind, name), f"{name!r} is not a name (letters, digits, _)")
     for name, obj in onto.objects.items():
-        if obj.key not in obj.properties:
-            p(("objects", name, "key"), f"key {obj.key!r} is not one of {name}'s properties")
+        for part in obj.key_parts:
+            if part not in obj.properties:
+                p(("objects", name, "key"), f"key {part!r} is not one of {name}'s properties")
         for prop in obj.properties:
             if not NAME.match(prop):
                 p(("objects", name, "properties", prop), f"{prop!r} is not a name")
@@ -158,6 +159,13 @@ def _semantics(onto: Spec, marks: Marks, functions: Functions = None) -> List[Pr
             continue
         if link.via and link.via not in onto.objects[link.from_].properties:
             p(loc + ("via",), f"via {link.via!r} is not a property of {link.from_}")
+        ends = [link.to] if link.via else [link.from_, link.to]
+        for end in dict.fromkeys(ends):
+            if onto.objects[end].composite:
+                parts = ", ".join(onto.objects[end].key_parts)
+                how = "end at" if link.via else "join"
+                p(loc, f"link {name}: {end}'s key is ({parts}); a link cannot {how} a type with "
+                       "a composite key (a via link may start at one)")  # fmt: skip
         if name in onto.objects[link.from_].properties:
             p(loc, f"link {name!r} has the name of a property of {link.from_}")
         if link.inverse and link.inverse in onto.objects[link.to].properties:

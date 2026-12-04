@@ -84,7 +84,7 @@ def _block(spec: Spec, name: str) -> str:
     head = name + (f": {obj.description}" if obj.description else "")
     if obj.aliases:
         head += f" (also: {', '.join(obj.aliases)})"
-    lines = [head, f"  key {obj.key}"]
+    lines = [head, f"  key {obj.key if not obj.composite else '(' + ', '.join(obj.key) + ')'}"]
     for pname, p in obj.properties.items():
         lines.append(f"  {pname}: {_typed(p)}" + (f" — {p.description}" if p.description else ""))
     for step, hop in _steps(spec, name).items():

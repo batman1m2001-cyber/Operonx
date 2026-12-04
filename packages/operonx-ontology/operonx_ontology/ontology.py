@@ -425,19 +425,27 @@ class Ontology:
         for name, obj in self.spec.objects.items():
             if name not in whole or name not in mine:
                 continue
-            t, k = obj_table(name), _q(obj.key)
+            t, k = obj_table(name), ", ".join(_q(p) for p in obj.key_parts)
+            said = obj.key if not obj.composite else f"({', '.join(obj.key_parts)})"
             where = f"objects.{name}.key"
-            sql = f"SELECT COUNT(*), COUNT({k}), COUNT(DISTINCT {k}), MIN({k}) FROM {t}"
-            for total, filled, distinct, _ in ask({name}, set(), sql, where):
+            full = " AND ".join(f"{_q(p)} IS NOT NULL" for p in obj.key_parts)
+            sql = (
+                f"SELECT COUNT(*), SUM(CASE WHEN {full} THEN 1 ELSE 0 END), "
+                f"(SELECT COUNT(*) FROM (SELECT DISTINCT {k} FROM {t} WHERE {full}) AS d) FROM {t}"
+            )
+            for total, filled, distinct in ask({name}, set(), sql, where):
+                filled = filled or 0
                 if total > filled:
-                    msg = f"{name}: {total - filled} row(s) have no {obj.key} (the key)"
+                    msg = f"{name}: {total - filled} row(s) have no {said} (the key)"
                     bad.append(Problem(msg, where=where))
                 if filled > distinct:
                     sql = (
-                        f"SELECT {k} FROM {t} GROUP BY {k} HAVING COUNT(*) > 1 ORDER BY {k} LIMIT 3"
+                        f"SELECT {k} FROM {t} WHERE {full} GROUP BY {k} HAVING COUNT(*) > 1 "
+                        f"ORDER BY {k} LIMIT 3"
                     )
-                    eg = ", ".join(repr(r[0]) for r in ask({name}, set(), sql, where))
-                    msg = f"{name}: {filled - distinct} row(s) repeat a {obj.key} (the key)"
+                    got = ask({name}, set(), sql, where)
+                    eg = ", ".join(repr(r[0] if len(r) == 1 else tuple(r)) for r in got)
+                    msg = f"{name}: {filled - distinct} row(s) repeat a {said} (the key)"
                     msg += f", e.g. {eg}"
                     bad.append(Problem(msg, where=where))
             for prop, spec in obj.properties.items():

@@ -97,7 +97,7 @@ def _sqlite(conn: sqlite3.Connection) -> List[_Table]:
                     f"SELECT DISTINCT {c} FROM {q} WHERE {c} IS NOT NULL LIMIT {_ENUM_MAX + 1}"
                 )
                 t.values[col] = [r[0] for r in got]
-        if len(t.pk) != 1 and t.columns:
+        if not t.pk and t.columns:  # a declared key, one column or several, holds
             k = _q(_key(t)[0])
             none, twice = conn.execute(
                 f"SELECT COUNT(*) - COUNT({k}), COUNT({k}) - COUNT(DISTINCT {k}) FROM {q}"
@@ -158,8 +158,8 @@ def _key(t: _Table) -> Tuple[str, str]:
     """The key column and a note when it is a guess."""
     if len(t.pk) == 1:
         return t.pk[0], ""
-    if len(t.pk) > 1:
-        return t.pk[0], f"the table's key is ({', '.join(t.pk)}); an object type needs one column"
+    if len(t.pk) > 1:  # composite: written as a list by _write
+        return t.pk[0], ""
     low = {c.lower(): c for c in t.columns}
     name = t.name.lower()
     for want in ("id", *(n + s for n in (name, name.rstrip("s")) for s in (*_SUFFIX, "_code"))):
@@ -227,7 +227,8 @@ def _target(col: str, t: _Table, tables: Dict[str, _Table], keys: Dict[str, str]
 
 def _write(tables: Sequence[_Table], name: str, origin: str) -> str:
     by_name = {t.name: t for t in tables}
-    keys = {t.name: _key(t)[0] for t in tables}
+    # a table with a composite key is no link's end: a column is not named after its key
+    keys = {t.name: _key(t)[0] if len(t.pk) < 2 else "" for t in tables}
     links: List[Tuple[str, List[str]]] = []
     objects: List[str] = []
     steps: Dict[str, set] = {t.name: {_word(c) for c in t.columns} for t in tables}
@@ -244,7 +245,7 @@ def _write(tables: Sequence[_Table], name: str, origin: str) -> str:
         pointing = {}
         for col in t.columns:
             to = t.fks.get(col) or _target(col, t, by_name, keys)
-            if to in by_name:
+            if to in by_name and len(by_name[to].pk) < 2:
                 pointing[col] = (to, "" if col in t.fks else "guessed from the column's name")
         if len(t.columns) == 2 and len(pointing) == 2 and not t.pk and t.bound:
             (a, (ta, _)), (b, (tb, _)) = pointing.items()
@@ -260,13 +261,14 @@ def _write(tables: Sequence[_Table], name: str, origin: str) -> str:
         key, note = _key(t)
         if t.faults:
             note = f"{note or 'guessed'}; not a key in the data: {t.faults}"
-        lines = [f"  {_camel(t.name)}:", f"    key: {_word(key)}" + (f"  # {note}" if note else "")]
+        said = f"[{', '.join(map(_word, t.pk))}]" if len(t.pk) > 1 else _word(key)
+        lines = [f"  {_camel(t.name)}:", f"    key: {said}" + (f"  # {note}" if note else "")]
         lines.append("    properties:")
         for col in t.columns:
             typ = _type(t, col)
             values = t.values.get(col, [])
             few = 1 < len(values) <= _ENUM_MAX and t.count >= 3 * len(values)
-            if typ == "str" and few and col != key and col not in pointing:
+            if typ == "str" and few and col != key and col not in t.pk and col not in pointing:
                 listed = ", ".join(json.dumps(v, ensure_ascii=False) for v in values)
                 lines.append(f"      {_word(col)}: {{enum: [{listed}]}}")
             else:
