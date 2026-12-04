@@ -59,6 +59,7 @@ __all__ = [
 ]
 
 SHARED = "_shared"
+_reaping: set = set()  # the processes let go after their answer, until they have ended (ClaudeCodeLLM._let_go)
 LOGIN_METHODS = {"claudeai": "--claudeai", "console": "--console", "sso": "--sso"}
 #: seconds a started sign-in waits for its code before it is ended
 LOGIN_WAIT_S = 600
@@ -538,6 +539,63 @@ class ClaudeCodeLLM(BaseLLM):
         gate.release()
         shutil.rmtree(cwd, ignore_errors=True)
 
+    @staticmethod
+    def _stop(proc: Any) -> None:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+
+    @classmethod
+    def _let_go(cls, proc: Any, gate: asyncio.Semaphore, cwd: str) -> None:
+        """The answer is in: the process is left to end by itself, in the background. ``claude -p`` takes about a
+        second to exit after its ``result`` (measured 0.8–1.0 s on 2.1.x), which a caller should not wait for. Its
+        place under ``parallel`` is given back only once it has ended."""
+
+        async def reap() -> None:
+            try:
+                await asyncio.wait_for(proc.communicate(), 10)
+            except Exception:  # noqa: BLE001 — it did not end by itself in time: it is stopped below
+                pass
+            finally:  # also when the loop is shutting down (cancelled): stopped and waited for, so nothing is left
+                cls._stop(proc)
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await asyncio.wait_for(proc.wait(), 2)
+                cls._done(gate, cwd)
+
+        task = asyncio.get_running_loop().create_task(reap())
+        _reaping.add(task)
+        task.add_done_callback(_reaping.discard)
+
+    @classmethod
+    async def _ended(cls, proc: Any, gate: asyncio.Semaphore, cwd: str) -> Tuple[bytes, bytes]:
+        """A process that ended without a result: the rest of what it wrote (stdout, stderr), then it is let go."""
+        try:
+            return await asyncio.wait_for(proc.communicate(), 10)
+        except asyncio.TimeoutError:
+            return b"", b""
+        finally:
+            cls._stop(proc)
+            cls._done(gate, cwd)
+
+    @staticmethod
+    async def _result_line(proc: Any, timeout: float, each: Any = None) -> Dict[str, Any]:
+        """Read the process's output until its ``result`` event (``json``: the one object; ``stream-json``: the last
+        line) and stop there; {} when it ended without one. ``each`` sees every other event."""
+        while True:
+            line = await asyncio.wait_for(proc.stdout.readline(), timeout)
+            if not line:
+                return {}
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "result":
+                return event
+            if each is not None:
+                each(event)
+
     def _failed(self, got: Dict[str, Any], err: bytes) -> ClaudeCodeError:
         why = str(got.get("result") or err.decode(errors="replace") or "no answer").strip()[:300]
         if re.search(r"not logged in|/login|authenticat|invalid api key|oauth", why, re.I):
@@ -555,17 +613,26 @@ class ClaudeCodeLLM(BaseLLM):
         self._refuse(n, tools, kwargs)
         proc, gate, cwd, source, prompt = await self._start(messages, response_format, stream=False)
         timeout = self.config.timeout or 900.0
+        got: Dict[str, Any] = {}
         try:
-            out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout)
+            proc.stdin.write(prompt.encode())
+            await proc.stdin.drain()
+            proc.stdin.close()
+            got = await asyncio.wait_for(self._result_line(proc, timeout), timeout)
         except asyncio.TimeoutError:
+            self._stop(proc)
+            self._let_go(proc, gate, cwd)
             raise ClaudeCodeError(f"claude -p did not answer in {int(timeout)} s") from None
-        finally:
-            if proc.returncode is None:
-                proc.kill()
-            self._done(gate, cwd)
-        got = _result(out)
-        if not got or got.get("is_error") or proc.returncode:
-            raise self._failed(got, err or out)
+        except BaseException:  # the caller went away: nothing more to read
+            self._stop(proc)
+            self._let_go(proc, gate, cwd)
+            raise
+        if not got:  # ended with no result: what it said is the reason
+            out, err = await self._ended(proc, gate, cwd)
+            raise self._failed(_result(out), err or out)
+        self._let_go(proc, gate, cwd)
+        if got.get("is_error"):
+            raise self._failed(got, b"")
         text = got.get("result") or ""
         if got.get("structured_output") is not None:
             text = json.dumps(got["structured_output"], ensure_ascii=False)
@@ -612,17 +679,20 @@ class ClaudeCodeLLM(BaseLLM):
         timeout = self.config.timeout or 900.0
         result: Dict[str, Any] = {}
         sent = False
+        handed = False
         try:
             proc.stdin.write(prompt.encode())
             await proc.stdin.drain()
             proc.stdin.close()
-            while True:
+            while True:  # every text delta as it comes; stop at the result, not when the process ends (_let_go)
                 line = await asyncio.wait_for(proc.stdout.readline(), timeout)
                 if not line:
                     break
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict):
                     continue
                 if event.get("type") == "stream_event":
                     delta = (event.get("event") or {}).get("delta") or {}
@@ -631,16 +701,21 @@ class ClaudeCodeLLM(BaseLLM):
                         yield chunk(ChoiceDelta(role="assistant", content=delta["text"]))
                 elif event.get("type") == "result":
                     result = event
-            err = await asyncio.wait_for(proc.stderr.read(), 10)
-            await asyncio.wait_for(proc.wait(), 10)
+                    break
+            if not result:  # ended with no result: what it said is the reason
+                handed = True
+                _, err = await self._ended(proc, gate, cwd)
+                raise self._failed(result, err)
         except asyncio.TimeoutError:
             raise ClaudeCodeError(f"claude -p went silent for {int(timeout)} s") from None
         finally:
-            if proc.returncode is None:
-                proc.kill()
-            self._done(gate, cwd)
-        if not result or result.get("is_error") or proc.returncode:
-            raise self._failed(result, err)
+            if not handed:
+                if not result:
+                    self._stop(proc)  # cut short (a timeout, the caller went away): nothing more to read
+                handed = True
+                self._let_go(proc, gate, cwd)
+        if result.get("is_error"):
+            raise self._failed(result, b"")
         if not sent and result.get("result"):  # an answer that came whole
             yield chunk(ChoiceDelta(role="assistant", content=result["result"]))
         yield chunk(ChoiceDelta(), finish="stop")

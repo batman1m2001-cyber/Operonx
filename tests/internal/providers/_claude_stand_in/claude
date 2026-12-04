@@ -60,8 +60,12 @@ elif "-p" in args:
         for i in range(0, len(text), 40):
             print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
                   "delta": {"type": "text_delta", "text": text[i:i + 40]}}}), flush=True)
-        print(json.dumps(result))
+        print(json.dumps(result), flush=True)
     else:
-        print(json.dumps(result))
+        print(json.dumps(result), flush=True)
+    if "LINGER" in prompt:  # as the real CLI: about a second between its result and its exit
+        time.sleep(1.5)
+        with open(os.path.join(os.environ["HOME"], "calls.log"), "a") as log:
+            log.write(json.dumps({"args": ["exited"], "home": home, "env": []}) + "\n")
 else:
     sys.exit(f"stand-in claude: unknown {args}")

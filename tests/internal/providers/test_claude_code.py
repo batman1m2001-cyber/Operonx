@@ -142,6 +142,27 @@ async def test_stream_yields_the_text_then_the_usage(box):
     assert chunks[-1].choices == [] and chunks[-1].usage.total_tokens == 122
 
 
+async def test_the_answer_comes_at_the_result_not_when_the_process_ends(box):
+    machine(box)
+    model = llm(parallel=1)
+    lingers = [{"role": "user", "content": "LINGER"}]
+    began = time.monotonic()
+    assert said(await model.generate(lingers))["prompt"] == "LINGER"
+    assert time.monotonic() - began < 1.2  # the CLI lingers 1.5 s after its result: not waited for
+    began = time.monotonic()
+    chunks = [c async for c in model.stream(lingers)]
+    assert time.monotonic() - began < 2.7  # the call waited for the first one's place (parallel=1), not for its own end
+    assert chunks[-1].usage.total_tokens == 122 and json.loads(
+        "".join(c.choices[0].delta.content or "" for c in chunks if c.choices))["prompt"] == "LINGER"
+    for _ in range(40):  # each process is still reaped, and its place given back
+        if not claude_code._reaping:
+            break
+        await asyncio.sleep(0.1)
+    assert not claude_code._reaping
+    assert [c["args"] for c in calls(box)].count(["exited"]) == 2
+    assert said(await model.generate(ASK))["prompt"] == "hi"
+
+
 async def test_a_json_schema_is_handed_to_the_cli(box):
     machine(box)
     schema = {"type": "object", "properties": {"a": {"type": "string"}}}
