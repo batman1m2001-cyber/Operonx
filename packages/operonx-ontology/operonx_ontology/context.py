@@ -15,7 +15,7 @@ import re
 from functools import lru_cache
 from typing import Dict, FrozenSet, List, Set
 
-from operonx_ontology.model import Hop, ObjectType, Spec
+from operonx_ontology.model import Hop, ObjectType, Property, Spec
 
 __all__ = ["block", "outline", "render", "score", "zone_line"]
 
@@ -84,10 +84,9 @@ def _block(spec: Spec, name: str) -> str:
     head = name + (f": {obj.description}" if obj.description else "")
     if obj.aliases:
         head += f" (also: {', '.join(obj.aliases)})"
-    lines = [head, f"  key {obj.key}"]
+    lines = [head, f"  key {obj.key if not obj.composite else '(' + ', '.join(obj.key) + ')'}"]
     for pname, p in obj.properties.items():
-        t = p.type + (f" [{'|'.join(map(str, p.enum))}]" if p.enum else "")
-        lines.append(f"  {pname}: {t}" + (f" — {p.description}" if p.description else ""))
+        lines.append(f"  {pname}: {_typed(p)}" + (f" — {p.description}" if p.description else ""))
     for step, hop in _steps(spec, name).items():
         link = spec.links[hop.link]
         many = "many" if hop.many else "one"
@@ -95,7 +94,7 @@ def _block(spec: Spec, name: str) -> str:
         lines.append(f"  .{step} → {hop.target} ({many}){desc}")
     for aname in spec.actions_on(name):
         action = spec.actions[aname]
-        args = ", ".join(f"{k}: {v.type}" for k, v in action.params.items())
+        args = ", ".join(f"{k}{'?' * v.optional}: {_typed(v)}" for k, v in action.params.items())
         line = f"  action {aname}({args})"
         line += f" — {action.description}" if action.description else ""
         if action.rules:
@@ -104,6 +103,11 @@ def _block(spec: Spec, name: str) -> str:
             line += "; a person approves it first"
         lines.append(line)
     return "\n".join(lines)
+
+
+def _typed(p: Property) -> str:
+    """``str``, or ``str [open|closed]`` for an enum."""
+    return p.type + (f" [{'|'.join(map(str, p.enum))}]" if p.enum else "")
 
 
 def _steps(spec: Spec, name: str) -> Dict[str, Hop]:

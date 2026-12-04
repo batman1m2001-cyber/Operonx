@@ -163,9 +163,10 @@ def action_tools(onto: "Ontology") -> List[ToolDef]:
     out: List[ToolDef] = []
     for name, action in spec.actions.items():
         obj = spec.objects[action.on]
-        key_prop = obj.properties[obj.key]
-        props = {obj.key: _field(key_prop)}
-        props[obj.key].setdefault("description", f"The {action.on}'s {obj.key}.")
+        keys = obj.key_parts  # a composite key is one argument per part
+        props = {k: _field(obj.properties[k]) for k in keys}
+        for k in keys:
+            props[k].setdefault("description", f"The {action.on}'s {k}.")
         props.update({p: _field(prop) for p, prop in action.params.items()})
         lines = [action.description or f"{name} on a {action.on}."]
         if action.rules:
@@ -174,16 +175,21 @@ def action_tools(onto: "Ontology") -> List[ToolDef]:
         if action.approval == "always":
             lines.append("A person approves each call before it runs.")
 
-        def fn(_name: str = name, _key: str = obj.key, **kw: Any) -> Any:
-            result = onto.act(_name, kw.pop(_key), kw, approved=True)
+        def fn(_name: str = name, _keys: tuple = keys, **kw: Any) -> Any:
+            key = [kw.pop(k) for k in _keys]
+            result = onto.act(_name, key[0] if len(key) == 1 else key, kw, approved=True)
             return {"done": _name, "result": result} if result is not None else {"done": _name}
 
         params = [
             inspect.Parameter(
-                p, inspect.Parameter.KEYWORD_ONLY, annotation=_PY.get(prop.type, str)
-            )  # fmt: skip
-            for p, prop in [(obj.key, key_prop), *action.params.items()]
+                p,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=None if getattr(prop, "optional", False) else inspect.Parameter.empty,
+                annotation=_PY.get(prop.type, str),
+            )
+            for p, prop in [*((k, obj.properties[k]) for k in keys), *action.params.items()]
         ]
+        required = [*keys, *(p for p, prop in action.params.items() if not prop.optional)]
         fn.__name__ = name
         fn.__doc__ = lines[0]
         fn.__signature__ = inspect.Signature(params)  # type: ignore[attr-defined]
@@ -192,7 +198,7 @@ def action_tools(onto: "Ontology") -> List[ToolDef]:
             ToolDef(
                 name,
                 "\n".join(lines),
-                {"type": "object", "properties": props, "required": list(props)},
+                {"type": "object", "properties": props, "required": required},
                 fn,
                 readonly=False,
                 approval=action.approval,

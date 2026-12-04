@@ -16,7 +16,7 @@ import difflib
 import re
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -26,6 +26,7 @@ __all__ = [
     "Hop",
     "Link",
     "ObjectType",
+    "Param",
     "Spec",
     "PathRef",
     "Property",
@@ -68,6 +69,12 @@ class Property(_Strict):
         return value
 
 
+class Param(Property):
+    """An action's parameter: a property that may be ``optional`` (absent, it is ``None``)."""
+
+    optional: bool = False
+
+
 class Binding(_Strict):
     """Where instances (or link pairs) live: one of ``sql`` (a query),
     ``table`` (a table name) or ``python`` (``module:function`` returning
@@ -92,9 +99,32 @@ class Binding(_Strict):
 class ObjectType(_Strict):
     description: str = ""
     aliases: List[str] = Field(default_factory=list)
-    key: str
+    #: A property's name, or several for a composite key (``[goal_id, asset_id]``).
+    key: Union[str, List[str]]
     properties: Dict[str, Property]
     bind: Optional[Binding] = None
+
+    @field_validator("key", mode="before")
+    @classmethod
+    def _key(cls, value: Any) -> Union[str, List[str]]:
+        if not isinstance(value, (str, list)) or not all(isinstance(v, str) for v in value):
+            raise ValueError("a key is a property's name, or a list of them ([goal_id, asset_id])")
+        if isinstance(value, list):
+            if not value:
+                raise ValueError("a key names at least one property")
+            if len(set(value)) != len(value):
+                raise ValueError(f"the key {value} names a property twice")
+            return value[0] if len(value) == 1 else value
+        return value
+
+    @property
+    def key_parts(self) -> Tuple[str, ...]:
+        """The key's properties, in order: one, or several for a composite key."""
+        return (self.key,) if isinstance(self.key, str) else tuple(self.key)
+
+    @property
+    def composite(self) -> bool:
+        return not isinstance(self.key, str)
 
 
 class Link(_Strict):
@@ -136,9 +166,10 @@ class Rule(_Strict):
 class Action(_Strict):
     on: str
     description: str = ""
-    params: Dict[str, Property] = Field(default_factory=dict)
+    params: Dict[str, Param] = Field(default_factory=dict)
     rules: List[Rule] = Field(default_factory=list)
-    #: ``module:function``; called as ``function(onto, key, **params)``.
+    #: ``module:function``; called as ``function(onto, key, **params)`` (a composite
+    #: key is a tuple in key order; an optional param left out is ``None``).
     run: Optional[str] = None
     approval: Literal["never", "always"] = "never"
 

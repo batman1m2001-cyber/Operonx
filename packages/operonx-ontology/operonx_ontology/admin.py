@@ -79,8 +79,16 @@ def _stamp(path: Path) -> Any:
 
 
 class _Admin:
-    def __init__(self, file: Path, sources: Optional[Dict[str, Any]], today: Any, record: _Record):
+    def __init__(
+        self,
+        file: Path,
+        sources: Optional[Dict[str, Any]],
+        today: Any,
+        record: _Record,
+        functions: Optional[Dict[str, Callable[..., Any]]] = None,
+    ):
         self.file, self.sources, self.today, self.record = file, sources, today, record
+        self.functions = functions
         self.lock = threading.Lock()  # one reader at a time: the sources are shared connections
         self.stamp: Any = None
         self.onto: Optional[Ontology] = None
@@ -101,8 +109,8 @@ class _Admin:
             self.problems = [Problem(f"no file {self.file}")]
             return None
         try:
-            spec = parse_path(self.file)
-            self.onto = Ontology(spec, self.sources, self.today)
+            spec = parse_path(self.file, self.functions)
+            self.onto = Ontology(spec, self.sources, self.today, functions=self.functions)
         except OntologyError as exc:
             self.problems = exc.problems
         return self.onto
@@ -188,6 +196,7 @@ def ontology_admin_app(
     *,
     record: _Record = None,
     today: Optional[datetime.date] = None,
+    functions: Optional[Dict[str, Callable[..., Any]]] = None,
 ) -> Any:
     """The admin app for a studio's Ontology tab, to mount as an ``asgi`` service.
 
@@ -199,8 +208,9 @@ def ontology_admin_app(
             (:func:`record_to` writes one) or a function returning the records,
             oldest first. Without it the app says no record is kept.
         today: The date rules read as today.
+        functions: The project's rule functions, as for :func:`operonx_ontology.load`.
     """
-    admin = _Admin(Path(file), sources, today, record)
+    admin = _Admin(Path(file), sources, today, record, functions)
 
     async def app(scope: Dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] == "lifespan":

@@ -193,6 +193,9 @@ def plan(spec: Spec, query: Dict[str, Any]) -> Plan:
             continue
         ref = resolve(text, f"select[{i}]")
         if ref is not None:
+            if (msg := _whole(spec, ref, text)) is not None:
+                bad.append(Problem(msg, where=f"select[{i}]"))
+                continue
             items.append(Item(text, None, ref))
 
     conds: List[Cond] = []
@@ -207,8 +210,11 @@ def plan(spec: Spec, query: Dict[str, Any]) -> Plan:
         if ref is None:
             continue
         if ref.prop is None:
-            key = spec.objects[ref.target].key
-            ref = PathRef(ref.root, ref.hops, key)
+            target = spec.objects[ref.target]
+            if target.composite and op not in ("is null", "is not null"):
+                bad.append(Problem(_whole(spec, ref, path) or "", where=f"where[{i}]"))
+                continue
+            ref = PathRef(ref.root, ref.hops, target.key_parts[0])
         value, msg = _value(spec, ref, op, value)
         if msg:
             bad.append(Problem(msg, where=f"where[{i}]"))
@@ -241,6 +247,9 @@ def plan(spec: Spec, query: Dict[str, Any]) -> Plan:
         ref = resolve(text, f"order_by[{i}]")
         if ref is None:
             continue
+        if (msg := _whole(spec, ref, text)) is not None:
+            bad.append(Problem(msg, where=f"order_by[{i}]"))
+            continue
         if grouped:
             bad.append(Problem(f"order by {text!r}: with aggregates, order by a select item",
                                where=f"order_by[{i}]"))  # fmt: skip
@@ -256,6 +265,15 @@ def plan(spec: Spec, query: Dict[str, Any]) -> Plan:
     if bad:
         raise QueryError(bad)
     return Plan(obj, tuple(items), tuple(conds), tuple(order), limit)
+
+
+def _whole(spec: Spec, ref: PathRef, text: str) -> Optional[str]:
+    """Why a path ending on an object with a composite key cannot be read as one value."""
+    target = spec.objects[ref.target]
+    if ref.prop is not None or not target.composite:
+        return None
+    parts = ", ".join(target.key_parts)
+    return f"{text}: {ref.target}'s key is ({parts}); name a property of it, or count() it"
 
 
 def _list(value: Any) -> List[Any]:
@@ -437,8 +455,9 @@ class _Joins:
             n = len(self.alias)
             t = f"{self.prefix}{n}"
             link = self.spec.links[hop.link]
-            here = self.spec.objects[hop.source].key
-            there = self.spec.objects[hop.target].key
+            # a link's ends that it joins on have one key column (the loader says so)
+            here = self.spec.objects[hop.source].key_parts[0]
+            there = self.spec.objects[hop.target].key_parts[0]
             self.objects.add(hop.target)
             if link.via:
                 on = (
@@ -461,8 +480,26 @@ class _Joins:
         return self.alias[tuple(h.name for h in ref.hops)]
 
     def col(self, ref: PathRef) -> str:
-        prop = ref.prop or self.spec.objects[ref.target].key
+        """The column of ``ref``'s property; of an object, its key (the first part of a
+        composite one, which is enough to test for none)."""
+        prop = ref.prop or self.spec.objects[ref.target].key_parts[0]
         return f"{self.of(ref)}.{_q(prop)}"
+
+    def ident(self, ref: PathRef) -> str:
+        """One value per instance ``ref`` ends on, to count distinct: its key, or a
+        composite key's parts joined as text."""
+        return identity(self.of(ref), self.spec.objects[ref.target].key_parts)
+
+
+#: Joins a composite key's parts into one text: a character no key holds.
+_SEP = "\x1f"
+
+
+def identity(alias: str, parts: Sequence[str]) -> str:
+    """``t0."id"``, or a composite key as one text (``||``: SQLite, Postgres)."""
+    if len(parts) == 1:
+        return f"{alias}.{_q(parts[0])}"
+    return f" || '{_SEP}' || ".join(f"CAST({alias}.{_q(p)} AS TEXT)" for p in parts)
 
 
 def _text_if_date(spec: Spec, ref: PathRef, col: str) -> str:
@@ -512,9 +549,10 @@ def compile_sql(spec: Spec, p: Plan, mark: str = "?") -> Tuple[str, List[Any], s
         if it.fn is None:
             cols.append(j.col(it.ref))
         elif it.ref is None:
-            key = spec.objects[p.object].key
-            cols.append(f"COUNT(DISTINCT t0.{_q(key)})")
-        elif it.ref.prop is None or it.fn == "count_distinct":
+            cols.append(f"COUNT(DISTINCT {identity('t0', spec.objects[p.object].key_parts)})")
+        elif it.ref.prop is None:
+            cols.append(f"COUNT(DISTINCT {j.ident(it.ref)})")
+        elif it.fn == "count_distinct":
             cols.append(f"COUNT(DISTINCT {j.col(it.ref)})")
         else:
             cols.append(f"{it.fn.upper()}({j.col(it.ref)})")
@@ -543,10 +581,12 @@ def compile_sql(spec: Spec, p: Plan, mark: str = "?") -> Tuple[str, List[Any], s
         col = _text_if_date(spec, c.ref, s.col(c.ref))
         inner: List[Any] = []
         test = _cond_sql(col, c, mark, inner)
-        key = _q(spec.objects[p.object].key)
-        sub = f"SELECT s0.{key} FROM {obj_table(p.object)} AS s0 {' '.join(s.sql)} WHERE {test}"
+        parts = spec.objects[p.object].key_parts
+        mine = ", ".join(f"s0.{_q(k)}" for k in parts)
+        sub = f"SELECT {mine} FROM {obj_table(p.object)} AS s0 {' '.join(s.sql)} WHERE {test}"
         params.extend(inner)
-        wheres.append(f"t0.{key} IN ({sub})")
+        root = ", ".join(f"t0.{_q(k)}" for k in parts)
+        wheres.append(f"({root}) IN ({sub})" if len(parts) > 1 else f"{root} IN ({sub})")
         objects |= s.objects
         links |= s.links
 
