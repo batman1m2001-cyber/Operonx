@@ -197,6 +197,8 @@ def test_a_link_cannot_end_at_a_composite_key(link, said):
 def test_a_key_names_its_properties():
     with pytest.raises(OntologyError, match="key 'asset' is not one of Earmark's properties"):
         onto.load(PLANS.replace("account_id, asset_id]", "account_id, asset]"))
+    with pytest.raises(OntologyError, match="a key is a property's name, or a list of them"):
+        onto.load(PLANS.replace("key: [series, date]", "key: [series, 3]"))
     one = onto.load(PLANS.replace("key: [series, date]", "key: [series]"))
     assert one.spec.objects["Price"].key == "series"
 

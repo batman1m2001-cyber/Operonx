@@ -104,9 +104,11 @@ class ObjectType(_Strict):
     properties: Dict[str, Property]
     bind: Optional[Binding] = None
 
-    @field_validator("key")
+    @field_validator("key", mode="before")
     @classmethod
-    def _key(cls, value: Union[str, List[str]]) -> Union[str, List[str]]:
+    def _key(cls, value: Any) -> Union[str, List[str]]:
+        if not isinstance(value, (str, list)) or not all(isinstance(v, str) for v in value):
+            raise ValueError("a key is a property's name, or a list of them ([goal_id, asset_id])")
         if isinstance(value, list):
             if not value:
                 raise ValueError("a key names at least one property")
@@ -166,7 +168,8 @@ class Action(_Strict):
     description: str = ""
     params: Dict[str, Param] = Field(default_factory=dict)
     rules: List[Rule] = Field(default_factory=list)
-    #: ``module:function``; called as ``function(onto, key, **params)``.
+    #: ``module:function``; called as ``function(onto, key, **params)`` (a composite
+    #: key is a tuple in key order; an optional param left out is ``None``).
     run: Optional[str] = None
     approval: Literal["never", "always"] = "never"
 
