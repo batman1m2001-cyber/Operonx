@@ -180,10 +180,14 @@ def action_tools(onto: "Ontology") -> List[ToolDef]:
 
         params = [
             inspect.Parameter(
-                p, inspect.Parameter.KEYWORD_ONLY, annotation=_PY.get(prop.type, str)
-            )  # fmt: skip
+                p,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=None if getattr(prop, "optional", False) else inspect.Parameter.empty,
+                annotation=_PY.get(prop.type, str),
+            )
             for p, prop in [(obj.key, key_prop), *action.params.items()]
         ]
+        required = [obj.key, *(p for p, prop in action.params.items() if not prop.optional)]
         fn.__name__ = name
         fn.__doc__ = lines[0]
         fn.__signature__ = inspect.Signature(params)  # type: ignore[attr-defined]
@@ -192,7 +196,7 @@ def action_tools(onto: "Ontology") -> List[ToolDef]:
             ToolDef(
                 name,
                 "\n".join(lines),
-                {"type": "object", "properties": props, "required": list(props)},
+                {"type": "object", "properties": props, "required": required},
                 fn,
                 readonly=False,
                 approval=action.approval,

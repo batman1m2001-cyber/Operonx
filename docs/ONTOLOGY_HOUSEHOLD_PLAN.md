@@ -21,8 +21,8 @@ a hand-written file loaded 12 types in 6 zones and answered on the data. Six thi
 
 ## 2. Phases
 
-- [ ] H1 optional action params (`Param`, tools' `required`, `run` gets `None`)
-- [ ] H2 `context()` shows a param's enum and whether it is optional
+- [x] H1 optional action params (`Param`, tools' `required`, `run` gets `None`)
+- [x] H2 `context()` shows a param's enum and whether it is optional
 - [ ] H3 `functions=` at load (`load`, `Ontology`, `parse*`, admin app, CLI `--functions`); `matches`
 - [ ] H4 `exists(Type, value)`
 - [ ] H5 composite keys (model, loader, query, check, actions, tools, context, draft)

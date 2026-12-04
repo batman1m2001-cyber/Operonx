@@ -26,6 +26,7 @@ __all__ = [
     "Hop",
     "Link",
     "ObjectType",
+    "Param",
     "Spec",
     "PathRef",
     "Property",
@@ -66,6 +67,12 @@ class Property(_Strict):
             hint = f"; did you mean {near[0]!r}?" if near else ""
             raise ValueError(f"unknown type {value!r} (types: {', '.join(TYPES)}){hint}")
         return value
+
+
+class Param(Property):
+    """An action's parameter: a property that may be ``optional`` (absent, it is ``None``)."""
+
+    optional: bool = False
 
 
 class Binding(_Strict):
@@ -136,7 +143,7 @@ class Rule(_Strict):
 class Action(_Strict):
     on: str
     description: str = ""
-    params: Dict[str, Property] = Field(default_factory=dict)
+    params: Dict[str, Param] = Field(default_factory=dict)
     rules: List[Rule] = Field(default_factory=list)
     #: ``module:function``; called as ``function(onto, key, **params)``.
     run: Optional[str] = None

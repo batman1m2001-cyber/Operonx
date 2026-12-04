@@ -54,7 +54,7 @@ def _coerce(prop: Property, name: str, value: Any) -> Tuple[Any, Optional[str]]:
     from operonx_ontology.query import _one
 
     if value is None:
-        return None, f"{name} is required"
+        return None, None if getattr(prop, "optional", False) else f"{name} is required"
     return _one(prop, name, value)
 
 

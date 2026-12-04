@@ -131,6 +131,52 @@ o.sources.close()
 `approval: always` on an action makes `act` refuse until it is called with
 `approved=True`; as an agent tool, the runner stops and asks a person.
 
+## Rules that say more
+
+A param written `{type: ..., optional: true}` may be left out. Its rules
+read it as `None` (`params.until is None`, or `== None`), `run` receives
+`None`, and the action's tool does not require it. `context` shows it as
+`until?: date`, and an enum param with its values.
+
+```yaml file=notes.yaml
+ontology: notes
+objects:
+  Customer:
+    key: id
+    properties: {id: int, name: str}
+    bind: {table: customers}
+actions:
+  remember:
+    on: Customer
+    description: Keep a note about a customer.
+    params:
+      kind: {enum: [habit, alias]}
+      text: str
+      until: {type: date, optional: true}
+    rules:
+      - {rule: "params.until is None or params.until > today()", message: a note ends in the future}
+    run: notes_actions:remember
+```
+
+```python file=notes_actions.py
+def remember(onto, key, kind, text, until):
+    return f"{kind} about {key}: {text}" + (f" (until {until})" if until else "")
+```
+
+```python
+import datetime
+
+import operonx_ontology as onto
+
+o = onto.load("notes.yaml", sources={"default": "shop.db"}, today=datetime.date(2026, 12, 4))
+print(o.act("remember", 1, {"kind": "habit", "text": "likes short answers"}))
+late = {"kind": "habit", "text": "x", "until": "2026-01-01"}
+(p,) = o.check(action="remember", key=1, params=late)
+assert p.message == "a note ends in the future"
+assert "remember(kind: str [habit|alias], text: str, until?: date)" in o.context()
+o.sources.close()
+```
+
 ## One caller's rows, and a record of every action
 
 `scoped` gives the same ontology to one caller, who reads and acts on

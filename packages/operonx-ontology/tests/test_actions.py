@@ -188,3 +188,76 @@ def test_operonx_adapter_passes_approval(shop):
     assert ts.get("refund_order").spec.approval == "always"
     assert ts.get("cancel_order").spec.approval == "never"
     assert ts.get("query").spec.readonly and not ts.get("cancel_order").spec.readonly
+
+
+MEMORY = """\
+ontology: home
+objects:
+  Person:
+    key: id
+    properties: {id: str, name: str}
+    bind: {table: people}
+actions:
+  remember:
+    on: Person
+    params:
+      kind: {enum: [alias, habit], description: What sort of thing it is.}
+      text: str
+      until: {type: date, optional: true}
+    rules:
+      - {rule: "params.until == None or params.until > today()", message: until is in the future}
+      - {rule: "params.kind != 'alias' or params.until is None", message: an alias does not expire}
+    run: homeacts:remember
+"""
+
+
+@pytest.fixture()
+def home(tmp_path, monkeypatch):
+    db = tmp_path / "home.db"
+    (tmp_path / "homeacts.py").write_text(
+        "def remember(onto, key, kind, text, until):\n    return [key, kind, text, until]\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop("homeacts", None)
+    with sqlite3.connect(db) as c:
+        c.execute("create table people (id text, name text)")
+        c.execute("insert into people values ('ong', 'Ong')")
+    o = onto.load(MEMORY, sources={"default": db}, today=datetime.date(2026, 12, 4))
+    yield o
+    o.sources.close()
+
+
+def test_an_optional_param_may_be_left_out(home):
+    assert home.act("remember", "ong", {"kind": "habit", "text": "short"}) == [
+        "ong", "habit", "short", None,
+    ]  # fmt: skip
+    got = home.act("remember", "ong", {"kind": "habit", "text": "x", "until": "2027-01-01"})
+    assert got[-1] == "2027-01-01"
+    (p,) = home.check(action="remember", key="ong", params={"kind": "habit", "text": "x",
+                                                           "until": "2026-01-01"})  # fmt: skip
+    assert p.message == "until is in the future"
+    (p,) = home.check(action="remember", key="ong", params={"kind": "alias", "text": "x",
+                                                           "until": "2027-01-01"})  # fmt: skip
+    assert p.message == "an alias does not expire"
+    (p,) = home.check(action="remember", key="ong", params={"kind": "habit"})
+    assert p.message == "text is required"
+
+
+def test_an_optional_param_is_not_required_by_the_tool(home):
+    (tool,) = home.tools()[2:]
+    assert tool.schema["required"] == ["id", "kind", "text"]
+    assert tool.schema["properties"]["kind"]["enum"] == ["alias", "habit"]
+    assert tool.fn(id="ong", kind="habit", text="t")["result"][-1] is None
+
+
+def test_context_shows_a_params_enum_and_whether_it_is_optional(home):
+    assert "action remember(kind: str [alias|habit], text: str, until?: date)" in home.context()
+
+
+def test_optional_is_for_params_and_is_compares_with_none():
+    base = "ontology: s\nobjects:\n  T: {key: id, properties: {id: int, PROP}}\n"
+    with pytest.raises(OntologyError, match="unknown field 'optional'"):
+        onto.load(base.replace("PROP", "n: {type: int, optional: true}"))
+    acts = "actions:\n  a: {on: T, params: {n: int}, rules: ['params.n is 3']}\n"
+    with pytest.raises(OntologyError, match="'is' compares with None only"):
+        onto.load(base.replace(", PROP", "") + acts)

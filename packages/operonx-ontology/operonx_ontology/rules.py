@@ -75,6 +75,8 @@ _CMP = {
     ast.LtE: operator.le,
     ast.Gt: operator.gt,
     ast.GtE: operator.ge,
+    ast.Is: lambda a, b: a is b,  # only ``x is None`` reads well; constants are not identities
+    ast.IsNot: lambda a, b: a is not b,
     ast.In: lambda a, b: a in b,
     ast.NotIn: lambda a, b: a not in b,
 }
@@ -134,6 +136,10 @@ def _dotted(node: ast.AST) -> Optional[str]:
     return None
 
 
+def _is_none(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
 def _normalise(path: str, on: str) -> str:
     head, _, rest = path.partition(".")
     return rest if head == on and rest else path
@@ -149,6 +155,10 @@ def _check(node, source, resolve, params, on, paths, *, in_aggregate) -> None:
     elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.Not, ast.USub)):
         sub(node.operand)
     elif isinstance(node, ast.Compare) and all(type(o) in _CMP for o in node.ops):
+        for o, right in zip(node.ops, node.comparators):
+            if isinstance(o, (ast.Is, ast.IsNot)) and not _is_none(right):
+                msg = "'is' compares with None only; use == for values"
+                raise ValueError(f"rule {source!r}: {msg}")
         for n in (node.left, *node.comparators):
             sub(n)
     elif isinstance(node, ast.BinOp) and type(node.op) in _BIN:
@@ -209,7 +219,7 @@ def _eval(node, lookup: Lookup, many: bool = False) -> Any:
         for op, right_node in zip(node.ops, node.comparators):
             right = _num(_eval(right_node, lookup))
             if left is None or right is None:
-                if not isinstance(op, (ast.Eq, ast.NotEq)):
+                if not isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)):
                     return False  # an unknown value never passes an ordering rule
             if not _CMP[type(op)](left, right):
                 return False

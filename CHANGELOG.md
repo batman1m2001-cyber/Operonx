@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**operonx-ontology, after 0.3.0 (not released)**: the entries marked so below (ONTOLOGY_HOUSEHOLD_PLAN H1–H6), what mr-finance needs.
+
 **operonx-ontology 0.3.0** is the zones entries (ONTOLOGY_ZONES_PLAN Z-B–Z-F) and the two marked "after 0.2.0" (the admin app, the "Build from documents" chapter).
 
 **operonx-ontology 0.2.0** is every `operonx-ontology:` entry below (ONTOLOGY_BUILD_PLAN B0–B3, B6); it replaces 0.1.0, whose `extract` it removes.
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **operonx-ontology: `check()` on a `%s` driver (Postgres, MySQL) with a `%` in a binding's SQL** (ONTOLOGY_BUILD_PLAN B6). `bind: {sql: "... like '%promo%' ..."}` failed with "only '%s', '%b', '%t' are allowed as placeholders": the binding was sent with an empty parameter list, so the driver read its `%` as a mark. SQL with no parameters is now sent as written.
 
 ### Added
+- **operonx-ontology (after 0.3.0, not released): optional action params** (ONTOLOGY_HOUSEHOLD_PLAN H1, H2). `until: {type: date, optional: true}` may be left out: its rules read `None` (`params.until is None` or `== None`; `is` compares with `None` only), `run` receives `None`, the action's tool does not require it. `context` writes it `until?: date`, and an enum param with its values (`kind: str [alias|habit]`; it printed `str`). `optional` on an object's property is an unknown field.
 - **operonx-ontology: an ontology can be a directory of zones** (ONTOLOGY_ZONES_PLAN Z-C). `load("bank/")` reads one folder per zone (`retail/lending` is zone `retail.lending`), `ontology.yaml` at the top and an optional `zone.yaml` (`description`, `owner`, inherited downward) per zone. Type names stay unique across the tree; a link lives in its `from` type's zone and an action in its `on` type's zone. Each break is reported with its file and line. One file loads as before. `Spec.zones`, `Spec.zone_of`, `Spec.in_zone()`.
 - **operonx-ontology: `onto.zone(path)`**, the ontology as one zone's agent sees it: named after the zone, its context and tools show only its own types (and those of the zones below), and its queries can still step into other zones. On ACME inside a 1,000-type bank it answers 19/44, the same as ACME alone (inhouse).
 - **operonx-ontology: `check(zone=...)` and `python -m operonx_ontology check DIR [db] --zone PATH`** check one zone's types and links. The admin app's `/spec` adds `zones` and `zone_of` (contract `operonx-ontology/1`, additions only) and reloads a directory when any YAML in it changes.

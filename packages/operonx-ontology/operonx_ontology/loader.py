@@ -110,6 +110,7 @@ def _pydantic_all(exc: ValidationError, marks: Marks) -> List[Problem]:
             known = _FIELDS.get(parent, [])
             if len(loc) == 5 and loc[2] in ("properties", "params"):
                 known = ["type", "description", "enum", "aliases"]
+                known += ["optional"] * (loc[2] == "params")
             elif loc[-2:-1] == ("bind",):
                 known = ["sql", "table", "python", "source"]
             near = difflib.get_close_matches(str(field), known, n=1)
