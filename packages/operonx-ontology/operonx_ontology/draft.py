@@ -6,8 +6,10 @@
 One object type per table, a property per column, a link per foreign key.
 Where the database declares nothing, the draft guesses and says so in a
 comment: a key from the column names, a type from the values, a link from
-a column named after another table. It is a file to review, not to trust:
-names, descriptions, rules and actions are the person's.
+a column named after another table. A ``*_id`` column it could not link is
+listed at the top; ``links={"transactions.counter_id": "accounts"}`` links
+it. It is a file to review, not to trust: names, descriptions, rules and
+actions are the person's.
 """
 
 from __future__ import annotations
@@ -43,15 +45,25 @@ class _Table:
     faults: str = ""  # what the data says against the key the draft picked
 
 
-def draft(source: Union[str, Path, sqlite3.Connection], name: Optional[str] = None) -> str:
+def draft(
+    source: Union[str, Path, sqlite3.Connection],
+    name: Optional[str] = None,
+    links: Optional[Dict[str, str]] = None,
+) -> str:
     """The YAML text of a starting ontology for ``source``.
+
+    Args:
+        links: Links the names do not tell: a column (``counter_id``, or
+            ``transactions.counter_id`` for one table's) → the table it
+            points at (``accounts``, or its drafted type name ``Accounts``).
 
     Raises:
         FileNotFoundError: no such file or folder.
         TypeError: a source that is not SQLite or CSV.
+        ValueError: a ``links`` column or table that is not there.
     """
     if isinstance(source, sqlite3.Connection):
-        return _write(_sqlite(source), name or "drafted", "a SQLite connection")
+        return _write(_sqlite(source), name or "drafted", "a SQLite connection", links)
     path = Path(source)
     if not path.exists():
         raise FileNotFoundError(f"draft: no file or folder {path}")
@@ -59,10 +71,10 @@ def draft(source: Union[str, Path, sqlite3.Connection], name: Optional[str] = No
         files = sorted(path.glob("*.csv")) if path.is_dir() else [path]
         if not files:
             raise FileNotFoundError(f"draft: no .csv file in {path}")
-        return _write([_csv(f) for f in files], name or _word(path.stem), path.name)
+        return _write([_csv(f) for f in files], name or _word(path.stem), path.name, links)
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        return _write(_sqlite(conn), name or _word(path.stem), path.name)
+        return _write(_sqlite(conn), name or _word(path.stem), path.name, links)
     except sqlite3.DatabaseError as exc:
         raise TypeError(f"draft reads a SQLite file or CSV files; {path.name}: {exc}") from None
     finally:
@@ -225,7 +237,33 @@ def _target(col: str, t: _Table, tables: Dict[str, _Table], keys: Dict[str, str]
 # -- writing ---------------------------------------------------------------------------------
 
 
-def _write(tables: Sequence[_Table], name: str, origin: str) -> str:
+def _told(tables: Sequence[_Table], links: Optional[Dict[str, str]]) -> Dict[Tuple[str, str], str]:
+    """``links`` as (table, column) → the table it points at.
+
+    Raises:
+        ValueError: a column or a table that is not there.
+    """
+    out: Dict[Tuple[str, str], str] = {}
+    names = {t.name: t.name for t in tables} | {_camel(t.name): t.name for t in tables}
+    bad = []
+    for col, to in (links or {}).items():
+        table, _, column = col.rpartition(".")
+        hits = [(t.name, column) for t in tables if column in t.columns and table in ("", t.name)]
+        if not hits:
+            bad.append(f"no column {col!r}")
+        if to not in names:
+            bad.append(f"{col}: no table {to!r} (tables: {', '.join(t.name for t in tables)})")
+        out.update(dict.fromkeys(hits, names.get(to, "")))
+    if bad:
+        raise ValueError("draft links: " + "; ".join(bad))
+    return out
+
+
+def _write(
+    tables: Sequence[_Table], name: str, origin: str, told: Optional[Dict[str, str]] = None
+) -> str:
+    asked = _told(tables, told)
+    left: List[str] = []  # the *_id columns no link was drafted for
     by_name = {t.name: t for t in tables}
     # a table with a composite key is no link's end: a column is not named after its key
     keys = {t.name: _key(t)[0] if len(t.pk) < 2 else "" for t in tables}
@@ -244,9 +282,12 @@ def _write(tables: Sequence[_Table], name: str, origin: str) -> str:
     for t in tables:
         pointing = {}
         for col in t.columns:
-            to = t.fks.get(col) or _target(col, t, by_name, keys)
+            to = asked.get((t.name, col)) or t.fks.get(col) or _target(col, t, by_name, keys)
             if to in by_name and len(by_name[to].pk) < 2:
-                pointing[col] = (to, "" if col in t.fks else "guessed from the column's name")
+                known = col in t.fks or (t.name, col) in asked
+                pointing[col] = (to, "" if known else "guessed from the column's name")
+            elif _stem(col) != col and col != keys[t.name]:
+                left.append(f"{t.name}.{col}")
         if len(t.columns) == 2 and len(pointing) == 2 and not t.pk and t.bound:
             (a, (ta, _)), (b, (tb, _)) = pointing.items()
             lines = [
@@ -303,6 +344,16 @@ def _write(tables: Sequence[_Table], name: str, origin: str) -> str:
     out = [
         f"# Drafted from {origin} by operonx-ontology. Every name, type, enum and link below is",
         "# read or guessed from the data: review it, then add descriptions, rules and actions.",
+    ]
+    if left:
+        out += [
+            "# Not linked: these columns look like another table's key, but name no table the",
+            "# draft could tell (or one whose key is several columns):",
+            *(f"#   {c}" for c in left),
+            "# Add a link for each, or draft again telling it: links={COLUMN: TABLE} in Python,",
+            "# --link COLUMN=TABLE on the command line (COLUMN may be TABLE.COLUMN).",
+        ]
+    out += [
         f"ontology: {_word(name)}",
         "",
         "objects:",

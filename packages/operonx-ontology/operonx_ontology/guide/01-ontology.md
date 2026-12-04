@@ -266,7 +266,11 @@ object type per table, a property per column, a link per foreign key.
 Where the database declares nothing it guesses (a key, a type, an enum, a
 link from a column named after another table) and says so in a comment.
 Review it, rename what reads badly, then add descriptions, rules and
-actions; a CSV draft has no binding until the rows are in a table.
+actions; a CSV draft has no binding until the rows are in a table. A
+`*_id` column it could not link (`counter_id`, `tx_id`: no table is named
+so) is listed at the top of the file; tell it with
+`draft(db, links={"transactions.counter_id": "accounts"})`, or link it by
+hand.
 
 `check()` with no argument runs the file against the data: a column the
 binding does not give, rows with no key or a repeated one, a value outside
@@ -289,6 +293,7 @@ o.sources.close()
 
 ```bash norun
 python -m operonx_ontology draft shop.db -o shop.yaml
+python -m operonx_ontology draft ledger.db --link counter_id=accounts --link proofs.tx_id=transactions
 python -m operonx_ontology check shop.yaml shop.db     # exit 1 when it finds a problem
 ```
 

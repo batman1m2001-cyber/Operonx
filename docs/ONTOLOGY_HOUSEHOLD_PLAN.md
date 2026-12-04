@@ -26,8 +26,8 @@ a hand-written file loaded 12 types in 6 zones and answered on the data. Six thi
 - [x] H3 `functions=` at load (`load`, `Ontology`, `parse*`, admin app, CLI `--functions`); `matches`
 - [x] H4 `exists(Type, value)`
 - [x] H5 composite keys (model, loader, query, check, actions, tools, context, draft)
-- [ ] H6 `draft` lists the `*_id` columns it left; `links=` / `--link`
-- [ ] guide chapter 01 and CHANGELOG for each; tests for each
+- [x] H6 `draft` lists the `*_id` columns it left; `links=` / `--link`
+- [x] guide chapter 01 and CHANGELOG for each; tests for each
 
 Not here: links into a composite-key type; `count()` of a composite-key type on MySQL (it concatenates
 the key with `||`, which MySQL reads as `or`); the release (ask the owner).

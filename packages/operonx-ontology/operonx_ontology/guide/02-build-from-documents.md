@@ -95,7 +95,8 @@ with sqlite3.connect("shop.db") as c:
 ```
 
 Step 2, the draft. Read its comments: each `guessed` is a question for the
-documents or the owner.
+documents or the owner, and so is each column under "Not linked" at the top
+(a `*_id` that names no table: which one does it point at?).
 
 ```python
 import operonx_ontology as onto
