@@ -13,7 +13,8 @@ host's own connection, and the ontology re-reads its data after it::
 A rule reads the instance through its paths (``status``,
 ``customer.tier``, ``count(items)``) and the call's ``params``. Each path
 is read with one query on the instance's key, so a rule sees what a query
-would. An unknown value never passes an ordering rule. ``today()`` and
+would; so does ``exists(Type, key)``. An unknown value never passes an
+ordering rule, and a rule a function cannot decide (it raised) refuses. ``today()`` and
 ``days_since(date)`` use the real date unless the ontology pins one
 (``Ontology(today=...)``), which a benchmark does.
 """
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from operonx_ontology.errors import Problem, QueryError
 from operonx_ontology.model import Action, Property
-from operonx_ontology.rules import Compiled, compile_rule, pinned_today
+from operonx_ontology.rules import Compiled, RuleError, compile_rule, pinned_today
 from operonx_ontology.source import python_target
 
 if TYPE_CHECKING:
@@ -44,10 +45,27 @@ def compiled_rules(onto: "Ontology", name: str) -> List[Tuple[Compiled, str]]:
     def resolve(path: str) -> bool:
         return onto.spec.resolve(action.on, path).many
 
+    fns, objects = onto.functions, onto.spec.objects
     return [
-        (compile_rule(r.rule, resolve, list(action.params), action.on), r.message)
+        (compile_rule(r.rule, resolve, list(action.params), action.on, fns, objects), r.message)
         for r in action.rules
     ]
+
+
+def exists(onto: "Ontology", typ: str, key: Any) -> bool:
+    """Whether a ``typ`` with ``key`` is there, as ``onto`` (and its scope) sees it."""
+    obj = onto.spec.objects[typ]
+    key, msg = _one_key(obj, key)
+    if key is None or msg:
+        return False
+    where = [{"path": obj.key, "op": "=", "value": key}]
+    return bool(onto.query({"object": typ, "select": ["count()"], "where": where}).rows[0][0])
+
+
+def _one_key(obj: Any, key: Any) -> Tuple[Any, Optional[str]]:
+    from operonx_ontology.query import _one
+
+    return _one(obj.properties[obj.key], obj.key, key)
 
 
 def _coerce(prop: Property, name: str, value: Any) -> Tuple[Any, Optional[str]]:
@@ -116,12 +134,22 @@ def check_call(
                 seen[path] = read(path, many)
                 return seen[path]
 
-            if not rule.evaluate(reading):
+            def there(typ: str, value: Any, seen: Dict[str, Any] = seen) -> bool:
+                got = exists(onto, typ, value)
+                seen[f"exists({typ}, {value!r})"] = got
+                return got
+
+            text = message or f"not allowed: {rule.source}"
+            try:
+                ok = rule.evaluate(reading, there)
+            except RuleError as exc:
+                bad.append(Problem(f"{text} (could not be checked: {exc})", where=rule.source))
+                continue
+            if not ok:
                 # what the instance holds, so the refusal can be explained truly
                 facts = ", ".join(
                     f"{p} is {v!r}" for p, v in seen.items() if not p.startswith("params.")
                 )
-                text = message or f"not allowed: {rule.source}"
                 bad.append(Problem(f"{text} ({facts})" if facts else text, where=rule.source))
     return bad, key, given
 

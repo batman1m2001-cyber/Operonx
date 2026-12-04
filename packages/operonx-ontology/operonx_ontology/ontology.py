@@ -7,9 +7,10 @@ import datetime as _dt
 import difflib
 import logging
 import sqlite3
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from operonx_ontology.errors import Problem, QueryError
+from operonx_ontology.loader import check_function_names
 from operonx_ontology.model import Binding, Spec
 from operonx_ontology.query import (
     Result,
@@ -42,6 +43,12 @@ class Ontology:
             run or refused: ``at``, ``actor``, ``action``, ``key``,
             ``params``, ``outcome`` (``done`` / ``refused`` / ``failed``),
             then ``result``, ``reasons`` or ``error``.
+        functions: The project's own rule functions, by the name a rule
+            calls; the same ones the spec was parsed with.
+
+    Raises:
+        OntologyError: a function that is not a name, shadows a built-in or
+            is not callable.
     """
 
     def __init__(
@@ -50,7 +57,10 @@ class Ontology:
         sources: Optional[Dict[str, Any]] = None,
         today: Optional[_dt.date] = None,
         on_act: Optional[Callable[[Dict[str, Any]], None]] = None,
+        functions: Optional[Mapping[str, Callable[..., Any]]] = None,
     ):
+        check_function_names(functions, spec.name)
+        self.functions: Dict[str, Callable[..., Any]] = dict(functions or {})
         self.spec = spec
         self.today = today
         self.sources = Sources(sources)

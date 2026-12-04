@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from operonx_ontology.actions import ActionRefused
 from operonx_ontology.draft import draft
@@ -44,15 +44,21 @@ def load(
     sources: Optional[Dict[str, Any]] = None,
     today: Optional[datetime.date] = None,
     on_act: Optional[Callable[[Dict[str, Any]], None]] = None,
+    functions: Optional[Mapping[str, Callable[..., Any]]] = None,
 ) -> Ontology:
     """Load an ontology from a file, a directory of zones (one folder per
     zone, ``ontology.yaml`` at the top) or YAML text.
+
+    Args:
+        functions: The project's own rule functions, by the name a rule
+            calls (``{"has_money": fn}``): pure, a value in and a value out.
+            A rule naming any other function is a load error.
 
     Raises:
         OntologyError: every problem found, each with its file and line.
     """
     if isinstance(source, Path) or ("\n" not in str(source) and Path(str(source)).exists()):
-        spec = parse_path(Path(source))
+        spec = parse_path(Path(source), functions)
     else:
-        spec = parse(str(source))
-    return Ontology(spec, sources, today, on_act)
+        spec = parse(str(source), functions=functions)
+    return Ontology(spec, sources, today, on_act, functions)

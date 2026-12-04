@@ -138,6 +138,21 @@ read it as `None` (`params.until is None`, or `== None`), `run` receives
 `None`, and the action's tool does not require it. `context` shows it as
 `until?: date`, and an enum param with its values.
 
+A rule calls the built-in functions (`count`, `sum`, `min`, `max`, `any`,
+`all`, `abs`, `len`, `lower`, `today`, `days_since`, `matches`, `exists`)
+and the ones the project gives `load(..., functions={...})`: plain Python,
+a value in and a value out. A rule naming any other function is a load
+error, and nothing is ever `eval`'d.
+
+- `matches(text, r'pattern')` is `re.search`. The pattern is written in the
+  rule, as a raw string when it has a backslash, and compiled at load. A
+  pattern that repeats a repeat of variable length (`(\d+ ?)+`) is refused
+  there: it can take exponential time. A text over 10,000 characters is
+  refused when the rule runs, never cut.
+- `exists(Order, params.refers_to)` is whether that order is there, as the
+  caller sees it (through `scoped`). `exists(Order, None)` is false.
+- A function that raises refuses the call, naming the error.
+
 ```yaml file=notes.yaml
 ontology: notes
 objects:
@@ -145,6 +160,10 @@ objects:
     key: id
     properties: {id: int, name: str}
     bind: {table: customers}
+  Order:
+    key: id
+    properties: {id: int, customer_id: int, total: decimal}
+    bind: {table: orders}
 actions:
   remember:
     on: Customer
@@ -152,28 +171,59 @@ actions:
     params:
       kind: {enum: [habit, alias]}
       text: str
+      refers_to: {type: int, optional: true}
       until: {type: date, optional: true}
     rules:
       - {rule: "params.until is None or params.until > today()", message: a note ends in the future}
+      - rule: not matches(params.text, r'(?:\d[ .-]?){9,}')
+        message: a note holds no card or ID number
+      - {rule: "not has_money(params.text)", message: a note holds no amount of money}
+      - rule: params.kind != 'alias' or exists(Order, params.refers_to)
+        message: an alias names an order that is there
     run: notes_actions:remember
 ```
 
 ```python file=notes_actions.py
-def remember(onto, key, kind, text, until):
+def remember(onto, key, kind, text, refers_to, until):
     return f"{kind} about {key}: {text}" + (f" (until {until})" if until else "")
 ```
 
 ```python
 import datetime
+import re
 
 import operonx_ontology as onto
 
-o = onto.load("notes.yaml", sources={"default": "shop.db"}, today=datetime.date(2026, 12, 4))
+
+def has_money(text):
+    return re.search(r"\d+\s*(\$|usd|dollars?)", text, re.IGNORECASE) is not None
+
+
+o = onto.load(
+    "notes.yaml",
+    sources={"default": "shop.db"},
+    today=datetime.date(2026, 12, 4),
+    functions={"has_money": has_money},
+)
 print(o.act("remember", 1, {"kind": "habit", "text": "likes short answers"}))
-late = {"kind": "habit", "text": "x", "until": "2026-01-01"}
-(p,) = o.check(action="remember", key=1, params=late)
-assert p.message == "a note ends in the future"
-assert "remember(kind: str [habit|alias], text: str, until?: date)" in o.context()
+assert "remember(kind: str [habit|alias], text: str, refers_to?: int, until?: date)" in o.context()
+
+
+def refused(params):
+    return [p.message for p in o.check(action="remember", key=1, params=params)]
+
+
+assert refused({"kind": "habit", "text": "x", "until": "2026-01-01"}) == [
+    "a note ends in the future"
+]
+assert refused({"kind": "habit", "text": "card 4111 1111 1111 1111"}) == [
+    "a note holds no card or ID number"
+]
+assert refused({"kind": "habit", "text": "owes 40 dollars"}) == ["a note holds no amount of money"]
+assert refused({"kind": "alias", "text": "the big one", "refers_to": 8}) == []
+assert refused({"kind": "alias", "text": "the big one", "refers_to": 99}) == [
+    "an alias names an order that is there (exists(Order, 99) is False)"
+]
 o.sources.close()
 ```
 
