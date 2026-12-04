@@ -204,7 +204,8 @@ def compile_rule(
     """
     try:
         with warnings.catch_warnings():  # '\d' in a pattern: a raw string is asked for below
-            warnings.simplefilter("ignore", SyntaxWarning)
+            warnings.simplefilter("ignore", SyntaxWarning)  # 3.12+
+            warnings.simplefilter("ignore", DeprecationWarning)  # 3.10, 3.11
             tree = ast.parse(source.strip(), mode="eval")
     except SyntaxError as exc:
         raise ValueError(f"rule {source!r} is not an expression: {exc.msg}") from None

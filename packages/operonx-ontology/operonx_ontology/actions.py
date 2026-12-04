@@ -14,9 +14,9 @@ A rule reads the instance through its paths (``status``,
 ``customer.tier``, ``count(items)``) and the call's ``params``. Each path
 is read with one query on the instance's key, so a rule sees what a query
 would; so does ``exists(Type, key)``. An unknown value never passes an
-ordering rule, and a rule a function cannot decide (it raised) refuses. ``today()`` and
-``days_since(date)`` use the real date unless the ontology pins one
-(``Ontology(today=...)``), which a benchmark does.
+ordering rule, and a rule a function cannot decide (it raised) refuses.
+``today()`` and ``days_since(date)`` use the real date unless the ontology
+pins one (``Ontology(today=...)``), which a benchmark does.
 """
 
 from __future__ import annotations

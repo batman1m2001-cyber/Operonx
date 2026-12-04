@@ -1,7 +1,7 @@
 # Ontology: what a household's wealth tool needs
 
-Status: **written 2026-12-04**; H1–H6 on branch `feat/ontology-household-gaps`, not released (the version
-bump and PyPI wait for the owner). Follows [ONTOLOGY_ZONES_PLAN.md](ONTOLOGY_ZONES_PLAN.md)
+Status: **H1–H6 DONE** (2026-12-04, branch `feat/ontology-household-gaps`, 122 tests pass on 3.12 and the
+offline ones on 3.10; Postgres not run here); **not released**: the version bump and PyPI wait for the owner. Follows [ONTOLOGY_ZONES_PLAN.md](ONTOLOGY_ZONES_PLAN.md)
 (operonx-ontology 0.3.0 on PyPI).
 
 mr-finance (one household's wealth tool) tried 0.3.0 on its sample household: `draft` found the 11 tables,
@@ -31,3 +31,14 @@ a hand-written file loaded 12 types in 6 zones and answered on the data. Six thi
 
 Not here: links into a composite-key type; `count()` of a composite-key type on MySQL (it concatenates
 the key with `||`, which MySQL reads as `or`); the release (ask the owner).
+
+## 3. As built
+
+- The rule functions live in `rules.py` (`FUNCTIONS`, `check_functions`, `RuleError`); `exists` reads through
+  `actions.exists`, so a scoped view's rule sees only that caller's rows. A rule in a `zone()` view can name
+  only the types that view holds (the zone's and those one link away), as its paths already could.
+- `matches`' guard is a walk of `re`'s own parse tree (`re._parser`, `sre_parse` on 3.10): it refuses an
+  unbounded repeat around a repeat of variable length. It does not catch every slow pattern (`(a|aa)+`
+  passes); the 10,000-character cap bounds what is left.
+- Composite keys count with `COUNT(DISTINCT CAST(a AS TEXT) || '\x1f' || ...)` and test existence with a
+  row value, `(t0.a, t0.b) IN (SELECT ...)`. Checked on SQLite (on the source and in memory).
