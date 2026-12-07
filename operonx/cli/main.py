@@ -13,8 +13,12 @@
     operonx check [DIR] [--call]    # lint, tests, graphs, routes: one verdict (operonx.cli.check)
     operonx claude status|login|logout  # Claude Code sign-ins for a claude-code llm (operonx.cli.claude)
     operonx studio [DIR]            # open the project in operonx-studio (operonx.cli.studio)
+    operonx extract [DIR]           # the project's description (the IR) as JSON (operonx.cli.extract)
+    operonx edit [DIR] [--apply]    # a typed source edit, JSON on stdin, as a diff (operonx.cli.edit)
+    operonx doctor [DIR] [--json]   # what this machine lacks to run the project (operonx.cli.doctor)
 
-``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude`` and ``studio`` are handed the rest of the
+``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude``, ``studio``,
+``extract``, ``edit`` and ``doctor`` are handed the rest of the
 command line untouched: each is its module's own ``main(argv)`` (for the
 first three, the one the deprecated ``operonx-<name>`` alias calls too),
 so there is one parser per command and two spellings cannot differ.
@@ -63,6 +67,15 @@ DELEGATED = {
         "the Claude Code sign-ins a claude-code llm resource answers with: status, login, logout",
     ),
     "studio": ("operonx.cli.studio", "open this project in operonx-studio (starts it if needed)"),
+    "extract": (
+        "operonx.cli.extract",
+        "build the graphs and print the project's description (the IR) as JSON",
+    ),
+    "edit": (
+        "operonx.cli.edit",
+        "a typed edit of the project's Python source (JSON on stdin), as a diff",
+    ),
+    "doctor": ("operonx.cli.doctor", "what this machine lacks to run the project"),
 }
 
 
