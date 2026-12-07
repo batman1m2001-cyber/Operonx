@@ -50,6 +50,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`extract(docs, llm)` is experimental and undocumented.** It writes documents into the types' tables. On the O4 set it answered 1 of 60 questions, against `kb.ask`'s 34, so it did not pass the plan's gate.
   - **`extract(..., schema=True)`** asks the model server to enforce the answer's JSON schema (`response_format: json_schema`). On the O4 set recall rose from 0.21 to 0.96 and it answered 12 of 60, still below `kb.ask`'s 34.
 
+## [1.55.0] - 2026-12-07
+
+The commands a program that never imports a project reads it with: operonx-studio's desktop app (DESKTOP_APP_PLAN Phase 1).
+
+### Added
+- **`operonx extract [DIR]`** prints the project's description (the IR) as one JSON document: its graphs, services, jobs, resources, stores and declared dependencies. Run it with the project's `.venv`. Nothing else reaches stdout, even when the project prints while its graphs are built, and two runs over the same source print the same bytes. It is operonx-studio's extractor (`operonx-extract`), moved into core as `operonx.ir`; for the three projects tried it prints the same IR.
+- **`operonx edit [DIR] [--apply]`**, a typed edit of the project's Python source read as JSON from stdin (rename, set a parameter or a resource, delete or insert an op, set one `@op(...)` keyword), answered with its diff, the file's hash before, its text after and the lines it may change. `--apply` writes it only when the file is still the one previewed and the result parses.
+- **`operonx doctor [DIR] [--json] [--offline]`**: what this machine lacks to run the project, each with its fix: the interpreter, `operonx.toml`, the declared packages, the variables `resources.yaml` needs, and whether each resource with an address answers. Only names are printed, never a value.
+- **the IR and the stores are contracts** (`docs/contracts/ir.md`, `docs/contracts/stores.md`). The IR carries `ir_version` (1), the stores `STORE_FORMAT_VERSION` (1, `operonx.telemetry.formats`); a version changes when an old reader would misread the new output. Two tests hold a saved copy of each and fail on any change, so one is made on purpose.
+
+### Fixed
+- **on Python 3.10 the IR's `stores` lost every description from `operonx.toml`** (`[stores.<name>] description = ...`), and a store described but used by no op was missing. The code imported `tomllib`, which 3.10 does not have, and swallowed the error. The same fix is in operonx-studio's own extractor.
+
 ## [1.54.0] - 2026-12-02
 
 operonx-agents 0.4.0 ships with it (needs `operonx>=1.54.0`).

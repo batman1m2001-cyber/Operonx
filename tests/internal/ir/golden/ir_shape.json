@@ -1,0 +1,879 @@
+{
+ "cyclic": {
+  "application": true,
+  "dependencies": {
+   "declared": false
+  },
+  "description": "",
+  "graphs": [
+   {
+    "edges": [
+     {
+      "from": "__loop_0__",
+      "id": "__loop_0__->out",
+      "origin": "authored",
+      "soft": false,
+      "to": "out",
+      "type": "condition"
+     }
+    ],
+    "entries": [
+     "__loop_0__"
+    ],
+    "entry": "irshape_cyclic:looping",
+    "exits": [
+     "out"
+    ],
+    "exports": [
+     {
+      "as": "n",
+      "from": "s",
+      "output": "n"
+     },
+     {
+      "as": "total",
+      "from": "out",
+      "output": "total"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "loops": {
+     "looping.__loop_0__": {
+      "back_edges": [
+       [
+        "gate",
+        "s"
+       ]
+      ],
+      "max_iterations": 1000,
+      "mode": "synthetic",
+      "synthetic": true,
+      "until": null
+     }
+    },
+    "name": "looping",
+    "nodes": [
+     {
+      "bound": "sync",
+      "code": "@op\ndef finish(n: int):\n    return {\"total\": n}\n",
+      "end": true,
+      "id": "looping.out",
+      "inputs": [
+       {
+        "binding": {
+         "from": "looping.__loop_0__.s",
+         "kind": "ref",
+         "output": "n",
+         "transforms": 0
+        },
+        "name": "n",
+        "required": true,
+        "type": "int"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "out",
+      "op_type": "code",
+      "outputs": [
+       "total"
+      ],
+      "show_keys": [
+       "total"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_cyclic.py",
+        "line": 9
+       },
+       "wired_at": {
+        "file": "irshape_cyclic.py",
+        "line": 17
+       }
+      },
+      "start": false,
+      "transient": false
+     },
+     {
+      "bound": "sync",
+      "end": false,
+      "graph": {
+       "edges": [
+        {
+         "from": "s",
+         "id": "s->gate",
+         "origin": "authored",
+         "soft": false,
+         "to": "gate",
+         "type": "normal"
+        }
+       ],
+       "entries": [
+        "s"
+       ],
+       "exits": [
+        "gate"
+       ],
+       "exports": [
+        {
+         "as": "n",
+         "from": "s",
+         "output": "n"
+        }
+       ],
+       "finals": [],
+       "nodes": [
+        {
+         "bound": "sync",
+         "end": true,
+         "id": "looping.__loop_0__.gate",
+         "inputs": [
+          {
+           "binding": {
+            "kind": "unset"
+           },
+           "name": "anchor",
+           "required": false,
+           "type": "str"
+          },
+          {
+           "binding": {
+            "from": "looping.__loop_0__.s",
+            "kind": "ref",
+            "output": "done",
+            "transforms": 0
+           },
+           "name": "done",
+           "required": true,
+           "type": "any"
+          }
+         ],
+         "is_gen": false,
+         "kind": "BranchOp",
+         "name": "gate",
+         "op_type": "branch",
+         "outputs": [
+          "__branch_target__",
+          "matched",
+          "target"
+         ],
+         "routes": [
+          {
+           "condition": "done",
+           "target": "out"
+          },
+          {
+           "condition": "else",
+           "target": "s"
+          }
+         ],
+         "show_keys": [
+          "target"
+         ],
+         "source": {
+          "wired_at": {
+           "file": "irshape_cyclic.py",
+           "line": 16
+          }
+         },
+         "start": false,
+         "transient": false
+        },
+        {
+         "bound": "sync",
+         "code": "@op\ndef step(n: int = 0):\n    return {\"n\": n + 1, \"done\": n >= 2}\n",
+         "end": false,
+         "id": "looping.__loop_0__.s",
+         "inputs": [
+          {
+           "binding": {
+            "from": "looping",
+            "kind": "ref",
+            "output": "seed",
+            "transforms": 0
+           },
+           "default": 0,
+           "name": "n",
+           "required": false,
+           "type": "int"
+          }
+         ],
+         "is_gen": false,
+         "kind": "FuncOp",
+         "name": "s",
+         "op_type": "code",
+         "outputs": [
+          "done",
+          "n"
+         ],
+         "show_keys": [
+          "done"
+         ],
+         "source": {
+          "defined_at": {
+           "file": "irshape_cyclic.py",
+           "line": 5
+          },
+          "wired_at": {
+           "file": "irshape_cyclic.py",
+           "line": 15
+          }
+         },
+         "start": true,
+         "transient": false
+        }
+       ]
+      },
+      "id": "looping.__loop_0__",
+      "inputs": [],
+      "is_gen": false,
+      "kind": "GraphOp",
+      "name": "__loop_0__",
+      "op_type": "graph",
+      "outputs": [],
+      "show_keys": [],
+      "source": null,
+      "start": false,
+      "transient": false
+     }
+    ],
+    "rewritten_from": {
+     "__loop_0__": {
+      "back_edges": [
+       [
+        "gate",
+        "s"
+       ]
+      ],
+      "entry": "s",
+      "exits": [
+       [
+        "gate",
+        "out"
+       ]
+      ],
+      "scc": [
+       "gate",
+       "s"
+      ]
+     }
+    }
+   }
+  ],
+  "ir_version": 1,
+  "jobs": [],
+  "project": "d",
+  "resources": {
+   "details": {},
+   "env": {
+    "optional": {},
+    "required": []
+   },
+   "keys": []
+  },
+  "serves": [],
+  "services": [],
+  "stores": []
+ },
+ "linear": {
+  "application": true,
+  "dependencies": {
+   "declared": false
+  },
+  "description": "",
+  "graphs": [
+   {
+    "edges": [
+     {
+      "from": "a",
+      "id": "a->b",
+      "origin": "authored",
+      "soft": false,
+      "to": "b",
+      "type": "normal"
+     }
+    ],
+    "entries": [
+     "a"
+    ],
+    "entry": "irshape_linear:flow",
+    "exits": [
+     "b"
+    ],
+    "exports": [
+     {
+      "as": "z",
+      "from": "b",
+      "output": "z"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "name": "flow",
+    "nodes": [
+     {
+      "bound": "sync",
+      "code": "@op\ndef first(x: int):\n    return {\"y\": x + 1}\n",
+      "end": false,
+      "id": "flow.a",
+      "inputs": [
+       {
+        "binding": {
+         "from": "flow",
+         "kind": "ref",
+         "output": "x",
+         "transforms": 0
+        },
+        "name": "x",
+        "required": true,
+        "type": "int"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "a",
+      "op_type": "code",
+      "outputs": [
+       "y"
+      ],
+      "show_keys": [
+       "y"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_linear.py",
+        "line": 4
+       },
+       "wired_at": {
+        "file": "irshape_linear.py",
+        "line": 14
+       }
+      },
+      "start": true,
+      "transient": false
+     },
+     {
+      "bound": "sync",
+      "code": "@op\ndef second(y: int):\n    return {\"z\": y * 2}\n",
+      "end": true,
+      "id": "flow.b",
+      "inputs": [
+       {
+        "binding": {
+         "from": "flow.a",
+         "kind": "ref",
+         "output": "y",
+         "transforms": 0
+        },
+        "name": "y",
+        "required": true,
+        "type": "int"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "b",
+      "op_type": "code",
+      "outputs": [
+       "z"
+      ],
+      "show_keys": [
+       "z"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_linear.py",
+        "line": 8
+       },
+       "wired_at": {
+        "file": "irshape_linear.py",
+        "line": 15
+       }
+      },
+      "start": false,
+      "transient": false
+     }
+    ]
+   }
+  ],
+  "ir_version": 1,
+  "jobs": [],
+  "project": "d",
+  "resources": {
+   "details": {},
+   "env": {
+    "optional": {},
+    "required": []
+   },
+   "keys": []
+  },
+  "serves": [],
+  "services": [],
+  "stores": []
+ },
+ "show": {
+  "application": true,
+  "dependencies": {
+   "declared": false
+  },
+  "description": "",
+  "graphs": [
+   {
+    "edges": [
+     {
+      "from": "a",
+      "id": "a->b",
+      "origin": "authored",
+      "soft": false,
+      "to": "b",
+      "type": "normal"
+     },
+     {
+      "from": "b",
+      "id": "b->c",
+      "origin": "authored",
+      "soft": false,
+      "to": "c",
+      "type": "normal"
+     },
+     {
+      "from": "c",
+      "id": "c->d",
+      "origin": "authored",
+      "soft": false,
+      "to": "d",
+      "type": "normal"
+     }
+    ],
+    "entries": [
+     "a"
+    ],
+    "entry": "irshape_show:flow",
+    "exits": [
+     "d"
+    ],
+    "exports": [
+     {
+      "as": "done",
+      "from": "d",
+      "output": "done"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "name": "flow",
+    "nodes": [
+     {
+      "bound": "sync",
+      "code": "@op(show_keys=\"text\")\ndef declared(x: int):\n    return {\"text\": str(x), \"n\": x}\n",
+      "end": false,
+      "id": "flow.a",
+      "inputs": [
+       {
+        "binding": {
+         "from": "flow",
+         "kind": "ref",
+         "output": "x",
+         "transforms": 0
+        },
+        "name": "x",
+        "required": true,
+        "type": "int"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "a",
+      "op_type": "code",
+      "outputs": [
+       "n",
+       "text"
+      ],
+      "show_keys": [
+       "n",
+       "text"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_show.py",
+        "line": 4
+       },
+       "wired_at": {
+        "file": "irshape_show.py",
+        "line": 24
+       }
+      },
+      "start": true,
+      "transient": false
+     },
+     {
+      "bound": "sync",
+      "code": "@op\ndef passthrough(text: str, n: int):\n    # `text` goes in and comes out: plumbing. `flag` is this op's product.\n    return {\"text\": text, \"flag\": n > 1, \"n\": n}\n",
+      "end": false,
+      "id": "flow.b",
+      "inputs": [
+       {
+        "binding": {
+         "from": "flow.a",
+         "kind": "ref",
+         "output": "text",
+         "transforms": 0
+        },
+        "name": "text",
+        "required": true,
+        "type": "str"
+       },
+       {
+        "binding": {
+         "from": "flow.a",
+         "kind": "ref",
+         "output": "n",
+         "transforms": 0
+        },
+        "name": "n",
+        "required": true,
+        "type": "int"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "b",
+      "op_type": "code",
+      "outputs": [
+       "flag",
+       "n",
+       "text"
+      ],
+      "show_keys": [
+       "flag"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_show.py",
+        "line": 8
+       },
+       "wired_at": {
+        "file": "irshape_show.py",
+        "line": 25
+       }
+      },
+      "start": false,
+      "transient": false
+     },
+     {
+      "bound": "sync",
+      "code": "@op\ndef rare(text: str, flag: bool):\n    # `text` is produced by two other ops; `verdict` only here.\n    return {\"verdict\": flag, \"text\": text}\n",
+      "end": false,
+      "id": "flow.c",
+      "inputs": [
+       {
+        "binding": {
+         "from": "flow.b",
+         "kind": "ref",
+         "output": "text",
+         "transforms": 0
+        },
+        "name": "text",
+        "required": true,
+        "type": "str"
+       },
+       {
+        "binding": {
+         "from": "flow.b",
+         "kind": "ref",
+         "output": "flag",
+         "transforms": 0
+        },
+        "name": "flag",
+        "required": true,
+        "type": "bool"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "c",
+      "op_type": "code",
+      "outputs": [
+       "text",
+       "verdict"
+      ],
+      "show_keys": [
+       "verdict"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_show.py",
+        "line": 13
+       },
+       "wired_at": {
+        "file": "irshape_show.py",
+        "line": 26
+       }
+      },
+      "start": false,
+      "transient": false
+     },
+     {
+      "bound": "sync",
+      "code": "@op\ndef sink(verdict: bool, text: str):\n    return {\"done\": verdict}\n",
+      "end": true,
+      "id": "flow.d",
+      "inputs": [
+       {
+        "binding": {
+         "from": "flow.c",
+         "kind": "ref",
+         "output": "verdict",
+         "transforms": 0
+        },
+        "name": "verdict",
+        "required": true,
+        "type": "bool"
+       },
+       {
+        "binding": {
+         "from": "flow.c",
+         "kind": "ref",
+         "output": "text",
+         "transforms": 0
+        },
+        "name": "text",
+        "required": true,
+        "type": "str"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "d",
+      "op_type": "code",
+      "outputs": [
+       "done"
+      ],
+      "show_keys": [
+       "done"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_show.py",
+        "line": 18
+       },
+       "wired_at": {
+        "file": "irshape_show.py",
+        "line": 27
+       }
+      },
+      "start": false,
+      "transient": false
+     }
+    ]
+   }
+  ],
+  "ir_version": 1,
+  "jobs": [],
+  "project": "d",
+  "resources": {
+   "details": {},
+   "env": {
+    "optional": {},
+    "required": []
+   },
+   "keys": []
+  },
+  "serves": [],
+  "services": [],
+  "stores": []
+ },
+ "stores": {
+  "application": true,
+  "dependencies": {
+   "declared": false
+  },
+  "description": "",
+  "graphs": [
+   {
+    "description": "Fetch the news and keep it.",
+    "edges": [],
+    "entries": [
+     "k"
+    ],
+    "entry": "irshape_stores:ingest",
+    "exits": [
+     "k"
+    ],
+    "exports": [
+     {
+      "as": "kept",
+      "from": "k",
+      "output": "kept"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "name": "ingest",
+    "nodes": [
+     {
+      "bound": "sync",
+      "code": "@op(writes=\"inbox\")\ndef keep(rows: list):\n    \"\"\"Keep the new rows.\"\"\"\n    return {\"kept\": len(rows)}\n",
+      "description": "Keep the new rows.",
+      "end": true,
+      "id": "ingest.k",
+      "inputs": [
+       {
+        "binding": {
+         "from": "ingest",
+         "kind": "ref",
+         "output": "rows",
+         "transforms": 0
+        },
+        "name": "rows",
+        "required": true,
+        "type": "list"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "k",
+      "op_type": "code",
+      "outputs": [
+       "kept"
+      ],
+      "show_keys": [
+       "kept"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_stores.py",
+        "line": 4
+       },
+       "wired_at": {
+        "file": "irshape_stores.py",
+        "line": 18
+       }
+      },
+      "start": true,
+      "transient": false,
+      "writes": [
+       "inbox"
+      ]
+     }
+    ]
+   },
+   {
+    "edges": [],
+    "entries": [
+     "f"
+    ],
+    "entry": "irshape_stores:pages",
+    "exits": [
+     "f"
+    ],
+    "exports": [
+     {
+      "as": "items",
+      "from": "f",
+      "output": "items"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "name": "pages",
+    "nodes": [
+     {
+      "bound": "sync",
+      "code": "@op(reads=[\"inbox\", \"events\"])\ndef feed(tick: int):\n    return {\"items\": tick}\n",
+      "end": true,
+      "id": "pages.f",
+      "inputs": [
+       {
+        "binding": {
+         "from": "pages",
+         "kind": "ref",
+         "output": "tick",
+         "transforms": 0
+        },
+        "name": "tick",
+        "required": true,
+        "type": "int"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "f",
+      "op_type": "code",
+      "outputs": [
+       "items"
+      ],
+      "reads": [
+       "inbox",
+       "events"
+      ],
+      "show_keys": [
+       "items"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "irshape_stores.py",
+        "line": 9
+       },
+       "wired_at": {
+        "file": "irshape_stores.py",
+        "line": 23
+       }
+      },
+      "start": true,
+      "transient": false
+     }
+    ]
+   }
+  ],
+  "ir_version": 1,
+  "jobs": [],
+  "project": "d",
+  "resources": {
+   "details": {},
+   "env": {
+    "optional": {},
+    "required": []
+   },
+   "keys": []
+  },
+  "serves": [],
+  "services": [],
+  "stores": [
+   {
+    "description": "Who did what.",
+    "name": "audit",
+    "readers": [],
+    "writers": []
+   },
+   {
+    "description": "",
+    "name": "events",
+    "readers": [
+     {
+      "graph": "pages",
+      "op": "pages.f"
+     }
+    ],
+    "writers": []
+   },
+   {
+    "description": "News waiting for the CIO.",
+    "name": "inbox",
+    "readers": [
+     {
+      "graph": "pages",
+      "op": "pages.f"
+     }
+    ],
+    "writers": [
+     {
+      "graph": "ingest",
+      "op": "ingest.k"
+     }
+    ]
+   }
+  ]
+ }
+}

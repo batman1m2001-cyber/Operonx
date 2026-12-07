@@ -79,10 +79,20 @@ The **?** button on the canvas explains every mark; `/` finds an op.
 | **Review**, **Evals** | label outputs; read each eval run case by case (run evals with `operonx eval`, see [Evals](07-evals.md)) |
 | **Services**, **Jobs** | start and stop the project's services, run its jobs |
 
-## The project commands it brings
+## The commands it reads the project with
+
+The studio runs these with the project's `.venv`; you can too:
 
 ```bash
-operonx lint              # core's: the conventions (operonx-lint is its old name)
+operonx extract           # the project's description as JSON: what the canvas draws
+operonx doctor            # what this machine lacks to run the project, and the fix for each
+operonx edit < edit.json  # a typed code edit, previewed as a diff (--apply writes it)
+operonx lint              # the conventions (operonx-lint is its old name)
 operonx lint --build .    # … and build every graph offline
-operonx-extract           # the project's graphs as JSON (what the canvas draws)
 ```
+
+`operonx extract` prints only JSON, even when the project prints while its graphs
+are built. Its shape is a contract with a version (`ir_version`,
+`docs/contracts/ir.md`): a studio refuses a version it does not know rather than
+draw it wrong. `operonx-extract` is the studio's older name for the same, kept for
+projects on an operonx before these commands.

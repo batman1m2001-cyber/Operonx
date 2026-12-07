@@ -117,6 +117,9 @@ nav:
       - Observability: architecture/observability.md
       - Resource hub: architecture/resource-hub.md
       - Failure modes: architecture/failure-modes.md
+  - Contracts:
+      - "The project description (IR)": contracts/ir.md
+      - Run and score stores: contracts/stores.md
   - Open findings: design/OPEN_FINDINGS.md
   - Roadmap:
       - Q4 2026 roadmap: roadmap/ROADMAP.md

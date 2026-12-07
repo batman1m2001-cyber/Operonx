@@ -1,0 +1,141 @@
+{
+  "clickhouse": [
+    {
+      "note": "schema_version",
+      "statements": [
+        "CREATE TABLE IF NOT EXISTS {db}.schema_version (version UInt32, note String, applied_at DateTime DEFAULT now()) ENGINE = MergeTree ORDER BY version"
+      ],
+      "version": 0
+    },
+    {
+      "note": "runs, nodes and op_rollups",
+      "statements": [
+        "CREATE TABLE IF NOT EXISTS {db}.runs (trace_id String, workflow LowCardinality(String), origin LowCardinality(String), name LowCardinality(String), status LowCardinality(String), started_at Float64, duration_ms Float64, executions UInt32, ops UInt32, errors UInt32, first_error Nullable(String), input Nullable(String) CODEC(ZSTD(3)), output Nullable(String) CODEC(ZSTD(3)), cost_usd Nullable(Float64), unpriced UInt32, llm_calls UInt32, tokens_in UInt64, tokens_out UInt64, tokens_cached UInt64, version LowCardinality(Nullable(String)), version_dirty Nullable(Bool), environment LowCardinality(Nullable(String)), service LowCardinality(Nullable(String)), transport LowCardinality(Nullable(String)), variant LowCardinality(Nullable(String)), job LowCardinality(Nullable(String)), job_run Nullable(String), key Nullable(String), runbook LowCardinality(Nullable(String)), runbook_run Nullable(String), project LowCardinality(Nullable(String)), session_id Nullable(String), user_id Nullable(String), request_id Nullable(String), metadata String CODEC(ZSTD(3)), meta String CODEC(ZSTD(3)), expires_at DateTime, written_at DateTime64(3) DEFAULT now64(3), INDEX by_trace trace_id TYPE bloom_filter GRANULARITY 4, INDEX by_job_run job_run TYPE bloom_filter GRANULARITY 4) ENGINE = ReplacingMergeTree(written_at) PARTITION BY toYYYYMM(toDateTime(started_at)) ORDER BY (origin, name, started_at, trace_id) TTL expires_at",
+        "CREATE TABLE IF NOT EXISTS {db}.nodes (trace_id String, seq UInt32, run_started Float64, origin LowCardinality(String), name LowCardinality(String), op_id String, op_name LowCardinality(String), op_full_name LowCardinality(String), op_type LowCardinality(String), ctx Array(String), start_time Float64, end_time Nullable(Float64), wall_start Nullable(Float64), duration_ms Float64, is_yield Bool, status LowCardinality(String), error Nullable(String) CODEC(ZSTD(3)), inputs String CODEC(ZSTD(3)), outputs String CODEC(ZSTD(3)), upstreams String CODEC(ZSTD(3)), expires_at DateTime, written_at DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(written_at) PARTITION BY toYYYYMM(toDateTime(run_started)) ORDER BY (trace_id, seq) TTL expires_at",
+        "CREATE TABLE IF NOT EXISTS {db}.op_rollups (trace_id String, op LowCardinality(String), op_type LowCardinality(String), run_started Float64, origin LowCardinality(String), name LowCardinality(String), count UInt32, total_ms Float64, max_ms Float64, errors UInt32, cost_usd Nullable(Float64), unpriced UInt32, tokens_in UInt64, tokens_out UInt64, samples Array(Float64), exact Bool, expires_at DateTime, written_at DateTime64(3) DEFAULT now64(3), INDEX by_trace trace_id TYPE bloom_filter GRANULARITY 4) ENGINE = ReplacingMergeTree(written_at) PARTITION BY toYYYYMM(toDateTime(run_started)) ORDER BY (origin, name, run_started, trace_id, op) TTL expires_at"
+      ],
+      "version": 1
+    },
+    {
+      "note": "media",
+      "statements": [
+        "CREATE TABLE IF NOT EXISTS {db}.media (sha String, mime LowCardinality(String), size UInt64, data String CODEC(ZSTD(3)), expires_at DateTime, created DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(expires_at) ORDER BY sha TTL expires_at SETTINGS index_granularity = 256, index_granularity_bytes = 1048576"
+      ],
+      "version": 2
+    },
+    {
+      "note": "experiments, experiment_items, scores, judge_cache",
+      "statements": [
+        "CREATE TABLE IF NOT EXISTS {db}.experiments (experiment_id String, project LowCardinality(String), eval LowCardinality(String), dataset LowCardinality(String), dataset_version String, split LowCardinality(Nullable(String)), graph LowCardinality(String), code_version LowCardinality(Nullable(String)), version_dirty Nullable(Bool), graph_hash String, config_hash String, evaluators_hash String, operonx_version LowCardinality(String), variant Nullable(String), repeats UInt16, baseline_id Nullable(String), status LowCardinality(String), started_at Float64, ended_at Nullable(Float64), cases UInt32, errored UInt32, cost_usd Nullable(Float64), judge_cost_usd Nullable(Float64), p50_ms Nullable(Float64), p95_ms Nullable(Float64), metrics String CODEC(ZSTD(3)), gate String CODEC(ZSTD(3)), metadata String CODEC(ZSTD(3)), written_at DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(written_at) ORDER BY (project, eval, started_at, experiment_id)",
+        "CREATE TABLE IF NOT EXISTS {db}.experiment_items (experiment_id String, case_id String, repeat UInt16, case_hash String, trace_id Nullable(String), status LowCardinality(String), ms Float64, cost_usd Nullable(Float64), tokens_in UInt64, tokens_out UInt64, passed Nullable(Bool), tags Array(LowCardinality(String)), cluster Nullable(String), output String CODEC(ZSTD(3)), error Nullable(String) CODEC(ZSTD(3)), written_at DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(written_at) ORDER BY (experiment_id, case_id, repeat)",
+        "CREATE TABLE IF NOT EXISTS {db}.scores (score_id String, target LowCardinality(String), trace_id Nullable(String), op_id Nullable(String), session_id Nullable(String), experiment_id Nullable(String), pair_experiment_id Nullable(String), case_id Nullable(String), repeat Nullable(UInt16), origin LowCardinality(String), name LowCardinality(String), score_name LowCardinality(String), evaluator_version String, source LowCardinality(String), data_type LowCardinality(String), value Nullable(Float64), passed Nullable(Bool), label LowCardinality(Nullable(String)), reason String CODEC(ZSTD(3)), judge_trace_id Nullable(String), cost_usd Nullable(Float64), author LowCardinality(Nullable(String)), rule LowCardinality(Nullable(String)), queue LowCardinality(Nullable(String)), snapshot String CODEC(ZSTD(3)), metadata String CODEC(ZSTD(3)), created_at Float64, expires_at DateTime, written_at DateTime64(3) DEFAULT now64(3), INDEX by_trace trace_id TYPE bloom_filter GRANULARITY 4, INDEX by_exp experiment_id TYPE bloom_filter GRANULARITY 4) ENGINE = ReplacingMergeTree(written_at) PARTITION BY toYYYYMM(toDateTime(created_at)) ORDER BY (origin, name, score_name, created_at, score_id) TTL expires_at",
+        "CREATE TABLE IF NOT EXISTS {db}.judge_cache (key String, verdict String CODEC(ZSTD(3)), expires_at DateTime, written_at DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(written_at) ORDER BY key TTL expires_at"
+      ],
+      "version": 3
+    },
+    {
+      "note": "nodes: attempt, attrs, inputs_from",
+      "statements": [
+        "ALTER TABLE {db}.nodes ADD COLUMN IF NOT EXISTS attempt UInt16 DEFAULT 1",
+        "ALTER TABLE {db}.nodes ADD COLUMN IF NOT EXISTS attrs String DEFAULT '' CODEC(ZSTD(3))",
+        "ALTER TABLE {db}.nodes ADD COLUMN IF NOT EXISTS inputs_from String DEFAULT ''"
+      ],
+      "version": 4
+    },
+    {
+      "note": "runs: input, output",
+      "statements": [
+        "ALTER TABLE {db}.runs ADD COLUMN IF NOT EXISTS input Nullable(String) CODEC(ZSTD(3)) AFTER first_error",
+        "ALTER TABLE {db}.runs ADD COLUMN IF NOT EXISTS output Nullable(String) CODEC(ZSTD(3)) AFTER input"
+      ],
+      "version": 5
+    },
+    {
+      "note": "runs: environment",
+      "statements": [
+        "ALTER TABLE {db}.runs ADD COLUMN IF NOT EXISTS environment LowCardinality(Nullable(String)) AFTER version_dirty"
+      ],
+      "version": 6
+    }
+  ],
+  "files_index": [
+    "CREATE TABLE files_meta (key TEXT PRIMARY KEY, value TEXT)",
+    "CREATE TABLE op_rollups (trace_id TEXT, op TEXT, op_type TEXT, count INTEGER, total_ms REAL, max_ms REAL, errors INTEGER, cost_usd REAL, unpriced INTEGER, tokens_in INTEGER, tokens_out INTEGER, samples TEXT, exact INTEGER, PRIMARY KEY (trace_id, op))",
+    "CREATE TABLE runs (trace_id TEXT PRIMARY KEY, workflow TEXT, origin TEXT, name TEXT, status TEXT, started_at REAL, duration_ms REAL, executions INTEGER, ops INTEGER, errors INTEGER, first_error TEXT, input TEXT, output TEXT, cost_usd REAL, unpriced INTEGER, llm_calls INTEGER, tokens_in INTEGER, tokens_out INTEGER, tokens_cached INTEGER, version TEXT, version_dirty INTEGER, environment TEXT, service TEXT, transport TEXT, variant TEXT, job TEXT, job_run TEXT, key TEXT, runbook TEXT, runbook_run TEXT, project TEXT, session_id TEXT, user_id TEXT, request_id TEXT, metadata TEXT, location TEXT)",
+    "CREATE INDEX op_rollups_by_op ON op_rollups (op)",
+    "CREATE INDEX runs_by_job_run ON runs (job_run)",
+    "CREATE INDEX runs_by_origin ON runs (origin, name, started_at)",
+    "CREATE INDEX runs_by_time ON runs (started_at)"
+  ],
+  "postgres_runs": [
+    "CREATE TABLE IF NOT EXISTS operonx_runs (trace_id TEXT PRIMARY KEY, workflow TEXT, origin TEXT, name TEXT, status TEXT, started_at DOUBLE PRECISION, duration_ms DOUBLE PRECISION, executions INTEGER, ops INTEGER, errors INTEGER, first_error TEXT, input TEXT, output TEXT, cost_usd DOUBLE PRECISION, unpriced INTEGER, llm_calls INTEGER, tokens_in INTEGER, tokens_out INTEGER, tokens_cached INTEGER, version TEXT, version_dirty INTEGER, environment TEXT, service TEXT, transport TEXT, variant TEXT, job TEXT, job_run TEXT, key TEXT, runbook TEXT, runbook_run TEXT, project TEXT, session_id TEXT, user_id TEXT, request_id TEXT, metadata TEXT, location TEXT)",
+    "CREATE INDEX IF NOT EXISTS operonx_runs_by_origin ON operonx_runs (origin, name, started_at)",
+    "CREATE INDEX IF NOT EXISTS operonx_runs_by_time ON operonx_runs (started_at)",
+    "CREATE INDEX IF NOT EXISTS operonx_runs_by_job_run ON operonx_runs (job_run)",
+    "CREATE TABLE IF NOT EXISTS operonx_op_rollups (trace_id TEXT, op TEXT, op_type TEXT, count INTEGER, total_ms DOUBLE PRECISION, max_ms DOUBLE PRECISION, errors INTEGER, cost_usd DOUBLE PRECISION, unpriced INTEGER, tokens_in INTEGER, tokens_out INTEGER, samples TEXT, exact INTEGER, PRIMARY KEY (trace_id, op))",
+    "CREATE INDEX IF NOT EXISTS operonx_op_rollups_by_op ON operonx_op_rollups (op)",
+    "CREATE TABLE IF NOT EXISTS operonx_records (trace_id TEXT PRIMARY KEY, meta TEXT, nodes BYTEA)",
+    "CREATE TABLE IF NOT EXISTS operonx_live (trace_id TEXT, seq INTEGER, row TEXT, PRIMARY KEY (trace_id, seq))"
+  ],
+  "run_dir": {
+    "files": [
+      "media",
+      "meta.json",
+      "nodes.jsonl",
+      "view.txt"
+    ],
+    "meta_keys": [
+      "duration_ms",
+      "ended_at",
+      "errors",
+      "input",
+      "metadata",
+      "node_count",
+      "output",
+      "started_at",
+      "status",
+      "trace_id",
+      "wall_started_at",
+      "workflow_name"
+    ],
+    "node_keys": [
+      "ctx",
+      "duration_ms",
+      "end_time",
+      "error",
+      "inputs",
+      "is_yield",
+      "op_full_name",
+      "op_id",
+      "op_name",
+      "op_type",
+      "outputs",
+      "start_time",
+      "status",
+      "upstreams",
+      "wall_start"
+    ]
+  },
+  "sqlite_runs": [
+    "CREATE TABLE live (trace_id TEXT, seq INTEGER, row TEXT, PRIMARY KEY (trace_id, seq))",
+    "CREATE TABLE op_rollups (trace_id TEXT, op TEXT, op_type TEXT, count INTEGER, total_ms REAL, max_ms REAL, errors INTEGER, cost_usd REAL, unpriced INTEGER, tokens_in INTEGER, tokens_out INTEGER, samples TEXT, exact INTEGER, PRIMARY KEY (trace_id, op))",
+    "CREATE TABLE records (trace_id TEXT PRIMARY KEY, meta TEXT, nodes BLOB)",
+    "CREATE TABLE runs (trace_id TEXT PRIMARY KEY, workflow TEXT, origin TEXT, name TEXT, status TEXT, started_at REAL, duration_ms REAL, executions INTEGER, ops INTEGER, errors INTEGER, first_error TEXT, input TEXT, output TEXT, cost_usd REAL, unpriced INTEGER, llm_calls INTEGER, tokens_in INTEGER, tokens_out INTEGER, tokens_cached INTEGER, version TEXT, version_dirty INTEGER, environment TEXT, service TEXT, transport TEXT, variant TEXT, job TEXT, job_run TEXT, key TEXT, runbook TEXT, runbook_run TEXT, project TEXT, session_id TEXT, user_id TEXT, request_id TEXT, metadata TEXT, location TEXT)",
+    "CREATE INDEX op_rollups_by_op ON op_rollups (op)",
+    "CREATE INDEX runs_by_job_run ON runs (job_run)",
+    "CREATE INDEX runs_by_origin ON runs (origin, name, started_at)",
+    "CREATE INDEX runs_by_time ON runs (started_at)"
+  ],
+  "sqlite_scores": [
+    "CREATE TABLE experiment_items (experiment_id TEXT, case_id TEXT, repeat INTEGER, case_hash TEXT, trace_id TEXT, status TEXT, ms REAL, cost_usd REAL, tokens_in INTEGER, tokens_out INTEGER, passed INTEGER, tags TEXT, cluster TEXT, output TEXT, error TEXT, written_at REAL, PRIMARY KEY (experiment_id, case_id, repeat))",
+    "CREATE TABLE experiments (experiment_id TEXT, eval TEXT, project TEXT, dataset TEXT, dataset_version TEXT, split TEXT, graph TEXT, code_version TEXT, version_dirty INTEGER, graph_hash TEXT, config_hash TEXT, evaluators_hash TEXT, operonx_version TEXT, variant TEXT, repeats INTEGER, baseline_id TEXT, status TEXT, started_at REAL, ended_at REAL, cases INTEGER, errored INTEGER, cost_usd REAL, judge_cost_usd REAL, p50_ms REAL, p95_ms REAL, metrics TEXT, gate TEXT, metadata TEXT, written_at REAL, PRIMARY KEY (experiment_id))",
+    "CREATE TABLE judge_cache (key TEXT PRIMARY KEY, verdict TEXT, expires_at REAL, written_at REAL)",
+    "CREATE TABLE read_offsets (path TEXT PRIMARY KEY, offset INTEGER)",
+    "CREATE TABLE scores (score_name TEXT, target TEXT, source TEXT, data_type TEXT, value REAL, passed INTEGER, label TEXT, reason TEXT, trace_id TEXT, op_id TEXT, session_id TEXT, experiment_id TEXT, pair_experiment_id TEXT, case_id TEXT, repeat INTEGER, origin TEXT, name TEXT, evaluator_version TEXT, judge_trace_id TEXT, cost_usd REAL, author TEXT, rule TEXT, queue TEXT, snapshot TEXT, metadata TEXT, created_at REAL, score_id TEXT, expires_at REAL, written_at REAL, PRIMARY KEY (score_id))",
+    "CREATE INDEX experiments_by_time ON experiments (started_at)",
+    "CREATE INDEX scores_by_experiment ON scores (experiment_id)",
+    "CREATE INDEX scores_by_time ON scores (created_at)",
+    "CREATE INDEX scores_by_trace ON scores (trace_id)"
+  ],
+  "store_format_version": 1
+}
