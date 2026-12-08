@@ -98,20 +98,14 @@ pip install -U operonx && operonx guide                                # pip
 ```bash
 uv run operonx run greet_people   # a job: the graph once per line of datasets/people.jsonl
 uv run operonx serve              # the services: POST /greet on :8000
-uv run operonx studio             # the project in operonx-studio, in the browser
 ```
 
 With pip, the same commands without `uv run`, in the activated `.venv`.
 
-[operonx-studio](https://github.com/batman1m2001-cyber/operonx-studio)
-draws every graph (what runs after what, and which value goes where), lets
-you talk to a service turn by turn, and shows runs, evals, jobs and
-services. It is a separate tool, installed once from its repository:
-
-```bash
-git clone https://github.com/batman1m2001-cyber/operonx-studio
-operonx-studio/install.sh            # or, without bash: pip install ./operonx-studio
-```
+operonx studio, a desktop app, draws every graph (what runs after what,
+and which value goes where), lets you talk to a service turn by turn, and
+shows runs, evals, jobs and services. It is a separate tool, installed once
+with its own installer; open the project's folder in it.
 
 ## What the code looks like
 

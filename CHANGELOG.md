@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **operonx-ontology 0.2.0** is every `operonx-ontology:` entry below (ONTOLOGY_BUILD_PLAN B0–B3, B6); it replaces 0.1.0, whose `extract` it removes.
 
 ### Removed
+- **`operonx studio` is gone.** It started the old Python studio, which no longer exists: operonx studio is now a desktop app, installed with its own installer, that opens a project's folder. `operonx init` no longer prints the command, and the guide page "Seeing a project" (`09-studio.md`) no longer tells you to clone and install the old studio. `operonx extract`, `edit` and `doctor`, which the app reads a project with, stay.
 - **operonx-ontology: `extract` is gone** (ONTOLOGY_BUILD_PLAN B0). `Ontology.extract` / `aextract`, `operonx_ontology.operonx.llm_fn` and the `[kb]` extra are removed: filling rows from documents answered 12 of 60 questions against operonx-kb's 34. Documents are operonx-kb's; an ontology's rows come from tables, files or an API.
 - **operonx-ontology: the top-level names are the ones callers use**: `load`, `Ontology`, `Spec`, `Result`, `Problem`, `OntologyError`, `QueryError`, `ActionRefused`. The model classes (`Action`, `Binding`, `Link`, ...) stay in `operonx_ontology.model`.
 

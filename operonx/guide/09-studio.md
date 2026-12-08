@@ -1,21 +1,10 @@
-# 9. Seeing a project: operonx-studio
+# 9. Seeing a project: operonx studio
 
-`operonx-studio` is a local web app for an operonx project. It draws every
-graph as a canvas, lets you run ops in a playground, and shows runs, evals,
-jobs and services. It is a separate tool, not a dependency of your project:
-install it once, outside the project, and point it at any project.
-
-## Install
-
-From a clone of its repository:
-
-```bash
-git clone https://github.com/batman1m2001-cyber/operonx-studio
-operonx-studio/install.sh             # again after a `git pull` to upgrade
-```
-
-It installs `operonx-studio` (and `operonx-extract`) as a uv tool, in an environment of its own, or with plain
-pip when uv is missing. Without bash (Windows): `pip install ./operonx-studio`.
+operonx studio is a desktop app for operonx projects. It draws every graph
+as a canvas, lets you run ops in a playground, and shows runs, evals, jobs
+and services. It is a separate tool, not a dependency of your project:
+install it once, with its own installer, and open any project in it.
+There is no `operonx studio` command; open a project from the app.
 
 ## Open a project
 
@@ -26,28 +15,15 @@ operonx init myapp        # a project to look at (any operonx project works)
 ```bash
 cd myapp
 uv sync                   # the studio reads the project with the project's own .venv
-uv run operonx studio     # starts the studio, adds the project, opens it in the browser
 ```
 
 With pip, set the project up as its `AGENTS.md` says (a `.venv`, then
-`pip install -e ".[test]"`), and run `operonx studio` in the activated `.venv`.
+`pip install -e ".[test]"`). Then open the project's folder in the studio.
 
-`operonx studio` finds the project at or above the current folder. If no
-studio is running, it starts one (Ctrl+C stops it). If one is already
-running on the port, it adds the project there and returns at once.
-`operonx-studio .` does the same.
-
-- **Sign in:** the first sign-in is `root` / `123`, and the studio asks for a
-  new password right away.
-- **Its own state:** accounts and conversations live in
-  `OPERONX_STUDIO_STATE_DIR` (default `~/.operonx`), not in the project.
-- **Other projects:** `operonx-studio` with no path opens a home screen to
-  pick, open or create one.
-
-The studio never imports your project into its own process. It reads each
-graph in a subprocess under the project's `.venv` (or its own Python when
-the project has none) and redraws when you save a file. A project that
-fails to import shows the error instead of a canvas.
+The studio never imports your project into its own process. It reads the
+project with the commands at the end of this page, run under the project's `.venv`, and
+redraws when you save a file. A project that fails to import shows the
+error instead of a canvas.
 
 ## Reading the canvas
 
@@ -94,5 +70,4 @@ operonx lint --build .    # … and build every graph offline
 `operonx extract` prints only JSON, even when the project prints while its graphs
 are built. Its shape is a contract with a version (`ir_version`,
 `docs/contracts/ir.md`): a studio refuses a version it does not know rather than
-draw it wrong. `operonx-extract` is the studio's older name for the same, kept for
-projects on an operonx before these commands.
+draw it wrong.

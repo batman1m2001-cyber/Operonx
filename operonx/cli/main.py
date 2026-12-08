@@ -12,12 +12,11 @@
     operonx add route|job|llm|page  # a feature's wired code, then what to fill in (operonx.cli.add)
     operonx check [DIR] [--call]    # lint, tests, graphs, routes: one verdict (operonx.cli.check)
     operonx claude status|login|logout  # Claude Code sign-ins for a claude-code llm (operonx.cli.claude)
-    operonx studio [DIR]            # open the project in operonx-studio (operonx.cli.studio)
     operonx extract [DIR]           # the project's description (the IR) as JSON (operonx.cli.extract)
     operonx edit [DIR] [--apply]    # a typed source edit, JSON on stdin, as a diff (operonx.cli.edit)
     operonx doctor [DIR] [--json]   # what this machine lacks to run the project (operonx.cli.doctor)
 
-``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude``, ``studio``,
+``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude``,
 ``extract``, ``edit`` and ``doctor`` are handed the rest of the
 command line untouched: each is its module's own ``main(argv)`` (for the
 first three, the one the deprecated ``operonx-<name>`` alias calls too),
@@ -66,7 +65,6 @@ DELEGATED = {
         "operonx.cli.claude",
         "the Claude Code sign-ins a claude-code llm resource answers with: status, login, logout",
     ),
-    "studio": ("operonx.cli.studio", "open this project in operonx-studio (starts it if needed)"),
     "extract": (
         "operonx.cli.extract",
         "build the graphs and print the project's description (the IR) as JSON",
@@ -196,11 +194,7 @@ def _init(args: argparse.Namespace) -> int:
         print(f"  cd {args.dir}")
     for step in next_steps(result.template, result.toolchain, result.parts):
         print(f"  {step}")
-    run = "uv run " if result.toolchain == "uv" else ""
-    print(
-        f"\nSee it: {run}operonx studio   "
-        "(install the studio once: see .operonx/guide/core/09-studio.md)"
-    )
+    print("\nSee it: open it in operonx studio, the desktop app (.operonx/guide/core/09-studio.md)")
     print("Coding assistants: start at AGENTS.md.")
     return 0
 
