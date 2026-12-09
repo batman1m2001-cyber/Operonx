@@ -99,8 +99,10 @@ from operonx import Store
 
 ledger = Store("ledger", "What we own and every change to it.")
 
+
 @ledger.reads
-def balance(account: str) -> float: ...       # the SQL is here, and only here
+def balance(account: str) -> float: ...  # the SQL is here, and only here
+
 
 @ledger.writes
 def add_transaction(row: dict) -> None: ...
@@ -121,6 +123,7 @@ own) is declared the same way, with one verb:
 from operonx import Outside
 
 binance = Outside("binance", "The exchange's API: balances and trades.")
+
 
 @binance.calls
 def fetch_balances() -> list[dict]: ...
