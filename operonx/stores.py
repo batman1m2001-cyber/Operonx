@@ -38,6 +38,7 @@ store.
 
 from __future__ import annotations
 
+import dis
 import functools
 import sys
 import types
@@ -50,6 +51,9 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 #: The mark a decorated function carries: ``((kind, name, how), ...)``.
 _MARK = "__operonx_touches__"
+
+#: The instructions that put a named value on the stack: a global, a closure's, a module-level name.
+_LOADS_A_NAME = frozenset({"LOAD_GLOBAL", "LOAD_NAME", "LOAD_DEREF", "LOAD_CLASSDEREF"})
 
 #: Everything declared in this process, by kind then name.
 _DECLARED: Dict[str, Dict[str, "_Declared"]] = {"store": {}, "outside": {}}
@@ -204,25 +208,39 @@ def touched_by(fn: Any, root: Optional[Path] = None) -> List[Tuple[str, str, str
         if not _within(code.co_filename, root):
             continue
         names: Dict[str, None] = {}
+        attrs: Dict[str, Dict[str, None]] = {}  # a name → the attributes read straight off it
+        loaded: Dict[
+            str, None
+        ] = {}  # the names read as values: `add(x)`, never the `add` of `seen.add(x)`
         for c in _codes(code):
             names.update(dict.fromkeys(c.co_names))
+            before: Optional[str] = None
+            for ins in dis.get_instructions(c):
+                if ins.opname in ("LOAD_ATTR", "LOAD_METHOD") and before is not None:
+                    attrs.setdefault(before, {})[str(ins.argval)] = None
+                before = str(ins.argval) if ins.opname in _LOADS_A_NAME else None
+                if before is not None:
+                    loaded[before] = None
         scope = dict(f.__globals__)
         for cell_name, cell in zip(code.co_freevars, f.__closure__ or ()):
             try:
                 scope[cell_name] = cell.cell_contents
-                names[cell_name] = None
+                loaded[cell_name] = None
             except ValueError:  # an empty cell
                 pass
-        for name in names:
+        for name in loaded:
             obj = scope.get(name)
             if obj is None:
                 continue
             if isinstance(obj, types.ModuleType):
                 if not _within(getattr(obj, "__file__", None), root):
                     continue
-                # `store.balance(...)`: the attribute's name is among the names too
+                # `store.balance(...)`: only the attributes read off this very name, so a
+                # `seen.add(x)` beside `memory.items()` is not taken for `memory.add`
                 stack.extend(
-                    getattr(obj, other) for other in names if callable(getattr(obj, other, None))
+                    getattr(obj, other)
+                    for other in attrs.get(name, ())
+                    if callable(getattr(obj, other, None))
                 )
             elif isinstance(obj, type):
                 module = sys.modules.get(getattr(obj, "__module__", "") or "")
