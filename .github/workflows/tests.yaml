@@ -37,6 +37,8 @@ jobs:
   # ── Extras smoke matrix — verifies pip install operonx[X] works ─────────
   extras-smoke:
     name: extras smoke (${{ matrix.extra }})
+    # not on a pull request: checked locally before it is opened, and again on main
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -137,6 +139,8 @@ jobs:
   # ── Every tutorial example must actually build ──────────────────────────
   examples-build:
     name: examples build offline
+    # not on a pull request: checked locally before it is opened, and again on main
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -175,6 +179,8 @@ jobs:
   # ── Coverage upload to Codecov ──────────────────────────────────────────
   coverage:
     name: coverage
+    # not on a pull request: checked locally before it is opened, and again on main
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: test
     steps:

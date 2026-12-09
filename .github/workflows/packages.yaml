@@ -9,7 +9,7 @@ on:
     paths: ["packages/**", "operonx/**", ".github/workflows/packages.yaml"]
   pull_request:
     branches: [main]
-    paths: ["packages/**", "operonx/**", ".github/workflows/packages.yaml"]
+    paths: ["packages/**", ".github/workflows/packages.yaml"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

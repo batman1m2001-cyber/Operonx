@@ -320,7 +320,9 @@ def ticket_edit(tid, patch):
 def test_input_keeps_the_paths_parameters():
     """``input=`` hands the body over whole; the path's parameters still fill
     their own (they used to ride in the body, and the graph's ``tid`` was missing)."""
-    service = Service("edit", http("POST", "/tickets/{tid}", port=8913), graph=ticket_edit, input="patch")
+    service = Service(
+        "edit", http("POST", "/tickets/{tid}", port=8913), graph=ticket_edit, input="patch"
+    )
     with TestClient(_app(service)) as client:
         ok = client.post("/tickets/t1", json={"title": "x", "tid": "the body's own"})
         both = client.post("/tickets/t1?tid=t2", json={})
@@ -341,7 +343,10 @@ def test_a_refusal_is_one_log_line_not_a_traceback(caplog):
         caplog.clear()
         client.post("/g", json={"question": "odd"})
         bug = caplog.text
-    assert "refused the request (403): only the owner reads this" in refused and "Traceback" not in refused
+    assert (
+        "refused the request (403): only the owner reads this" in refused
+        and "Traceback" not in refused
+    )
     assert "Error in op" in bug and "Traceback" in bug
 
 
@@ -376,7 +381,9 @@ def test_a_reply_can_be_a_file_bytes_text_or_a_redirect():
         assert file.status_code == 200 and file.content == f.read()
     assert file.headers["content-type"].startswith("text/x-python")
     assert "attachment" in file.headers["content-disposition"]
-    assert data.content == b"\x00\x01" and data.headers["content-type"] == "application/octet-stream"
+    assert (
+        data.content == b"\x00\x01" and data.headers["content-type"] == "application/octet-stream"
+    )
     assert data.headers["content-disposition"] == "attachment; filename*=utf-8''a.bin"
     assert text.text == "--- a\n+++ b\n" and text.headers["content-type"].startswith("text/plain")
     assert moved.status_code == 303 and moved.headers["location"] == "/elsewhere"

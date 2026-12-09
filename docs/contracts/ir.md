@@ -40,14 +40,15 @@ Exit 0 and the document on stdout, or exit 1 and the reason on stderr.
 | `serves` | the manifest's `[[serve]]` blocks (deprecated in favour of `services`) |
 | `application`, `services`, `jobs` | `operonx.app.Application.describe()`: what the project serves and runs |
 | `resources` | `keys` (declared resource names), `details` (per resource: category and non-secret fields, `${VAR}` references kept as written), `env` (`required` names, `optional` names with their defaults) |
-| `stores` | every store name an op reads or writes: `name`, `description`, `readers`, `writers` (each `{graph or job, op}`) |
+| `stores` | every store an op reads or writes, and every `Store` the project declares: `name`, `description`, `readers`, `writers` (each `{graph or job, op}`) |
+| `outside` | what the project reaches outside itself (`Outside`, operonx ≥ 1.56): `name`, `description`, `callers` (each `{graph or job, op}`) |
 | `dependencies` | from `pyproject.toml` `[project]`: `declared`, `name`, `requires_python`, `dependencies`, `extras`; declarations only, never what is installed |
 
 A node: `id`, `name`, `kind`, `op_type`, `inputs` (each `name`, `type`, `required`,
 `optional`, `default`, `binding`), `outputs`, `source` (`defined_at` and `wired_at`,
 each `{file, line}`, the file relative to the project when it is inside it),
 `resource`, `routes` (each `{condition, target}`), `graph` (a nested graph's own
-`nodes`, `edges`, `entries`, `exits`, `finals`, `exports`), `reads`, `writes`,
+`nodes`, `edges`, `entries`, `exits`, `finals`, `exports`), `reads`, `writes`, `calls`,
 `show_keys`, `bound`, `transient`, `is_gen`, `start`, `end`, `serve_role`,
 `description`, `code`. Absent keys mean "not set".
 

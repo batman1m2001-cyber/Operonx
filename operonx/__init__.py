@@ -71,6 +71,7 @@ from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
     ResourceHub,
 )
+from operonx.stores import Outside, Store
 
 try:
     __version__ = version("operonx")
@@ -167,6 +168,9 @@ __all__ = [
     "TaskStarted",
     "TaskFinished",
     "TaskFailed",
+    # What a project keeps, and what it reaches outside itself
+    "Store",
+    "Outside",
     # Logging
     "LOGGER",
     # Setup
