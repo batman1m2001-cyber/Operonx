@@ -11,11 +11,11 @@ Updated 26 Nov 2026 for **1.50.0**.
   fixed in 1.11.0 (P1 and P2 were withdrawn with the package they lived
   in).
 - **operonx builds AI products; how people work is theirs.**
-  [LEAN_PRODUCT_PLAN](docs/LEAN_PRODUCT_PLAN.md) is DONE: the board, BRD
+  [LEAN_PRODUCT_PLAN](https://github.com/batman1m2001-cyber/Operonx/blob/main/docs/LEAN_PRODUCT_PLAN.md) is DONE: the board, BRD
   engine and cycles left core in 1.47.0 for the private `operonx-project`
   repo, and nothing writes `.operonx/guide/` or AGENTS.md except
   `operonx guide`. Its §9 lists what is still the owner's.
-- **`src/` computes, `app/` exposes** ([APP_LAYOUT_PLAN](docs/APP_LAYOUT_PLAN.md)):
+- **`src/` computes, `app/` exposes** ([APP_LAYOUT_PLAN](https://github.com/batman1m2001-cyber/Operonx/blob/main/docs/APP_LAYOUT_PLAN.md)):
   `operonx init` and `operonx add` put a feature's `JOBS`/`SERVICES` in
   `app/<feature>.py`, and lint C20 keeps `Service`/`Job` out of `src/`.
   L5 (mr-finance's 899-line `app/main.py`) is next.
