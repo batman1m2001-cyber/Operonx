@@ -73,6 +73,18 @@ mr-finance checks its declarations, with a script of its own.
 
 Order: S1 → S2 → S3 → S4 (then the release) → S5 → S6 → S7 → S8.
 
+## Status (2026-12-09)
+
+| part | state |
+|---|---|
+| S1–S4 | Done, released as 1.56.0 (#389). The lint rules are **C21** SQL outside a store's module · **C22** a public function there with SQL and no mark · **C23** a flow and a store share a name · **C24** (warning) `@op(reads=, writes=)`. A module that declares a `Store` is a store's module. |
+| S5 | Done in the studio: `outside` reaches the page, an outside service is drawn with its threads; a store's description was already in its card. |
+| S6 | Done (mr-finance #151): eight stores, two outside services, the sixteen flows renamed (the names keep `_flow`: `answer` is an op's name). |
+| S7 | Done (qc-snatcher #12): one store, `corpus`. No flow renamed: none is a store's name, and its flows' names are its jobs' and its run history's. |
+| S8 | Open as a merge request into `staging` (educa-reminder-agent !145): one store, `calls`. No flow renamed, for the same reason. |
+
+Still to do: `reads=` / `writes=` leave the library once !145 is merged and deployed (callbot's staging and production still use them until then).
+
 ## Flow renames, mr-finance (S6)
 
 | now | becomes |
