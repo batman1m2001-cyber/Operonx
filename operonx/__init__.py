@@ -67,6 +67,7 @@ from operonx.core import (
     retry_call,
     run_context,
 )
+from operonx.stores import Outside, Store
 from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
     ResourceHub,
@@ -167,6 +168,9 @@ __all__ = [
     "TaskStarted",
     "TaskFinished",
     "TaskFailed",
+    # What a project keeps, and what it reaches outside itself
+    "Store",
+    "Outside",
     # Logging
     "LOGGER",
     # Setup

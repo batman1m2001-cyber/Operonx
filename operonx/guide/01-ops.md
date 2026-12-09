@@ -89,11 +89,55 @@ frames, a long stream) frees each item once it is consumed, so memory stays
 flat. A transient output may have only one consumer, cannot feed a
 `PARENT.declare` cell, and cannot be `.collect()`ed.
 
-**Stores:** an op that reads or writes the project's own data says which:
-`@op(writes="inbox")`, `@op(reads=["inbox", "events"])`. A store is a name (a
-table, a queue, a folder); the engine does nothing with it. The studio's
-project picture draws `flow → store → flow` from these, which is how two
-flows that never call each other are seen to work together.
+**Stores:** the project's own data (a group of tables, a queue, a folder) is
+declared once, in the module that holds the code touching it, and each function
+there says whether it reads or writes:
+
+```python
+# src/ledger/store.py
+from operonx import Store
+
+ledger = Store("ledger", "What we own and every change to it.")
+
+@ledger.reads
+def balance(account: str) -> float: ...       # the SQL is here, and only here
+
+@ledger.writes
+def add_transaction(row: dict) -> None: ...
+```
+
+An op declares nothing: it calls `balance()` or `add_transaction()`, and
+`operonx extract` follows the calls from the op's function to the marked
+functions it reaches. The studio's project picture draws a thread between a
+flow and a store from that, which is how two flows that never call each other
+are seen to work together. The decorators return the function unchanged:
+nothing is wrapped and nothing costs at run time.
+
+Something outside the project (another company's API, a service you do not
+own) is declared the same way, with one verb:
+
+```python
+# src/binance/source.py
+from operonx import Outside
+
+binance = Outside("binance", "The exchange's API: balances and trades.")
+
+@binance.calls
+def fetch_balances() -> list[dict]: ...
+```
+
+A model in `resources.yaml` is already an outside thing and needs nothing more.
+
+What `operonx lint` holds: SQL lives in a `store.py` or a marked function
+(C21); a function of a `store.py` that other code calls and that holds SQL is
+marked (C22); a flow and a store do not share a name, since a store is a noun
+(`ledger`) and a flow says what it does (`keep_ledger`) (C23). Only calls made
+by name are followed: a function handed in as a value is not seen, so mark the
+function that touches the store.
+
+`@op(reads="inbox")` / `@op(writes=...)`, the names kept by hand on the op, are
+still read and are on their way out (a lint warning, C24): they say the same
+thing a second time, and nothing checks them.
 
 ## `@graph` — a graph, and a graph inside a graph
 

@@ -73,6 +73,11 @@ A project made before `web/static/` has its pages in `web/` itself; lint and
   `Service` or a `Job`: a graph is importable and testable with nothing
   serving it, and `app/` is the one place that says what the product
   exposes (`operonx lint` C20).
+- **A feature's data is its `store.py`.** The SQL (or the client of whatever
+  keeps the data) is there and nowhere else, behind functions marked
+  `@<store>.reads` / `@<store>.writes` of a `Store` the same file declares
+  (`operonx lint` C21, C22; guide 01, "Stores"). What it calls outside the
+  project is its `source.py`, with an `Outside`.
 - **One file per feature: `src/<feature>.py`.** Its ops (the logic) come
   first, then the graphs that wire them. A graph function only creates ops,
   reads their outputs and draws `>>` edges. No computation, no I/O, no
