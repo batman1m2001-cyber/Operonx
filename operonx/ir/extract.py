@@ -995,6 +995,56 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
     return [stores[name] for name in sorted(stores)]
 
 
+def extract_zones(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The project's zones: the groups of flows its ``operonx.toml`` names.
+
+    ``[zones]`` holds one line per zone, the flows it has as names or patterns
+    (``*`` and ``?``), read against a flow's name with or without its ``_flow``::
+
+        [zones]
+        workbench = ["golden_*", "hotfix_*", "cards"]
+
+    A flow is in the first zone that names it, in the file's order; a flow no
+    zone names is in none. Nothing is guessed from folders: without ``[zones]``
+    there are no zones, and a picture draws every flow on its own.
+    """
+    import fnmatch
+
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    try:
+        raw = tomllib.loads((Path(manifest.root) / "operonx.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    declared_zones = raw.get("zones")
+    if not isinstance(declared_zones, dict):
+        return []
+    names = [str(g.get("name")) for g in graphs]
+    taken: set = set()
+    zones: List[Dict[str, Any]] = []
+    for zone, patterns in declared_zones.items():
+        if isinstance(patterns, str):
+            patterns = [patterns]
+        if not isinstance(patterns, list):
+            continue
+        flows = []
+        for name in names:
+            if name in taken:
+                continue
+            bare = name[: -len("_flow")] if name.endswith("_flow") else name
+            if any(
+                fnmatch.fnmatchcase(name, str(p)) or fnmatch.fnmatchcase(bare, str(p))
+                for p in patterns
+            ):
+                flows.append(name)
+                taken.add(name)
+        zones.append({"name": str(zone), "flows": flows})
+    return zones
+
+
 def extract_outside(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """What the project reaches outside itself (``Outside``): each with its
     description and the ops that call it, as ``extract_stores`` lists a store's users."""
@@ -1437,5 +1487,6 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
         "resources": extract_resources(manifest),
         "stores": extract_stores(manifest, graphs),
         "outside": extract_outside(manifest, graphs),
+        "zones": extract_zones(manifest, graphs),
         "dependencies": extract_dependencies(manifest.root),
     }

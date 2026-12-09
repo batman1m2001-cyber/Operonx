@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.57.0] - 2026-12-09
+
+### Added
+
+- **Zones.** `[zones]` in `operonx.toml` groups flows by name or pattern
+  (`workbench = ["golden_*", "cards"]`); `operonx extract` writes them as
+  `zones` in the IR. A picture groups flows only by these: nothing is grouped
+  by folder. Guide 05, "Zones".
+
 ## [1.56.0] - 2026-12-09
 
 ### Added

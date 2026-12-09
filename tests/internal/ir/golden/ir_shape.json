@@ -275,7 +275,8 @@
   },
   "serves": [],
   "services": [],
-  "stores": []
+  "stores": [],
+  "zones": []
  },
  "linear": {
   "application": true,
@@ -412,7 +413,8 @@
   },
   "serves": [],
   "services": [],
-  "stores": []
+  "stores": [],
+  "zones": []
  },
  "show": {
   "application": true,
@@ -685,7 +687,8 @@
   },
   "serves": [],
   "services": [],
-  "stores": []
+  "stores": [],
+  "zones": []
  },
  "stores": {
   "application": true,
@@ -878,6 +881,7 @@
      }
     ]
    }
-  ]
+  ],
+  "zones": []
  }
 }

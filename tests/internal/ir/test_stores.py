@@ -179,3 +179,34 @@ def test_a_library_is_not_followed(tmp_path):
         return json.dumps({})
 
     assert touched_by(uses_json, tmp_path) == []
+
+
+def test_zones_are_what_the_manifest_names(tmp_path):
+    from types import SimpleNamespace
+
+    from operonx.ir.extract import extract_zones
+
+    graphs = [
+        {"name": n}
+        for n in ("golden_batch", "golden_save", "cards", "ledger_flow", "ask_scan", "alone")
+    ]
+    manifest = SimpleNamespace(root=tmp_path)
+    assert extract_zones(manifest, graphs) == []  # no file
+
+    (tmp_path / "operonx.toml").write_text('[project]\nname = "p"\n', encoding="utf-8")
+    assert extract_zones(manifest, graphs) == []  # no [zones]: nothing is grouped
+
+    (tmp_path / "operonx.toml").write_text(
+        '[project]\nname = "p"\n[zones]\nworkbench = ["golden_*", "cards"]\n'
+        'money = ["ledger", "golden_save"]\neval = "ask_*"\nempty = ["nothing_*"]\n',
+        encoding="utf-8",
+    )
+    assert extract_zones(manifest, graphs) == [
+        {"name": "workbench", "flows": ["golden_batch", "golden_save", "cards"]},
+        {
+            "name": "money",
+            "flows": ["ledger_flow"],
+        },  # golden_save is the first zone's; `_flow` may be left out
+        {"name": "eval", "flows": ["ask_scan"]},
+        {"name": "empty", "flows": []},
+    ]
