@@ -388,13 +388,20 @@ def _media(part: Any) -> Optional[Dict[str, Any]]:
         return None
     m = _DATA_URL.match(str(url or ""))
     if not m:
-        raise ClaudeCodeError(f"a claude-code resource reads a {kind} part only as a data: URL (base64)")
-    return {"type": block, "source": {"type": "base64", "media_type": m.group(1), "data": m.group(2)}}
+        raise ClaudeCodeError(
+            f"a claude-code resource reads a {kind} part only as a data: URL (base64)"
+        )
+    return {
+        "type": block,
+        "source": {"type": "base64", "media_type": m.group(1), "data": m.group(2)},
+    }
 
 
 def _blocks(turns: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
     """The conversation as Claude content blocks when it holds a photo or a PDF; None when it is text only."""
-    if not any(_media(p) for m in turns if isinstance(m.get("content"), list) for p in m["content"]):
+    if not any(
+        _media(p) for m in turns if isinstance(m.get("content"), list) for p in m["content"]
+    ):
         return None
     out: List[Dict[str, Any]] = []
     for m in turns:
@@ -418,10 +425,18 @@ def _split(messages: Any) -> Tuple[str, str, bool]:
     turns = [m for m in messages if m.get("role") != "system"]
     blocks = _blocks(turns)
     if blocks is not None:
-        return system, json.dumps({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n", True
+        return (
+            system,
+            json.dumps({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n",
+            True,
+        )
     if len(turns) == 1:
         return system, _text(turns[0].get("content")), False
-    return system, "\n\n".join(f"[{m.get('role')}]\n{_text(m.get('content'))}" for m in turns), False
+    return (
+        system,
+        "\n\n".join(f"[{m.get('role')}]\n{_text(m.get('content'))}" for m in turns),
+        False,
+    )
 
 
 def _result(out: bytes) -> Dict[str, Any]:

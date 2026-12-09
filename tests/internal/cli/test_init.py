@@ -141,8 +141,16 @@ def test_the_agent_template_is_built_on_operonx_agents(tmp_path):
 
 def test_the_parts_decide_the_files_and_the_dependency():
     files = {flags: plan("hello", "x", parts=flags) for flags in ((), ("web",), ("deploy",))}
-    assert b"SERVICES = [" not in files[()]["app/greeting.py"] and "web/static/index.html" not in files[()]
-    web = {"web/static/index.html", "web/static/pages/home.js", "web/static/components/ask.js", "web/static/lib/api.js"}
+    assert (
+        b"SERVICES = [" not in files[()]["app/greeting.py"]
+        and "web/static/index.html" not in files[()]
+    )
+    web = {
+        "web/static/index.html",
+        "web/static/pages/home.js",
+        "web/static/components/ask.js",
+        "web/static/lib/api.js",
+    }
     assert web <= set(files[("web",)])
     assert b"SERVICES = [" in files[("web",)]["app/greeting.py"]  # web brings http
     # D8: one BASE in web/static/lib/api.js, every route under /api/

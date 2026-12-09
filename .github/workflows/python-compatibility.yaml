@@ -8,12 +8,6 @@ on:
       - "pyproject.toml"
       - "operonx/**"
       - "tests/**"
-  pull_request:
-    branches: [main]
-    paths:
-      - "pyproject.toml"
-      - "operonx/**"
-      - "tests/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -67,11 +67,11 @@ from operonx.core import (
     retry_call,
     run_context,
 )
-from operonx.stores import Outside, Store
 from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
     ResourceHub,
 )
+from operonx.stores import Outside, Store
 
 try:
     __version__ = version("operonx")
