@@ -104,6 +104,7 @@ def test_a_marked_function_may_hold_sql_anywhere(tmp_path):
     one_file = (
         "from operonx import Store\n"
         'notes = Store("notes")\n'
+        'SCHEMA = "create table if not exists notes (text)"\n'  # a module that declares a Store is a store's module
         "@notes.writes\n"
         "def keep(db, text):\n"
         '    db.execute("insert into notes values (?)", (text,))\n'

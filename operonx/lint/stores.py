@@ -2,8 +2,9 @@
 
 - **C21** SQL lives in a store's own code: a string holding a SQL statement, in
   ``src/``, is inside a function marked ``@<store>.reads`` / ``@<store>.writes``
-  or in a ``store.py`` (a feature's ``store`` unit, or a ``store/`` folder).
-- **C22** in a ``store.py``, a function other code can call (its name does not
+  or in a store's module: a ``store.py`` (a feature's ``store`` unit, or a
+  ``store/`` folder), or any module that declares a ``Store``.
+- **C22** in a store's module, a function other code can call (its name does not
   start with ``_``) that holds SQL is marked: an op that calls an unmarked one
   shows no thread to the store.
 - **C23** a flow and a store do not share a name: a ``@graph`` function named as
@@ -170,7 +171,8 @@ def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
     for path, rel, source, tree in parsed:
         found: List[Finding] = []
         in_src = rel.parts[0] == "src"
-        store_file = _is_store_file(rel)
+        # a store's module: a `store.py`, or any module that declares a Store (its schema is there too)
+        store_file = _is_store_file(rel) or any(True for _ in _store_names(tree))
         docstrings = _docstring_nodes(tree)
         if in_src:
             covered: Set[int] = set()
