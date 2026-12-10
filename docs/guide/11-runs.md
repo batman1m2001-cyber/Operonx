@@ -1,4 +1,4 @@
-# Runs: stores, retention and alerts
+# Runs: stores and retention
 
 A **run** is one graph execution: one call a service answered, one item a
 job processed, one eval case, one playground session. [Tracing](07-tracing.md)
@@ -325,39 +325,6 @@ apply_retention(store, {**DEFAULT_RETENTION, "service": 14})
 
 The studio runs this when it opens a project and once a day, with the
 policy from its Settings (`[studio.retention]` in `operonx.toml`).
-
-## Alerts
-
-An alert watches one service or job over a trailing window, from what the
-store already keeps — no extra recording:
-
-| Metric | Fires when |
-|---|---|
-| `error_rate` | the share of failed runs is over the threshold |
-| `p95_ms` | the 95th-percentile duration is over it — of whole runs, or of one op with `op=` (time to first audio, the LLM call) |
-| `cost_per_hour` | priced cost per hour is over it (unpriced runs are counted beside it, never as $0) |
-| `runs` | there are **fewer** runs than the threshold: a service that went quiet |
-
-```python
-from operonx.telemetry.runs.alerts import Alert, deliver, evaluate, message, step
-
-alert = Alert(name="call errors", origin="service", target="call",
-              metric="error_rate", threshold=0.05, window_min=15, min_runs=5,
-              repeat_min=60, webhook="https://hooks.slack.com/services/…")
-
-state = evaluate(store, alert)          # the number over the window, and whether it crosses
-kind = step(alert, previous, state)     # "firing", "reminder", "resolved" or None
-if kind:
-    deliver(alert.webhook, message(alert, state, kind))
-previous = state
-```
-
-`min_runs` keeps a window of two runs from paging anyone. `step` sends a
-`firing` once, a reminder every `repeat_min` while it stays over, and a
-`resolved` when it comes back. `deliver` posts `{"text": …}` plus the
-fields — the shape Slack and Teams incoming webhooks take. The studio
-evaluates its alerts every minute while it runs; anything else can run
-the same loop.
 
 ## Where to go next
 

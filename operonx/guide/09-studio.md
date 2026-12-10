@@ -75,7 +75,7 @@ The **?** button on the canvas explains every mark; `/` finds an op.
 |---|---|
 | **Playground** | talk to the project's graph turn by turn, as a user of the service would |
 | **Runs** | every recorded run: its tree, each op's inputs and outputs |
-| **Monitor**, **Alerts** | latency and errors over time, and the rules that warn on them |
+| **Monitor** | latency and errors over time |
 | **Review**, **Evals** | label outputs; read each eval run case by case (run evals with `operonx eval`, see [Evals](07-evals.md)) |
 | **Services**, **Jobs** | start and stop the project's services, run its jobs |
 

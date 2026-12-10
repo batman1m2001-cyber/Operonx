@@ -31,7 +31,7 @@ trace_langfuse:
 
 run_store:
   default:
-    backend: files             # see Runs: stores, retention and alerts
+    backend: files             # see Runs: stores and retention
 ```
 
 | Category | What it writes |
@@ -235,6 +235,6 @@ return. The ClickHouse and SQL run stores do this to list a run as
 
 ## Where to go next
 
-- Keep, query and alert on runs: [Runs: stores, retention and alerts](11-runs.md).
+- Keep and query runs: [Runs: stores and retention](11-runs.md).
 - Stream traces alongside frames: [Streaming](06-streaming.md).
 - Inspect resource configs: [Resource hub](../architecture/resource-hub.md).

@@ -105,7 +105,7 @@ nav:
       - Deployment: guide/08-deployment.md
       - Learning loop: guide/09-learning-loop.md
       - Jobs and runbooks: guide/10-jobs.md
-      - "Runs: stores, retention and alerts": guide/11-runs.md
+      - "Runs: stores and retention": guide/11-runs.md
       - The playground bridge: guide/12-playground.md
       - Evals: guide/13-evals.md
   - Architecture:
