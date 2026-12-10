@@ -637,8 +637,6 @@ assert asyncio.run(online.run()).counts.get("ok", 0) == 0  # nothing new since
 - An evaluator taking `expected` is refused: production has no expected
   answer. It gets `input`, `output` (the run's request and answer),
   `trace`, `trace_summary`, `run` and `judging`.
-- An alert on `score_fail_rate:no_refund` or `score_mean:<score>` watches
-  the scores like `error_rate` watches runs.
 
 ## Review queues: what people look at
 

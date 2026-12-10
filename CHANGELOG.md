@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`operonx.telemetry.runs.alerts`** (`Alert`, `AlertState`, `evaluate`,
+  `step`, `message`, `deliver`). Nothing in the library called it: it was
+  the engine of the studio's Alerts page, which the desktop studio has
+  dropped (an alert checked by a desktop app stops with the laptop).
+  `message` also failed on a `score_mean:` / `score_fail_rate:` rule. An
+  alert belongs beside the service, in the monitoring it already has.
+
 ## [1.57.0] - 2026-12-09
 
 ### Added
