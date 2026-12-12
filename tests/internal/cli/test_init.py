@@ -656,7 +656,8 @@ def test_init_prints_the_toolchains_steps(tmp_path, capsys):
     steps = out.out.split("Next:")[1]
     assert 'pip install -e ".[test]"' in steps and "uv " not in steps
     code, out = _init(capsys, tmp_path / "q", "--uv")
-    assert "uv sync" in out.out and "uv run operonx studio" in out.out
+    assert "uv sync" in out.out and "09-studio.md" in out.out
+    assert "run operonx studio" not in out.out  # no such command: the studio is a desktop app
 
 
 def test_init_defaults_to_uv_only_where_it_is_installed(tmp_path, monkeypatch, capsys):

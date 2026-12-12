@@ -96,24 +96,15 @@ uv lock --upgrade-package operonx && uv sync && uv run operonx guide   # uv
 pip install -U operonx && operonx guide                                # pip, in the .venv
 ```
 
-## See it: operonx-studio
+## See it: operonx studio
 
-`operonx-studio` is the local web app for a project. It draws every graph
+operonx studio is the desktop app for a project. It draws every graph
 (what runs after what, and which value goes where), plays the graph turn by
 turn, and shows runs, evals, jobs and services. It is a tool, not a
-dependency of the project, so install it once on its own, from a clone of
-its repository:
-
-```bash
-git clone https://github.com/batman1m2001-cyber/operonx-studio
-operonx-studio/install.sh     # again after a `git pull`; without bash: pip install ./operonx-studio
-cd myapp
-uv run operonx studio         # with pip: operonx studio, in the .venv
-```
-
-It opens http://127.0.0.1:8765 (first sign-in `root` / `123`), reads the
-project with the project's own `.venv`, and redraws when you save. More in
-the guide page
+dependency of the project, so install it once on its own, with its own
+installer, and open the project's folder in it. It reads the project with
+the project's own `.venv` (so run `uv sync` first), and redraws when you
+save. More in the guide page
 [Seeing a project](https://github.com/batman1m2001-cyber/Operonx/blob/main/operonx/guide/09-studio.md).
 
 ## The `operonx` command
@@ -126,7 +117,6 @@ the guide page
 | `operonx serve` | serve the services the application declares; `--list` shows them |
 | `operonx play` | the playground bridge: drive a service's doors over JSON lines |
 | `operonx eval` | run, compare and report experiments |
-| `operonx studio` | open the project in operonx-studio |
 
 ## Extras
 
