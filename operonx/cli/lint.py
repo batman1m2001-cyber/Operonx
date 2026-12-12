@@ -1,6 +1,6 @@
 """``operonx lint``: check a project against the operonx conventions.
 
-    operonx lint [PATH]             the static rules (C3, C5–C20) and the manifest (C1)
+    operonx lint [PATH]             the static rules (C3, C5–C24) and the manifest (C1)
     operonx lint --build [PATH]     also load the application and build every graph offline (C1, C2)
     operonx lint --baseline [PATH]  record today's count per rule in operonx.toml
     operonx lint --all [PATH]       every finding, the baseline ignored
@@ -49,6 +49,10 @@ RULES = {
     "C17": "in web/static/, only web/static/lib/ calls fetch(): pages reach the server through web/static/lib/api.js",
     "C19": "prompts are objects in prompts/ that load; linked, never a variable's value or prose in code (warnings)",
     "C20": "src/ declares no Service or Job: what a feature exposes is app/<feature>.py",
+    "C21": "SQL lives in a store's own code: a store.py, or a function marked @<store>.reads / .writes",
+    "C22": "in a store.py, a function other code can call that holds SQL is marked",
+    "C23": "a flow and a store do not share a name",
+    "C24": "@op(reads=, writes=) is kept by hand: declare a Store instead (warnings)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)

@@ -17,8 +17,8 @@ import json
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import quote
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import quote
 
 from operonx.app.declare import ref_name
 from operonx.app.doors import RESERVED_QUERY
@@ -672,7 +672,9 @@ def _with_path_params(payload: Any, request: Any, spec: ServeSpec, JSONResponse)
     return None, JSONResponse(body, status_code=400)
 
 
-def _path_params_given(meta: Dict[str, Any], request: Any, spec: ServeSpec, JSONResponse) -> Tuple[Any, Any]:
+def _path_params_given(
+    meta: Dict[str, Any], request: Any, spec: ServeSpec, JSONResponse
+) -> Tuple[Any, Any]:
     """With ``input=``, the body goes whole to that one parameter, so the
     path's parameters cannot ride in it: they fill their own parameters
     beside the query's (``POST /hotfix/{hid}`` with ``input="edit"`` gives
@@ -683,8 +685,11 @@ def _path_params_given(meta: Dict[str, Any], request: Any, spec: ServeSpec, JSON
     query = dict(meta.get("query") or {})
     both = sorted(set(query) & set(params))
     if both:
-        body = {"endpoint": spec.name, "field": both[0],
-                "error": f"{both[0]!r} is in both the path and the query"}
+        body = {
+            "endpoint": spec.name,
+            "field": both[0],
+            "error": f"{both[0]!r} is in both the path and the query",
+        }
         return None, JSONResponse(body, status_code=400)
     return {**meta, "query": {**query, **params}}, None
 

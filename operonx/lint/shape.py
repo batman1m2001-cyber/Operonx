@@ -232,7 +232,10 @@ def _c17(root: Path) -> Iterator[Finding]:
         for i, line in enumerate(source.splitlines(), 1):
             if _FETCH.search(line) and "C17" not in allow.get(i, ()):
                 yield Finding(
-                    "C17", path, i, f"calls fetch(): reach the server through {(web / 'lib' / 'api.js').relative_to(root)}"
+                    "C17",
+                    path,
+                    i,
+                    f"calls fetch(): reach the server through {(web / 'lib' / 'api.js').relative_to(root)}",
                 )
 
 

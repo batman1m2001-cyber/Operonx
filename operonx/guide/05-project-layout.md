@@ -73,6 +73,24 @@ A project made before `web/static/` has its pages in `web/` itself; lint and
   `Service` or a `Job`: a graph is importable and testable with nothing
   serving it, and `app/` is the one place that says what the product
   exposes (`operonx lint` C20).
+- **A feature's data is its `store.py`.** The SQL (or the client of whatever
+  keeps the data) is there and nowhere else, behind functions marked
+  `@<store>.reads` / `@<store>.writes` of a `Store` the same file declares
+  (`operonx lint` C21, C22; guide 01, "Stores"). What it calls outside the
+  project is its `source.py`, with an `Outside`.
+- **Zones are named, never guessed.** A project with many flows groups them
+  in `operonx.toml`, one line per zone, by name or pattern; a picture of the
+  project then draws a zone as one thing. Without `[zones]` every flow is
+  drawn on its own: a folder is not a zone.
+
+  ```toml
+  [zones]
+  workbench = ["golden_*", "hotfix_*", "cards"]
+  eval = ["qc_eval_*", "ask_*"]
+  ```
+
+  A flow is in the first zone that names it (its name with or without
+  `_flow`); a flow no zone names stands on its own.
 - **One file per feature: `src/<feature>.py`.** Its ops (the logic) come
   first, then the graphs that wire them. A graph function only creates ops,
   reads their outputs and draws `>>` edges. No computation, no I/O, no

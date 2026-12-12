@@ -9,7 +9,7 @@ last. This plan makes the package and the studio hold that many. It does not wri
 
 ## 0. Where 0.2.0 stands at 1,000 types
 
-Measured on a generated bank, no model call ([scale.py](../packages/operonx-ontology/benchmarks/scale.py),
+Measured on a generated bank, no model call ([scale.py](https://github.com/batman1m2001-cyber/Operonx/blob/main/packages/operonx-ontology/benchmarks/scale.py),
 run from `packages/operonx-ontology` with `env -u VIRTUAL_ENV uv run python benchmarks/scale.py 30 300 1000`;
 the plan was first written from a rougher probe with the same shape, numbers within 2×):
 

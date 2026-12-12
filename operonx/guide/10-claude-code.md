@@ -73,7 +73,7 @@ def draft(document):
 
 
 async def draft_for(user_id: str, document: str) -> str:
-    with claude_code.use_account(user_id):       # this person's own sign-in, if they have one
+    with claude_code.use_account(user_id):  # this person's own sign-in, if they have one
         out = await Operon(draft, params={"document": None}).run({"document": document})
     return out["content"]
 ```
@@ -88,12 +88,12 @@ runs on the shared sign-in.
 A server has no browser, so signing in is a link and a code:
 
 ```python norun
-login = await claude_code.start_login("lan")     # no account: the shared sign-in
-show(login.url)                                   # the person opens it in their own browser
-result = await login.finish(code_they_pasted)     # {"signed_in": True, "email": "...", "error": None}
+login = await claude_code.start_login("lan")  # no account: the shared sign-in
+show(login.url)  # the person opens it in their own browser
+result = await login.finish(code_they_pasted)  # {"signed_in": True, "email": "...", "error": None}
 
-await claude_code.status("lan")                   # what a call by "lan" would use
-await claude_code.own_status("lan")               # that one sign-in only
+await claude_code.status("lan")  # what a call by "lan" would use
+await claude_code.own_status("lan")  # that one sign-in only
 await claude_code.logout("lan")
 ```
 

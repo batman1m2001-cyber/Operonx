@@ -684,8 +684,9 @@ def python_files(root: Path, skip: Iterable[str] = ()) -> Iterator[Path]:
 def lint_path(root, skip: Iterable[str] = ()) -> List[Finding]:
     """Check every module under *root* (skipping venvs and caches), the
     project's environment contract (C12) when *root* is a directory, and its
-    shape (C13–C17, C20, :mod:`operonx.lint.shape`) and its prompts (C19,
-    :mod:`operonx.lint.prompts`) when it is a project."""
+    shape (C13–C17, C20, :mod:`operonx.lint.shape`), its prompts (C19,
+    :mod:`operonx.lint.prompts`) and its stores (C21–C24,
+    :mod:`operonx.lint.stores`) when it is a project."""
     root = Path(root)
     if root.is_file():
         return lint_source(root.read_text(encoding="utf-8"), root)
@@ -701,4 +702,7 @@ def lint_path(root, skip: Iterable[str] = ()) -> List[Finding]:
         from operonx.lint.prompts import lint_prompts
 
         out.extend(lint_prompts(root, files))
+        from operonx.lint.stores import lint_stores
+
+        out.extend(lint_stores(root, files))
     return out

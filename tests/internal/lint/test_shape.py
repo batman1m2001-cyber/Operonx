@@ -93,7 +93,9 @@ def test_c17_reads_web_static_when_the_ui_has_its_own_backend(tmp_path):
             "web/static/pages/x.js": "await fetch('/calls');\n",
         },
     )
-    found = [(f.file.relative_to(root).as_posix(), f.message) for f in lint_path(root) if f.rule == "C17"]
+    found = [
+        (f.file.relative_to(root).as_posix(), f.message) for f in lint_path(root) if f.rule == "C17"
+    ]
     assert found == [
         ("web/static/pages/x.js", "calls fetch(): reach the server through web/static/lib/api.js")
     ]

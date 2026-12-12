@@ -214,8 +214,13 @@ def test_a_page_reads_a_route_draws_a_table_and_is_linked_from_home(tmp_path):
         in (root / "web" / "static" / "stats" / "index.html").read_text()
     )
     js = (root / "web" / "static" / "pages" / "stats.js").read_text()
-    assert 'await get("/tickets")' in js and "fetch(" not in js  # lint C17: only web/static/lib fetches
-    assert "export async function get(path)" in (root / "web" / "static" / "lib" / "api.js").read_text()
+    assert (
+        'await get("/tickets")' in js and "fetch(" not in js
+    )  # lint C17: only web/static/lib fetches
+    assert (
+        "export async function get(path)"
+        in (root / "web" / "static" / "lib" / "api.js").read_text()
+    )
     assert '<a href="/stats/">Stats</a>' in (root / "web" / "static" / "index.html").read_text()
 
 

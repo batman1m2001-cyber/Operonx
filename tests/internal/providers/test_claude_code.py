@@ -119,7 +119,9 @@ async def test_a_photo_and_a_pdf_go_in_as_content_blocks(box):
     args = calls(box)[-1]["args"]
     assert args[args.index("--input-format") + 1] == "stream-json"
     assert args[args.index("--output-format") + 1] == "stream-json" and "--verbose" in args
-    streamed = "".join(c.choices[0].delta.content or "" for c in [c async for c in llm().stream(ask)] if c.choices)
+    streamed = "".join(
+        c.choices[0].delta.content or "" for c in [c async for c in llm().stream(ask)] if c.choices
+    )
     assert json.loads(json.loads(streamed)["prompt"]) == sent
 
 
@@ -127,7 +129,12 @@ async def test_text_only_stays_text_and_a_linked_photo_is_refused(box):
     machine(box)
     await llm().generate(ASK)
     assert "--input-format" not in calls(box)[-1]["args"]
-    linked = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://x.test/a.png"}}]}]
+    linked = [
+        {
+            "role": "user",
+            "content": [{"type": "image_url", "image_url": {"url": "https://x.test/a.png"}}],
+        }
+    ]
     with pytest.raises(claude_code.ClaudeCodeError, match="data: URL"):
         await llm().generate(linked)
 

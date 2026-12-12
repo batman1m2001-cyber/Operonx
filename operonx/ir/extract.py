@@ -37,6 +37,8 @@ except ModuleNotFoundError:  # pragma: no cover - exercised on 3.10 only
     import tomli as tomllib  # type: ignore[no-redef]
 
 from operonx.ir.manifest import GraphSpec, Manifest, _import
+from operonx.stores import declared as stores_declared
+from operonx.stores import touched_by
 
 # Directories no extraction reads.
 SKIP_DIRS = {
@@ -611,8 +613,19 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
             node[extra] = _json_safe(value)
     # The project's stores the op says it reads and writes (`@op(reads=,
     # writes=)`, operonx ≥ 1.39): names, declared and not checked.
-    for extra in ("reads", "writes"):
-        names = [str(n) for n in (_slot(op, extra) or ())]
+    # And what its function reaches (`operonx.stores`, operonx ≥ 1.56): the
+    # stores behind the marked functions it calls, and the things outside.
+    touched: Dict[str, List[str]] = {"reads": [], "writes": [], "calls": []}
+    core = _slot(op, "core")
+    if callable(core):
+        try:
+            for _kind, name, how in touched_by(core, root):
+                touched[how].append(name)
+        except Exception:  # noqa: BLE001 — a function that cannot be read costs its threads, not the extraction
+            pass
+    for extra in ("reads", "writes", "calls"):
+        declared_names = [str(n) for n in (_slot(op, extra) or ())] if extra != "calls" else []
+        names = list(dict.fromkeys(declared_names + touched[extra]))
         if names:
             node[extra] = names
     # The prompts the op asked for by name (`prompt("intake.system")`, operonx ≥ 1.40):
@@ -954,6 +967,10 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
                 }
         except Exception:  # noqa: BLE001 — the manifest already parsed; a bad [stores] costs its text only
             described = {}
+    # A `Store` declared in the project's code says what it is itself.
+    for d in stores_declared(manifest.root)["stores"]:
+        if d["description"] or d["name"] not in described:
+            described[d["name"]] = d["description"]
     stores: Dict[str, Dict[str, Any]] = {
         name: {"name": name, "description": text, "readers": [], "writers": []}
         for name, text in described.items()
@@ -976,6 +993,80 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
     for jobs, runs, nodes in _job_nodes(manifest, {str(g.get("entry")) for g in graphs}):
         walk({"job": jobs[0], "jobs": jobs, "runs": runs}, nodes)
     return [stores[name] for name in sorted(stores)]
+
+
+def extract_zones(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The project's zones: the groups of flows its ``operonx.toml`` names.
+
+    ``[zones]`` holds one line per zone, the flows it has as names or patterns
+    (``*`` and ``?``), read against a flow's name with or without its ``_flow``::
+
+        [zones]
+        workbench = ["golden_*", "hotfix_*", "cards"]
+
+    A flow is in the first zone that names it, in the file's order; a flow no
+    zone names is in none. Nothing is guessed from folders: without ``[zones]``
+    there are no zones, and a picture draws every flow on its own.
+    """
+    import fnmatch
+
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    try:
+        raw = tomllib.loads((Path(manifest.root) / "operonx.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    declared_zones = raw.get("zones")
+    if not isinstance(declared_zones, dict):
+        return []
+    names = [str(g.get("name")) for g in graphs]
+    taken: set = set()
+    zones: List[Dict[str, Any]] = []
+    for zone, patterns in declared_zones.items():
+        if isinstance(patterns, str):
+            patterns = [patterns]
+        if not isinstance(patterns, list):
+            continue
+        flows = []
+        for name in names:
+            if name in taken:
+                continue
+            bare = name[: -len("_flow")] if name.endswith("_flow") else name
+            if any(
+                fnmatch.fnmatchcase(name, str(p)) or fnmatch.fnmatchcase(bare, str(p))
+                for p in patterns
+            ):
+                flows.append(name)
+                taken.add(name)
+        zones.append({"name": str(zone), "flows": flows})
+    return zones
+
+
+def extract_outside(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """What the project reaches outside itself (``Outside``): each with its
+    description and the ops that call it, as ``extract_stores`` lists a store's users."""
+    things: Dict[str, Dict[str, Any]] = {
+        d["name"]: {"name": d["name"], "description": d["description"], "callers": []}
+        for d in stores_declared(manifest.root)["outside"]
+    }
+
+    def walk(who: Dict[str, str], nodes: List[Dict[str, Any]]) -> None:
+        for node in nodes:
+            for name in node.get("calls") or ():
+                entry = things.setdefault(name, {"name": name, "description": "", "callers": []})
+                entry["callers"].append({**who, "op": node.get("id") or node.get("name")})
+            inner = node.get("graph")
+            if isinstance(inner, dict):
+                walk(who, inner.get("nodes") or [])
+
+    for g in graphs:
+        walk({"graph": str(g.get("name"))}, g.get("nodes") or [])
+    for jobs, runs, nodes in _job_nodes(manifest, {str(g.get("entry")) for g in graphs}):
+        walk({"job": jobs[0], "jobs": jobs, "runs": runs}, nodes)
+    return [things[name] for name in sorted(things)]
 
 
 def _job_nodes(manifest: Manifest, drawn: set) -> List[Tuple[List[str], str, List[Dict[str, Any]]]]:
@@ -1395,5 +1486,7 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
         "jobs": application["jobs"],
         "resources": extract_resources(manifest),
         "stores": extract_stores(manifest, graphs),
+        "outside": extract_outside(manifest, graphs),
+        "zones": extract_zones(manifest, graphs),
         "dependencies": extract_dependencies(manifest.root),
     }

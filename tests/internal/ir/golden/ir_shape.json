@@ -263,6 +263,7 @@
   ],
   "ir_version": 1,
   "jobs": [],
+  "outside": [],
   "project": "d",
   "resources": {
    "details": {},
@@ -274,7 +275,8 @@
   },
   "serves": [],
   "services": [],
-  "stores": []
+  "stores": [],
+  "zones": []
  },
  "linear": {
   "application": true,
@@ -399,6 +401,7 @@
   ],
   "ir_version": 1,
   "jobs": [],
+  "outside": [],
   "project": "d",
   "resources": {
    "details": {},
@@ -410,7 +413,8 @@
   },
   "serves": [],
   "services": [],
-  "stores": []
+  "stores": [],
+  "zones": []
  },
  "show": {
   "application": true,
@@ -671,6 +675,7 @@
   ],
   "ir_version": 1,
   "jobs": [],
+  "outside": [],
   "project": "d",
   "resources": {
    "details": {},
@@ -682,7 +687,8 @@
   },
   "serves": [],
   "services": [],
-  "stores": []
+  "stores": [],
+  "zones": []
  },
  "stores": {
   "application": true,
@@ -829,6 +835,7 @@
   ],
   "ir_version": 1,
   "jobs": [],
+  "outside": [],
   "project": "d",
   "resources": {
    "details": {},
@@ -874,6 +881,7 @@
      }
     ]
    }
-  ]
+  ],
+  "zones": []
  }
 }

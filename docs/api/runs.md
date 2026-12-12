@@ -62,6 +62,3 @@ alerts](../guide/11-runs.md).
 
 ::: operonx.telemetry.runs.retention
 
-## Alerts
-
-::: operonx.telemetry.runs.alerts

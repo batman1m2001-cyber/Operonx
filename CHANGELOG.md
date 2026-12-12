@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`operonx.telemetry.runs.alerts`** (`Alert`, `AlertState`, `evaluate`,
+  `step`, `message`, `deliver`). Nothing in the library called it: it was
+  the engine of the studio's Alerts page, which the desktop studio has
+  dropped (an alert checked by a desktop app stops with the laptop).
+  `message` also failed on a `score_mean:` / `score_fail_rate:` rule. An
+  alert belongs beside the service, in the monitoring it already has.
+
+## [1.57.0] - 2026-12-09
+
+### Added
+
+- **Zones.** `[zones]` in `operonx.toml` groups flows by name or pattern
+  (`workbench = ["golden_*", "cards"]`); `operonx extract` writes them as
+  `zones` in the IR. A picture groups flows only by these: nothing is grouped
+  by folder. Guide 05, "Zones".
+
+## [1.56.0] - 2026-12-09
+
+### Added
+- **`Store` and `Outside`: a project's stores, and what it reaches outside itself, declared where their code is** (STORES_PLAN S1, S2). `ledger = Store("ledger", "What we own.")` in the feature's `store.py`, then `@ledger.reads` / `@ledger.writes` on the functions that hold the SQL; `binance = Outside("binance", "...")` and `@binance.calls` for another company's API. An op declares nothing: `operonx extract` follows the calls from each op's function (by name, through the project's own modules and classes, never into a library, running nothing) and writes the same `reads` / `writes` on the node, plus `calls`; the IR gains `outside` beside `stores`, and a `Store`'s description is its own. The decorators return the function unchanged, so there is no run-time cost. `ir_version` stays 1: keys were added.
+- **`operonx lint` C21–C24** (STORES_PLAN S3): SQL lives in a `store.py` or a marked function (C21); a function of a `store.py` that other code calls and that holds SQL is marked (C22); a flow and a store do not share a name (C23); `@op(reads=, writes=)` is a warning (C24). `--baseline` holds what a project already has.
+
+### Deprecated
+- **`@op(reads=, writes=)`**, the store names kept by hand on an op. They are still read, and `operonx lint` warns (C24); they will be removed once projects have moved to `Store`. `[stores.<name>]` in `operonx.toml` is still read for a description a `Store` does not give.
+
 **operonx-ontology 0.3.0** is the zones entries (ONTOLOGY_ZONES_PLAN Z-B–Z-F) and the two marked "after 0.2.0" (the admin app, the "Build from documents" chapter).
 
 **operonx-ontology 0.2.0** is every `operonx-ontology:` entry below (ONTOLOGY_BUILD_PLAN B0–B3, B6); it replaces 0.1.0, whose `extract` it removes.
