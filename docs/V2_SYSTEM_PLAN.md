@@ -2,7 +2,7 @@
 
 **Status (2026-12-14):** the direction of §2 is agreed by the owner: one tree of ops, declared in one
 `@operon` as a plain list of entries (no `>>` above a graph: review 3), with `ExecOp` as the unit that
-runs; so are the decisions of §9.1 to §9.6. The rest is proposed. Nothing here is built. Revised the
+runs; so are the decisions of §9.1 to §9.6, §9.12 and §9.13. The rest is proposed. Nothing here is built. Revised the
 same day after a first review round (three read-only passes: the three documents against each other,
 against the library, against the three projects); what that round changed is marked *(review 1)*.
 
@@ -108,7 +108,7 @@ def educa_reminder_agent():
 Declaring a job does not run it: a job runs when it is started by hand (`operonx run`) or by its clock
 (`schedule=`). A service is up while `operonx serve` runs.
 
-**When it is built** *(review 4; proposed, open point 12)*. Decorating does nothing but record the
+**When it is built** *(review 4; agreed, §9.12)*. Decorating does nothing but record the
 function. The tree is built when the project is loaded: `[project] app = "main:educa_reminder_agent"`
 in `operonx.toml` names the root, as it names the `Application` today, and the CLI, the server and
 `operonx extract` build it once. A zone is built when its parent calls it, never as a root of its own.
@@ -128,7 +128,7 @@ with the file and line. "A graph" below is a `@graph` or a `with GraphOp(...)` b
 An entry made outside any `@operon` is not refused: it belongs to no project and can be run
 directly, as scripts, tests and `Eval` do today (`JobOp(...).run()`).
 
-**An entry of another zone** *(review 4; proposed, open point 13)* is named by its address:
+**An entry of another zone** *(review 4; agreed, §9.13)* is named by its address:
 `steps=["eval/qc_eval", report]`, `uses=["eval/qc_eval"]`. It is looked up when the tree is built,
 and a wrong address is an error there.
 
@@ -270,7 +270,7 @@ resume and `reduce`.
 |---|---|---|---|
 | 1 | The kind registry; every existing op class gets its kind; `operonx blocks --json`; the IR gains `block_kind` (§8.1) | the JSON lists all 28 kinds and tests compare it with the code; the IR's old keys are unchanged | nothing open |
 | 2 | Failing (`CONTRACTS` §1.3): the typed `failed` value on the error edge `BaseOp.on_error` already has; the map from exceptions to the 9 types (§8.2) | the tests of §8.2; with no handler wired everything behaves as in 1.57 | nothing open |
-| 3 | The tree: `ExecOp` (the engine class, with `Operon` as its deprecated subclass); the `@operon` registry and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 7, 8, 9, 12, 13 (the proposals are built unless refused) |
+| 3 | The tree: `ExecOp` (the engine class, with `Operon` as its deprecated subclass); the `@operon` registry and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 7, 8, 9 (the proposals are built unless refused) |
 | 4 | Graph mechanics (`CONTRACTS` §7): the branch join, ending a graph early with `decided`, the strict join of `map`, build parameters | sentiment_agent's root graph and the call bot's `is_audio` route are rewritten in tests and give the same outputs | nothing open |
 | 5 | The blocks, in the order of `CONTRACTS` §10; doors renamed to `trigger` / `reply` and found by one function; one registration per provider category, and the category names; the `runs:` read; the names used twice (§6 rows 3, 5, 8, 10) | each has a contract test, one backend and one real use | open point 10 |
 | 6 | Lint B1–B10 and `operonx migrate` (it reports, and rewrites only mechanical renames); the dead code of §6 row 11 | run on the three projects; the reports are read by hand | built on §9.1 and §9.2 (agreed) |
@@ -280,7 +280,7 @@ resume and `reduce`.
 | 10 | The studio draws kinds and the system zoom from the IR; the old IR keys go | needs its own mock and approval first | — |
 | 11 | Measure; improve cards and recipes until the target is met; release 2.0.0 | `BLOCKS_PLAN`, "How it is measured" | the owner's approval |
 
-Steps 1, 2 and 4 depend on nothing open. Step 3 uses the proposals of §9.7, §9.8, §9.9, §9.12 and §9.13, and step 5 that of §9.10; say
+Steps 1, 2 and 4 depend on nothing open. Step 3 uses the proposals of §9.7, §9.8 and §9.9, and step 5 that of §9.10; say
 no to one before its step starts, or it is built as proposed. Each step is its
 own pull request on `v2`, with the tests of 1.57 green unless the step says which ones change.
 
@@ -465,7 +465,10 @@ earlier, because the projects' code did not fit it):
    `store` backend, records by key (proposed).
 11. **The call bot's `agent:` resources** are dialogue scripts, not agents, and clash with the `agent`
    kind. Proposed: the project renames them `script:` when it moves.
-12. **When the tree is built** *(review 4)*. Proposed: lazily, when the project is loaded;
+
+**Agreed by the owner on 2026-12-14, after review 4** (they keep their numbers):
+
+12. **When the tree is built** Lazily, when the project is loaded;
     `[project] app = "module:function"` names the root `@operon`; a zone is built by its parent (§2.2).
-13. **An entry of another zone** *(review 4)*. Proposed: named by its address, a string
-    (`"eval/qc_eval"`), in `steps=` and `uses=`. The other way is for a zone to return its entries.
+13. **An entry of another zone** Named by its address, a string
+    (`"eval/qc_eval"`), in `steps=` and `uses=`. In the same zone the entry itself is used.
