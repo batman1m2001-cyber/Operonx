@@ -267,6 +267,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A pooled listener stopped on Windows took its workers with it.** `operonx serve`
+  stopped a `workers=N` listener's process with `terminate()`, which on Windows ends
+  that process alone: uvicorn's workers under it kept serving with no parent. The
+  whole tree is ended now (`taskkill /T`); POSIX is unchanged (SIGTERM).
 - **`resources.yaml` and `resources.json`** are read and written as UTF-8, whatever
   the machine's locale (a Windows code page read a non-ASCII value wrong).
 - **Two `check` blocks that end the graph side by side**: the first to end gives the

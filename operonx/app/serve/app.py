@@ -1003,8 +1003,32 @@ def serve_manifest(
     finally:
         for proc in children:
             if proc.is_alive():
-                proc.terminate()
+                _stop_tree(proc)
                 proc.join(timeout=5)
+
+
+def _stop_tree(proc: Any) -> None:
+    """Stop a pooled listener's process and the worker processes under it.
+
+    On POSIX ``terminate()`` sends SIGTERM, which uvicorn's supervisor
+    handles by stopping its workers. On Windows it is ``TerminateProcess``
+    on that one process: the supervisor dies and its workers keep serving
+    with no parent, so the whole tree is ended (``taskkill /T``)."""
+    import sys
+
+    if sys.platform != "win32":
+        proc.terminate()
+        return
+    import subprocess
+
+    subprocess.run(
+        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if proc.is_alive():
+        proc.terminate()
 
 
 def _run_pooled(

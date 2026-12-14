@@ -543,8 +543,60 @@ def test_serve_runs_a_pooled_listener_as_worker_processes(tmp_path):
         )
         assert proc.pid not in pids  # served by a worker, not the main process
     finally:
-        proc.terminate()
-        proc.wait(timeout=15)
+        _stop_process_tree(proc)
     time.sleep(1)
     with socket.socket() as s:
         assert s.connect_ex(("127.0.0.1", port)) != 0  # the workers went with it
+
+
+def _process_table() -> list:
+    """``(pid, parent pid)`` of every process on this Windows machine."""
+    import subprocess
+
+    out = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { "
+            '"$($_.ProcessId) $($_.ParentProcessId)" }',
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return [tuple(int(x) for x in line.split()) for line in out.splitlines() if line.strip()]
+
+
+def _stop_process_tree(proc) -> None:
+    """End *proc* and every process under it.
+
+    On Windows ``terminate()`` ends only that one process: the pooled listener's
+    process and uvicorn's workers under it live on, and the supervisor respawns a
+    worker that dies. So the tree is listed first and ended parents first (the
+    supervisor before its workers), then listed again for anything it respawned."""
+    import subprocess
+
+    if sys.platform != "win32":
+        proc.terminate()
+        proc.wait(timeout=15)
+        return
+    tree = {proc.pid}
+    for _ in range(3):
+        table = _process_table()
+        order = [proc.pid] if proc.poll() is None else []
+        grew = True
+        while grew:  # every process whose parent is in the tree, dead parents included
+            grew = False
+            for pid, parent in table:
+                if parent in tree and pid not in tree:
+                    tree.add(pid)
+                    order.append(pid)
+                    grew = True
+        alive = {pid for pid, _ in table}
+        order = [pid for pid in order if pid in alive]
+        if not order:
+            break
+        for pid in order:
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False)
+    proc.wait(timeout=15)
