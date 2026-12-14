@@ -1,0 +1,445 @@
+# operonx 2: the contract of every block
+
+**Status (2026-12-14):** proposed, waiting for the owner's approval. It details step 2 of
+`V2_BLOCKS_PLAN.md` (approved the same day). Nothing here is built.
+
+**For whoever builds a block.** One section per kind: what it is for, its resource, how a project
+declares it, its ports, how it fails, and what it replaces in 1.57. Build a block from its section and
+from §1, which every block obeys. Where a section says *as today*, the 1.57 behaviour stays and its
+tests stay green. Where this page and the code disagree about 1.57, the code is right: say so and stop.
+
+What was read in 1.57 to write this: `BaseOp.__init__` (`core/ops/base.py:447`), the provider ops and
+their port schemas (`providers/ops/*.py`), `Retry` and `Timeout` (`core/policy.py:234`, `:328`),
+`BranchOp`, `InterruptOp`, the door ops (`app/serve/ops.py:34`, `:74`) and `Store` / `Outside`
+(`stores.py:97`, `:112`). Not read line by line: operonx-agents, the listeners, the resource guards.
+Their sections say *as today* and must be checked against the code before they are changed.
+
+## 1. What every block obeys
+
+### 1.1 Identity
+
+| field | rule |
+|---|---|
+| `kind` | one of the 28, a class attribute; it replaces `type: OpType` |
+| `verb` | one of the kind's verbs, when it has more than one (`store` read / write, `speech` stt / tts / vad) |
+| `name` | as today: given, or taken from the variable it is assigned to |
+| `description` | one sentence; required by lint for every block a project writes (`transform`, `check`, a store operation) |
+| `effect` | `none`, `reads`, `writes` or `calls`. It follows from kind and verb and is never typed by hand. It replaces the `reads=` / `writes=` slots |
+
+### 1.2 Ports
+
+- Ports are `Param(type, required, default, description)`, as today. A port's description is required on
+  library blocks: it is what a card shows.
+- Every block that touches the world (every kind but `transform`, `check`, `flow` and `branch`) has one more output, **`failed`**, described next.
+
+### 1.3 Failing
+
+A block fails in one of two ways, and the flow's author picks by wiring:
+
+- **`failed` is not wired:** the block fails the run, as an op does today.
+- **`failed` is wired:** the run goes on along that edge with one value:
+
+```python
+{"type": "timeout", "message": "...", "attempts": 3, "block": "detect_card", "kind": "llm"}
+```
+
+`type` is one of a closed list, the same for every kind:
+
+| type | means |
+|---|---|
+| `timeout` | the deadline passed |
+| `transport` | the network or the backend did not answer |
+| `refused` | the other side said no (a model's refusal, a content filter, HTTP 4xx that is not below) |
+| `denied` | not allowed (401, 403, a permission in the database) |
+| `limit` | rate or quota (429) |
+| `not_found` | the thing asked for is not there |
+| `conflict` | a write lost (a unique key, a version) |
+| `invalid` | the answer could not be parsed or did not pass its validators |
+
+This replaces: `LLMOp(on_failure="error")` with its `error` output, the `parsed` nodes after an llm, and
+error paths drawn as data edges (`failed["error"] >> told["error"]`). It builds on the error routes
+`BaseOp` already has (`_error_routes`); how much of that can be kept is the first thing to find out.
+
+### 1.4 Policies (not nodes)
+
+Set on the block or on its resource. The defaults are per kind (see each section).
+
+| policy | where | note |
+|---|---|---|
+| `retry=Retry(...)` | block | as today. A `writes` block is retried only if it is declared `idempotent` |
+| `timeout=Timeout(...)` | block | as today |
+| `fallback=[...]` | block | other resources of the same category, tried in order on a hard failure. Today only `LLMOp` has it; in 2 every primitive with a resource does |
+| rate limit, guard | resource | as today (`registry/rate_limit.py`, `guards.py`) |
+| `cache=` | block | the memo of today, allowed on `effect: none` and `reads` only. It is not the `cache` kind |
+
+### 1.5 Resources
+
+- A primitive names one resource: `Block.of(resource="<kind>:<name>")`, as the provider ops do today. The
+  category **is** the kind's name (`rerank:`, `vector:` → see `search`). 1.57 names (`reranking`,
+  `vector_store`, `doc_store`) are read with a deprecation note through 2.x and removed in 3.
+- A composite names a resource of its own kind, and that resource says what it stands on:
+
+```yaml
+memory:assistant:
+  on: store:main          # required
+  embed: embed:bge        # only for recall by meaning
+```
+
+- A block with no declared resource is lint B3. A resource nothing uses is a lint warning.
+
+### 1.6 Trace
+
+Every block run records: kind, verb, resource, effect, duration, attempts, the `failed` type if any; for
+Models also tokens and cost, as today. The studio draws from this and from the IR; nothing else.
+
+### 1.7 What a project may write
+
+| a project writes | how | it may not |
+|---|---|---|
+| a `transform` | `@transform def …` | do I/O (B2) |
+| a `check` | `@check def … -> bool` (or a `Verdict`) | do I/O, change data |
+| a store operation | `@ledger.read` / `@ledger.write` in `store.py` | be called outside a `store` node |
+| a backend for a resource | a class registered for a category, as today | add a kind |
+| a flow, an agent, a service | as today | |
+
+Everything else is a library block with config. `@op` stays through 2.x as a deprecated name for
+`@transform`, so lint points at each one that does I/O.
+
+## 2. Doors
+
+### `trigger`
+
+| | |
+|---|---|
+| For | what starts a run and hands it its input |
+| Verbs | `http`, `websocket`, `webhook`, `schedule`, `queue` |
+| Declared | on the Service or Job, as today (`Listener` in `app/declare.py`), plus the node `ingress` in a flow that takes many items |
+| Config | per verb, as today: route and method; cron or interval; for `queue`, a `queue:*` resource and a topic |
+| Out | `item` (one per item, transient, as today) or the run's inputs |
+| Fails | `denied` (auth), `invalid` (the body does not fit the declared input) |
+| New | `queue` as a verb. Timers a project hid in ops (the call bot's `prompt_frames`, `send_heartbeat`) become `schedule` triggers inside the run: `trigger.every(seconds=…)` |
+| From 1.57 | Listener + `ingress` |
+
+### `reply`
+
+| | |
+|---|---|
+| For | the answer to whoever started the run |
+| Verbs | `whole`, `stream` |
+| In | `item` |
+| Out | `sent: bool` |
+| Fails | `transport` (the caller has gone). Not wired by default: a reply that cannot be sent is recorded, and the run goes on, as today |
+| Rule | a flow replies in one place for each kind of answer. mr-finance's stream flow has 6 `egress` nodes of 19; with `branch` joining its arms it needs one per stream |
+| From 1.57 | `egress` |
+
+### `notify` · composite on `http` or `queue`
+
+| | |
+|---|---|
+| For | telling a person or a system outside, one way; the flow does not use the answer |
+| Resource | `notify:<name>`, with `on: http:<name>` or `on: queue:<name>`, and a `template` |
+| In | `to` (optional), `data: dict` |
+| Out | `sent: bool`, `id` (if the other side gives one) |
+| Fails | as the kind it stands on. Default policy: `Retry(max_attempts=3)`, and it is declared `idempotent` only if the resource sets a key |
+| From 1.57 | hand-written (the call bot sends `call_result` to the CRM from three ops) |
+
+## 3. Models
+
+All Models share: a resource of their category, `fallback=`, tokens and cost in the trace where the
+backend reports them, and `failed`.
+
+### `llm`
+
+| | |
+|---|---|
+| For | text in, text or parsed fields out |
+| Verbs | `complete`, `stream` |
+| Resource | `llm:<name>`; a list with `ratios=` for load sharing, as today |
+| Config | `prompt` (a prompt object or text), `fields`, `parser` (`xml` / `json` / `yaml`), `validators`, `max_retries` (semantic), `retry_hint`, `batch_mode`, `seed`: all as today |
+| In | `prompt` or `messages`, the sampling ports (`temperature`, `max_tokens`, `tools`, …) as today |
+| Out | `content`, `model_used`, `finish_reason`, `tool_calls`, and one output per field |
+| Fails | `invalid` (parse or validators, after `max_retries`), `refused`, `timeout`, `transport`, `limit` |
+| Changes | `on_failure=` and the `error` output go; `failed` does both. Building the messages is not the llm's job: a `transform` or a prompt object does it. Reading data to build them is a `store` read before it (mr-finance's `ask` does all three today) |
+| From 1.57 | `LLMOp` |
+
+### `embed` · `rerank`
+
+As today (`EmbeddingOp`: `texts` → `embeddings`; `RerankOp`: `query`, `documents`, `top_k`, `threshold` →
+`reranks`). Category names become `embed:` and `rerank:`. They gain `failed` and `fallback=`.
+
+### `decide`
+
+| | |
+|---|---|
+| For | a trained model that classifies or scores; no free text out |
+| Resource | `decide:<name>`; backends: the decision models of today, and **onnx** and **http** (new) |
+| In | as `DecisionOp` today (`state`, `questions`, `assets`) for decision models; for a classifier, `input` |
+| Out | `answers` (decision models) or `label`, `score`, `scores` (a classifier) |
+| Fails | `timeout`, `transport`, `invalid` (the input does not fit the model) |
+| From 1.57 | `DecisionOp`; hand-written onnxruntime (qc-snatcher's prefilter, the call bot's denoise classifier) |
+
+### `speech`
+
+| | |
+|---|---|
+| For | audio to text, text to audio, and finding speech in audio |
+| Verbs | `stt`, `tts`, `vad` |
+| Resource | `speech:<name>`; backends: **http** (KServe or OpenAI-compatible) for stt and tts, **onnx** for vad |
+| In | `stt`: `audio: bytes`, `language`. `tts`: `text`, `voice`. `vad`: `frame: bytes` (a stream) |
+| Out | `stt`: `text`, `segments`. `tts`: `audio` (whole or a stream of frames). `vad`: `speech: bool`, `start`, `end` |
+| Fails | `timeout`, `transport`, `invalid` (an audio format the backend does not take) |
+| Note | `vad` keeps state between frames. That state lives in a `session`, not in the op |
+| From 1.57 | hand-written (the call bot's `STTOp`, `TTSOp`, `vad_stream`, a 746-line worker pool). Rejected on purpose by `OP_TAXONOMY_REFACTOR_PLAN`; reversed by the owner on 2026-12-14 |
+
+### `ocr`
+
+| | |
+|---|---|
+| For | an image or a page to text |
+| Resource | `ocr:<name>`; backend: **http** |
+| In | `image: bytes` or `blob` (a reference), `language` |
+| Out | `text`, `blocks` (text with its box) |
+| Fails | `timeout`, `transport`, `invalid` |
+| From 1.57 | hand-written |
+
+### `agent` · composite on `llm`, its tools, a `memory`
+
+| | |
+|---|---|
+| For | a model that picks its own steps |
+| Declared | as `AgentOp` today (operonx-agents), with a closed `tools=[…]` list |
+| Tools | each is a block of a known kind, a flow, or a `tool` (lint B8). A block used as a tool keeps its kind and its `effect` |
+| In | `input`, `session` (optional) |
+| Out | `output`, `steps` (count), `stopped_by` (`done`, `limit`, `human`) |
+| Fails | the failure of its llm; `limit` when it reaches `max_steps`. A tool's failure is given to the model, not to the flow, as today |
+| In a flow | one node. Its calls are node runs in the trace, under it |
+| From 1.57 | `AgentOp`, `AgentDoorOp`, `LLMStepOp`: *as today*, to be checked in operonx-agents before anything changes |
+
+## 4. Retrieval
+
+### `search`
+
+As `VectorSearchOp` today (`query_vector`, `top_k`, `filter`, `collection` → `ids`, `scores`, `metadata`,
+`empty_index`). Category `vector:`. Writing to an index (`VectorUpsertOp`, `VectorDeleteOp`) stays, as
+verbs `upsert` and `delete` of `search`'s resource; they are `effect: writes`.
+
+### `fetch`
+
+As `DocFetchOp` today (`ids`, `collection`, `fields`, `id_field` → `rows`, `missing`). Category `doc:`.
+It is for documents kept for retrieval. A project's own rows are a `store`.
+
+## 5. Data
+
+### `store`
+
+| | |
+|---|---|
+| For | the project's own records: its truth |
+| Verbs | `read`, `write` |
+| Resource | `store:<name>`; backends in 2.0: **sqlite**, **postgres**, **clickhouse** (read), **redis** (records by key) |
+| Declared | once, in the feature's `store.py` |
+| In / Out | the operation's own typed parameters and return |
+| Fails | `not_found` (only if the operation says a miss is a failure), `conflict`, `denied`, `timeout`, `transport` |
+| Policy | a `read` may be retried and memoised. A `write` is retried only if declared `idempotent=True` |
+| From 1.57 | the `Store` mark (`stores.py:97`) around hand-written SQL |
+
+```python
+ledger = Store("ledger", "What we own.", resource="store:main", tables=["entries", "accounts"])
+
+@ledger.read
+def holdings(db, account: str) -> list[Holding]:
+    """What an account holds now."""
+    return db.rows("SELECT … WHERE account = ?", account)
+
+@ledger.write(idempotent=True)
+def book(db, entry: Entry) -> Booked:
+    """Add one entry; the same entry twice is one entry."""
+    ...
+```
+
+- In a flow: `ledger.book(entry=…)` is a node of kind `store`, verb `write`, drawn with `store:main`.
+- `db` is the backend's handle, given by the library. An operation's body is the only place SQL (or a
+  Redis or ClickHouse call) may be. A flow has none; there is no free `query` verb.
+- The operation's name, parameters, return and tables go to the IR, so the picture and the knowledge
+  graph know which node touches which table.
+
+### `cache`
+
+| | |
+|---|---|
+| For | a value that may be lost and has a time to live |
+| Verbs | `get`, `set`, `drop` |
+| Resource | `cache:<name>`; backends: **memory**, **redis** |
+| In | `key`, and for `set`: `value`, `ttl` (seconds; the resource's default if absent) |
+| Out | `get`: `value`, `hit: bool`. `set`, `drop`: `done: bool` |
+| Fails | `transport`, `timeout`. A miss is not a failure |
+| Shortcut | `cached(block, key=…, ttl=…, on="cache:x")` wraps one block as get-or-run-then-set, and is still one node |
+| From 1.57 | none. `@op(cache=)` is a memo in the process and stays as a policy |
+
+### `blob`
+
+| | |
+|---|---|
+| For | bytes: a file, a recording, an export |
+| Verbs | `put`, `get`, `list`, `drop` |
+| Resource | `blob:<name>`; backends: **local**, **s3** |
+| In | `put`: `key`, `data` or `path`, `content_type`. `get`: `key`. `list`: `prefix` |
+| Out | `put`: `ref` (key, size, type). `get`: `data` or a stream. `list`: `refs` |
+| Fails | `not_found`, `denied`, `transport`, `timeout` |
+| From 1.57 | `LocalMediaStore`, `kb_blob`; otherwise `open()` in ops |
+
+### `queue`
+
+| | |
+|---|---|
+| For | handing work to another flow, or taking a message inside a run |
+| Verbs | `publish`, `consume` |
+| Resource | `queue:<name>`; backends: **sqlite**, **postgres** (the two `RunQueue` has), **redis** |
+| In | `publish`: `topic`, `message`, `key` (for no duplicates). `consume`: `topic`, `max`, `wait` |
+| Out | `publish`: `id`. `consume`: `messages` |
+| Fails | `transport`, `timeout`, `conflict` (a duplicate key) |
+| Not | what starts a run from a queue: that is `trigger` with verb `queue` |
+| From 1.57 | none for data; `RunQueue` queues runs |
+
+### `memory` · composite on `store`, and `embed` + `search`
+
+| | |
+|---|---|
+| For | what an agent keeps between runs |
+| Verbs | `recall`, `keep`, `forget` |
+| Resource | `memory:<name>` with `on: store:<name>`; `embed:` and `vector:` only for recall by meaning |
+| In | `recall`: `query` or `key`, `limit`. `keep`: `item`, `key`. `forget`: `key` |
+| Out | `recall`: `items`. `keep`, `forget`: `done` |
+| Fails | as the kinds it stands on |
+| From 1.57 | operonx-agents memory: *as today*; mr-finance's own `curate_memory` flow and `_remember` move onto it |
+
+### `session` · composite on the run, or a `cache`
+
+| | |
+|---|---|
+| For | state shared by the blocks of one run and gone when it ends (a call's clock, its interrupt gate, a vad's state) |
+| Verbs | `get`, `set` |
+| Declared | `call = Session("call", fields={"clock": Clock, "gate": Gate, …})` |
+| In / Out | by field, typed |
+| Rule | a block reads session state only through a `session` node or a declared `session=` parameter, so the edge is in the IR. A read inside a body is lint (it is I/O for B2) |
+| Resource | none when it lives in the run. `session:<name>` with `on: cache:<name>` when a run spans processes |
+| From 1.57 | the `SCRATCH` marker and side store; the call bot reads it inside 11 ops |
+
+## 6. Outside
+
+### `http`
+
+| | |
+|---|---|
+| For | calling an API the project does not own, and using the answer |
+| Resource | `http:<name>`: `base_url`, `auth` (an `auth:*` resource or a header from `env()`), default headers, a rate limit |
+| Config | `method`, `path` (with `{params}`), `parse` (`json` / `text` / `bytes`), `ok` (which statuses are success; default 2xx) |
+| In | `params`, `query`, `json` or `body`, `headers` |
+| Out | `status`, `body`, `headers` |
+| Fails | `timeout`, `transport`, `denied` (401, 403), `not_found` (404), `limit` (429), `refused` (other 4xx), `transport` (5xx) |
+| Policy | default `Retry` on `timeout`, `transport`, `limit`; `GET` is idempotent, other methods only if declared |
+| With `Outside` | `binance = Outside("binance", "The exchange's API.", resource="http:binance")` stays the declaration; `binance.call(method=…, path=…)` makes the node |
+| From 1.57 | hand-written urllib and httpx (mr-finance's Binance and price sources; the call bot's STT and TTS endpoints) |
+
+### `tool`
+
+A tool served by something outside: an MCP server. *As today* in operonx-agents (to be checked). A
+project's own block offered to an agent is not this kind; it keeps its own.
+
+## 7. Control
+
+### `branch`
+
+| | |
+|---|---|
+| For | choosing the path |
+| Declared | `if_(…)` / `BranchOp(cases=…, default=…)`, as today |
+| New | **it joins.** `routed.join("name")` gives one value: the output of the arm that ran. The join is part of the branch node, not a node. An arm that does nothing needs no node |
+| Out | `target` (the arm taken), and each join |
+| Rule | the conditions are refs and literals, as today. A rule that needs code is a `check` before the branch, so the rule has a name on the picture (qc-snatcher's hangup hides seven rules in `gate_flags`) |
+| From 1.57 | `BranchOp`; the `skip_*`, `pick_*` and `merge_*` ops go |
+
+### `map`
+
+| | |
+|---|---|
+| For | one flow or block per item of a list |
+| Declared | `map_(flow_or_block, over=ref, parallel=8, on_item_failed="skip" \| "fail")` |
+| Out | `results` (in the order of the items), `failed` (the items that failed, with their `failed` value) |
+| From 1.57 | generators and `Ref.parallel`; qc-snatcher runs 7 cases side by side by hand |
+
+### `flow`
+
+`@graph`, as today. New rule (B6): its shape does not depend on config read when it is built.
+
+### `human`
+
+`InterruptOp(payload, timeout)`, as today, with two verbs named: `ask` (an answer comes back) and
+`approve` (yes or no). A timeout is `failed` with type `timeout`.
+
+## 8. Guard
+
+### `check`
+
+| | |
+|---|---|
+| For | a rule on the data: yes or no, and why |
+| Declared | `@check def digit_count(text: str) -> bool` or `-> Verdict(ok, reason, result=None)` |
+| Out | `ok`, `reason`; the data passes through unchanged |
+| When no | the path ends there with `result` as its outcome, unless `no` is wired to something. This replaces the `exit` constants |
+| Rule | no I/O (B2), and it does not change its input |
+| From 1.57 | bare ops (`is_suspicious`, `gate_digit_count`, mr-finance's `check`); `validators=` inside `LLMOp` stays, as part of the llm |
+
+### `guardrail` · composite on `check`, `decide` or `llm`
+
+A safety rule on text, in or out. *As today* (the resource guards in `registry/guards.py`), made usable
+as a node: in `text` → out `ok`, `reason`, `text` (which may be redacted). Fails as what it stands on.
+
+### `auth` · composite on `http`
+
+Who may call, and the token to call out with. *As today* (the keycloak and oauth2 token providers), as a
+resource `auth:<name>` that a `trigger` or an `http` resource names. It is rarely a node.
+
+## 9. Pure
+
+### `transform`
+
+| | |
+|---|---|
+| For | plain code between blocks: shape data, compute, format |
+| Declared | `@transform def format(conversation: Conversation) -> str` |
+| Rule | no database, network, file, subprocess, clock or randomness without a seed; nothing from the hub; no session read (B2). The same input gives the same output, so it can always be memoised and retried |
+| Needs the time or a random number | they come in as inputs: `now` and `seed` are given by the run |
+| From 1.57 | `FuncOp` `"code"`, which may do anything |
+
+## 10. Done means
+
+For each block, before the next one starts:
+
+1. A contract test: its ports, each `failed` type it can give, its default policies.
+2. At least one backend, tested against the real thing where it is cheap (sqlite, memory, local) and a
+   recorded one where it is not.
+3. Its entry in `operonx blocks --json`, compared with the code by a test.
+4. One real use from the three projects rewritten in a test, so the contract is checked against need:
+
+| block | the use |
+|---|---|
+| `store` | mr-finance's ledger `book` and `holdings` |
+| `http` | mr-finance's Binance account call |
+| `llm` + `check` | qc-snatcher's card_number case, 7 nodes to 5 |
+| `branch` (join) | the call bot's `is_audio` route with `skip_transcript` and `pick_transcript` |
+| `speech` | the call bot's STT call |
+| `session` | the call bot's clock and gate |
+| `cache`, `blob`, `queue`, `notify`, `map`, `ocr`, `decide` | one each, picked when the block is started |
+
+Order inside step 2: `failed` (§1.3) first, since every block needs it; then `store`, `http`, `check`,
+`transform`, `branch`; then `cache`, `blob`, `queue`, `session`, `map`; then `speech`, `ocr`, `decide`,
+`notify`; the composites last.
+
+## 11. For the owner to settle
+
+1. **Class names.** Keep `LLMOp`, `EmbeddingOp`… and add `HttpOp`, `CacheOp`… in the same way (less to
+   migrate), or rename all to the kind (`Llm`, `Http`)? Proposed: keep the names.
+2. **`@op`.** Keep it through 2.x as a deprecated `@transform` (proposed), or remove it in 2.0?
+3. **`redis` as a `store` backend.** The call bot keeps its call records in Redis. Proposed: yes, records
+   by key, with no query beyond the key.
