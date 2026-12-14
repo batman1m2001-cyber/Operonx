@@ -322,3 +322,105 @@ async def test_two_ending_checks_give_one_decided_and_the_last_one_may_go_to_end
     assert out["decided"] is seen[0]
     out = await _run(holds_two, code=code, silent=silent)
     assert out["seen"] == seen
+
+
+# ─── two checks side by side; an item queued when the graph ends ───────
+
+ENDS: list = []
+
+
+@check
+async def first_to_end(code: str) -> Verdict:
+    await asyncio.sleep(0.01)
+    ENDS.append("first")
+    return Verdict(False, "first", result="first")
+
+
+@check
+async def second_to_end(code: str) -> Verdict:
+    await asyncio.sleep(0.05)
+    ENDS.append("second")
+    return Verdict(False, "second", result="second")
+
+
+@graph
+def side_by_side(code: str):
+    a = first_to_end(code=code)
+    b = second_to_end(code=code)
+    START >> [a, b]
+    a >> END
+    b >> END
+
+
+async def test_two_checks_beside_each_other_that_both_end_give_the_first_result_once():
+    ENDS.clear()
+    state_out = await _run(side_by_side, code="x")
+    assert ENDS == ["first", "second"]  # the second was already running: it finishes
+    assert (state_out["decided"], state_out["result"]) == (True, "first")
+    state = state_out["$state"]
+    wrote = [
+        name
+        for name in ("a__end", "b__end")
+        if state.get(f"side_by_side.{name}", "decided") is not None
+    ]
+    assert wrote == ["a__end"]
+
+
+@graph
+def holds_side_by_side(code: str):
+    inner = side_by_side(code=code)
+    inner["result"] >> PARENT["result"]
+    inner["decided"] >> PARENT["decided"]
+    START >> inner >> END
+
+
+async def test_two_checks_beside_each_other_in_a_nested_graph_give_the_first_result_once():
+    out = await _run(holds_side_by_side, code="x")
+    assert (out["decided"], out["result"]) == (True, "first")
+
+
+WORKED: list = []
+
+
+@op
+async def items(n: int):
+    for i in range(n):
+        yield {"item": i}
+
+
+@op
+async def work(item: int):
+    WORKED.append(item)
+    await asyncio.sleep(0.03)
+    return {"done": item}
+
+
+@check
+async def stop_soon(n: int) -> Verdict:
+    await asyncio.sleep(0.01)
+    return Verdict(False, "stopped", result="stopped")
+
+
+@graph
+def queued_when_ended(n: int):
+    it = items(n=n)
+    w = work(item=it["item"])
+    s = stop_soon(n=n)
+    START >> [it, s]
+    it >> w >> END
+    s >> END
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="step 4's known limit: an item parked on a sequential edge when a check ends the "
+    "graph is started when the item before it finishes. The scheduler hands it on from its "
+    "edge queue (`seq_queues`), not through `_route`, where an ended graph is looked at; the "
+    "check and its exit node cannot reach that queue. Fixing it is a change to the "
+    "scheduler's dispatch path.",
+)
+async def test_an_item_queued_when_the_graph_ends_does_not_start():
+    WORKED.clear()
+    out = await _run(queued_when_ended, n=3)
+    assert out["decided"] is True
+    assert WORKED == [0]  # item 0 was running when the check ended the graph

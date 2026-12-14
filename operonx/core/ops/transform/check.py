@@ -154,13 +154,15 @@ class _GraphEnd(BaseOp):
     ``decided`` (``True``); when the check let the graph go on, it writes nothing, and the
     graph's ``decided`` is ``False`` (``GraphOp.run``, ``ExecOp.run``): with two such
     checks, two exit nodes writing ``False`` would give the graph two answers.
-    Once a check ended the graph, no other check's exit node runs there.
+    Once a check ended the graph, no other check's exit node runs there; one already
+    running beside it when it ended (two checks side by side) writes nothing: the first
+    result stands (``peers``, the graph's exit nodes).
     """
 
     type: OpType = "code"
     kind_default = "check"
 
-    __slots__ = ["of"]
+    __slots__ = ["of", "peers"]
 
     def __init__(self, of: BaseOp, graph: Any):
         super().__init__(name=self.name_for(of))
@@ -176,6 +178,7 @@ class _GraphEnd(BaseOp):
         )
         self._set_core(self._end)
         self.description = f"Where {of.name} ends the graph"
+        self.peers: tuple = ()
 
     @staticmethod
     def name_for(of: BaseOp) -> str:
@@ -190,6 +193,15 @@ class _GraphEnd(BaseOp):
         if __target__ != self.name:
             return {}  # `decided` is False when no exit wrote it (`GraphOp.run`)
         return {"result": __result__, "decided": True}
+
+    async def run(self, state: Any, context_id: Any = None):
+        """As any op's, unless another check already ended the graph here: then it gives
+        nothing, and the graph keeps that check's ``result`` and one ``decided``."""
+        if any(state[p.full_name, "decided", context_id] for p in self.peers if p is not self):
+            yield context_id, {}
+            return
+        async for item in super().run(state, context_id):
+            yield item
 
 
 def wire_ends(graph: Any) -> bool:
@@ -230,12 +242,16 @@ def wire_ends(graph: Any) -> bool:
                 param.value = None
             (graph.outputs or {}).pop(key, None)
     token = _current_graph.set(graph)
+    ends = []
     try:
         for of in enders:
             end = _GraphEnd(of, graph)
+            ends.append(end)
             graph.add_edge(of.name, end.name)
             if graph.exits:  # else found as one: it has no successor
                 graph.add_edge(end.name, END.name)
     finally:
         _current_graph.reset(token)
+    for end in ends:
+        end.peers = tuple(ends)
     return True
