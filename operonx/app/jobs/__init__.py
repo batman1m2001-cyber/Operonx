@@ -36,6 +36,7 @@ from .record import (
     runs_of,
 )
 from .runner import run_job, run_steps
+from .runs import RunsOp
 from .session import JobConnection
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "JobConnection",
     "ItemResult",
     "RunRecord",
+    "RunsOp",
     "ON_ERROR",
     "default_record_dir",
     "iter_items",

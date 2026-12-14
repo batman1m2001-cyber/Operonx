@@ -199,7 +199,11 @@ KINDS: Tuple[Kind, ...] = (
         ("read", "write"),
         "The project's own records, read and written by named operations.",
         resource_category="store",
-        classes=(KindClass(f"{_PROV}.store.StoreOp"),),
+        classes=(
+            KindClass(f"{_PROV}.store.StoreOp"),
+            # a job's record, `runs:<job>`: the read side only (V2_SYSTEM_PLAN §6 row 5)
+            KindClass("operonx.app.jobs.runs.RunsOp", verbs=("read",)),
+        ),
     ),
     Kind(
         "cache",

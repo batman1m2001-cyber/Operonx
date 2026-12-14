@@ -1561,12 +1561,15 @@ def extract_system(app: Any) -> Dict[str, Any]:
     for entry, obj, graph in built:
         entry["items"] = _items_of(obj)
         entry["queues"] = _queue_blocks(graph)
+        # and the job records it reads (`runs:<job>`): a step reading the step before it
+        entry["runs"] = _runs_blocks(obj, graph, named)
     return {
         "name": name,
         "source": source,
         "zones": zones,
         "entries": entries,
         "queues": _queues(built),
+        "runs": _runs(entries),
     }
 
 
@@ -1616,6 +1619,36 @@ def _queue_blocks(graph: Any) -> List[Dict[str, Any]]:
         for op in _ops_in(graph)
         if _slot(op, "kind") == "queue" and _slot(op, "queue") is not None
     ]
+
+
+def _runs_blocks(obj: Any, graph: Any, named: Any) -> List[Dict[str, Any]]:
+    """The reads of a job's record (``RunsOp``, ``runs:<job>``) in an entry's graph and in its
+    steps' graphs: ``{job, resource, step, op}`` each, ``step`` naming the step that reads
+    (``None`` for the entry's own graph)."""
+    found = [(None, graph)]
+    found += [(named(s), _entry_graph(s)) for s in getattr(obj, "steps", None) or []]
+    return [
+        {"job": op.job, "resource": op.resource, "step": step, "op": op.full_name}
+        for step, g in found
+        if g is not None
+        for op in _ops_in(g)
+        if type(op).__name__ == "RunsOp" and isinstance(_slot(op, "job"), str)
+    ]
+
+
+def _runs(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Each job record an entry reads, with who reads it: the thread "this step reads the
+    record of that job"."""
+    found: Dict[str, Dict[str, Any]] = {}
+    for entry in entries:
+        for read in entry["runs"]:
+            record = found.setdefault(
+                read["job"], {"job": read["job"], "resource": read["resource"], "read_by": []}
+            )
+            record["read_by"].append(
+                {"entry": entry["path"], "step": read["step"], "op": read["op"]}
+            )
+    return list(found.values())
 
 
 def _items_of(obj: Any) -> Optional[Dict[str, Any]]:

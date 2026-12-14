@@ -1,0 +1,246 @@
+"""The ``runs:<job>`` read (``V2_SYSTEM_PLAN.md`` §6 row 5): a block reads a job's record, so a
+step that reads the step before it is a thread in the picture.
+
+The real use is qc-snatcher's ``report`` step (``src/jobs/report/ops.py``): its ``summarize``
+reads the ``score`` run's record with ``last_run``. Here the read is a ``RunsOp`` in the report's
+graph, and both give the same summary over the same record.
+"""
+
+from __future__ import annotations
+
+import sys
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+
+from operonx import END, START, ExecOp, graph, op
+from operonx.app.jobs import Job, JobRun, RunsOp, last_run
+from operonx.cli.blocks import blocks
+
+pytestmark = pytest.mark.unit
+
+
+async def _run(g, errors="raise", **inputs):
+    return await ExecOp(g, params={k: None for k in inputs}, errors=errors).invoke(inputs)
+
+
+# ─── the contract ───────────────────────────────────────────────────────
+
+
+def test_ports_and_resource():
+    from operonx.core.ops import GraphOp
+
+    with GraphOp(name="g"):
+        r = RunsOp.of(resource="runs:score", record_dir="rec")
+        bare = RunsOp.of(resource="score", record_dir="rec")
+    assert (r.kind, r.verb, r.resource, r.job) == ("store", "read", "runs:score", "score")
+    assert bare.resource == "runs:score"
+    assert list(r.inputs) == ["record_dir", "run_id"] and list(r.outputs) == ["run"]
+    assert r.inputs["record_dir"].required and not r.inputs["run_id"].required
+    for wrong in ("store:score", "runs:", ""):
+        with pytest.raises(ValueError, match="runs:<job>"):
+            RunsOp(resource=wrong)
+
+
+def test_the_store_kind_lists_the_read_of_a_record():
+    (kind,) = [k for k in blocks()["kinds"] if k["name"] == "store"]
+    (runs,) = [c for c in kind["classes"] if c["name"] == "operonx.app.jobs.runs.RunsOp"]
+    assert runs["verbs"] == ["read"]
+    assert [p["name"] for p in runs["ports"]["in"]] == ["record_dir", "run_id"]
+    assert [p["name"] for p in runs["ports"]["out"]] == ["run"]
+
+
+@op
+def failing(n: int) -> dict:
+    if n == 2:
+        raise RuntimeError("no score for 2")
+    return {"score": n * 10}
+
+
+@graph
+def score_one(n: int):
+    s = failing(n=n)
+    START >> s >> END
+
+
+async def _score(record: Path) -> JobRun:
+    job = Job("t5b_score", graph=score_one, items=[{"n": 1}, {"n": 2}, {"n": 3}], key="n")
+    return await job.run(record_dir=record)
+
+
+@graph
+def read_score(record_dir: str, run_id: str):
+    r = RunsOp.of(resource="runs:t5b_score", record_dir=record_dir, run_id=run_id)
+    START >> r >> END
+
+
+async def test_the_last_run_a_named_run_and_none_yet(tmp_path):
+    record = tmp_path / "rec"
+    assert (await _run(read_score, record_dir=str(record), run_id=None))["run"] is None
+    first, second = await _score(record), await _score(record)
+    last = (await _run(read_score, record_dir=str(record), run_id=None))["run"]
+    named = (await _run(read_score, record_dir=str(record), run_id=first.run_id))["run"]
+    assert (last.run_id, named.run_id) == (second.run_id, first.run_id)
+    assert named.counts == first.counts and len(named.items) == 3
+
+
+async def test_each_failure_type(tmp_path, monkeypatch):
+    record = tmp_path / "rec"
+    await _score(record)
+    out = await _run(read_score, errors="record", record_dir=str(record), run_id="nope")
+    assert [e["failed"] for e in out["$errors"].values()] == ["not_found"]
+
+    def unreadable(path, items=True):
+        raise OSError("the disk is gone")
+
+    monkeypatch.setattr(JobRun, "load", unreadable)
+    out = await _run(read_score, errors="record", record_dir=str(record), run_id=None)
+    assert [e["failed"] for e in out["$errors"].values()] == ["transport"]
+
+
+# ─── the use: qc-snatcher's report reads the score run ─────────────────
+
+SCORE_JOB = "t5b_score"
+SAID: List[str] = []
+
+
+def summary(run: Any, total: int, output_path: str) -> str:
+    """Copied from qc-snatcher ``src/jobs/report/ops.py``; the process-wide LLM usage it adds
+    when ``src.core._bootstrap`` imports is left out (it does not import here either)."""
+    c = run.counts
+    unread = max(0, total - len(run.items))
+    lines = [
+        "-" * 90,
+        "SUMMARY:",
+        f"Total Files       : {total}",
+        f"Success           : {c.get('ok', 0)}",
+        f"Failed            : {c.get('failed', 0) + c.get('timeout', 0)}",
+        f"Skipped           : {c.get('skipped', 0) + unread}",
+    ]
+    lines += [f"Output Directory  : {output_path}", f"Run record        : {run.path}", "=" * 90]
+    return "\n".join(lines)
+
+
+def summarize_157(total: int, output_path: str = "", record_dir: str = ".runs") -> str:
+    """1.57: the op reads the record by path; ``total`` stands in for counting input files."""
+    try:
+        run = last_run(record_dir, SCORE_JOB)
+        if run is None:
+            return f"no {SCORE_JOB} run under {record_dir} — nothing to report"
+        return summary(run, total, output_path)
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        return f"no summary: {type(exc).__name__}: {exc}"
+
+
+@op
+def summarize(
+    run: JobRun = None, total: int = 0, output_path: str = "", record_dir: str = ""
+) -> Dict[str, Any]:
+    """2.0: the record comes in on an edge, from the ``runs:`` read."""
+    try:
+        if run is None:
+            text = f"no {SCORE_JOB} run under {record_dir} — nothing to report"
+        else:
+            text = summary(run, total, output_path)
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        text = f"no summary: {type(exc).__name__}: {exc}"
+    SAID.append(text)
+    return {"summary": text}
+
+
+@graph
+def report(total: int, output_path: str, record_dir: str):
+    scored = RunsOp.of(resource=f"runs:{SCORE_JOB}", record_dir=record_dir)
+    said = summarize(run=scored["run"], total=total, output_path=output_path, record_dir=record_dir)
+    START >> scored >> said >> END
+
+
+def test_qc_snatcher_report_reads_the_score_run(tmp_path):
+    record = tmp_path / "rec"
+    inputs = {"total": 4, "output_path": "out", "record_dir": str(record)}
+    reporting = Job("t5b_report", graph=report, inputs=inputs)
+    SAID.clear()
+    reporting.run_sync(record_dir=record)  # before any score run
+    # a failed item fails the score step and stops the steps after it: these two pass
+    scoring = Job("t5b_score", graph=score_one, items=[{"n": 1}, {"n": 3}], key="n")
+    main = Job("t5b_main", steps=[scoring, reporting])
+    main.run_sync(record_dir=record)
+    nothing, text = SAID
+    assert nothing == f"no {SCORE_JOB} run under {record} — nothing to report"
+    assert text == summarize_157(4, "out", str(record))
+    assert "Success           : 2" in text and "Failed            : 0" in text
+    assert "Skipped           : 2" in text  # the files the record never saw
+
+
+# ─── the IR: the thread from the step that reads to the job it reads ───
+
+SRC = """
+from operonx import END, START, graph, op
+from operonx.app import JobOp, operon
+from operonx.app.jobs import RunsOp
+
+
+@op
+def scored(n: int) -> dict:
+    return {"n": n}
+
+
+@op
+def summarize(run=None) -> dict:
+    return {"summary": str(run)}
+
+
+@graph
+def score_one(n: int):
+    s = scored(n=n)
+    START >> s >> END
+
+
+@graph
+def report(record_dir: str):
+    read = RunsOp.of(resource="runs:score", record_dir=record_dir)
+    said = summarize(run=read["run"])
+    START >> read >> said >> END
+
+
+@operon
+def qc():
+    score = JobOp("score", graph=score_one, items=[{"n": 1}], key="n")
+    report_job = JobOp("report", graph=report, inputs={"record_dir": ".runs"})
+    JobOp("main", steps=[score, report_job])
+"""
+
+
+def test_the_system_zoom_shows_the_step_reading_the_step_before_it(tmp_path):
+    from operonx.ir.extract import extract_project
+    from operonx.ir.manifest import Manifest
+
+    module = f"t5b_runs_{uuid.uuid4().hex[:8]}"
+    (tmp_path / f"{module}.py").write_text(SRC, encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "qc"\napp = "{module}:qc"\n', encoding="utf-8"
+    )
+    try:
+        ir = extract_project(Manifest.load(tmp_path))
+    finally:
+        sys.modules.pop(module, None)
+    system = ir["system"]
+    by = {e["path"]: e for e in system["entries"]}
+    read = {"job": "score", "resource": "runs:score", "op": "report.read"}
+    assert by["qc/report"]["runs"] == [{**read, "step": None}]
+    assert by["qc/main"]["runs"] == [{**read, "step": "qc/report"}]
+    assert by["qc/score"]["runs"] == []
+    assert system["runs"] == [
+        {
+            "job": "score",
+            "resource": "runs:score",
+            "read_by": [
+                {"entry": "qc/report", "step": None, "op": "report.read"},
+                {"entry": "qc/main", "step": "qc/report", "op": "report.read"},
+            ],
+        }
+    ]
+    (node,) = [n for g in ir["graphs"] for n in g["nodes"] if n["name"] == "read"]
+    assert (node["block_kind"], node["resource"], node["verb"]) == ("store", "runs:score", "read")
