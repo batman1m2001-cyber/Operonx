@@ -89,8 +89,9 @@ class DocFetchOp(BaseOp):
 
         Args:
             resource: Resource key for the document store. A bare name is
-                looked up as ``doc_store:{resource}``; a key that already
-                contains ``:`` is used verbatim.
+                looked up as ``doc:{resource}``; a key that already
+                contains ``:`` is used verbatim (the 1.57 name ``doc_store:``
+                is still read).
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp.
@@ -125,7 +126,7 @@ class DocFetchOp(BaseOp):
         if self._initialized:
             return
         hub = resolve_hub()
-        key = self.resource if ":" in (self.resource or "") else f"doc_store:{self.resource}"
+        key = self.resource if ":" in (self.resource or "") else f"doc:{self.resource}"
         self.backend = hub.get(key)
         backend_bound = getattr(self.backend, "bound", None)
         if backend_bound:

@@ -25,7 +25,7 @@ __all__ = ["VectorSearchOp", "VectorStoreOpBase"]
 
 
 class VectorStoreOpBase(BaseOp):
-    """What every op over a ``vector_store:`` resource shares.
+    """What every op over a ``vector:`` resource (1.57: ``vector_store:``) shares.
 
     Resolving the backend lazily from ResourceHub, adopting its ``bound``
     (a local FAISS index is CPU-bound, a networked store I/O-bound, and
@@ -47,8 +47,9 @@ class VectorStoreOpBase(BaseOp):
 
         Args:
             resource: Resource key for the vector store. A bare name is
-                looked up as ``vector_store:{resource}``; a key that
-                already contains ``:`` is used verbatim.
+                looked up as ``vector:{resource}``; a key that
+                already contains ``:`` is used verbatim (the 1.57 name
+                ``vector_store:`` is still read).
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp.
@@ -80,7 +81,7 @@ class VectorStoreOpBase(BaseOp):
     @property
     def _key(self) -> str:
         """The ResourceHub key ``resource`` names."""
-        return self.resource if ":" in (self.resource or "") else f"vector_store:{self.resource}"
+        return self.resource if ":" in (self.resource or "") else f"vector:{self.resource}"
 
     def warmup(self) -> None:
         """Eagerly resolve the backend on engine startup."""

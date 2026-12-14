@@ -120,7 +120,7 @@ class SystemOneDecider(BaseDecider):
         data = await retry_call(
             once,
             self.retry,
-            label=f"decision:{self.name}" if self.name else "decision",
+            label=f"decide:{self.name}" if self.name else "decide",
         )
         usage = data.get("usage") if isinstance(data.get("usage"), Mapping) else {}
         tokens_in = _int(usage.get("input_tokens"))

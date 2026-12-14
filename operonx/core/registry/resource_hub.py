@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
 from operonx.core.loggings import LOGGER
 from operonx.core.utils.yaml_model import YamlModel
 
-from .config_registry import REGISTRY
+from .config_registry import REGISTRY, current_category, other_name
 from .errors import (
     EnvVarUnsetError,
     ResourceCategoryError,
@@ -329,7 +329,10 @@ class ResourceHub:
         hub = cls._instance
         if hub is not None:
             for key, entry in hub._cache.items():
-                if entry.instance is not None and key.startswith(prefix):
+                other = other_name(key) or key  # a renamed category is guarded by either name
+                if entry.instance is not None and (
+                    key.startswith(prefix) or other.startswith(prefix)
+                ):
                     guard_instance(entry.instance, key=key)
         return remove
 
@@ -350,7 +353,7 @@ class ResourceHub:
                 (or the ``type:`` it names).
             KeyError: The config does not parse as its class.
         """
-        key = self._resolve_alias(key)
+        key = self._declared(key)
         if key in self._cache:
             return self._cache[key].config
 
@@ -516,6 +519,23 @@ class ResourceHub:
         """One hop, or the key unchanged."""
         return self._aliases.get(key, key)
 
+    def _declared(self, key: str) -> str:
+        """*key* as it is declared: after its alias, and under the other name of its category
+        when only that one is declared (``embed:bge`` finds ``embedding:bge`` in
+        ``resources.yaml``, and the other way round), so both names give one instance. A 1.57
+        category name, asked or declared, is warned of once (:func:`current_category`)."""
+        key = self._resolve_alias(key)
+        other = other_name(key)
+        if other is None:
+            return key
+        current_category(key.partition(":")[0])
+        if key in self._cache or self._storage.load_one(key) is not None:
+            return key
+        if other in self._cache or self._storage.load_one(other) is not None:
+            current_category(other.partition(":")[0])
+            return other
+        return key
+
     def keys(self) -> List[str]:
         """Every declared key: those in storage, then any registered in
         memory only. Parses nothing — :meth:`get` reports a key that does
@@ -530,7 +550,7 @@ class ResourceHub:
         made before a project has imported the module that registers a
         custom category must not leave that key cached as a raw dict that
         :meth:`get` then refuses."""
-        key = self._resolve_alias(key)
+        key = self._declared(key)
         return key in self._cache or self._storage.load_one(key) is not None
 
     def has(self, key: str) -> bool:
@@ -560,6 +580,8 @@ class ResourceHub:
                 backwards compatibility.
         """
         key = self._resolve_alias(key)
+        if key not in self._cache or self._cache[key].instance is None:
+            key = self._declared(key)
 
         # Return cached instance if available
         if key in self._cache and self._cache[key].instance is not None:
@@ -694,6 +716,7 @@ class ResourceHub:
         """
         if not self.declares(key):
             return False
+        key = self._declared(key)
 
         if key in self._cache:
             del self._cache[key]

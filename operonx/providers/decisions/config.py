@@ -98,7 +98,7 @@ class DecisionConfig(YamlModel):
             ``{status: 429}``.
     """
 
-    _category: ClassVar[str] = "decision"
+    _category: ClassVar[str] = "decide"  # 1.57: "decision", still read
 
     api_type: DecisionType = DecisionType.OPENROUTER
     api_key: Optional[str] = None

@@ -10,8 +10,10 @@ An op class says its own kind too (``BaseOp.kind_default``; a ``FuncOp`` sets
 ``kind`` per instance from its door). The tests check that the two agree.
 ``operonx blocks --json`` prints this table with each class's ports.
 
-Nothing here changes how anything runs: the ``OpType`` literal, each op's
-``type`` and the resource categories stay as they are in 1.x.
+The ``OpType`` literal and each op's ``type`` stay as they are in 1.x. A
+resource category is the name of its kind (``embed``); the 1.57 names in
+``category_1x`` are read through 2.x with a deprecation warning
+(``operonx.core.registry.config_registry.RENAMED_CATEGORIES``).
 """
 
 from __future__ import annotations

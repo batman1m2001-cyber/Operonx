@@ -49,8 +49,8 @@ class TestVectorStoreConfig:
         assert cfg.dim == 1024
 
     def test_category_is_vector_store(self):
-        # Drives the `vector_store:<name>` ResourceHub key.
-        assert VectorStoreConfig._category == "vector_store"
+        # Drives the `vector:<name>` ResourceHub key (1.57: `vector_store:<name>`, still read).
+        assert VectorStoreConfig._category == "vector"
 
     def test_backend_types(self):
         assert {t.value for t in VectorStoreType} == {"faiss", "pgvector", "qdrant"}
@@ -298,7 +298,7 @@ class TestVectorSearchOp:
         patcher, hub = _patched_hub(store)
         with patcher:
             op._ensure_initialized()
-        hub.get.assert_called_once_with("vector_store:docs")
+        hub.get.assert_called_once_with("vector:docs")
 
     def test_explicit_key_passes_through(self, store):
         from operonx.providers.ops import VectorSearchOp

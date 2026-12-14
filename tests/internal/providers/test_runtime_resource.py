@@ -92,7 +92,7 @@ class _Embedder:
 
 class _Hub:
     def get(self, key):
-        return {"embedding:one": _Embedder(1), "embedding:two": _Embedder(2)}[key]
+        return {"embed:one": _Embedder(1), "embed:two": _Embedder(2)}[key]
 
 
 @graph

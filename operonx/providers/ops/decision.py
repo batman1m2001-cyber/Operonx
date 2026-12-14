@@ -7,7 +7,7 @@ from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, split_shorthand_kwargs
 from operonx.core.utils.common import Param
 from operonx.providers.ops._runtime_resource import RESOURCE_PARAM, per_call, take_resource
-from operonx.providers.ops._utils import resolve_hub
+from operonx.providers.ops._utils import resolve_hub, resource_key
 
 
 class DecisionOp(BaseOp):
@@ -110,7 +110,7 @@ class DecisionOp(BaseOp):
     def _ensure_initialized(self):
         if self._initialized:
             return
-        self.backend = resolve_hub().get(f"decision:{self.resource}")
+        self.backend = resolve_hub().get(resource_key(self.resource, "decide"))
         if not getattr(self.backend, "name", None):
             self.backend.name = self.resource  # for its error messages
         self._initialized = True

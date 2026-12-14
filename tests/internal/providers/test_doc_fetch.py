@@ -91,7 +91,7 @@ class TestPartitionByIds:
 
 class TestConfigAndFactory:
     def test_category_is_doc_store(self):
-        assert DocStoreConfig._category == "doc_store"
+        assert DocStoreConfig._category == "doc"  # operonx 2: the kind's name (1.57: doc_store)
 
     def test_backend_types(self):
         assert {t.value for t in DocStoreType} == {"postgres", "mongo", "redis", "memory"}
@@ -329,7 +329,7 @@ class TestDocFetchOp:
         patcher, hub = _patched_hub(backend)
         with patcher:
             op._ensure_initialized()
-        hub.get.assert_called_once_with("doc_store:main")
+        hub.get.assert_called_once_with("doc:main")
 
     def test_explicit_key_passes_through(self):
         from operonx.providers.ops import DocFetchOp

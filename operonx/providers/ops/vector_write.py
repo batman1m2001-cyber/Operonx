@@ -6,7 +6,7 @@ Without a delete, a document removed upstream stays findable here. See
 ``OP_TAXONOMY_REFACTOR_PLAN.md`` §5.7 — these ship now that a knowledge
 base keeps an index in step with its catalog.
 
-Both resolve a ``vector_store:`` resource the way ``VectorSearchOp``
+Both resolve a ``vector:`` resource the way ``VectorSearchOp``
 does, and adopt the backend's ``bound``.
 """
 

@@ -8,7 +8,7 @@ from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, split_shorthand_kwargs
 from operonx.core.utils.common import Param
 from operonx.providers.ops._runtime_resource import RESOURCE_PARAM, per_call, take_resource
-from operonx.providers.ops._utils import resolve_hub
+from operonx.providers.ops._utils import resolve_hub, resource_key
 
 
 class RerankOp(BaseOp):
@@ -108,7 +108,7 @@ class RerankOp(BaseOp):
         if self._initialized:
             return
         hub = resolve_hub()
-        self.backend = hub.get(f"reranking:{self.resource}")
+        self.backend = hub.get(resource_key(self.resource, "rerank"))
         self._initialized = True
 
     async def _process(

@@ -88,7 +88,7 @@ def test_resolution_and_bound_follow_the_search_op(cls, store):
     patcher, hub = _hub_for(store)
     with patcher:
         op._ensure_initialized()
-    hub.get.assert_called_once_with("vector_store:docs")
+    hub.get.assert_called_once_with("vector:docs")
     assert op.bound == "cpu"  # FAISS is an in-process index
 
 
@@ -182,7 +182,7 @@ async def test_an_unfiltered_search_of_an_empty_index_warns_and_flags(store, cap
     assert out["ids"] == [] and out["empty_index"] is True
     [record] = [r for r in caplog.records if "holds no vectors" in r.getMessage()]
     assert record.levelno == logging.WARNING
-    assert "vector_store:docs" in record.getMessage()
+    assert "vector:docs" in record.getMessage()
 
 
 async def test_hits_are_not_flagged(store, caplog):
