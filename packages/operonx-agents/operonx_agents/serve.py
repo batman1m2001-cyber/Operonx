@@ -139,7 +139,7 @@ class AgentDoorOp(BaseOp):
 
     show_keys_default = ("frame",)
 
-    __slots__ = ["agent", "store", "sessions", "deps", "durability", "_lines"]
+    __slots__ = ["agent", "store", "sessions", "deps", "durability", "verb", "_lines"]
 
     type = "agent"
     kind_default = "agent"
@@ -163,6 +163,7 @@ class AgentDoorOp(BaseOp):
         self.sessions = sessions
         self.deps = deps
         self.durability = durability
+        self.verb = "run"  # the kind `agent`'s one verb
         # one lock per connection: a websocket's requests run in turn
         self._lines: "weakref.WeakKeyDictionary[Any, asyncio.Lock]" = weakref.WeakKeyDictionary()
         self.inputs = self._merge_params(
@@ -249,7 +250,7 @@ class AgentDoorOp(BaseOp):
 
     @property
     def specific_metadata(self) -> Dict[str, Any]:
-        return {"agent": self.agent.name, "model": self.agent.model.resource}
+        return {"agent": self.agent.name, "model": self.agent.model.resource, "verb": self.verb}
 
 
 def agent_service(

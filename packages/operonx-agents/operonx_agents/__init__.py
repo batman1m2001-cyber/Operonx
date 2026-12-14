@@ -32,6 +32,7 @@ from operonx_agents.errors import (
 from operonx_agents.memory import (
     InMemoryMemoryStore,
     MemoryItem,
+    MemoryOp,
     MemoryStore,
     SQLiteMemoryStore,
     memory_tools,
@@ -138,6 +139,7 @@ __all__ = [
     "MCPServer",
     "MCPToolset",
     "MemoryItem",
+    "MemoryOp",
     "MemoryStore",
     "Model",
     "ModelError",

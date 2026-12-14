@@ -293,6 +293,14 @@ def _row(error: BaseException) -> Optional[str]:
         return "refused"
     if isinstance(error, (ParserError, ValidatorError)):
         return "invalid"
+    # operonx-agents' model errors, read only when it is loaded: an answer that never
+    # validated, and every model refusing (a model that failed is raised from its error)
+    agents = sys.modules.get("operonx_agents.errors")
+    if agents is not None:
+        if isinstance(error, agents.OutputInvalid):
+            return "invalid"
+        if isinstance(error, agents.ModelRefused):
+            return "refused"
     return None
 
 
@@ -357,9 +365,10 @@ class Failed(TypedDict):
     kind: Optional[str]
 
 
-#: The kinds whose backend is a file on disk: a ``blob``'s local folder, and a job's record
-#: read as a ``store`` (``runs:<job>``). For them, and only them, a file error is typed.
-_FILE_KINDS = ("blob", "store")
+#: The kinds whose backend is a file on disk: a ``blob``'s local folder, a job's record read
+#: as a ``store`` (``runs:<job>``), and a ``memory`` kept in its store's file. For them, and
+#: only them, a file error is typed.
+_FILE_KINDS = ("blob", "store", "memory")
 
 
 def _file_type(error: BaseException) -> Optional[str]:

@@ -260,6 +260,7 @@ class Model:
         :meth:`bounded`."""
         params = self._request_params(settings, tools, tool_choice, response_format)
         attempts: List[tuple] = []
+        last: Optional[BaseException] = None  # its cause: what the failure map reads
         spent = Usage()
         refused = 0
         recorded = {"messages": messages}
@@ -275,6 +276,7 @@ class Model:
                     _record(rec, llm, resource, reply, used)
             except Exception as exc:  # noqa: BLE001 - the next resource decides
                 attempts.append((resource, f"{type(exc).__name__}: {exc}"))
+                last = exc
                 LOGGER.warning("model %s failed (%s); %s", resource, exc, _next(self, resource))
                 continue
             spent = reply.usage
@@ -290,7 +292,7 @@ class Model:
             + "; ".join(f"{r}: {why}" for r, why in attempts)
             + ". Check the gateways, or add a fallback= resource that answers.",
             attempts,
-        )
+        ) from last
 
     async def stream(
         self,
@@ -324,6 +326,7 @@ class Model:
         recorded = {"messages": messages}
         params = self._request_params(settings, tools, tool_choice, response_format)
         attempts: List[tuple] = []
+        last: Optional[BaseException] = None  # its cause: what the failure map reads
         async with self.bounded():
             for resource in self.resources:
                 llm = self.llm(resource)
@@ -351,6 +354,7 @@ class Model:
                     if emitted:
                         raise  # a replay would contradict what the consumer has
                     attempts.append((resource, f"{type(exc).__name__}: {exc}"))
+                    last = exc
                     LOGGER.warning("model %s failed (%s); %s", resource, exc, _next(self, resource))
                     continue
                 if not emitted and reply.finish_reason in REFUSAL_REASONS:
@@ -362,7 +366,7 @@ class Model:
             f"every resource of {self!r} failed before streaming: "
             + "; ".join(f"{r}: {why}" for r, why in attempts),
             attempts,
-        )
+        ) from last
 
 
 class _Bounded:

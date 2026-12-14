@@ -241,6 +241,7 @@ KINDS: Tuple[Kind, ...] = (
         "What an agent keeps between runs.",
         resource_category="memory",
         built_on=("store", "embed", "search"),
+        classes=(KindClass(f"{_AGENTS}.memory.op.MemoryOp"),),
     ),
     Kind(
         "session",

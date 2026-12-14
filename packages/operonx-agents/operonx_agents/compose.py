@@ -188,7 +188,7 @@ class AgentOp(BaseOp):
 
     show_keys_default = ("status", "output")
 
-    __slots__ = ["agent", "stream", "store", "sessions", "durability"]
+    __slots__ = ["agent", "stream", "store", "sessions", "durability", "verb"]
 
     type = "agent"
     kind_default = "agent"
@@ -217,6 +217,7 @@ class AgentOp(BaseOp):
         self.store = store
         self.sessions = sessions
         self.durability = durability
+        self.verb = "run"  # the kind `agent`'s one verb
         input_schema = {
             "input": Param(required=True),
             "session_id": Param(type=str, required=False, default=None),
@@ -299,7 +300,7 @@ class AgentOp(BaseOp):
 
     @property
     def specific_metadata(self) -> Dict[str, Any]:
-        return {"agent": self.agent.name, "model": self.agent.model.resource}
+        return {"agent": self.agent.name, "model": self.agent.model.resource, "verb": self.verb}
 
 
 def _outputs(res: "RunResult") -> Dict[str, Any]:
