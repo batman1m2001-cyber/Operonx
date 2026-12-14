@@ -66,7 +66,7 @@ from operonx.core.states.ref import Ref
 from operonx.core.states.scratch_ref import ScratchRef
 from operonx.core.utils.auto_name import auto_name, register_skip, unique_name
 from operonx.core.utils.common import Param
-from operonx.core.utils.context import get_current
+from operonx.core.utils.context import _current_operon, get_current
 from operonx.core.workflow_trace import (
     STATUS_CANCELLED,
     STATUS_ERROR,
@@ -240,6 +240,17 @@ def _summarise_transient(value: Any) -> Any:
 def _is_valid_op_name(name: str) -> bool:
     """The rule ``BaseOp.__init__`` enforces, asked before we commit to a name."""
     return bool(name) and name.replace("_", "").replace("-", "").isalnum()
+
+
+def _no_graph_for(edge: str) -> None:
+    """``>>`` that no graph receives. Until 2.0 it added nothing and said
+    nothing; it raises now (``V2_SYSTEM_PLAN.md`` §2.2), in an ``@operon``
+    as anywhere: wiring is for a ``@graph``."""
+    where = " in an @operon" if _current_operon.get() is not None else ""
+    raise TypeError(
+        f"`{edge}` is written outside any graph{where}: `>>`, START and END wire blocks "
+        "inside a @graph (or a `with GraphOp(...)` block); an entry names its graph with graph="
+    )
 
 
 @register_skip
@@ -552,6 +563,12 @@ class BaseOp(ABC):
         add_op = getattr(self.parent, "add_op", None)
         if add_op is not None:
             add_op(self)
+        elif self.parent is None:
+            # made outside any graph while an `@operon` is built: it says
+            # whether the project wrote it there (operonx.app.tree)
+            building = _current_operon.get()
+            if building is not None:
+                building.made(self)
 
         # Validate op name
         if self.name and not _is_valid_op_name(self.name):
@@ -666,6 +683,10 @@ class BaseOp(ABC):
         """``op >> other``: connect this op to *other* with a hard edge."""
         edge_type = "condition" if self.type == "branch" else "normal"
         add_edge = getattr(self.parent, "add_edge", None)
+        if add_edge is None and (
+            isinstance(other, (list, SoftEdge)) or getattr(other, "name", None) is not None
+        ):
+            _no_graph_for(f"{self.name} >> {getattr(other, 'name', '[...]')}")
 
         # Handle SoftEdge marker: a >> ~b
         if isinstance(other, SoftEdge):
@@ -744,6 +765,8 @@ class BaseOp(ABC):
         """``[op1, op2] >> self``: connect a list of ops to this op."""
         edge_type = "condition" if self.type == "branch" else "normal"
         add_edge = getattr(self.parent, "add_edge", None)
+        if add_edge is None and isinstance(other, list):
+            _no_graph_for(f"[...] >> {self.name}")
 
         if isinstance(other, list):
             if add_edge is not None:
