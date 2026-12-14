@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Union
 
 from operonx.core.loggings import LOGGER
+from operonx.core.utils.context import _current_operon
 
 from .doors import body_contract
 from .manifest import (
@@ -352,7 +353,7 @@ def Service(  # noqa: N802 — reads as a declaration
                 raise ManifestError(str(exc)) from None
         opts["body"] = body
 
-    return ServeSpec(
+    spec = ServeSpec(
         name=name,
         kind=kind,
         graph=graph if graph is not None else "",
@@ -374,6 +375,12 @@ def Service(  # noqa: N802 — reads as a declaration
         trace_own=tuple(trace) if trace is not None else None,
         trace_from="service" if trace is not None else "default",
     )
+    if _current_operon.get() is not None:
+        # made while an `@operon` is built: an entry of that project
+        from .tree import register
+
+        register(spec)
+    return spec
 
 
 _WARNED_HOOKS: set = set()
@@ -660,14 +667,18 @@ def load_declared(manifest: Any) -> Any:
     """The `Application` an ``operonx.toml`` points at with ``[project]
     app = "module:APP"``, carrying the file's own root, import roots and
     resources overlay. The file is where the project is found; the object
-    is what it declares."""
+    is what it declares. An ``@operon`` function is built into one here,
+    once (``operonx.app.tree``)."""
     from dataclasses import replace
 
     from .serve.registry import load_object
 
     obj = load_object(manifest.app_entry, field="[project] app")
     from .application import Application
+    from .tree import _Operon
 
+    if isinstance(obj, _Operon):
+        obj = obj._application()
     if not isinstance(obj, Application):
         raise ManifestError(
             f"[project] app {manifest.app_entry!r} is a {type(obj).__name__}, not an Application"

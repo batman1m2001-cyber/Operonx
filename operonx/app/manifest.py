@@ -250,6 +250,14 @@ class ServeSpec:
             description=f"resumes {self.name}'s runs",
         )
 
+    def __rshift__(self, other: Any) -> Any:
+        raise TypeError(
+            f"`{self.name} >> ...`: `>>` is for a @graph, where data flows. A service is "
+            "not wired to anything: it names its graph with graph="
+        )
+
+    __rrshift__ = __rshift__
+
     @property
     def listener(self) -> Tuple[str, int]:
         """Endpoints sharing this pair share one server.

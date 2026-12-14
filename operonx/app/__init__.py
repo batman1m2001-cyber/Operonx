@@ -15,7 +15,11 @@ An Operon is compute. Everything that mints its runs lives here —
 * :class:`Application` — the declaration, with ``serve()``, ``run()``
   and ``describe()``: what production and the studio call. Services are
   declared in Python (`Service`) or in ``operonx.toml``; jobs and evals
-  only in Python (`Job`, `Eval`).
+  only in Python (`Job`, `Eval`);
+* :func:`operon` (:mod:`operonx.app.tree`) — the project as one tree of
+  entries, ``ServiceOp`` and ``JobOp`` made in an ``@operon`` function and
+  zones as ``@operon`` functions called inside it. Built into an
+  ``Application`` when the project is loaded.
 
 The dependency runs one way. Graphs never import this package.
 """
@@ -25,6 +29,7 @@ from .declare import Listener, Service, asgi, env, http, schedule, webhook, webs
 from .evals import Dataset, Eval
 from .jobs import Job
 from .manifest import Manifest, ManifestError, ServeSpec
+from .tree import JobOp, ServiceOp, operon
 
 __all__ = [
     "Application",
@@ -32,14 +37,17 @@ __all__ = [
     "Eval",
     "GraphRef",
     "Job",
+    "JobOp",
     "Listener",
     "Manifest",
     "ManifestError",
     "ServeSpec",
     "Service",
+    "ServiceOp",
     "asgi",
     "env",
     "http",
+    "operon",
     "schedule",
     "webhook",
     "websocket",

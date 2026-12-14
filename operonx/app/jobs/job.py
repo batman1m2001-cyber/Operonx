@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from operonx.core.policy import Retry
+from operonx.core.utils.context import _current_operon
 
 from .items import check_items
 from .record import JobRun
@@ -290,6 +291,11 @@ class Job:
         self._doors: Optional[bool] = None
         self._swept_at = 0.0  # when this job's old traces were last swept
         self._sweeping: Optional[threading.Thread] = None
+        if _current_operon.get() is not None:
+            # made while an `@operon` is built: an entry of that project
+            from operonx.app.tree import register
+
+            register(self)
 
     @staticmethod
     def _check_steps(steps: Any, **given: Any) -> None:
@@ -544,6 +550,14 @@ class Job:
         if clock:
             out["schedule"] = clock
         return out
+
+    def __rshift__(self, other: Any) -> Any:
+        raise TypeError(
+            f"`{self.name} >> ...`: `>>` is for a @graph, where data flows. Entries are not "
+            "wired: a job of steps lists them, steps=[a, b]"
+        )
+
+    __rrshift__ = __rshift__
 
     def __copy__(self) -> "Job":
         """A shallow copy whose own bound methods (an `Eval`'s ``items``)
