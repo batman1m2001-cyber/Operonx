@@ -565,6 +565,15 @@ class BaseOp(ABC):
         """Convert value to a Ref or keep as a literal."""
         return resolve_value(key, value, self.parent)
 
+    @classmethod
+    def static_ports(cls) -> Optional[Dict[str, Dict[str, Param]]]:
+        """The ports every instance of the class has, ``{"in": {...}, "out": {...}}``,
+        built fresh on each call; ``None`` when the ports are set per instance
+        (a function's parameters, a graph's inputs). Neither holds the
+        ``resource`` port, which exists only when the resource is a graph input.
+        ``operonx blocks --json`` lists them."""
+        return None
+
     def _normalize_params(self, params: Any) -> Dict[str, Param]:
         """Normalize inputs/outputs to Dict[str, Param]."""
         return normalize_params(params, self.parent)

@@ -58,6 +58,23 @@ class DecisionOp(BaseOp):
 
     type: OpType = "decision"
 
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every DecisionOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
+                "state": Param(type=(str, dict, list), required=True),
+                "questions": Param(type=dict, required=True),
+                "assets": Param(type=dict, default=None),
+            },
+            "out": {
+                "answers": Param(type=dict, required=True),
+                "usage": Param(type=dict, default={}),
+                "cost_usd": Param(type=float, default=None),
+                "model_used": Param(type=str, default=None),
+            },
+        }
+
     def __init__(
         self,
         resource: Optional[str] = None,
@@ -72,17 +89,8 @@ class DecisionOp(BaseOp):
         self._bound = {}
         self.resource = resource
 
-        input_schema = {
-            "state": Param(type=(str, dict, list), required=True),
-            "questions": Param(type=dict, required=True),
-            "assets": Param(type=dict, default=None),
-        }
-        output_schema = {
-            "answers": Param(type=dict, required=True),
-            "usage": Param(type=dict, default={}),
-            "cost_usd": Param(type=float, default=None),
-            "model_used": Param(type=str, default=None),
-        }
+        ports = self.static_ports()
+        input_schema, output_schema = ports["in"], ports["out"]
         if self._dynamic:
             input_schema = {**input_schema, "resource": RESOURCE_PARAM}
         self.inputs = self._merge_params(input_schema, inputs)

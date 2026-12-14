@@ -43,6 +43,21 @@ class RerankOp(BaseOp):
 
     type: OpType = "rerank"
 
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every RerankOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
+                "query": Param(type=str, required=True),
+                "documents": Param(type=list, required=True),
+                "top_k": Param(type=int, default=-1),
+                "threshold": Param(type=float, default=0.0),
+            },
+            "out": {
+                "reranks": Param(type=list, required=True),
+            },
+        }
+
     def __init__(
         self,
         resource: Optional[str] = None,
@@ -66,17 +81,8 @@ class RerankOp(BaseOp):
         self._bound = {}
         self.resource = resource
 
-        # Define input/output schema
-        input_schema = {
-            "query": Param(type=str, required=True),
-            "documents": Param(type=list, required=True),
-            "top_k": Param(type=int, default=-1),
-            "threshold": Param(type=float, default=0.0),
-        }
-
-        output_schema = {
-            "reranks": Param(type=list, required=True),
-        }
+        ports = self.static_ports()
+        input_schema, output_schema = ports["in"], ports["out"]
 
         # Merge with user-provided
         if self._dynamic:

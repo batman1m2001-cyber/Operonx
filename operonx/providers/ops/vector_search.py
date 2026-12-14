@@ -174,21 +174,27 @@ class VectorSearchOp(VectorStoreOpBase):
 
     type: OpType = "vector-search"
 
-    def _ports(self):
-        return (
-            {
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every VectorSearchOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
                 "query_vector": Param(type=list, required=True),
                 "top_k": Param(type=int, required=False, default=10),
                 "filter": Param(type=(dict, str), required=False, default=None),
                 "collection": Param(type=str, required=False, default=None),
             },
-            {
+            "out": {
                 "ids": Param(type=list, required=True),
                 "scores": Param(type=list, required=True),
                 "metadata": Param(type=list, required=False),
                 "empty_index": Param(type=bool, required=False),
             },
-        )
+        }
+
+    def _ports(self):
+        ports = self.static_ports()
+        return ports["in"], ports["out"]
 
     async def _process(
         self,

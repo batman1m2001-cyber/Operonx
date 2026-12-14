@@ -56,16 +56,22 @@ class VectorUpsertOp(VectorStoreOpBase):
 
     type: OpType = "vector-upsert"
 
-    def _ports(self):
-        return (
-            {
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every VectorUpsertOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
                 "ids": Param(type=list, required=True),
                 "vectors": Param(type=list, required=True),
                 "metadata": Param(type=list, required=False, default=None),
                 "collection": Param(type=str, required=False, default=None),
             },
-            {"upserted": Param(type=int, required=True)},
-        )
+            "out": {"upserted": Param(type=int, required=True)},
+        }
+
+    def _ports(self):
+        ports = self.static_ports()
+        return ports["in"], ports["out"]
 
     async def _process(
         self,
@@ -117,15 +123,21 @@ class VectorDeleteOp(VectorStoreOpBase):
 
     type: OpType = "vector-delete"
 
-    def _ports(self):
-        return (
-            {
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every VectorDeleteOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
                 "ids": Param(type=list, required=False, default=None),
                 "filter": Param(type=(dict, str), required=False, default=None),
                 "collection": Param(type=str, required=False, default=None),
             },
-            {"deleted": Param(type=int, required=False)},
-        )
+            "out": {"deleted": Param(type=int, required=False)},
+        }
+
+    def _ports(self):
+        ports = self.static_ports()
+        return ports["in"], ports["out"]
 
     async def _process(
         self,

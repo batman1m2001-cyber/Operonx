@@ -61,6 +61,22 @@ class DocFetchOp(BaseOp):
 
     type: OpType = "doc-fetch"
 
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every DocFetchOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
+                "ids": Param(type=list, required=True),
+                "collection": Param(type=str, required=False, default=None),
+                "fields": Param(type=list, required=False, default=None),
+                "id_field": Param(type=str, required=False, default=None),
+            },
+            "out": {
+                "rows": Param(type=list, required=True),
+                "missing": Param(type=list, required=False),
+            },
+        }
+
     def __init__(
         self,
         resource: Optional[str] = None,
@@ -85,16 +101,8 @@ class DocFetchOp(BaseOp):
         self._bound = {}
         self.resource = resource
 
-        input_schema = {
-            "ids": Param(type=list, required=True),
-            "collection": Param(type=str, required=False, default=None),
-            "fields": Param(type=list, required=False, default=None),
-            "id_field": Param(type=str, required=False, default=None),
-        }
-        output_schema = {
-            "rows": Param(type=list, required=True),
-            "missing": Param(type=list, required=False),
-        }
+        ports = self.static_ports()
+        input_schema, output_schema = ports["in"], ports["out"]
 
         if self._dynamic:
             input_schema = {**input_schema, "resource": RESOURCE_PARAM}

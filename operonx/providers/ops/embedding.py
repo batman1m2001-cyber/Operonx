@@ -34,6 +34,18 @@ class EmbeddingOp(BaseOp):
 
     type: OpType = "embedding"
 
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every EmbeddingOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
+                "texts": Param(type=list, required=True),
+            },
+            "out": {
+                "embeddings": Param(type=list, required=True),
+            },
+        }
+
     def __init__(
         self,
         resource: Optional[str] = None,
@@ -57,14 +69,8 @@ class EmbeddingOp(BaseOp):
         self._bound = {}
         self.resource = resource
 
-        # Define input/output schema
-        input_schema = {
-            "texts": Param(type=list, required=True),
-        }
-
-        output_schema = {
-            "embeddings": Param(type=list, required=True),
-        }
+        ports = self.static_ports()
+        input_schema, output_schema = ports["in"], ports["out"]
 
         # Merge with user-provided
         if self._dynamic:

@@ -296,6 +296,50 @@ class LLMOp(BaseOp):
 
     type: OpType = "llm"
 
+    @classmethod
+    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+        """The ports every LLMOp has: the sampling knobs in, the answer out.
+        An instance adds its template variables, one output per ``fields=``
+        entry (and ``error`` with them), and ``resource`` when it is an input."""
+        return {
+            "in": {
+                "prompt": Param(type=(str, dict), default=None),
+                "messages": Param(type=list, default=None),
+                "temperature": Param(type=float, default=0.0),
+                "max_tokens": Param(type=int, default=None),
+                "tools": Param(type=list, default=None),
+                "tool_choice": Param(type=(str, dict), default=None),
+                "response_format": Param(type=dict, default=None),
+                "top_p": Param(type=float, default=None),
+                "stop": Param(type=(str, list), default=None),
+                "frequency_penalty": Param(type=float, default=None),
+                "presence_penalty": Param(type=float, default=None),
+                "seed": Param(type=int, default=None),
+                "logprobs": Param(type=bool, default=None),
+                "top_logprobs": Param(type=int, default=None),
+                "n": Param(type=int, default=None),
+                "user": Param(type=str, default=None),
+            },
+            "out": {
+                "role": Param(type=str, default="assistant"),
+                # What this frame adds: a token delta while streaming, ""
+                # on the closing frame, the whole answer for a batch call.
+                "content": Param(type=str, required=True),
+                # The whole answer. Set on the closing frame of a stream and on
+                # a batch call; None on a delta. See ``_stream_final``.
+                "full_content": Param(type=str, default=None),
+                # Streaming only: False on a token delta, True on the closing
+                # frame. Batch calls are always final.
+                "final": Param(type=bool, default=True),
+                "finish_reason": Param(type=str, default=None),
+                "model_used": Param(type=str, required=True),
+                "tool_calls": Param(type=list, default=[]),
+                "usage": Param(type=dict, default={}),
+                "cost_usd": Param(type=float, default=None),
+                "extras": Param(type=dict, default={}),
+            },
+        }
+
     def __init__(
         self,
         resource: Optional[Union[str, List[str]]] = None,
@@ -462,46 +506,13 @@ class LLMOp(BaseOp):
             self.resource = resource
             self.ratios = [1.0] if resource else None
 
-        # Fixed LLM knobs
-        input_schema = {
-            "prompt": Param(type=(str, dict), default=None),
-            "messages": Param(type=list, default=None),
-            "temperature": Param(type=float, default=0.0),
-            "max_tokens": Param(type=int, default=None),
-            "tools": Param(type=list, default=None),
-            "tool_choice": Param(type=(str, dict), default=None),
-            "response_format": Param(type=dict, default=None),
-            "top_p": Param(type=float, default=None),
-            "stop": Param(type=(str, list), default=None),
-            "frequency_penalty": Param(type=float, default=None),
-            "presence_penalty": Param(type=float, default=None),
-            "seed": Param(type=int, default=None),
-            "logprobs": Param(type=bool, default=None),
-            "top_logprobs": Param(type=int, default=None),
-            "n": Param(type=int, default=None),
-            "user": Param(type=str, default=None),
-        }
+        # Fixed LLM knobs and outputs
+        ports = self.static_ports()
+        input_schema = ports["in"]
         if self._dynamic:
             input_schema["resource"] = RESOURCE_PARAM
 
-        output_schema = {
-            "role": Param(type=str, default="assistant"),
-            # What this frame adds: a token delta while streaming, ""
-            # on the closing frame, the whole answer for a batch call.
-            "content": Param(type=str, required=True),
-            # The whole answer. Set on the closing frame of a stream and on
-            # a batch call; None on a delta. See ``_stream_final``.
-            "full_content": Param(type=str, default=None),
-            # Streaming only: False on a token delta, True on the closing
-            # frame. Batch calls are always final.
-            "final": Param(type=bool, default=True),
-            "finish_reason": Param(type=str, default=None),
-            "model_used": Param(type=str, required=True),
-            "tool_calls": Param(type=list, default=[]),
-            "usage": Param(type=dict, default={}),
-            "cost_usd": Param(type=float, default=None),
-            "extras": Param(type=dict, default={}),
-        }
+        output_schema = ports["out"]
         # When fields=[...] is set, extend the output schema with one Param
         # per extracted field and an ``error`` field (parse/validate error
         # string, or None on success). Callers wire the individual fields
