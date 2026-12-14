@@ -101,9 +101,9 @@ inside a graph, and two entries with one name anywhere in the project.
   (`metadata["worker"]`, guide 08 of the package). `OPERONX_SERVE_BALANCE=off`
   turns it off.
 
-`[[serve]]` blocks in `operonx.toml` are **deprecated** (1.19) and removed
-in 2.0: loading one warns once, naming the file. Move each block to a
-`Service(...)` in `app/main.py` and set `[project] app`. `[project]`,
+`[[serve]]` blocks in `operonx.toml` were removed in operonx 2: a file that
+still has one is refused at load, naming what to write instead. Declare each
+service as a `Service(...)` in `app/main.py` and set `[project] app`. `[project]`,
 `[resources]`, `[tracing]`, `[retry]`, `[studio]` and `[[graph]]` stay in the file.
 
 A scheduled job runs inside the server too: `Job(..., schedule=schedule(at="07:00",

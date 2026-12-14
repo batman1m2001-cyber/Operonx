@@ -1418,8 +1418,8 @@ def extract_application(manifest: Manifest) -> Dict[str, Any]:
     ``operonx.app.Application.describe()`` is plain data and imports
     nothing from the project, so this is cheap and cannot fail on project
     code. A project on an operonx older than 1.7.1 has no application
-    layer: its ``[[serve]]`` blocks are listed the old way and it has no
-    jobs, which is true.
+    layer: its services are listed the old way and it has no jobs, which is
+    true.
     """
     fallback = {
         "application": False,

@@ -3,19 +3,8 @@
 
 [project]
 name = "ex02-data-pipeline"
+app  = "main:APP"   # the application: its service is in main.py
 description = "Operonx data pipelines — pure compute, no API keys."
-
-# ── the front door ──────────────────────────────────────────────────────
-# What puts work into this project. `operonx serve` boots it; the studio
-# draws it as the entry node feeding the graph.
-[[serve]]
-kind    = "http"
-method  = "POST"
-path    = "/run"
-graph   = "main:main_flow"
-session = "per_request"
-description = "The one main flow: payload in at ingress, answer out at egress."
-
 
 # ── studio ──────────────────────────────────────────────────────────────
 # Where the local trace consumer writes runs; the Traces tab reads this.

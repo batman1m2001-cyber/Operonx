@@ -4,9 +4,9 @@ This is the hop `operonx.toml` described and nothing performed: uvicorn
 calls an ASGI route, the route mints a run. Written once here so that no
 project writes it again — the callbot's copy is 437 lines.
 
-Endpoints group onto listeners by ``(host, port)``, so two `[[serve]]`
-blocks naming the same port share one server without the manifest needing
-a second concept for it.
+Endpoints group onto listeners by ``(host, port)``, so two services
+naming the same port share one server without the manifest needing a
+second concept for it.
 """
 
 from __future__ import annotations
@@ -174,7 +174,7 @@ def _resolve_bind(bind: Dict[str, Any], where: str) -> Dict[str, Any]:
 
 
 def engine_for(spec: ServeSpec, variant: Optional[str] = None) -> Any:
-    """Compile the graph a `[[serve]]` entry names — one of its variants,
+    """Compile the graph a service names — one of its variants,
     when it declares them.
 
     `trace`, `concurrency` and `retry` (the project's ``[retry]``, see
@@ -184,7 +184,7 @@ def engine_for(spec: ServeSpec, variant: Optional[str] = None) -> Any:
     trace consumers would take a project's observability away as the
     price of adopting the serve layer.
     """
-    where = f"[[serve]] {spec.name!r}"
+    where = f"service {spec.name!r}"
     bind = None
     if variant is not None:
         bind = spec.variants[variant]
@@ -376,7 +376,7 @@ def build_app(
             # pretend it is one. The manifest still describes it, so the
             # whole product is in one file.
             routes.append(
-                Mount(spec.path, app=resolve_ref(spec.app, field=f"[[serve]] {spec.name!r} app"))
+                Mount(spec.path, app=resolve_ref(spec.app, field=f"service {spec.name!r} app"))
             )
             LOGGER.info(f"[serve:{spec.name}] mounted {ref_name(spec.app)} at {spec.path}")
             continue
@@ -898,7 +898,7 @@ def plan(
         if missing:
             raise ManifestError(f"no serve entry named: {', '.join(sorted(missing))}")
     if not specs:
-        raise ManifestError("nothing to serve — the manifest declares no [[serve]] entries")
+        raise ManifestError("nothing to serve — the application declares no services")
     grouped: Dict[Tuple[str, int], List[ServeSpec]] = {}
     for spec in specs:
         grouped.setdefault(spec.listener, []).append(spec)

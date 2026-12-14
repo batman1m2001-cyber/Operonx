@@ -62,8 +62,7 @@ class TelcoCodec(Codec):
 Service("call", websocket("/ws/call"), graph=call_graph, playground=TelcoCodec)
 ```
 
-(`playground = "module:attr"` in a deprecated `[[serve]]` block does the same.) A
-door with no codec offers no toy. A session hook can tell a playground
+A door with no codec offers no toy. A session hook can tell a playground
 session apart by `session.meta["playground"]`.
 
 **Voice.** A codec with `audio` set offers the Voice toy: the toy sends
@@ -116,7 +115,7 @@ real client's session can keep the same, when its service opts in:
 Service("summary", http("/summary"), graph=summary_graph, replay=True)
 ```
 
-(or `replay = true` in a deprecated `[[serve]]` block). Each run of that door then
+Each run of that door then
 carries what the client sent, in order and stamped (`replay_script`), and
 the connection's query (`replay_query`). On Monday a request crashes; on
 Tuesday you fix the code and replay that very request in the playground.

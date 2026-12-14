@@ -173,29 +173,16 @@ def test_without_an_application_default_a_service_stays_as_declared(tmp_path):
     assert "trace" not in app.services[0].options
 
 
-def test_project_trace_in_the_manifest_reaches_serves_and_jobs():
+def test_project_trace_in_the_manifest_is_the_application_default():
+    """`[project] trace` is read from the file; the services of the application it points
+    at inherit it as they inherit `Application(trace=...)` (above)."""
     m = Manifest.from_dict(
         _toml.loads("""
 [project]
 name = "demo"
 trace = ["trace_local:default"]
-
-[[serve]]
-name = "a"
-kind = "http"
-path = "/a"
-graph = "m:f"
-
-[[serve]]
-name = "b"
-kind = "http"
-path = "/b"
-graph = "m:f"
-trace = ["trace_langfuse:x"]
 """)
     )
-    assert m.serve("a").options["trace"] == ["trace_local:default"]
-    assert m.serve("b").options["trace"] == ["trace_langfuse:x"]
     assert m.project["trace"] == ["trace_local:default"]
 
 

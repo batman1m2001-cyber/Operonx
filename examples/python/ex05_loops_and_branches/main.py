@@ -242,3 +242,21 @@ def main_flow():
     out = egress(item=graded["message"])
     START >> request >> fields >> sequential >> mapped >> collected >> END
     collected >> halved >> agent >> graded >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:APP"`.
+from operonx.app import Application, Service, http  # noqa: E402
+
+APP = Application(
+    "ex05-loops-and-branches",
+    services=[
+        Service(
+            "run",
+            http("POST", "/run"),
+            graph=main_flow,
+            description="The one main flow: payload in at ingress, answer out at egress.",
+        ),
+    ],
+)

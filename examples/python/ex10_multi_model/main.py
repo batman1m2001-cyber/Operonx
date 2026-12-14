@@ -196,3 +196,21 @@ def main_flow():
     judged = ensemble(query=fields["query"])
     out = egress(item=judged["content"])
     START >> request >> fields >> compared >> routed >> balanced >> guarded >> judged >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:APP"`.
+from operonx.app import Application, Service, http  # noqa: E402
+
+APP = Application(
+    "ex10-multi-model",
+    services=[
+        Service(
+            "run",
+            http("POST", "/run"),
+            graph=main_flow,
+            description="The one main flow: payload in at ingress, answer out at egress.",
+        ),
+    ],
+)

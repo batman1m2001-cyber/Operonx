@@ -3,7 +3,7 @@
 The gates:
 
 * off by default: a service's run carries no script;
-* ``Service(replay=True)`` (or ``[[serve]] replay = true``): the run carries
+* ``Service(replay=True)``: the run carries
   every inbound item as a toy message, in order, stamped, and the
   connection's query — the same shape a playground session keeps;
 * text and JSON are kept; bytes, audio (as a codec says) and anything too
@@ -121,25 +121,11 @@ async def test_a_codec_decides_what_is_audio_and_audio_is_never_kept():
     assert "payload" not in str(md["replay_script"])
 
 
-def test_declared_in_python_and_in_the_manifest():
+def test_declared_in_python():
     spec = Service("chat", websocket("/ws/chat"), graph=echo_flow, max_inflight=8, replay=True)
     assert spec.options["replay"] is True and describe_service(spec)["replay"] is True
     quiet = Service("quiet", websocket("/ws/q"), graph=echo_flow, max_inflight=8)
     assert "replay" not in quiet.options and describe_service(quiet)["replay"] is False
-    m = Manifest.from_dict(
-        {
-            "serve": [
-                {
-                    "kind": "websocket",
-                    "path": "/ws/chat",
-                    "graph": "x:y",
-                    "max_inflight": 8,
-                    "replay": True,
-                }
-            ]
-        }
-    )
-    assert m.serves[0].options["replay"] is True
 
 
 @pytest.mark.parametrize(

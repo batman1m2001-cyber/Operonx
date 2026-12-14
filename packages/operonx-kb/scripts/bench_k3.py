@@ -174,16 +174,22 @@ async def ingest(project: Path, corpus: Path, llm_block: str) -> Dict[str, Any]:
 KBAPP = '''"""The K3 gate's knowledge base: its admin app and its search flow."""
 
 import operonx
+from operonx.app import Application, Service, asgi
 from operonx.kb.admin import kb_admin_app
 from operonx.kb.graphs import search_flow  # module level; mode etc. are the run's inputs
 
 operonx.bootstrap()  # ./resources.yaml: operonx serve loads none for an asgi service
-APP = kb_admin_app(llm="{llm}")
+ADMIN = kb_admin_app(llm="{llm}")
+APP = Application(
+    "kb_k3",
+    services=[Service("kb_admin", asgi("/kb", port={port}, host="127.0.0.1"), app=ADMIN)],
+)
 '''
 
 MANIFEST = """\
 [project]
 name = "kb_k3"
+app  = "kbapp:APP"
 
 [tracing]
 sinks = ["local"]
@@ -191,20 +197,12 @@ sinks = ["local"]
 [[graph]]
 name  = "search_flow"
 entry = "kbapp:search_flow"
-
-[[serve]]
-name = "kb_admin"
-kind = "asgi"
-path = "/kb"
-host = "127.0.0.1"
-port = {port}
-app  = "kbapp:APP"
 """
 
 
 def write_project(project: Path, port: int, llm: str, llm_block: str) -> None:
-    (project / "kbapp.py").write_text(KBAPP.format(llm=llm), encoding="utf-8")
-    (project / "operonx.toml").write_text(MANIFEST.format(port=port), encoding="utf-8")
+    (project / "kbapp.py").write_text(KBAPP.format(llm=llm, port=port), encoding="utf-8")
+    (project / "operonx.toml").write_text(MANIFEST, encoding="utf-8")
     faiss = f"  path: {project / 'kb' / 'vi_public.faiss'}"
     (project / "resources.yaml").write_text(resources(project, faiss, llm_block), encoding="utf-8")
     venv = project / ".venv"

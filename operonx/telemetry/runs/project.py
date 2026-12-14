@@ -216,12 +216,8 @@ def _sinks_in_use(
     for kind, table in (("services", tracing.services), ("jobs", tracing.jobs)):
         for name, sinks in table.items():
             out.extend((s, f"[tracing.{kind}.{name}]") for s in sinks)
-    # a [[serve]] / [[job]] block's own `trace =`, where no [tracing.*]
-    # entry overrides it
-    for block_key, table, label in (
-        ("serve", tracing.services, "[[serve]]"),
-        ("job", tracing.jobs, "[[job]]"),
-    ):
+    # a [[job]] block's own `trace =`, where no [tracing.*] entry overrides it
+    for block_key, table, label in (("job", tracing.jobs, "[[job]]"),):
         blocks = raw.get(block_key) or []
         for block in blocks if isinstance(blocks, list) else [blocks]:
             if not isinstance(block, dict) or "trace" not in block:
@@ -356,7 +352,7 @@ def project_stores(root: Any, env: Optional[Mapping[str, str]] = None) -> List[S
     """One :class:`StoreSource` per trace sink the project's ``operonx.toml``
     names in ``[tracing]`` — the project-wide list, every
     ``[tracing.services.<n>]`` and ``[tracing.jobs.<n>]``, and the
-    ``trace =`` of any ``[[serve]]`` / ``[[job]]`` block none of those
+    ``trace =`` of any ``[[job]]`` block none of those
     overrides — each sink once, in that order.
 
     ``env`` is the environment to resolve ``${VAR}`` in (default: this

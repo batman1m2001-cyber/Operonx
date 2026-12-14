@@ -72,9 +72,8 @@ inputs = { turn_id = 0 }
         "body, match",
         [
             ("[project]\n", "name is required"),
-            # `[[graph]]` is no longer required — a `[[serve]]` naming an
-            # entry point is enough — but a manifest with neither still has
-            # nothing anything could load.
+            # `[[graph]]` is no longer required — `[project] app` is enough —
+            # but a manifest with neither still has nothing anything could load.
             ('[project]\nname = "d"\n', "nothing to load"),
             # (a [[graph]] without a name is named by its entry, as core does)
             ('[project]\nname = "d"\n[[graph]]\nname = "f"\n', "no `entry`"),
@@ -268,15 +267,3 @@ entry = "deep_pkg.mod:VALUE"
         before = list(sys.path)
         m.graph("g").resolve(m.root)
         assert sys.path == before
-
-
-def test_operonx_triggers_are_known_kinds(tmp_path):
-    """A webhook or schedule service extracts: they are operonx's own transports."""
-    from operonx.ir.manifest import Manifest
-
-    (tmp_path / "operonx.toml").write_text(
-        '[project]\nname = "t"\n\n[[serve]]\nname = "mail"\nkind = "webhook"\ngraph = "main:flow"\npath = "/mail"\n\n'
-        '[[serve]]\nname = "tick"\nkind = "schedule"\ngraph = "main:flow"\nevery = "5m"\n'
-    )
-    m = Manifest.load(tmp_path)
-    assert [s.kind for s in m.serves] == ["webhook", "schedule"]

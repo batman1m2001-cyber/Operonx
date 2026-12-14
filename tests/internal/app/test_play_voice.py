@@ -83,35 +83,36 @@ def project(tmp_path, monkeypatch):
     name = f"voice_{uuid.uuid4().hex[:6]}"
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(PROJECT), encoding="utf-8")
     (tmp_path / "resources.yaml").write_text("trace_local:\n  default: {}\n", encoding="utf-8")
+    (tmp_path / f"{name}_app.py").write_text(
+        textwrap.dedent(f"""
+        from operonx.app import Application, Service, websocket
+
+        APP = Application(
+            "voicedemo",
+            services=[
+                Service("voice", websocket("/voice", port=8125), max_inflight=64,
+                        graph="{name}:voice_flow", playground="{name}:VOICE"),
+                Service("chat", websocket("/chat", port=8125), max_inflight=64,
+                        graph="{name}:chat_flow"),
+            ],
+        )
+    """),
+        encoding="utf-8",
+    )
     (tmp_path / "operonx.toml").write_text(
         textwrap.dedent(f"""
         [project]
         name = "voicedemo"
         trace = ["trace_local:default"]
+        app = "{name}_app:APP"
 
         [resources]
         overlay = "resources.yaml"
-
-        [[serve]]
-        name  = "voice"
-        kind  = "websocket"
-        path  = "/voice"
-        port  = 8125
-        max_inflight = 64
-        graph = "{name}:voice_flow"
-        playground = "{name}:VOICE"
-
-        [[serve]]
-        name  = "chat"
-        kind  = "websocket"
-        path  = "/chat"
-        port  = 8125
-        max_inflight = 64
-        graph = "{name}:chat_flow"
     """),
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
     real_get = ResourceHub.get
     monkeypatch.setattr(
         ResourceHub,
@@ -120,6 +121,7 @@ def project(tmp_path, monkeypatch):
     )
     yield name, tmp_path
     sys.modules.pop(name, None)
+    sys.modules.pop(f"{name}_app", None)
     ResourceHub.reset_instance()
 
 

@@ -196,3 +196,21 @@ def main_flow():
     approval = approval_flow(amount=fields["amount"])
     out = egress(item=approval["outcome"])
     START >> request >> fields >> receipt >> progress >> approval >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:APP"`.
+from operonx.app import Application, Service, http  # noqa: E402
+
+APP = Application(
+    "ex06-state-and-streaming",
+    services=[
+        Service(
+            "run",
+            http("POST", "/run"),
+            graph=main_flow,
+            description="The one main flow: payload in at ingress, answer out at egress.",
+        ),
+    ],
+)

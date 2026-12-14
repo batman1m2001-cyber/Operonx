@@ -169,3 +169,21 @@ def main_flow():
     modeled = llm_fallback(query=fields["query"])
     out = egress(item=modeled["content"])
     START >> request >> fields >> captured >> routed >> retried >> modeled >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:APP"`.
+from operonx.app import Application, Service, http  # noqa: E402
+
+APP = Application(
+    "ex08-error-handling",
+    services=[
+        Service(
+            "run",
+            http("POST", "/run"),
+            graph=main_flow,
+            description="The one main flow: payload in at ingress, answer out at egress.",
+        ),
+    ],
+)

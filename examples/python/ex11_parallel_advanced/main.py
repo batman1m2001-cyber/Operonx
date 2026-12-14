@@ -160,3 +160,21 @@ def main_flow():
     tolerant = partial_failure(items=fields["items"])
     out = egress(item=tolerant["results"])
     START >> request >> fields >> fanned >> each >> tolerant >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:APP"`.
+from operonx.app import Application, Service, http  # noqa: E402
+
+APP = Application(
+    "ex11-parallel-advanced",
+    services=[
+        Service(
+            "run",
+            http("POST", "/run"),
+            graph=main_flow,
+            description="The one main flow: payload in at ingress, answer out at egress.",
+        ),
+    ],
+)

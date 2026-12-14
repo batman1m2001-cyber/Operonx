@@ -13,12 +13,8 @@ from typing import Any, AsyncIterator
 
 import pytest
 
-from operonx.app.manifest import (
-    Manifest,
-    ManifestError,
-    ServeSpec,
-    _toml,  # the tomllib/tomli pick that ships
-)
+from operonx.app import Application, Service, asgi, http, websocket
+from operonx.app.manifest import ManifestError, ServeSpec
 from operonx.app.serve import (
     MemoryTransport,
     RunRequest,
@@ -34,47 +30,7 @@ from operonx.core.ops import op
 
 # -- manifest ------------------------------------------------------------
 
-MANIFEST = """
-[project]
-name = "demo"
-
-[[serve]]
-name = "call"
-kind = "websocket"
-path = "/ws/call"
-port = "${DEMO_PORT:9922}"
-graph = "demo.pipeline:main"
-session = "per_connection"
-max_inflight = 4000
-
-[[serve]]
-name = "predict"
-kind = "http"
-path = "/v1/predict"
-port = 8080
-graph = "demo.pipeline:predict"
-"""
-
-
-def test_a_manifest_parses_and_fills_in_what_it_leaves_out():
-    m = Manifest.from_dict(_toml.loads(MANIFEST))
-    call = m.serve("call")
-    assert call.graph == "demo.pipeline:main"
-    assert call.session == "per_connection"
-    assert call.port == 9922  # ${DEMO_PORT:9922} default applied
-    assert call.max_inflight == 4000
-    # http defaults to per_request without being told
-    assert m.serve("predict").session == "per_request"
-
-
-def test_graph_must_be_an_entry_point_not_a_name():
-    """A bare name used to mean "look it up in [[graph]]".
-
-    That indirection existed so `[[serve]]` had something to refer to. Now
-    serve names its entry point outright, and a name is just wrong.
-    """
-    with pytest.raises(ManifestError, match="not a `module:function`"):
-        Manifest.from_dict({"serve": [{"kind": "http", "path": "/x", "graph": "pipeline"}]})
+# Services are declared in Python (`[[serve]]` in operonx.toml was removed in operonx 2).
 
 
 def test_a_stream_kind_must_declare_a_bound():
@@ -86,28 +42,25 @@ def test_a_stream_kind_must_declare_a_bound():
     it is how `operonx.io.Channel` came to exist.
     """
     with pytest.raises(ManifestError, match="max_inflight"):
-        Manifest.from_dict({"serve": [{"kind": "websocket", "path": "/ws", "graph": "m:g"}]})
+        Service("ws", websocket("/ws"), graph="m:g")
 
 
 def test_asgi_mounts_an_app_and_takes_no_graph():
-    m = Manifest.from_dict(
-        {"serve": [{"name": "admin", "kind": "asgi", "path": "/", "app": "demo.admin:app"}]}
-    )
-    assert m.serve("admin").app == "demo.admin:app"
-    with pytest.raises(ManifestError, match="cannot also name a `graph`"):
-        Manifest.from_dict({"serve": [{"kind": "asgi", "app": "a:b", "graph": "m:g"}]})
+    spec = Service("admin", asgi("/"), app="demo.admin:app")
+    assert spec.app == "demo.admin:app"
+    with pytest.raises(ManifestError, match="cannot also take a graph"):
+        Service("admin", asgi("/"), app="a:b", graph="m:g")
 
 
 def test_endpoints_group_onto_listeners_by_address():
-    m = Manifest.from_dict(
-        {
-            "serve": [
-                {"name": "a", "kind": "http", "path": "/a", "port": 8080, "graph": "m:g"},
-                {"name": "b", "kind": "http", "path": "/b", "port": 8080, "graph": "m:g"},
-                {"name": "c", "kind": "http", "path": "/c", "port": 9090, "graph": "m:g"},
-            ]
-        }
-    )
+    m = Application(
+        "t",
+        services=[
+            Service("a", http("POST", "/a", port=8080), graph="m:g"),
+            Service("b", http("POST", "/b", port=8080), graph="m:g"),
+            Service("c", http("POST", "/c", port=9090), graph="m:g"),
+        ],
+    ).manifest
     listeners = m.listeners()
     assert len(listeners) == 2
     assert [s.name for s in listeners[("0.0.0.0", 8080)]] == ["a", "b"]
@@ -115,13 +68,12 @@ def test_endpoints_group_onto_listeners_by_address():
 
 def test_duplicate_routes_are_refused():
     with pytest.raises(ManifestError, match="both serve"):
-        Manifest.from_dict(
-            {
-                "serve": [
-                    {"name": "a", "kind": "http", "path": "/x", "graph": "m:g"},
-                    {"name": "b", "kind": "http", "path": "/x", "graph": "m:g"},
-                ]
-            }
+        Application(
+            "t",
+            services=[
+                Service("a", http("POST", "/x"), graph="m:g"),
+                Service("b", http("POST", "/x"), graph="m:g"),
+            ],
         )
 
 

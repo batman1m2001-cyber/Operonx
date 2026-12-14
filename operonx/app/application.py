@@ -54,7 +54,7 @@ class GraphRef:
     name: str
     entry: str
     used_by: Tuple[str, ...] = field(default_factory=tuple)
-    #: A variant's bound parameters (see `[serve.variants]`); empty otherwise.
+    #: A variant's bound parameters (see `Service(variants=...)`); empty otherwise.
     bind: Dict[str, Any] = field(default_factory=dict, compare=False)
     #: The graph object itself when the application was declared in Python.
     graph: Any = field(default=None, compare=False, repr=False)

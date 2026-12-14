@@ -98,10 +98,27 @@ def project(tmp_path, monkeypatch):
     """),
         encoding="utf-8",
     )
+    # the services, declared in Python; their graphs named as `module:attr`, so
+    # loading the application imports the declaration and not the pipeline
+    (tmp_path / f"{name}_app.py").write_text(
+        textwrap.dedent(f"""
+        from operonx.app import Application, Service, http
+
+        APP = Application(
+            "demo",
+            services=[
+                Service("score", http("POST", "/score", port=8123), graph="{name}:score_flow"),
+                Service("echo", http("POST", "/echo", port=8123), graph="{name}:other_flow"),
+            ],
+        )
+    """),
+        encoding="utf-8",
+    )
     (tmp_path / "operonx.toml").write_text(
         textwrap.dedent(f"""
         [project]
         name = "demo"
+        app  = "{name}_app:APP"
 
         [resources]
         overlay = "resources.yaml"
@@ -109,26 +126,14 @@ def project(tmp_path, monkeypatch):
         [[graph]]
         name  = "other"
         entry = "{name}:other_flow"
-
-        [[serve]]
-        name  = "score"
-        kind  = "http"
-        path  = "/score"
-        port  = 8123
-        graph = "{name}:score_flow"
-
-        [[serve]]
-        name  = "echo"
-        kind  = "http"
-        path  = "/echo"
-        port  = 8123
-        graph = "{name}:other_flow"
     """),
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
     yield name, tmp_path
     sys.modules.pop(name, None)
+    sys.modules.pop(f"{name}_app", None)
     from operonx.core.registry import ResourceHub
 
     ResourceHub.reset_instance()

@@ -1,7 +1,7 @@
 # 18 · Variants — one door, one compiled graph per caller kind
 
 ```
-                              [serve.variants]
+                           Service(variants=...)
                        ┌── formal ── greet(style=formal, sign_off="Regards") ──► Operon
  POST /greet?variant=… ┤
                        └── casual ── greet(style=casual, sign_off="Cheers")  ──► Operon
@@ -10,7 +10,7 @@
 A door whose graph differs by caller — a callbot with one turn graph per
 agent, an API with one pipeline per tenant tier — used to have two bad
 options: one graph with a "which am I" input threaded through every op,
-or one `[[serve]]` per kind on separate paths. `[serve.variants]` is the
+or one service per kind on separate paths. `Service(variants=...)` is the
 third: the door's `graph` is one module-level `@graph` whose per-variant
 parts are its parameters, each variant binds them, `operonx serve` compiles one engine per variant at boot, and
 the request picks one with `?variant=` — before its parameters are bound,
@@ -50,9 +50,6 @@ src = ["src", "."]  # import roots: packages under src/, app.py at the root
 app = "app:APP"     # the declaration above
 ```
 
-The same door written in TOML — `[[serve]] graph = "greet.graph:greet"`
-with a `[serve.variants]` table of `module:attr` strings — is equivalent
-and still works; the Python form is what a reader of the project sees.
 A request that names no variant gets the first one declared (`formal`).
 One the door does not have is refused at the door (`400`, `"field":
 "variant"`) — no run is minted.

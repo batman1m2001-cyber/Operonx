@@ -7,7 +7,8 @@ cannot have quietly defined the interface.
 
 import pytest
 
-from operonx.app.manifest import Manifest, ServeSpec
+from operonx.app import Application, Service, http
+from operonx.app.manifest import ServeSpec
 from operonx.app.serve import egress, ingress
 from operonx.app.serve.app import build_app, engine_for
 from operonx.core import END, START, Operon, graph
@@ -139,26 +140,14 @@ admin_app = Starlette(
 
 
 def test_endpoints_on_one_port_share_a_listener():
-    m = Manifest.from_dict(
-        {
-            "serve": [
-                {
-                    "name": "a",
-                    "kind": "http",
-                    "path": "/a",
-                    "port": 8080,
-                    "graph": "tests.internal.app.serve.test_builtin_transports:loud_pipeline",
-                },
-                {
-                    "name": "b",
-                    "kind": "http",
-                    "path": "/b",
-                    "port": 8080,
-                    "graph": "tests.internal.app.serve.test_builtin_transports:loud_pipeline",
-                },
-            ]
-        }
-    )
+    loud = "tests.internal.app.serve.test_builtin_transports:loud_pipeline"
+    m = Application(
+        "t",
+        services=[
+            Service("a", http("POST", "/a", port=8080), graph=loud),
+            Service("b", http("POST", "/b", port=8080), graph=loud),
+        ],
+    ).manifest
     ((addr, specs),) = m.listeners().items()
     app = build_app(specs)
     with TestClient(app) as client:

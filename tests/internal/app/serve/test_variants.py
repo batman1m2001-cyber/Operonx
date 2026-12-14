@@ -1,7 +1,7 @@
-"""One door, several compiled graphs: `[serve.variants]`.
+"""One door, several compiled graphs: `Service(variants=...)`.
 
 A door whose graph has parameters that differ per caller — a callbot
-with one turn graph per agent — declares the variants in the manifest
+with one turn graph per agent — declares the variants on its service
 (each binds some of the module-level `@graph`'s parameters), gets one
 engine per variant at boot, and `on_session` names
 one per session with `RunRequest.variant`. The gate refuses a session
@@ -17,8 +17,8 @@ import uuid
 
 import pytest
 
-from operonx.app import Application, ManifestError
-from operonx.app.manifest import Manifest, ServeSpec, _toml
+from operonx.app import Application, ManifestError, Service, http
+from operonx.app.manifest import Manifest, ServeSpec
 from operonx.app.serve import MemoryTransport, RunRequest, ServeRunner, egress, ingress
 from operonx.app.serve.app import compile_graph
 from operonx.core import END, START, Operon, graph
@@ -26,47 +26,14 @@ from operonx.core.ops import op
 
 # -- the manifest --------------------------------------------------------
 
-MANIFEST = """
-[project]
-name = "demo"
-src  = ["src"]
-
-[[serve]]
-name = "call"
-kind = "http"
-path = "/call"
-port = 8080
-graph = "demo.call:styled"
-[serve.variants]
-loud  = { style = "demo.styles:LOUD",  suffix = "!" }
-quiet = { style = "demo.styles:QUIET", suffix = "." }
-"""
-
-
-def test_variants_parse_as_a_table_of_bindings():
-    m = Manifest.from_dict(_toml.loads(MANIFEST))
-    assert m.src == ("src",)
-    call = m.serve("call")
-    assert call.variants == {
-        "loud": {"style": "demo.styles:LOUD", "suffix": "!"},
-        "quiet": {"style": "demo.styles:QUIET", "suffix": "."},
-    }
+def test_src_is_read_from_the_project_table():
+    assert Manifest.from_dict({"project": {"name": "x", "src": ["src"]}}).src == ("src",)
     assert Manifest.from_dict({"project": {"name": "x"}}).src == (".",)
 
 
-def test_variants_must_be_tables_and_never_on_an_asgi_mount():
-    with pytest.raises(ManifestError, match="must be a table of the graph's parameters"):
-        Manifest.from_dict(
-            {"serve": [{"name": "c", "kind": "http", "graph": "a:b", "variants": {"x": 1}}]}
-        )
-    with pytest.raises(ManifestError, match="non-empty table"):
-        Manifest.from_dict(
-            {"serve": [{"name": "c", "kind": "http", "graph": "a:b", "variants": {}}]}
-        )
-    with pytest.raises(ManifestError, match="asgi.*cannot have variants"):
-        Manifest.from_dict(
-            {"serve": [{"name": "c", "kind": "asgi", "app": "a:b", "variants": {"x": {}}}]}
-        )
+def test_a_variant_must_be_a_mapping_of_parameters():
+    with pytest.raises(ManifestError, match="must be a mapping of parameters"):
+        Service("c", http("POST", "/c"), graph="a:b", variants={"x": 1})
 
 
 # -- the graph -----------------------------------------------------------
@@ -221,28 +188,36 @@ def project(tmp_path, monkeypatch):
     src.mkdir()
     (src / f"{name}.py").write_text(textwrap.dedent(PROJECT), encoding="utf-8")
     (src / "styles.py").write_text(textwrap.dedent(STYLES), encoding="utf-8")
-    (tmp_path / "operonx.toml").write_text(
+    (tmp_path / f"{name}_app.py").write_text(
         textwrap.dedent(f"""
-        [project]
-        name = "door"
-        src  = ["src"]
+        from operonx.app import Application, Service, http
 
-        [[serve]]
-        name  = "call"
-        kind  = "http"
-        path  = "/call"
-        port  = 8124
-        graph = "{name}:pipeline"
-        on_session = "{name}:open_call"
-        [serve.variants]
-        loud  = {{ style = "styles:LOUD",  suffix = "!" }}
-        quiet = {{ style = "styles:QUIET", suffix = "." }}
+        APP = Application(
+            "door",
+            services=[
+                Service(
+                    "call",
+                    http("POST", "/call", port=8124),
+                    graph="{name}:pipeline",
+                    on_session="{name}:open_call",
+                    variants={{
+                        "loud": {{"style": "styles:LOUD", "suffix": "!"}},
+                        "quiet": {{"style": "styles:QUIET", "suffix": "."}},
+                    }},
+                )
+            ],
+        )
     """),
+        encoding="utf-8",
+    )
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "door"\nsrc  = ["src", "."]\napp  = "{name}_app:APP"\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
     yield name, tmp_path
     sys.modules.pop(name, None)
+    sys.modules.pop(f"{name}_app", None)
     sys.modules.pop("styles", None)
     sys.path[:] = [p for p in sys.path if not p.startswith(str(tmp_path))]
 

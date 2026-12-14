@@ -1,6 +1,6 @@
 """Transport lookup: a registered name, or an import path to your own.
 
-`kind` in a `[[serve]]` block resolves through here. Built-ins register
+A service's listener `kind` resolves through here. Built-ins register
 under short names because most projects want a WebSocket and nobody should
 write a handshake twice; a project's own transport registers the same way,
 or is named outright as ``module:Class`` and needs no registration at all.
@@ -26,7 +26,7 @@ def register_transport(name: str, factory: Callable[..., Any], *, replace: bool 
     """Register a transport under a short `kind` name.
 
     Args:
-        name: What `[[serve]] kind = "..."` will say.
+        name: The listener kind a service will name.
         factory: Called with the :class:`~operonx.app.manifest.ServeSpec`
             and returns a :class:`~operonx.app.serve.protocol.Transport`.
         replace: Permit overwriting an existing name. Off by default so a

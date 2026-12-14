@@ -271,6 +271,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   op's own error cell, as on any op. The judges (`judge`, `llm_judge`, `pairwise`)
   report such a failure from the run's `"$errors"` (`"grade: ValidatorError: ..."`);
   their version changes, so cached verdicts are judged again.
+- **`[[serve]]` in `operonx.toml`** (deprecated since 1.19). A service is declared in
+  Python: `Service(...)` in the `Application` that `[project] app` names, or `ServiceOp`
+  in an `@operon`. A file that still has a `[[serve]]` block is refused at load with a
+  `ManifestError` that says what to write instead (`operonx.app.manifest.SERVE_REMOVED`).
+  The examples ex01–ex16 now declare their service in `main.py` (`APP`). `[project]
+  middleware` and `on_startup` in the file now reach the application's services when the
+  application declares none. Error labels say `service 'name'` where they said
+  `[[serve]] 'name'`; `operonx serve --only` names a service.
 - **`Operon.serve()`**, the one-endpoint form. A service is declared: `ServiceOp` in
   an `@operon`, or `Service` in an `Application`.
 - **`Service(session=...)`**: it was only printed. A websocket is one run per

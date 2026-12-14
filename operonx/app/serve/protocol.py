@@ -94,7 +94,7 @@ class RunRequest:
 
     Returning ``None`` from the hook refuses the connection.
 
-    ``variant`` names one of the door's ``[serve.variants]`` — the compiled
+    ``variant`` names one of the door's variants (``Service(variants=...)``) — the compiled
     graph this session runs. Required when the door declares variants,
     refused when it names one the door does not have.
     """

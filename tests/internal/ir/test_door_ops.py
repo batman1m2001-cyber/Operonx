@@ -55,18 +55,17 @@ def graph(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("door_ops")
     tag = uuid.uuid4().hex[:6]
     (tmp_path / f"flow_{tag}.py").write_text(textwrap.dedent(FLOW), encoding="utf-8")
-    (tmp_path / "operonx.toml").write_text(
+    (tmp_path / f"app_{tag}.py").write_text(
         textwrap.dedent(f"""
-        [project]
-        name = "door_ops"
+        from operonx.app import Application, Service, http
+        from flow_{tag} import echo
 
-        [[serve]]
-        name  = "echo"
-        kind  = "http"
-        path  = "/echo"
-        graph = "flow_{tag}:echo"
+        APP = Application("door_ops", services=[Service("echo", http("POST", "/echo"), graph=echo)])
         """),
         encoding="utf-8",
+    )
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "door_ops"\napp = "app_{tag}:APP"\n', encoding="utf-8"
     )
     return extract_project(Manifest.load(tmp_path))["graphs"][0]
 

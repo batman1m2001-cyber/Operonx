@@ -1,8 +1,8 @@
 """The application declared in Python.
 
-`Service(...)` builds the same `ServeSpec` a `[[serve]]` block parses to,
-with the graph, the hooks and the bound objects in hand instead of
-`module:attr` strings; `Application(name, services=, jobs=)` is the
+`Service(...)` builds the `ServeSpec` every service is (`[[serve]]` in
+operonx.toml was removed in operonx 2), with the graph, the hooks and the
+bound objects in hand; `Application(name, services=, jobs=)` is the
 composition root over them; `operonx.toml` can point at that object with
 `[project] app` so the CLIs and the studio find it the usual way. The
 graph's signature is the door's contract; a door op declares itself;
@@ -548,21 +548,3 @@ def test_serve_runs_a_pooled_listener_as_worker_processes(tmp_path):
     time.sleep(1)
     with socket.socket() as s:
         assert s.connect_ex(("127.0.0.1", port)) != 0  # the workers went with it
-
-
-def test_the_toml_block_says_the_same():
-    from operonx.app.manifest import Manifest
-
-    base = {"name": "c", "kind": "websocket", "path": "/ws", "graph": "a:b", "max_inflight": 4}
-    spec = Manifest.from_dict(
-        {"serve": [{**base, "workers": 3, "on_startup": ["app.startup:warm"]}]}
-    ).serve("c")
-    assert spec.workers == 3 and spec.on_startup == ("app.startup:warm",)
-    with pytest.raises(ManifestError, match="`inputs` is gone"):
-        Manifest.from_dict({"serve": [{**base, "inputs": ["x"]}]})
-    with pytest.raises(ManifestError, match='`ingress` is gone — .*@op\\(door="ingress"\\)'):
-        Manifest.from_dict({"serve": [{**base, "ingress": ["src"]}]})
-    with pytest.raises(ManifestError, match="workers 0"):
-        Manifest.from_dict({"serve": [{**base, "workers": 0}]})
-    with pytest.raises(ManifestError, match="not a `module:attr`"):
-        Manifest.from_dict({"serve": [{**base, "on_startup": ["warm"]}]})

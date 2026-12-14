@@ -149,9 +149,10 @@ def test_the_build_fills_env_example_names_with_their_value_there(tmp_path, monk
 
 
 def test_a_project_its_manifest_alone_describes_builds_a_graph_that_names_a_resource():
-    """ex03 has no `[project] app`: an operonx.toml, a `[[serve]]` and a resources.yaml. Its graph
-    names `llm:gpt-4o-mini`, and the build said "ResourceHub not initialized" — only a declared
-    application was made importable and given its resources before its graphs were built."""
+    """ex03: an operonx.toml, its application and a resources.yaml. Its graph names
+    `llm:gpt-4o-mini`, and the build said "ResourceHub not initialized" when ex03 had no
+    `[project] app` — only a declared application was made importable and given its resources
+    before its graphs were built. ([[serve]] is gone, so ex03 declares its service in Python.)"""
     root = Path(__file__).resolve().parents[3] / "examples" / "python" / "ex03_llm_chat"
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
     got = subprocess.run(

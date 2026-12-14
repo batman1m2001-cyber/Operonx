@@ -42,7 +42,7 @@ graph and the store lists on both sides go only once the studio reads the new on
 | `ir_version` | `2` (`1` until operonx 2, step 3) |
 | `project`, `description` | from `operonx.toml` `[project]` |
 | `graphs` | one per graph: `name`, `entry` (`module:attr`), `description` (the docstring's first paragraph), `inputs`, `nodes`, `edges`, `entries`, `exits`, `finals`, `exports`, `variants` |
-| `serves` | the manifest's `[[serve]]` blocks (deprecated in favour of `services`) |
+| `serves` | always empty since operonx 2 (`[[serve]]` was removed; see `services`) |
 | `application`, `services`, `jobs` | `operonx.app.Application.describe()`: what the project serves and runs |
 | `resources` | `keys` (declared resource names), `details` (per resource: category and non-secret fields, `${VAR}` references kept as written), `env` (`required` names, `optional` names with their defaults) |
 | `stores` | every store an op reads or writes, and every `Store` the project declares: `name`, `description`, `readers`, `writers` (each `{graph or job, op}`) |

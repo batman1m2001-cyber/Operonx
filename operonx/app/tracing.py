@@ -19,8 +19,7 @@ resolved through the hub exactly as ``trace=[...]`` entries are.
 Precedence, most specific first:
 
 1. ``[tracing.services.<name>]`` / ``[tracing.jobs.<name>]``;
-2. the service's or job's own ``trace=`` (Python, or ``trace =`` on its
-   ``[[serve]]`` / ``[[job]]`` block);
+2. the service's or job's own ``trace=``;
 3. ``[tracing] sinks``;
 4. ``Application(trace=...)`` (or ``[project] trace``);
 5. the built-in default: a job records locally, a service traces nothing.

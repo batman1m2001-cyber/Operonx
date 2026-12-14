@@ -226,8 +226,8 @@ def Service(  # noqa: N802 — reads as a declaration
     body: Any = None,
     **options: Any,
 ) -> ServeSpec:
-    """One endpoint, as :class:`ServeSpec` — the same record ``[[serve]]``
-    parses to, with objects where the manifest has ``module:attr``.
+    """One endpoint, as :class:`ServeSpec` — the record ``operonx serve``,
+    the studio and the IR read.
 
     ``graph`` is a module-level ``@graph`` (``variants`` bind its parameters), ``app`` an
     ASGI app for an ``asgi`` listener. ``on_startup`` hooks run before the
@@ -714,6 +714,11 @@ def load_declared(manifest: Any) -> Any:
         graphs=obj.manifest.graphs or manifest.graphs,
         fixtures={**manifest.fixtures, **obj.manifest.fixtures},
         resources_overlay=obj.manifest.resources_overlay or manifest.resources_overlay,
+        # `[project] middleware` / `on_startup` in the file reach the object's
+        # services when the object declares none (a service is declared in
+        # Python only since operonx 2, so the file's keys apply here)
+        middleware=obj.manifest.middleware or manifest.middleware,
+        on_startup=obj.manifest.on_startup or manifest.on_startup,
         jobs_dir=manifest.jobs_dir,
         queues=manifest.queues,
     )

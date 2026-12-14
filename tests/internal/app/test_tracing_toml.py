@@ -75,68 +75,6 @@ def _manifest(text: str) -> Manifest:
     return Manifest.from_dict(_toml.loads(textwrap.dedent(text)))
 
 
-TOML_APP = """
-[project]
-name = "callbot"
-
-[tracing]
-sinks = ["local", "trace_langfuse:edupia", "trace_clickhouse:default"]
-
-[tracing.services.call]
-sinks = ["local", "trace_langfuse:edupia"]
-
-[[serve]]
-name  = "call"
-kind  = "http"
-path  = "/call"
-graph = "pipeline:call"
-
-[[serve]]
-name  = "admin"
-kind  = "http"
-path  = "/admin"
-graph = "pipeline:admin"
-trace = ["trace_local:default"]
-"""
-
-
-# -- parsing and the precedence, in a toml-only application ----------------------
-
-
-def test_tracing_is_parsed_and_settles_every_service_and_job():
-    m = _manifest(TOML_APP)
-    assert m.tracing.sinks == ("local", "trace_langfuse:edupia", "trace_clickhouse:default")
-    assert m.tracing.services == {"call": ("local", "trace_langfuse:edupia")}
-    assert m.tracing.jobs == {}
-    # the override beats the project-wide list
-    assert m.serve("call").options["trace"] == ["local", "trace_langfuse:edupia"]
-    # the service's own `trace =` beats the project-wide list
-    assert m.serve("admin").options["trace"] == ["trace_local:default"]
-
-    d = Application(m).describe()
-    by = {s["name"]: (s["sinks"], s["sinks_from"]) for s in d["services"]}
-    assert by == {
-        "call": (["local", "trace_langfuse:edupia"], "[tracing.services.call]"),
-        "admin": (["trace_local:default"], "service"),
-    }
-    assert d["jobs"] == []  # jobs are declared in Python only
-
-
-def test_with_no_tracing_anywhere_a_service_is_untraced_and_a_job_records_locally():
-    m = _manifest("""
-    [project]
-    name = "x"
-    [[serve]]
-    name = "a"
-    kind = "http"
-    path = "/a"
-    graph = "m:f"
-    """)
-    assert "trace" not in m.serve("a").options
-    d = Application(m).describe()
-    assert (d["services"][0]["sinks"], d["services"][0]["sinks_from"]) == ([], "default")
-
-
 # -- precedence with an application declared in Python ----------------------------
 
 MODULE = """
@@ -420,19 +358,35 @@ def test_a_job_traced_to_local_records_under_the_project(tmp_path, monkeypatch, 
 
 # -- validation at load ---------------------------------------------------------------
 
-BASE = """
-[project]
-name = "x"
-[[serve]]
-name  = "call"
-kind  = "http"
-path  = "/call"
-graph = "m:f"
-[[serve]]
-name = "admin"
-kind = "asgi"
-path = "/admin"
-app  = "m:app"
+BASE_MODULE = """
+from operonx.app import Application, Service, asgi, http
+from operonx.core import END, START, graph, op
+
+
+@op
+def one() -> dict:
+    return {"n": 1}
+
+
+@graph
+def flow():
+    o = one()
+    START >> o >> END
+
+
+async def admin_app(scope, receive, send):
+    pass
+
+
+APP = Application(
+    "x",
+    services=[
+        Service("call", http("POST", "/call"), graph=flow),
+        Service("admin", asgi("/admin"), app=admin_app),
+    ],
+    resources=None,
+    src=["."],
+)
 """
 
 
@@ -497,11 +451,17 @@ app  = "m:app"
         ),
     ],
 )
-def test_a_mistake_in_tracing_fails_at_load_naming_the_key(tmp_path, tracing, match):
+def test_a_mistake_in_tracing_fails_at_load_naming_the_key(
+    tmp_path, monkeypatch, unimport, tracing, match
+):
+    name = f"tr_{uuid.uuid4().hex[:8]}"
+    (tmp_path / f"{name}.py").write_text(BASE_MODULE, encoding="utf-8")
     path = tmp_path / "operonx.toml"
-    path.write_text(BASE + tracing, encoding="utf-8")
+    path.write_text(f'[project]\nname = "x"\napp = "{name}:APP"\n' + tracing, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
     with pytest.raises(ManifestError, match=match) as err:
-        Manifest.from_file(path)
+        Application.find(tmp_path)
     assert str(path) in str(err.value)
 
 
@@ -630,15 +590,15 @@ def test_a_sink_missing_from_resources_fails_before_a_job_runs(tmp_path, monkeyp
 # -- what the operator reads ------------------------------------------------------------
 
 
-def test_serve_list_shows_each_services_sinks(tmp_path, capsys):
+def test_serve_list_shows_each_services_sinks(tmp_path, monkeypatch, unimport, capsys):
     from operonx.cli.serve import main
 
-    path = tmp_path / "operonx.toml"
-    path.write_text(TOML_APP, encoding="utf-8")
-    assert main(["-f", str(path), "--list"]) == 0
+    tracing = '[tracing.services.call]\nsinks = ["local", "trace_langfuse:edupia"]\n'
+    _project(tmp_path, monkeypatch, tracing=tracing, app=["trace_local:default"])
+    assert main(["-f", str(tmp_path / "operonx.toml"), "--list"]) == 0
     out = capsys.readouterr().out
     assert "sinks: local, trace_langfuse:edupia  ([tracing.services.call])" in out
-    assert "sinks: trace_local:default  (service)" in out
+    assert "sinks: trace_local:default  (application)" in out
 
 
 def test_run_list_shows_each_jobs_sinks(tmp_path, monkeypatch, unimport, capsys):
@@ -667,7 +627,7 @@ def test_describe_names_a_consumer_object_by_its_type(tmp_path):
 
 
 def test_a_manifest_without_tracing_has_none():
-    assert _manifest(BASE).tracing is None
+    assert _manifest('[project]\nname = "x"\n').tracing is None
 
 
 def test_the_start_check_does_not_cache_a_sink_before_its_category_registers(tmp_path):

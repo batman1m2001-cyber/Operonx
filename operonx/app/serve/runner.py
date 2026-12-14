@@ -53,7 +53,7 @@ def body_of(spec: ServeSpec) -> Optional[Tuple[list, Dict[str, Any]]]:
     ref = spec.options.get("body")
     if ref is None:
         return None
-    where = f"[[serve]] {spec.name!r} body"
+    where = f"service {spec.name!r} body"
     try:
         return body_contract(resolve_ref(ref, field=where), where)
     except TypeError as exc:
@@ -211,7 +211,7 @@ def _note_trace_id(session: Connection, handle: Any) -> None:
 
 
 class ServeRunner:
-    """Drives one `[[serve]]` entry: a transport, a graph, and its runs.
+    """Drives one service: a transport, a graph, and its runs.
 
     Each session becomes one run for ``per_connection``, which is the
     shape a phone call needs. ``per_request`` and ``per_message`` differ
@@ -235,12 +235,12 @@ class ServeRunner:
         self.spec = spec
         self.transport = transport if transport is not None else resolve_transport(spec.kind)(spec)
         self._on_session = (
-            resolve_ref(spec.on_session, field=f"[[serve]] {spec.name!r} on_session")
+            resolve_ref(spec.on_session, field=f"service {spec.name!r} on_session")
             if spec.on_session
             else None
         )
         self._on_close = (
-            resolve_ref(spec.on_close, field=f"[[serve]] {spec.name!r} on_close")
+            resolve_ref(spec.on_close, field=f"service {spec.name!r} on_close")
             if spec.on_close
             else None
         )

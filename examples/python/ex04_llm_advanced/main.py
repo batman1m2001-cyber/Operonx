@@ -199,3 +199,21 @@ def main_flow():
     turn = multi_turn(history=[], message=fields["message"])
     out = egress(item=turn["new_history"])
     START >> request >> fields >> sentiment >> tools >> turn >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:APP"`.
+from operonx.app import Application, Service, http  # noqa: E402
+
+APP = Application(
+    "ex04-llm-advanced",
+    services=[
+        Service(
+            "run",
+            http("POST", "/run"),
+            graph=main_flow,
+            description="The one main flow: payload in at ingress, answer out at egress.",
+        ),
+    ],
+)

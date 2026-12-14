@@ -216,34 +216,13 @@ class TestResumeRoute:
         assert graphs["resumer"]["used_by"] == ["serve:agent.resume"]
         assert graphs["starter"]["used_by"] == ["serve:agent"]
 
-    def test_the_toml_block_says_the_same(self):
-        spec = Manifest.from_dict(
-            {
-                "serve": [
-                    {
-                        "name": "agent",
-                        "kind": "http",
-                        "path": "/agent/",
-                        "graph": f"{__name__}:starter",
-                        "resume": f"{__name__}:resumer",
-                    }
-                ]
-            }
-        ).serve("agent")
-        assert spec.resume == f"{__name__}:resumer" and "resume" not in spec.options
-        assert spec.resume_spec().path == "/agent/resume"
-        with TestClient(build_app((spec,))) as client:
-            assert client.post("/agent/resume", json=1).json() == {"resumed": 1}
-
     def test_only_an_http_door_takes_one(self):
         with pytest.raises(ManifestError, match="resume=.*http.*websocket door resumes"):
             Service("w", websocket("/w"), graph=starter, resume=resumer, max_inflight=4)
         with pytest.raises(ManifestError, match="resume.*variants"):
             Service("v", http("POST", "/v"), graph=starter, resume=resumer, variants={"a": {}})
         with pytest.raises(ManifestError, match="resume.*not a `module:attr`"):
-            Manifest.from_dict(
-                {"serve": [{"name": "a", "kind": "http", "graph": "a:b", "resume": "nope"}]}
-            )
+            Service("a", http("POST", "/a"), graph="a:b", resume="nope")
 
 
 def test_a_session_says_whether_its_peer_reads_a_stream():

@@ -1,6 +1,6 @@
 """The door's graph: one module-level `@graph`, its per-variant parts as parameters.
 
-`[serve.variants]` binds `style` and `sign_off` once per variant; `operonx serve`
+`Service(variants=...)` binds `style` and `sign_off` once per variant; `operonx serve`
 compiles one engine per variant. Nothing inside the graph reads a "which variant am
 I" flag: the bound values are the variant.
 """

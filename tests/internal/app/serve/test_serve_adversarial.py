@@ -319,34 +319,6 @@ async def test_on_session_returning_a_non_runrequest_is_named_and_refused(bad):
 # -- manifests that should be refused at parse ---------------------------
 
 
-@pytest.mark.parametrize(
-    "block, match",
-    [
-        ({"kind": "http", "path": "/x", "graph": "m:g", "port": "nine"}, "not a number"),
-        ({"kind": "http", "path": "/x", "graph": "m:g", "port": 99999}, "1-65535"),
-        ({"kind": "http", "path": "/x", "graph": "m:g", "port": 0}, "1-65535"),
-        (
-            {"kind": "http", "path": "/x", "graph": "m:g", "session": "per_banana"},
-            "expected one of",
-        ),
-        (
-            {"kind": "websocket", "path": "/x", "graph": "m:g", "max_inflight": -5},
-            "positive integer",
-        ),
-        ({"kind": "http", "path": "/x", "graph": "not-an-entry"}, "not a `module:function`"),
-        ({"kind": "http", "path": "/x"}, "has no `graph`"),
-        ({"path": "/x", "graph": "m:g"}, "has no `kind`"),
-    ],
-)
-def test_bad_serve_blocks_are_refused_at_parse(block, match):
-    """At parse, not at bind: an OSError from inside the event loop after
-    everything else has started is a much worse way to learn this."""
-    from operonx.app.manifest import Manifest, ManifestError
-
-    with pytest.raises(ManifestError, match=match):
-        Manifest.from_dict({"serve": [block]})
-
-
 # -- import paths that name themselves -----------------------------------
 
 
@@ -358,14 +330,14 @@ def test_every_unresolvable_reference_names_the_manifest_entry():
     """
     from operonx.app.serve.app import build_app, engine_for
 
-    with pytest.raises(ImportError, match=r"\[\[serve\]\] 't' graph"):
+    with pytest.raises(ImportError, match=r"service 't' graph"):
         engine_for(spec(name="t", kind="http", graph="no.such.module:g"))
 
-    with pytest.raises(ImportError, match=r"\[\[serve\]\] 't' graph"):
+    with pytest.raises(ImportError, match=r"service 't' graph"):
         engine_for(spec(name="t", kind="http", graph="operonx.app.serve:NotThere"))
 
     with pytest.raises(TypeError, match="is not a @graph"):
         engine_for(spec(name="t", kind="http", graph="operonx.app.manifest:MANIFEST_FILENAME"))
 
-    with pytest.raises(ImportError, match=r"\[\[serve\]\] 'a' app"):
+    with pytest.raises(ImportError, match=r"service 'a' app"):
         build_app((ServeSpec(name="a", kind="asgi", path="/", app="no.mod:app"),))

@@ -2,7 +2,7 @@
 
 `resolve_value` used to take any object with a ``name`` attribute for an
 op reference, so a dataclass such as a loaded agent record — bound into
-a nested graph by a factory, the way `[serve.variants]` binds — became a
+a nested graph by a factory, the way `Service(variants=...)` binds — became a
 `Ref` to itself and failed the nested graph's scope check with a message
 about PARENT. Only ops, graphs and the PARENT marker are references.
 """

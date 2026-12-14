@@ -22,7 +22,7 @@ them: :meth:`Codec.to_door` turns a toy message into an ingress item,
 :meth:`Codec.from_door` an egress item into a toy message. The built-ins
 cover plain transports (http JSON, websocket text); a service whose
 protocol is its own declares ``Service(..., playground=MyCodec)`` (or
-``playground = "module:attr"`` in ``[[serve]]``). A door with no codec
+``Service(playground="module:attr")``). A door with no codec
 offers no toy. Session hooks can tell a playground session apart by
 ``session.meta["playground"]``.
 
@@ -274,7 +274,7 @@ def codec_for(spec: Any) -> Optional[Codec]:
     built-in for its transport, else None (no toy)."""
     declared = spec.options.get("playground")
     if declared:
-        obj = resolve_ref(declared, field=f"[[serve]] {spec.name!r} playground")
+        obj = resolve_ref(declared, field=f"service {spec.name!r} playground")
         return obj() if isinstance(obj, type) else obj
     make = BUILTIN_CODECS.get(spec.kind)
     return make() if make else None
@@ -628,7 +628,7 @@ class Bridge:
             try:
                 # a route with body= is filled by its own contract, not the feature graph's
                 graph_fn = resolve_ref(
-                    spec.options.get("body") or spec.graph, field=f"[[serve]] {spec.name!r} graph"
+                    spec.options.get("body") or spec.graph, field=f"service {spec.name!r} graph"
                 )
                 signature = inspect.signature(graph_fn).parameters
                 params = list(signature)
