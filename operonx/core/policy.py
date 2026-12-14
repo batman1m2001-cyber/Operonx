@@ -357,13 +357,35 @@ class Failed(TypedDict):
     kind: Optional[str]
 
 
+#: The kinds whose backend is a file on disk: a ``blob``'s local folder, and a job's record
+#: read as a ``store`` (``runs:<job>``). For them, and only them, a file error is typed.
+_FILE_KINDS = ("blob", "store")
+
+
+def _file_type(error: BaseException) -> Optional[str]:
+    """The type of a file error a ``blob`` or ``store`` block's backend raises: a file that is
+    not there is ``not_found``, one the process may not touch ``denied``, any other ``OSError``
+    (a disk gone, a share that does not answer) ``transport``. Read only for those kinds, so
+    a ``transform`` that opens a missing file stays ``internal``."""
+    if isinstance(error, FileNotFoundError):
+        return "not_found"
+    if isinstance(error, PermissionError):
+        return "denied"
+    if isinstance(error, OSError):
+        return "transport"
+    return None
+
+
 def failed_of(error: BaseException, *, attempts: int, block: str, kind: Optional[str]) -> Failed:
     """The :class:`Failed` value of *error*, which ended op *block*.
 
     Any exception a ``check`` raises is ``invalid``: a check judges data, and a
     rule that cannot be applied to it is the data's fault
-    (``V2_BLOCK_CONTRACTS.md``, ``check``)."""
+    (``V2_BLOCK_CONTRACTS.md``, ``check``). A file error of a ``blob`` or ``store``
+    block is typed by :func:`_file_type`."""
     found = "invalid" if kind == "check" else failure_type(error)
+    if found == "internal" and kind in _FILE_KINDS:
+        found = _file_type(error) or found
     text = str(error)
     name = type(error).__name__
     if found == "internal" or not text:

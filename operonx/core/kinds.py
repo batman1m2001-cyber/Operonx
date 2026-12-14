@@ -215,6 +215,7 @@ KINDS: Tuple[Kind, ...] = (
         ("put", "get", "list", "drop"),
         "Bytes: a file, a recording, an export.",
         resource_category="blob",
+        classes=(KindClass(f"{_PROV}.blob.BlobOp"),),
     ),
     Kind(
         "queue",

@@ -2,13 +2,14 @@
 
 This module provides plugins that extend operonx's ResourceHub
 to support LLM, embedding, reranking, decision, vector store, doc store,
-store, http, cache and auth resources.
+store, http, cache, blob and auth resources.
 
 All plugins auto-register on import via module-level register() calls.
 """
 
 from . import (  # noqa: F401
     auth_plugin,
+    blob_plugin,
     cache_plugin,
     decision_plugin,
     doc_store_plugin,
@@ -33,4 +34,5 @@ __all__ = [
     "store_plugin",
     "http_plugin",
     "cache_plugin",
+    "blob_plugin",
 ]

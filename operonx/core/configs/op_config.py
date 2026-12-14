@@ -16,6 +16,7 @@ OpType = Literal[
     "doc-fetch",
     "http",
     "cache",
+    "blob",
     # Node điều khiển luồng
     "branch",
     "interrupt",
