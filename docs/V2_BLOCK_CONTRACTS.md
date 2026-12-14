@@ -3,7 +3,11 @@
 **Status (2026-12-14):** proposed, waiting for the owner's approval. It details step 2 of
 `V2_BLOCKS_PLAN.md` (approved the same day). Nothing here is built. Revised the same day after the call
 bot's interrupt path and qc-snatcher's sentiment_agent were read against it: §1.8, `session`, `speech`,
-`reply`, `check`, `branch`, `flow`, `map`, `decide` and §10 changed (agreed by the owner).
+`reply`, `check`, `branch`, `graph`, `map`, `decide` and §10 changed (agreed by the owner).
+
+**Words.** The kind of a graph inside a graph is `graph` (it was `flow` in the first draft). "Flow" in
+the prose below means a `@graph`. The unit that runs is an `ExecOp`, and the project is the `Operon`:
+`V2_SYSTEM_PLAN.md` §2.
 
 **For whoever builds a block.** One section per kind: what it is for, its resource, how a project
 declares it, its ports, how it fails, and what it replaces in 1.57. Build a block from its section and
@@ -32,7 +36,7 @@ Their sections say *as today* and must be checked against the code before they a
 
 - Ports are `Param(type, required, default, description)`, as today. A port's description is required on
   library blocks: it is what a card shows.
-- Every block that touches the world (every kind but `transform`, `check`, `flow` and `branch`) has one more output, **`failed`**, described next.
+- Every block that touches the world (every kind but `transform`, `check`, `graph` and `branch`) has one more output, **`failed`**, described next.
 
 ### 1.3 Failing
 
@@ -131,14 +135,15 @@ Read in 1.57 for this: `app/declare.py` (`Listener`, `Service`), `app/doors.py`,
 the `Job` signature (`app/jobs/job.py:115`). The runtime under them (listeners, codecs, workers, the job
 runner and its record) is not changed by this section.
 
-**An entry is a trigger and a flow.** There are two, and they differ in one thing:
+**An entry is a trigger and an `ExecOp`.** There are two, both ops of the project's tree, wired in its
+`@operon` (`V2_SYSTEM_PLAN.md` §2):
 
 | entry | it is | keeps |
 |---|---|---|
-| `Service(name, trigger, flow)` | a flow that waits for callers: one run for each request or connection | as today |
-| `Job(name, flow, items=…)` | a flow run over a list, with a record, resume, `reduce` and retry for each item | as today |
+| `ServiceOp(name, trigger)` `>> ExecOp(graph)` | waits for callers: one run for each request or connection | as `Service` today |
+| `JobOp(name, items=…)` `>> ExecOp(graph)` | runs over a list when started, with a record, resume, `reduce` and retry for each item | as `Job` today |
 
-A clock that starts a flow belongs to a `Job` (`schedule=`), never to a `Service`; a timer inside a
+A clock that starts a run belongs to a `JobOp` (`schedule=`), never to a `ServiceOp`; a timer inside a
 running stream is a `trigger` node of that flow. Nothing else starts a flow.
 
 **A flow has one of two shapes** (as `app/doors.py` says today), and v2 names them by kind:
@@ -168,7 +173,8 @@ mark (the call bot's `receive_audio`, `play_frame`, `record_call`). In v2:
 | the door | route, method, codec, `sse`, `body=`, `input=`, `trace_id=` | on the trigger: `http(…)`, `websocket(…)`, `webhook(…)` |
 | load | `workers`, `max_inflight`, `concurrency` | `limits=Limits(…)` |
 | the studio | `description`, `key_ops`, `playground`, `replay` | `show=Show(…)` |
-| the run | `variants`, `resume`, `on_startup`, `trace` | on `Service`, as today |
+| the run | `trace`, retry, journal, concurrency | on the `ExecOp` |
+| the entry | `variants`, `resume` | on `ServiceOp`, as today. `on_startup` becomes ops before it in the `@operon` |
 
 `on_session`, `on_close` and `session=` go in 2.0, as 1.57 already warns: the flow's parameters are the
 connection's data, a `session` (§5) holds what a run shares, and `END >> block` closes it.
@@ -426,7 +432,7 @@ project's own block offered to an agent is not this kind; it keeps its own.
 | For | choosing the path |
 | Declared | `if_(…)` / `BranchOp(cases=…, default=…)`, as today |
 | New | **it joins.** `routed.join("name")` gives one value: the output of the arm that ran. The join is part of the branch node, not a node. An arm that does nothing needs no node; the join then gives the value named as its default, so a block after the join runs whichever arm ran (qc-snatcher's `apply_primary` writes its trace on the skipped arm too) |
-| New | **an arm may end the flow** with a result: `.end(result=…)`. It ends the flow the branch is in, as a `check` does (see `flow`) |
+| New | **an arm may end the flow** with a result: `.end(result=…)`. It ends the flow the branch is in, as a `check` does (see `graph`) |
 | Out | `target` (the arm taken), and each join |
 | Rule | the conditions are refs and literals, as today. A rule that needs code is a `check` before the branch, so the rule has a name on the picture (qc-snatcher's hangup hides seven rules in `gate_flags`) |
 | From 1.57 | `BranchOp`; the `skip_*`, `pick_*` and `merge_*` ops go |
@@ -441,7 +447,7 @@ project's own block offered to an agent is not this kind; it keeps its own.
 | Rule | it joins strictly: what follows runs once, after every item, whatever each item's flow did (ended early, failed, skipped). An item's flow never ends the outer flow. qc-snatcher's `turn_neighbours_fn` calls three stores by hand because a fan-out per turn once gave one END per turn |
 | From 1.57 | generators and `Ref.parallel`; qc-snatcher runs 7 cases side by side by hand |
 
-### `flow`
+### `graph`
 
 `@graph`, as today. New rule (B6): its shape does not depend on config read when it is built. A switch
 becomes a `branch` on an input of the run, or two named flows; prompt text that config chose becomes
@@ -467,7 +473,7 @@ and may turn the result over.
 | For | a rule on the data: yes or no, and why |
 | Declared | `@check def digit_count(text: str) -> bool` or `-> Verdict(ok, reason, result=None)`; `Verdict.fail(reason)` for a no that is an error |
 | Out | `ok`, `reason`; the data passes through unchanged |
-| When no | the flow it is in ends there with `result` as its outcome (see `flow`, ending early), unless `no` is wired to something. This replaces the `exit` constants |
+| When no | the flow it is in ends there with `result` as its outcome (see `graph`, ending early), unless `no` is wired to something. This replaces the `exit` constants |
 | When fail | `Verdict.fail` is `failed` with type `invalid`: the run fails unless `failed` is wired (§1.3). For a state that must not happen (qc-snatcher's `merge_sides` when both pools are empty), where 1.57 raises |
 | Rule | no I/O (B2), it does not change its input, and it writes no session state |
 | From 1.57 | bare ops (`is_suspicious`, `gate_digit_count`, mr-finance's `check`); `validators=` inside `LLMOp` stays, as part of the llm |

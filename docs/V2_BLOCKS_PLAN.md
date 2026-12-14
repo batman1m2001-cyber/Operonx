@@ -4,6 +4,10 @@
 are mocks (`docs/v2/figs.html` is their source). Agreed by the owner so far: the three hard rules, the
 two tiers of kinds, the agent as a shut composite, named store operations, and the release target.
 
+**Above the blocks** (agreed 2026-12-14, `V2_SYSTEM_PLAN.md` §2): the project is one tree of ops,
+`Operon` › zone › `ServiceOp` / `JobOp` › `ExecOp` › `GraphOp` › block. `ExecOp` is what `Operon(graph)`
+is in 1.57; the kind of a graph inside a graph is `graph`, where this page first said `flow`.
+
 **The ask.** Working on an operonx project costs too many tokens: the model reads the same standard
 knowledge again in every conversation, and a flow's picture does not show what the project really does.
 The owner wants (1) ops sorted into well-defined blocks, as in a system design diagram, instead of free
@@ -82,7 +86,7 @@ overlap: `memory` is the role, the database is the place.
 | | `tool` | call | `tool:*` (an outside tool server, MCP) | operonx-agents tools |
 | Control | `branch` | route | — | `BranchOp`/`if_`; joins are separate glue nodes |
 | | `map` | each | — | generators and `Ref.parallel`, no op |
-| | `flow` | run | — | `@graph` |
+| | `graph` | run | — | `@graph` |
 | | `human` | ask, approve | — | `InterruptOp` |
 | Guard | `check` | pass / fail | — | bare ops; `validators=` inside `LLMOp` |
 | | `guardrail` | pass / fail | `guard:*` | resource guards |
@@ -109,7 +113,7 @@ One question settles each pair. This table is part of the map a model always has
 | `trigger` (queue) / `queue` consume | Does it start a run, or take a message inside one? |
 | `tool` / `http` | Does an agent choose to call it, or does the flow always call it? |
 | `blob` / `store` | Bytes (a file) or rows (a record)? |
-| `flow` / `agent` | Is the path fixed, or does the model pick each step? |
+| `graph` / `agent` | Is the path fixed, or does the model pick each step? |
 | `transform` / `check` | Does it change the data, or only say yes or no? |
 
 ### 1b. The agent and the store (decided)
