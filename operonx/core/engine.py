@@ -563,8 +563,10 @@ def _summary(samples: List[float]) -> Dict[str, float]:
     }
 
 
-class Operon:
-    """Workflow execution engine.
+class ExecOp:
+    """Workflow execution engine: the unit of execution of operonx 2
+    (``docs/V2_SYSTEM_PLAN.md`` §2). One graph and how it runs; one start
+    is one run. ``Operon`` is its 1.x name, kept as a deprecated subclass.
 
     Operon takes a GraphOp and provides execution capabilities:
     - Builds and validates the graph structure
@@ -842,7 +844,7 @@ class Operon:
             if item == "project":
                 from operonx.app.tracing import project_sinks
 
-                resolved.extend(Operon._resolve_trace_consumers(project_sinks()))
+                resolved.extend(ExecOp._resolve_trace_consumers(project_sinks()))
             elif item == "local":
                 # The built-in local consumer, by the name `[tracing]` gives
                 # it: what a job records to when nothing is configured. Not a
@@ -876,7 +878,7 @@ class Operon:
         for op in graph._ops.values():
             yield op
             if isinstance(op, GraphOp):
-                yield from Operon._iter_all_ops(op)
+                yield from ExecOp._iter_all_ops(op)
 
     @property
     def schema(self) -> StateSchema:
@@ -2082,6 +2084,40 @@ class Operon:
 
     def __repr__(self) -> str:
         return f"<Operon engine='{self.name}' ops={len(self.graph._ops)}>"
+
+
+_OPERON_WARNED = False
+
+
+class _OldName(type):
+    """``isinstance(x, Operon)`` stays true of any ``ExecOp``, so a 1.x check
+    on an engine the library built still holds."""
+
+    def __instancecheck__(cls, obj: Any) -> bool:
+        return isinstance(obj, ExecOp)
+
+
+class Operon(ExecOp, metaclass=_OldName):
+    """Deprecated: the 1.x name of :class:`ExecOp`, kept through 2.x.
+    ``Operon(graph, ...)`` builds an ``ExecOp`` as it always built the
+    engine, and warns once per process (a ``DeprecationWarning``).
+    ``operonx migrate`` rewrites it."""
+
+    __slots__ = ()
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        global _OPERON_WARNED
+        if not _OPERON_WARNED:
+            _OPERON_WARNED = True
+            import warnings
+
+            warnings.warn(
+                "`Operon(graph)` is `ExecOp(graph)` in operonx 2; the name Operon is "
+                "deprecated (the project is an @operon now)",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        super().__init__(*args, **kwargs)
 
 
 def _with_outputs(step: Any, rel: str, outputs: Dict[str, Any]) -> Any:

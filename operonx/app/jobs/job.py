@@ -80,14 +80,14 @@ def _compile(
     ``journal`` its ``[durable]`` journal, taken by a graph without a door
     (a door's items come from a live connection no journal holds); an
     ``Operon`` given as is keeps its own."""
-    from operonx.core.engine import Operon, _ingress_of
+    from operonx.core.engine import ExecOp, _ingress_of
     from operonx.core.ops.graph import GraphOp
 
     if isinstance(g, str):
         from operonx.app.serve.registry import load_object
 
         g = load_object(g, field=f"job {job!r} {what}")
-    if isinstance(g, Operon):
+    if isinstance(g, ExecOp):
         return g
 
     def durable(graph: Any) -> dict:
@@ -96,7 +96,7 @@ def _compile(
         return {"journal": journal, "durability": durability}
 
     if isinstance(g, GraphOp):
-        return Operon(g, trace=trace, retry=retry, **durable(g))
+        return ExecOp(g, trace=trace, retry=retry, **durable(g))
     if callable(g) and getattr(g, "_operonx_graph", False):
         try:
             params = {p: None for p in inspect.signature(g).parameters}
@@ -105,9 +105,9 @@ def _compile(
         # Named after the graph explicitly: built inside `Operon(...)` it
         # would take its name from the code around this call.
         built = g(name=g.__name__, **params)
-        return Operon(built, params=params or None, trace=trace, retry=retry, **durable(built))
+        return ExecOp(built, params=params or None, trace=trace, retry=retry, **durable(built))
     raise TypeError(
-        f"job {job!r}: {what} is a {type(g).__name__}, not an Operon, a GraphOp "
+        f"job {job!r}: {what} is a {type(g).__name__}, not an ExecOp, a GraphOp "
         "or a module-level @graph"
     )
 

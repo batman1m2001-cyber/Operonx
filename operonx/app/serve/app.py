@@ -73,7 +73,7 @@ def compile_graph(
     as-is. A plain function that builds and returns a graph is refused:
     graphs are defined at module level (guide 05).
     """
-    from operonx.core import Operon
+    from operonx.core import ExecOp
 
     graph_fn = resolve_ref(entry, field=f"{where} graph")
     entry = ref_name(entry)
@@ -134,7 +134,7 @@ def compile_graph(
         if hasattr(graph_fn, "_ops") and _ingress_of(graph_fn) is None:
             kwargs["journal"] = durable.open()
             kwargs["durability"] = durable.durability
-    engine = Operon(graph_fn, **kwargs)
+    engine = ExecOp(graph_fn, **kwargs)
     if concurrency:
         engine.graph.concurrency = int(concurrency)
     # What a door's RunRequest must carry: the graph's signature is the

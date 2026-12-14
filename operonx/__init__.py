@@ -48,6 +48,7 @@ from operonx.core import (
     TRANSIENT,
     BranchOp,
     EmitOp,
+    ExecOp,
     Failed,
     FuncOp,
     GraphOp,
@@ -136,6 +137,7 @@ def _load_env_into_bootstrap() -> None:
 
 __all__ = [
     # Engine
+    "ExecOp",
     "Operon",
     # Core op types
     "GraphOp",

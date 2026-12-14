@@ -20,7 +20,7 @@ Example::
 """
 
 from operonx.core.configs import EdgeConfig, EdgeType
-from operonx.core.engine import ExecutionHandle, Operon
+from operonx.core.engine import ExecOp, ExecutionHandle, Operon
 from operonx.core.invoke import invoke
 from operonx.core.loggings import LOGGER
 from operonx.core.media import Media
@@ -77,6 +77,7 @@ from operonx.core.utils import Param
 
 __all__ = [
     # Engine
+    "ExecOp",
     "Operon",
     "ExecutionHandle",
     # Op base / markers

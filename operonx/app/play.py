@@ -378,11 +378,11 @@ def _conditions(raw: Any) -> Dict[str, Any]:
 def _split_consumers(trace: Any) -> Tuple[List[Any], List[Any]]:
     """A service's consumers as (local, remote): local ones write files or a
     run store in the project; the rest (Langfuse…) ship somewhere else."""
-    from operonx.core.engine import Operon
+    from operonx.core.engine import ExecOp
     from operonx.telemetry.consumers.local import LocalConsumer
     from operonx.telemetry.runs.base import RunStore
 
-    consumers = Operon._resolve_trace_consumers(trace)
+    consumers = ExecOp._resolve_trace_consumers(trace)
     local = [c for c in consumers if isinstance(c, (LocalConsumer, RunStore))]
     return local, [c for c in consumers if c not in local]
 
@@ -1006,7 +1006,7 @@ class Bridge:
             self.end({"sid": sid})
 
     async def _persona_line(self, llm: str, persona: str, history: List[Tuple[str, str]]) -> str:
-        from operonx.core import END, START, Operon
+        from operonx.core import END, START, ExecOp
         from operonx.core.ops.graph.graph_op import GraphOp
         from operonx.providers.ops import LLMOp
 
@@ -1030,7 +1030,7 @@ class Bridge:
                 temperature=0.7,
             )
             START >> node >> END
-        out = await Operon(g).run(inputs={})
+        out = await ExecOp(g).run(inputs={})
         if out.get("error"):
             raise RuntimeError(str(out["error"]))
         return str(out.get("content") or "").strip()

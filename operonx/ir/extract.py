@@ -1358,7 +1358,9 @@ def _built_graph(obj: Any) -> Any:
 
     if isinstance(obj, GraphOp):
         return obj
-    inner = getattr(obj, "graph", None) if type(obj).__name__ == "Operon" else None
+    from operonx.core import ExecOp
+
+    inner = getattr(obj, "graph", None) if isinstance(obj, ExecOp) else None
     return inner if isinstance(inner, GraphOp) else None
 
 

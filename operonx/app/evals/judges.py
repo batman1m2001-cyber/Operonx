@@ -128,11 +128,11 @@ class Judging:
 
     def engine(self, graph: Any) -> Any:
         """The engine that runs *graph*, traced to this eval's sinks."""
-        from operonx.core import Operon
+        from operonx.core import ExecOp
 
         got = self._shared.engines.get(id(graph))
         if got is None:
-            got = self._shared.engines[id(graph)] = Operon(graph, trace=self._shared.trace)
+            got = self._shared.engines[id(graph)] = ExecOp(graph, trace=self._shared.trace)
         return got
 
     def limit(self) -> Any:
@@ -264,10 +264,10 @@ class GraphEvaluator:
         return await run_judge(self, inputs, judging)
 
     def _untraced(self) -> Any:
-        from operonx.core import Operon
+        from operonx.core import ExecOp
 
         if self._engine is None:
-            self._engine = Operon(self.graph, trace=[])
+            self._engine = ExecOp(self.graph, trace=[])
         return self._engine
 
     def __repr__(self) -> str:

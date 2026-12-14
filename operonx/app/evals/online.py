@@ -66,7 +66,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.telemetry.runs.model import RunFilter, RunSummary
 from operonx.telemetry.scores import ScoreFilter, ScoreStore
 
@@ -315,7 +315,7 @@ class OnlineEval(Job):
         super().__init__(
             name,
             # the item's run is judged in `judge`; the graph only hands it on, untraced
-            graph=Operon(online_pass, params={"run": None}, trace=[]),
+            graph=ExecOp(online_pass, params={"run": None}, trace=[]),
             items=self._runs,
             key=lambda run: run.trace_id,
             input="run",

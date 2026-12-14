@@ -55,13 +55,13 @@ async def invoke(target: Callable[..., Any], /, **inputs: Any) -> Dict[str, Any]
 
 
 def _engine_for(target: Any) -> Any:
-    from operonx.core.engine import Operon
+    from operonx.core.engine import ExecOp
 
     if getattr(target, "_operonx_graph", False):
         params = list(inspect.signature(target.__wrapped__).parameters)
-        return Operon(target, params={p: None for p in params}, errors="raise")
+        return ExecOp(target, params={p: None for p in params}, errors="raise")
     if callable(getattr(target, "configure", None)) and hasattr(target, "__wrapped__"):
-        return Operon(_one_node(target), errors="raise")
+        return ExecOp(_one_node(target), errors="raise")
     raise TypeError(
         f"invoke() runs an @op function or a @graph, got {target!r}. Decorate the function "
         "with @op, or call it directly."
