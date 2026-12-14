@@ -125,6 +125,54 @@ event-loop spikes at 10 calls.
 
 ## 2. Doors
 
+### 2.0 Entries: how a flow is reached (one way)
+
+Read in 1.57 for this: `app/declare.py` (`Listener`, `Service`), `app/doors.py`, `app/serve/ops.py`,
+the `Job` signature (`app/jobs/job.py:115`). The runtime under them (listeners, codecs, workers, the job
+runner and its record) is not changed by this section.
+
+**An entry is a trigger and a flow.** There are two, and they differ in one thing:
+
+| entry | it is | keeps |
+|---|---|---|
+| `Service(name, trigger, flow)` | a flow that waits for callers: one run for each request or connection | as today |
+| `Job(name, flow, items=…)` | a flow run over a list, with a record, resume, `reduce` and retry for each item | as today |
+
+A clock that starts a flow belongs to a `Job` (`schedule=`), never to a `Service`; a timer inside a
+running stream is a `trigger` node of that flow. Nothing else starts a flow.
+
+**A flow has one of two shapes** (as `app/doors.py` says today), and v2 names them by kind:
+
+| shape | when | doors in the picture |
+|---|---|---|
+| one-shot | one input, one answer | none. The flow's parameters are the input and its outputs are the answer. No `trigger` or `reply` node is written |
+| stream | many items in or out (a call, a chat that streams) | `trigger` nodes take items in, `reply` nodes send items out |
+
+**One way to say a door.** In 1.57 a door is `@op(door="ingress" | "egress")`, used two ways: the
+library's `ingress` / `egress` (mr-finance: 8 `egress`, no `ingress`) and a project's own op with the
+mark (the call bot's `receive_audio`, `play_frame`, `record_call`). In v2:
+
+- The words are `trigger` and `reply`. `ingress`, `egress` and `door=` are 1.x names; `operonx migrate`
+  rewrites them.
+- A project writes its own door only as a hot block (§1.8), with `@trigger` or `@reply`, and it names
+  what it reads or writes. Any other door is the library's.
+- A door that is not the caller's connection is not a door: the call bot's `record_call` writes Redis,
+  so it is a `store` write.
+- Lint (B9): a one-shot flow has no door node; a stream flow has one `reply` for each kind of answer
+  (see `reply`).
+
+**`Service` says four things, each in its place:**
+
+| about | parameters | where |
+|---|---|---|
+| the door | route, method, codec, `sse`, `body=`, `input=`, `trace_id=` | on the trigger: `http(…)`, `websocket(…)`, `webhook(…)` |
+| load | `workers`, `max_inflight`, `concurrency` | `limits=Limits(…)` |
+| the studio | `description`, `key_ops`, `playground`, `replay` | `show=Show(…)` |
+| the run | `variants`, `resume`, `on_startup`, `trace` | on `Service`, as today |
+
+`on_session`, `on_close` and `session=` go in 2.0, as 1.57 already warns: the flow's parameters are the
+connection's data, a `session` (§5) holds what a run shares, and `END >> block` closes it.
+
 ### `trigger`
 
 | | |

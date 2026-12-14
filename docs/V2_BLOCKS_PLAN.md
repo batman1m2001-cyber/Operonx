@@ -166,6 +166,7 @@ New lint rules (the B series), all errors in 2.0:
 | B6 | the shape of a flow does not depend on config read at build time (qc-snatcher's `if prefilter_on`); use a `branch`, or two named flows |
 | B7 (warning) | a primitive is used for a role that has a composite kind |
 | B8 | an agent's tool is a block of a known kind, a flow, or a `tool`; a composite names what it is built on |
+| B9 | a one-shot flow has no door node; a stream flow has one `reply` for each kind of answer (`V2_BLOCK_CONTRACTS.md` §2.0) |
 
 ### 3. The knowledge graph
 
@@ -207,7 +208,7 @@ Yes, a major version. The B rules fail every existing project, the `OpType` lite
 |---|---|---|
 | 1 | The kind registry and `operonx blocks --json`; existing ops get their kind | the JSON lists all 28 kinds; tests compare it with the code |
 | 2 | New and reshaped blocks: `http`, `store` (real I/O), `cache`, `blob`, `queue`, `notify`, `session`, `speech`, `ocr`, `map`, `check`; `llm` with its `failed` port; `branch` that joins | each has a contract test and at least one backend |
-| 3 | Lint B1–B8 and `operonx migrate` | run on the three projects; the reports are read by hand |
+| 3 | Lint B1–B9 and `operonx migrate` | run on the three projects; the reports are read by hand |
 | 4 | Service actions (rule 3) | mr-finance's ledger service has no router flow |
 | 5 | Cards, recipes, the map, `operonx know`; the `AGENTS.md` template shrinks | every example runs in tests; map and card sizes are measured |
 | 6 | The three projects move to v2, each on its own branch (the call bot on the server, from `staging`) | their own tests pass; lint is clean |
