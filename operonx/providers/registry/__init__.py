@@ -59,6 +59,12 @@ CATEGORIES: Dict[str, Tuple[str, str]] = {
     "cache": ("operonx.providers.cache:CacheConfig", "operonx.providers.cache:create_cache"),
     "blob": ("operonx.providers.blob:BlobConfig", "operonx.providers.blob:create_blob"),
     "queue": ("operonx.providers.queue:QueueConfig", "operonx.providers.queue:create_queue"),
+    "speech": (
+        "operonx.providers.speech.config:SpeechConfig",
+        "operonx.providers.speech:create_speech",
+    ),
+    "ocr": ("operonx.providers.ocr:OcrConfig", "operonx.providers.ocr:create_ocr"),
+    "notify": ("operonx.providers.notify:NotifyConfig", "operonx.providers.notify:create_notify"),
 }
 
 

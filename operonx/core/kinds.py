@@ -104,6 +104,7 @@ KINDS: Tuple[Kind, ...] = (
         "Tells a person or a system outside, one way; the graph does not use the answer.",
         resource_category="notify",
         built_on=("http", "queue"),
+        classes=(KindClass(f"{_PROV}.notify.NotifyOp"),),
     ),
     # Models
     Kind(
@@ -151,6 +152,7 @@ KINDS: Tuple[Kind, ...] = (
         ("stt", "tts", "vad"),
         "Audio to text, text to audio, and finding speech in audio.",
         resource_category="speech",
+        classes=(KindClass(f"{_PROV}.speech.SpeechOp"),),
     ),
     Kind(
         "ocr",
@@ -158,6 +160,7 @@ KINDS: Tuple[Kind, ...] = (
         ("read",),
         "An image or a page to text.",
         resource_category="ocr",
+        classes=(KindClass(f"{_PROV}.ocr.OcrOp"),),
     ),
     Kind(
         "agent",

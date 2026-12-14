@@ -18,6 +18,9 @@ OpType = Literal[
     "cache",
     "queue",
     "blob",
+    "speech",
+    "ocr",
+    "notify",
     # Node điều khiển luồng
     "branch",
     "interrupt",
