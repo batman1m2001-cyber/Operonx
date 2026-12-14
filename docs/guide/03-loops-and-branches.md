@@ -142,6 +142,84 @@ with GraphOp(name="route") as graph:
 Soft edges do **not** count toward `ready_count`. The downstream ops
 fire only when the branch routes to them.
 
+## Join the arms of a branch
+
+A block after a branch often wants the output of whichever arm ran.
+`routed.join("name")` gives it: a hidden node, added when the graph is
+built, takes `name` from the last block of the arm that ran. An arm that
+does nothing (no `else_`) gives the `default`, a value or a ref.
+
+```python
+from operonx.core.ops import if_
+
+@graph
+def listen(kind: str, audio: str = ""):
+    transcribe = stt(audio=audio)
+    is_audio = if_(PARENT["kind"] == "audio", transcribe).build()  # else: nothing
+    transcript = pick_transcript(kind=kind, heard=is_audio.join("heard", default=None))
+    START >> is_audio
+    transcript >> END
+```
+
+No `>>` to the block that reads the join is needed. Branches nest: the
+join of the inner branch is the last block of the outer arm, so the outer
+join reads it. Each arm must have exactly one last block giving `name`;
+the build says which arm has none, or two.
+
+## End a graph early with a check
+
+A check answers yes or no. Declared `-> Verdict`, a no with a `result`
+ends the graph it is in, not the run: nothing after it starts there, and
+that graph gives `result` and `decided` (`True`). When no check ended it,
+`decided` is `False`. The graph that holds it goes on and may branch on
+`decided`. A check declared `-> bool` ends nothing, and any exception a
+check raises reaches its error edge as `invalid`.
+
+```python
+from operonx import Verdict, check
+
+@check
+def in_scope(call_code: str) -> Verdict:
+    if call_code == "third":
+        return Verdict(False, "third party", result={"verdict": "skipped"})
+    return Verdict(True)
+
+@graph
+def gates(conversation: dict, call_code: str = ""):
+    scope = in_scope(call_code=call_code)
+    fmt = format_fn(conversation=conversation)
+    fmt["content"] >> PARENT["content"]
+    START >> scope >> fmt >> END
+
+@graph
+def verify(conversation: dict, call_code: str = ""):
+    l1 = gates(conversation=conversation, call_code=call_code)
+    l2 = scanner(content=l1["content"])
+    after = if_(l1["decided"] == False, l2).build()
+    final = polish(result=after.join("result", default=l1["result"]))
+    START >> l1 >> after
+    final >> END
+```
+
+## Run a flow over a list: `map_`
+
+`map_(flow, over=items)` runs a block or a `@graph` once per item, at
+most `parallel` at a time (8). It gives `results`, in the order of the
+items, and `failures` (`{index, item, failed}`). An item that failed is
+skipped (`on_item_failed="skip"`) or, with `"fail"`, fails the map once
+every item has run. A flow with one parameter gets the item; with more,
+the item is a dict of them by name.
+
+```python
+from operonx import map_
+
+@graph
+def score_all(calls: list):
+    scored = map_(score_call, over=PARENT["calls"], parallel=4)
+    scored["results"] >> PARENT["scores"]
+    START >> scored >> END
+```
+
 ## Opt out of the rewrite
 
 If you want fail-fast behaviour on accidental cycles (typos in wiring),

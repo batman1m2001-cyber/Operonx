@@ -56,6 +56,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`docs/contracts/ir.md`).
 - **`ExecOp`**: the engine class, `Operon` until now (`operonx.ExecOp`,
   `operonx.core.ExecOp`). The library builds `ExecOp`s.
+- **Graph mechanics** (operonx 2, step 4).
+  - **The branch join**: `routed.join("name", default=None)` gives the output `name` of
+    the arm that ran, from the last block of that arm; an arm that does nothing gives
+    `default` (a value or a ref). The node that joins (`<branch>__join`) is added when the
+    graph is built, with its edges; a block that reads the join needs no `>>`. Branches
+    nest. The build refuses an arm with no block, or two, giving `name`, and an arm to
+    `END`. A branch with no join is built as before.
+  - **Ending a graph early**: `@check` makes a check, kind `check`. It answers `ok` and
+    `reason` from a `bool` or a `Verdict(ok, reason, result=...)`. A check declared
+    `-> Verdict` that says no with a `result` ends the graph it is in, not the run:
+    nothing after it starts there, and the graph gives `result` and `decided` (`True`;
+    `False` when no check ended it). The graph that holds it goes on and may branch on
+    `decided`. A `bool` check ends nothing. The exit node (`<check>__end`) is added when
+    the graph is built. A graph that can end this way may not write `result` or
+    `decided` itself; a check in a loop may not end its graph.
+  - **Any exception a check raises is `invalid`** on its error edge.
+  - **`map_(flow, over=items, parallel=8, on_item_failed="skip")`**, kind `map`
+    (`MapOp`): one block or `@graph` per item, at most `parallel` at a time. It gives
+    `results` (each item's outputs, in order) and `failures` (`index`, `item`, `failed`);
+    with `"fail"` the map fails once every item has run.
+  - **Build parameters in the IR**: a graph record built with `ExecOp(graph, params=)`
+    has `params`; an entry of `system` has `params` and `variants`; a node whose resource
+    is a `Literal[...]` build parameter has `resource_candidates`; the nodes added when
+    a graph is built have `hidden` (`docs/contracts/ir.md`).
 
 ### Changed
 
@@ -69,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`>>` that no graph receives raises `TypeError`.** Between two ops made outside any
   graph, or `START >> op` outside one, it added nothing and said nothing. Not one test
   of the library or of operonx-agents relied on it.
+  Its message names `START`, `END` and `PARENT` as they are written, not `__START__`.
 
 - **`LLMOp`'s fallback chain** ends in `LLMRefusalError` when every model refused,
   where it raised `RuntimeError`; otherwise in the same `RuntimeError`, now raised

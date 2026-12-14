@@ -82,6 +82,22 @@ or `tool` for an MCP server).
 
 An edge: `id`, `from`, `to`, `kind`, `type`, `label`, `soft`, `route`, `origin`.
 
+Added in operonx 2, step 4 (each a new key: the version stays 2):
+
+- A node the library adds when the graph is built carries `hidden`:
+  `{"role": "join", "of": <branch>}` for the node that joins a branch's arms
+  (`routed.join(...)`, named `<branch>__join`), `{"role": "exit", "of": <check>}` for the
+  node where a check ends its graph (`<check>__end`). Both are ordinary nodes with
+  ordinary edges; `block_kind` is `branch` and `check`. A reader that does not know
+  `hidden` draws them as blocks. A graph with no join and no ending check has none.
+- A node whose resource is a build parameter typed `Literal[...]` carries
+  `resource_candidates`: every value the parameter may take, in its order, also when the
+  graph was built with one of them (then `resource` is that one).
+- A graph record built with parameters (`ExecOp(graph, params=...)`) carries `params`:
+  the values it was built with.
+- `system.entries`: each entry carries `params` (a job's graph built with parameters; else
+  `null`) and `variants` (a service's `variants=`, name to parameters; else `null`).
+
 ## `operonx edit`: one typed edit
 
 One JSON object on stdin. Actions:
