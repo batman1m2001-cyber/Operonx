@@ -88,10 +88,10 @@ between it and `trace=` in Python. See [Tracing](../guide/07-tracing.md#switchin
     options:
       members: false
 
-::: operonx.app.play.Codec
-::: operonx.app.play.JsonCodec
-::: operonx.app.play.TextCodec
-::: operonx.app.play.PcmCodec
+::: operonx.app.play.PlayCodec
+::: operonx.app.play.JsonPlayCodec
+::: operonx.app.play.TextPlayCodec
+::: operonx.app.play.PcmPlayCodec
 ::: operonx.app.play.codec_for
 
 ## Where a run came from

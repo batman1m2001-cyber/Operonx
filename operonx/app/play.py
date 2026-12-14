@@ -18,8 +18,8 @@ same trace consumers as production — only the origin differs:
 **Codecs.** Toys speak one small protocol — messages ``{"kind": "text",
 "text": …}``, ``{"kind": "json", "value": …}``, ``{"kind": "bytes", "size":
 …}`` — and a door speaks whatever it speaks. A codec translates between
-them: :meth:`Codec.to_door` turns a toy message into an ingress item,
-:meth:`Codec.from_door` an egress item into a toy message. The built-ins
+them: :meth:`PlayCodec.to_door` turns a toy message into an ingress item,
+:meth:`PlayCodec.from_door` an egress item into a toy message. The built-ins
 cover plain transports (http JSON, websocket text); a service whose
 protocol is its own declares ``Service(..., playground=MyCodec)`` (or
 ``Service(playground="module:attr")``). A door with no codec
@@ -110,10 +110,10 @@ from .serve.registry import resolve_ref
 
 __all__ = [
     "Bridge",
-    "Codec",
-    "JsonCodec",
-    "PcmCodec",
-    "TextCodec",
+    "PlayCodec",
+    "JsonPlayCodec",
+    "PcmPlayCodec",
+    "TextPlayCodec",
     "codec_for",
     "main",
     "toy_message",
@@ -168,7 +168,7 @@ def toy_message(item: Any) -> Dict[str, Any]:
         return {"kind": "json", "value": repr(item)}
 
 
-class Codec:
+class PlayCodec:
     """Toy messages ↔ door items. Subclass for a door with its own protocol.
 
     ``toys`` names the toys the codec can drive (``form``, ``chat``; the
@@ -211,23 +211,23 @@ class Codec:
         return toy_message(item)
 
 
-class JsonCodec(Codec):
+class JsonPlayCodec(PlayCodec):
     """An http door: a JSON payload in, JSON replies out — the Form toy."""
 
     toys = ("form",)
 
 
-class TextCodec(Codec):
+class TextPlayCodec(PlayCodec):
     """A websocket door: text frames both ways (the Chat toy); JSON frames
     are sent as objects and come back as events."""
 
     toys = ("chat", "form")
 
 
-class PcmCodec(Codec):
+class PcmPlayCodec(PlayCodec):
     """A door that takes raw 16-bit mono PCM frames and sends them back —
     the Voice toy. Declared, never guessed: ``Service(...,
-    playground=PcmCodec(rate=16000, frame_ms=20))``. What the door sends
+    playground=PcmPlayCodec(rate=16000, frame_ms=20))``. What the door sends
     that is not audio (a transcript, an event) still reaches the toy."""
 
     toys = ("voice",)
@@ -266,10 +266,13 @@ def pcm_frames(pcm: bytes, rate: int, frame_ms: int) -> List[bytes]:
     return out
 
 
-BUILTIN_CODECS: Dict[str, Callable[[], Codec]] = {"http": JsonCodec, "websocket": TextCodec}
+BUILTIN_CODECS: Dict[str, Callable[[], PlayCodec]] = {
+    "http": JsonPlayCodec,
+    "websocket": TextPlayCodec,
+}
 
 
-def codec_for(spec: Any) -> Optional[Codec]:
+def codec_for(spec: Any) -> Optional[PlayCodec]:
     """The codec a service's playground uses: its declared one, else the
     built-in for its transport, else None (no toy)."""
     declared = spec.options.get("playground")
@@ -416,7 +419,7 @@ class PlayConnection(BoundedConnection):
         sid: str,
         meta: Dict[str, Any],
         emit: Callable[[Dict[str, Any]], None],
-        codec: Codec,
+        codec: PlayCodec,
         max_inflight: Optional[int] = None,
     ):
         super().__init__(meta=meta, max_inflight=max_inflight)

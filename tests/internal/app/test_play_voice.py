@@ -25,7 +25,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from operonx.app import Application
-from operonx.app.play import Bridge, PcmCodec, add_noise, pcm_frames
+from operonx.app.play import Bridge, PcmPlayCodec, add_noise, pcm_frames
 from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph, op
 from operonx.core.registry import ResourceHub
@@ -34,7 +34,7 @@ from operonx.telemetry.runs.files import FilesRunStore
 PROJECT = """
 from operonx.core import END, START, graph, op
 from operonx.core.registry import ResourceHub
-from operonx.app.play import PcmCodec
+from operonx.app.play import PcmPlayCodec
 from operonx.app.serve import egress, ingress
 
 
@@ -66,7 +66,7 @@ def chat_flow():
     START >> src >> a >> out >> END
 
 
-VOICE = PcmCodec(rate=8000, frame_ms=40)
+VOICE = PcmPlayCodec(rate=8000, frame_ms=40)
 """
 
 
@@ -154,7 +154,7 @@ def _audio(pcm):
 
 
 def test_a_pcm_codec_frames_and_plays_back():
-    c = PcmCodec(rate=8000, frame_ms=40)
+    c = PcmPlayCodec(rate=8000, frame_ms=40)
     assert c.audio == {"rate": 8000, "encoding": "pcm16", "frame_ms": 40} and "voice" in c.toys
     frames = c.to_door_items(_audio(_pcm(700)))  # 320 + 320 + 60 samples
     assert [len(f) for f in frames] == [640, 640, 640] and frames[-1][120:] == b"\x00" * 520

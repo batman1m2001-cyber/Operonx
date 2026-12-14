@@ -241,7 +241,7 @@ def Service(  # noqa: N802 — reads as a declaration
     the way ``show_keys`` names the outputs that stand for an op.
 
     ``playground`` is the codec the studio's playground drives this door
-    with (:class:`operonx.app.play.Codec`, or ``"module:attr"``) — needed
+    with (:class:`operonx.app.play.PlayCodec`, or ``"module:attr"``) — needed
     only when the door's protocol is its own; http and websocket doors have
     built-in ones.
 

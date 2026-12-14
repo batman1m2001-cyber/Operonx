@@ -20,7 +20,7 @@ import pytest
 from operonx.app import Service, websocket
 from operonx.app.declare import describe_service
 from operonx.app.manifest import Manifest, ServeSpec
-from operonx.app.play import SCRIPT_LIMIT, SCRIPT_MESSAGE_LIMIT, Codec
+from operonx.app.play import SCRIPT_LIMIT, SCRIPT_MESSAGE_LIMIT, PlayCodec
 from operonx.app.serve import MemoryTransport, ServeRunner, egress, ingress
 from operonx.core import END, START, Operon, graph, op
 from operonx.telemetry.consumer import Consumer
@@ -100,7 +100,7 @@ async def test_a_script_stops_at_its_limit():
     assert len(md["replay_script"]) == SCRIPT_LIMIT
 
 
-class AudioInJson(Codec):
+class AudioInJson(PlayCodec):
     """A door whose JSON frames carry audio: the codec says which are audio."""
 
     def to_toy(self, item):
@@ -132,7 +132,7 @@ def test_declared_in_python():
     "item,kind", [("hi", "text"), ({"k": [1, 2]}, "json"), (7, "json"), (b"ab", "bytes")]
 )
 def test_to_toy_is_the_inverse_of_to_door(item, kind):
-    message = Codec().to_toy(item)
+    message = PlayCodec().to_toy(item)
     assert message["kind"] == kind
     if kind != "bytes":
-        assert Codec().to_door(message) == item
+        assert PlayCodec().to_door(message) == item

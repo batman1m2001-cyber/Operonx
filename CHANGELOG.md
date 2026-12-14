@@ -214,6 +214,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   add|list` is `operonx eval review add|list`. No old name is kept. What is stored does
   not change: items stay in `.operonx/queues/`, a review score keeps its `queue` field,
   and `review(..., queue=)` and `OnlineEval(queue={"to": ...})` keep their names.
+- **The playground's codecs say so**: `operonx.app.play.Codec`, `JsonCodec`,
+  `TextCodec` and `PcmCodec` are `PlayCodec`, `JsonPlayCodec`, `TextPlayCodec` and
+  `PcmPlayCodec` (a door's `codec=` is the other codec). No old name is kept.
 - **A resource category is the name of its kind** (operonx 2, `V2_SYSTEM_PLAN.md`
   §6): `embed:` (was `embedding:`), `rerank:` (`reranking:`), `decide:` (`decision:`),
   `vector:` (`vector_store:`), `doc:` (`doc_store:`). Every 1.57 name still works

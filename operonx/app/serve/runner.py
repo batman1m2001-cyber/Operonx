@@ -643,7 +643,7 @@ class ServeRunner:
         on the run — a script of toy messages and the connection's query,
         the same shape a playground session keeps — so a real session can
         be replayed later. Text and JSON are kept; audio and bytes counted."""
-        from operonx.app.play import Codec, codec_for
+        from operonx.app.play import PlayCodec, codec_for
 
         try:
             codec = codec_for(self.spec)
@@ -653,7 +653,7 @@ class ServeRunner:
         script: list = []
         metadata["replay_script"] = script  # the same list: filled as the client sends
         metadata["replay_query"] = dict((getattr(session, "meta", None) or {}).get("query") or {})
-        return _Recorded(session, codec or Codec(), script)
+        return _Recorded(session, codec or PlayCodec(), script)
 
     def _origin(self, request: RunRequest) -> Dict[str, Any]:
         """What this door's runs carry: the service, its transport, and

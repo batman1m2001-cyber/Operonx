@@ -25,12 +25,12 @@ import pytest
 
 from operonx.app import Application
 from operonx.app.declare import Listener, Service, describe_service
-from operonx.app.play import Bridge, Codec, JsonCodec, TextCodec, codec_for, toy_message
+from operonx.app.play import Bridge, JsonPlayCodec, PlayCodec, TextPlayCodec, codec_for, toy_message
 from operonx.telemetry.runs.files import FilesRunStore
 
 PROJECT = """
 from operonx.core import END, START, graph, op
-from operonx.app.play import Codec
+from operonx.app.play import PlayCodec
 from operonx.app.serve import RunRequest, egress, ingress
 
 SEEN = {"startup": 0, "sessions": [], "closed": 0}
@@ -93,7 +93,7 @@ def ask_flow(question, k=3):  # no doors: the form's JSON fills the parameters
     START >> a >> END
 
 
-class Upper(Codec):
+class Upper(PlayCodec):
     toys = ("chat",)
 
     def to_door(self, message):
@@ -200,7 +200,7 @@ def test_doors_are_described_with_their_toys(project):
     name, root = project
     bridge, _ = _bridge(root)
     doors = {d["service"]: d for d in bridge.describe()["doors"]}
-    assert doors["score"]["toys"] == ["form"] and doors["score"]["codec"] == "JsonCodec"
+    assert doors["score"]["toys"] == ["form"] and doors["score"]["codec"] == "JsonPlayCodec"
     assert doors["chat"]["toys"] == ["chat", "form"] and doors["chat"]["inputs"] == ["prefix"]
     assert doors["chat"]["custom_hook"] and doors["chat"]["session"] == "per_connection"
     assert doors["raw"]["toys"] == [] and doors["raw"]["codec"] is None  # no codec, no toy
@@ -555,18 +555,18 @@ def test_toy_messages_for_any_item():
     assert toy_message(b"\x00\x01") == {"kind": "bytes", "size": 2, "b64": "AAE="}
     assert toy_message({"a": [1]}) == {"kind": "json", "value": {"a": [1]}}
     assert toy_message({1, 2})["kind"] == "json"  # not JSON: shown as its repr
-    assert Codec().to_door({"kind": "bytes", "b64": "AAE="}) == b"\x00\x01"
+    assert PlayCodec().to_door({"kind": "bytes", "b64": "AAE="}) == b"\x00\x01"
     with pytest.raises(ValueError, match="text, json, bytes or audio"):
-        TextCodec().to_door({"kind": "video"})
-    assert JsonCodec.toys == ("form",) and TextCodec.toys == ("chat", "form")
+        TextPlayCodec().to_door({"kind": "video"})
+    assert JsonPlayCodec.toys == ("form",) and TextPlayCodec.toys == ("chat", "form")
 
 
 def test_service_declares_its_playground_codec():
     spec = Service(
-        "door", Listener(kind="memory"), graph="m:g", max_inflight=2, playground="m:Codec"
+        "door", Listener(kind="memory"), graph="m:g", max_inflight=2, playground="m:PlayCodec"
     )
-    assert spec.options["playground"] == "m:Codec"
-    assert describe_service(spec)["playground"] == "m:Codec"
+    assert spec.options["playground"] == "m:PlayCodec"
+    assert describe_service(spec)["playground"] == "m:PlayCodec"
     assert (
         describe_service(Service("h", Listener(kind="http", path="/h"), graph="m:g"))["playground"]
         is None

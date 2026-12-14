@@ -26,6 +26,7 @@ from operonx.core.ops import op
 
 # -- the manifest --------------------------------------------------------
 
+
 def test_src_is_read_from_the_project_table():
     assert Manifest.from_dict({"project": {"name": "x", "src": ["src"]}}).src == ("src",)
     assert Manifest.from_dict({"project": {"name": "x"}}).src == (".",)
