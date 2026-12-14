@@ -574,5 +574,5 @@ and are checked against operonx-agents and the guards first.
 
 ## 11. For the owner to settle
 
-In `V2_SYSTEM_PLAN.md` §9, with the open points of the other two pages. Point 8 there holds the three
+In `V2_SYSTEM_PLAN.md` §9, with the open points of the other two pages. Point 10 there holds the three
 that began here: class names, `@op`, and `redis` as a `store` backend.
