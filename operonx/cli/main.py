@@ -15,9 +15,10 @@
     operonx extract [DIR]           # the project's description (the IR) as JSON (operonx.cli.extract)
     operonx edit [DIR] [--apply]    # a typed source edit, JSON on stdin, as a diff (operonx.cli.edit)
     operonx doctor [DIR] [--json]   # what this machine lacks to run the project (operonx.cli.doctor)
+    operonx blocks [--json]         # the kinds of block, their classes and ports (operonx.cli.blocks)
 
 ``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude``,
-``extract``, ``edit`` and ``doctor`` are handed the rest of the
+``extract``, ``edit``, ``doctor`` and ``blocks`` are handed the rest of the
 command line untouched: each is its module's own ``main(argv)`` (for the
 first three, the one the deprecated ``operonx-<name>`` alias calls too),
 so there is one parser per command and two spellings cannot differ.
@@ -74,6 +75,10 @@ DELEGATED = {
         "a typed edit of the project's Python source (JSON on stdin), as a diff",
     ),
     "doctor": ("operonx.cli.doctor", "what this machine lacks to run the project"),
+    "blocks": (
+        "operonx.cli.blocks",
+        "the kinds of block: verbs, resource categories, classes and their ports",
+    ),
 }
 
 
