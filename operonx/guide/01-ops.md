@@ -226,6 +226,22 @@ def spot(secret, now_ms):
     START >> sign >> account >> END  # account gives status, body, headers
 ```
 
+An API that takes a token it hands out itself names an `auth:` resource:
+every call carries `Authorization: Bearer` with that token, fetched and
+refreshed for you. A model's resource names it the same way, `api_key:
+auth:<name>`.
+
+```yaml
+auth:databricks:
+  api_type: oauth2          # or keycloak (keycloak: and oauth2: until 1.57, still read)
+  token_url: https://workspace.cloud.databricks.com/oidc/v1/token
+  client_id: ${DATABRICKS_CLIENT_ID}
+  client_secret: ${DATABRICKS_CLIENT_SECRET}
+http:workspace:
+  base_url: https://workspace.cloud.databricks.com
+  auth: auth:databricks
+```
+
 A status that is not success (2xx unless `ok=[...]` says more) fails with its
 type: `denied` (401, 403), `not_found` (404), `limit` (429), `refused` (another
 4xx), `transport` (5xx, or no answer), `timeout`; a body that does not parse is
@@ -418,6 +434,44 @@ Each fails with `timeout`, `transport`, `invalid` (audio or an image the backend
 does not take) and what an HTTP status says. A `notify` fails as the kind it
 stands on; it is retried three times when its resource sets a `key`, and never
 when it sets none. Neither `tts` nor `vad` is memoised.
+
+**A rule on text: `guardrail` (operonx 2).** A `guard:` resource holds rules;
+`GuardrailOp` judges one text by them and says `ok`, and `reason` when not.
+The rules are resource guards (`ResourceHub.guard`), added on the resource's
+key; each reads the text as `args[0]` and raises `PermissionError` to say no.
+
+```yaml
+guard:memory: {}            # rules that ask nothing outside
+guard:outbound:
+  on: llm:moderator         # rules that ask a model (shown on the picture)
+```
+
+```python norun
+import re
+
+from operonx.core.registry import ResourceHub
+from operonx.providers.ops.guardrail import GuardrailOp
+
+
+def no_numbers(key, method, args, kwargs):
+    if re.search(r"\d{3,}", args[0]):
+        raise PermissionError("no amount or account number is kept")
+
+
+ResourceHub.guard("guard:memory", no_numbers)
+
+
+@graph
+def keep_if_allowed(candidate: str):
+    judged = GuardrailOp.of(resource="guard:memory", text=candidate)  # ok, reason, text
+    routed = if_(judged["ok"] == True, kept).else_(refused)  # noqa: E712
+    START >> judged >> routed >> END
+```
+
+A no is an answer, not a failure: `ok` is false and the run goes on. Any other
+exception a rule raises fails the block as what it stands on (a model that
+times out is `timeout`). Nothing rewrites the text: `text` goes out as it came
+in.
 
 ## `@graph` — a graph, and a graph inside a graph
 

@@ -174,6 +174,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     column (`ADD COLUMN IF NOT EXISTS`, default `''`), so a store made by 1.57 reads
     on (`docs/contracts/stores.md`).
   - `operonx blocks --json` lists `speech`, `ocr` and `notify` as built.
+- **Blocks, last group** (operonx 2, step 5d; `V2_BLOCK_CONTRACTS.md`).
+  - **`guardrail`**: `GuardrailOp.of(resource="guard:<name>", text=...)` → `ok`,
+    `reason`, `text`. The rules are the resource guards of today, added on the
+    resource's key (`ResourceHub.guard("guard:<name>", fn)`); a guard that raises
+    `PermissionError` is a no (`ok` false, its message in `reason`), any other exception
+    fails the block as what the guard stands on. A `guard:` resource may name `on:
+    llm:<name>` or `decide:<name>` (shown, not run). Nothing redacts: `text` goes out
+    as it came in.
+  - **`memory`** (operonx-agents): `MemoryOp.of(resource="memory:<name>", verb=...)`,
+    verbs `recall` (`owner`, `query` or `key`, `limit` → `items`), `keep` (`owner`,
+    `item`, `key` → `done`) and `forget` (`owner`, `key` → `done`). The resource stands
+    on a sqlite store (`on: store:<name>`) and keeps the items the memory tools keep
+    (`SQLiteMemoryStore`). `embed:` and `vector:` on it are refused (not built). It
+    fails as a `store` block; a `keep` is not retried unless asked. The package
+    registers the `memory` category (entry point `operonx.resources`).
+  - **`agent`**: `AgentOp` and `AgentDoorOp` carry the verb `run`. operonx-agents'
+    `OutputInvalid` is `invalid` and `ModelRefused` `refused`; a model call that gives
+    up after its retries keeps the last error as its cause (`timeout`, `transport`).
+  - **`auth`**: `api_type` (`keycloak`, `oauth2`) on one `auth:` category; an `http:`
+    resource takes `auth: auth:<name>`, and every call carries `Authorization: Bearer`
+    with that resource's token. `api_key: auth:<name>` on a model's resource names it
+    too.
+  - `operonx blocks --json` lists `guardrail`, `memory` and `agent` as built; `tool`
+    and `auth` stay planned (no node: a tool is a part of an agent, an auth resource is
+    named by another).
+  - The IR shows a resource's bare `on:` key as `on` (YAML 1.1 reads it as `true`), so
+    `memory:assistant` shows `on: store:main`.
 
 ### Changed
 
@@ -184,7 +211,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per name (`DeprecationWarning` and a log line); a key declared by one name is found
   by the other, as one instance. A bare `resource=` on `VectorSearchOp`,
   `VectorUpsertOp`, `VectorDeleteOp` and `DocFetchOp` is now looked up as `vector:` /
-  `doc:` (and found under the 1.57 name). `keycloak:` and `oauth2:` stay as they are.
+  `doc:` (and found under the 1.57 name). `keycloak:` and `oauth2:` are one
+  category, `auth:`, with `api_type: keycloak` or `oauth2` (step 5d); each old
+  name is read the same way.
   The provider plugin files register through one table, one entry per category
   (`operonx.providers.registry.CATEGORIES`).
 - **Failure types behind the providers** (`V2_SYSTEM_PLAN.md` §8.2): tei and vllm
@@ -214,7 +243,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 
 - **The 1.57 resource categories** `embedding:`, `reranking:`, `decision:`,
-  `vector_store:`, `doc_store:`: read through 2.x, one warning per name.
+  `vector_store:`, `doc_store:`, `keycloak:`, `oauth2:`: read through 2.x, one
+  warning per name.
 - **`LLMOp(on_failure=...)` and its `error` output.** Wire a handler with
   `op.on_error(handler)` and read `failed`. Both are removed in operonx 2.
   `on_failure="error"` now warns (`DeprecationWarning`) when the block is built, and a
@@ -226,6 +256,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Operon`, the engine's 1.x name.** `Operon(graph, ...)` still builds the engine
   (a subclass of `ExecOp`) and warns once per process with a `DeprecationWarning`;
   `isinstance(x, Operon)` stays true of every `ExecOp`. Kept through 2.x.
+
+### Fixed
+
+- **`resources.yaml` and `resources.json`** are read and written as UTF-8, whatever
+  the machine's locale (a Windows code page read a non-ASCII value wrong).
+- **Two `check` blocks that end the graph side by side**: the first to end gives the
+  result, once; the other ends nothing. An item already queued behind a block when the
+  graph ends still starts (a known limit, tested as expected to fail).
 
 ### Removed
 

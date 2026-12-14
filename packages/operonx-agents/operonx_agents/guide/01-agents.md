@@ -186,6 +186,34 @@ asyncio.run(main())
   ones (run it on a schedule). A `codec=` (`encode/decode(text, place)`)
   seals the text at rest.
 
+**As a block of a graph: `MemoryOp`.** The same items, read and kept by a
+node. A `memory:` resource stands on a sqlite `store:` (the file the memory
+tools use), and the block names a verb: `recall` (`owner`, `query` or `key`,
+`limit` → `items`), `keep` (`owner`, `item`, `key` → `done`) or `forget`
+(`owner`, `key` → `done`).
+
+```yaml
+store:main:
+  path: data/app.db
+memory:assistant:
+  on: store:main
+```
+
+```python norun
+from operonx.agents import MemoryOp
+
+
+@graph
+def answer(person: str, question: str):
+    known = MemoryOp.of(resource="memory:assistant", verb="recall", owner=person, query=question)
+    replied = AgentOp.of(agent=assistant, input=question, deps=known["items"])
+    START >> known >> replied >> END
+```
+
+It fails as a `store` block (`conflict`, `timeout`, `denied`); a `keep` is
+not retried unless the block asks (`retry=`). Recall by meaning (`embed:`,
+`vector:` on the resource) is not built and is refused.
+
 ## Serve it: `agent_service`
 
 `agent_service(agent, listener, store=...)` is an operonx `Service`:

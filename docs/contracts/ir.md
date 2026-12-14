@@ -112,10 +112,16 @@ Added in operonx 2, step 5 (each a new key or value: the version stays 2):
 - A node of a kind with verbs carries `verb`: `get`, `set` or `drop` on a `cache` node,
   `put`, `get`, `list` or `drop` on a `blob` node, `publish` or `consume` on a `queue`
   node, `get` or `set` on a session operation, `read` on a `runs:` read, `stt`, `tts` or
-  `vad` on a `speech` node, `read` on an `ocr` node, `send` on a `notify` node. All but
-  the session operation have `resource` (`cache:<name>`, `blob:<name>`, `queue:<name>`,
-  `runs:<job>`, and as written for `speech`, `ocr` and `notify`). Their `op_type` values
-  `speech`, `ocr` and `notify` are new; a `vad` node holds a session (below).
+  `vad` on a `speech` node, `read` on an `ocr` node, `send` on a `notify` node, `recall`,
+  `keep` or `forget` on a `memory` node, `run` on an `agent` node. All but the session
+  operation and the agent have `resource` (`cache:<name>`, `blob:<name>`, `queue:<name>`,
+  `runs:<job>`, and as written for `speech`, `ocr`, `notify` and `memory`). Their
+  `op_type` values `speech`, `ocr`, `notify` and `memory` are new; a `vad` node holds a
+  session (below).
+- A `guardrail` node (`block_kind` and `op_type` `guardrail`, a new value) has `resource`
+  (`guard:<name>`) and no verb.
+- `resources.details`: a resource's bare `on:` key (YAML 1.1 reads it as `true`) is
+  written `on`, so `memory:assistant` shows `on: store:main`.
 - A node that holds a session carries `session`, the session's name: a session operation
   (`block_kind` `session`, a function marked `@<session>.reads` / `.writes`, which also
   carries `operation`: `session`, `name`, `verb`, `idempotent`, `parameters`, `returns`),
