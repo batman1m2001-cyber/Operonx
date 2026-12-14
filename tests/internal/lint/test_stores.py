@@ -149,3 +149,20 @@ def test_a_flow_named_as_a_store_and_the_old_keywords(tmp_path):
         ("C23", "graph.py", "error"),
         ("C24", "graph.py", "warning"),
     ]
+
+
+def test_a_store_operation_with_options_is_marked(tmp_path):
+    """operonx 2: ``@notes.writes(idempotent=True)`` marks the function as ``@notes.writes`` does."""
+    store = 'from operonx import Store\nNOTES = Store("notes", resource="store:main", tables=["notes"])\n'
+    ops = (
+        "from notes.store import NOTES\n"
+        "@NOTES.writes(idempotent=True)\n"
+        "def keep(db, text):\n"
+        '    db.execute("insert or replace into notes values (?)", (text,))\n'
+    )
+    files = {"src/notes/__init__.py": "", "src/notes/store.py": store, "src/notes/ops.py": ops}
+    assert _found(_project(tmp_path, files)) == []
+    bare = ops.replace("@NOTES.writes(idempotent=True)\n", "")
+    assert _found(_project(tmp_path / "b", {**files, "src/notes/ops.py": bare})) == [
+        ("C21", "ops.py", "error")
+    ]

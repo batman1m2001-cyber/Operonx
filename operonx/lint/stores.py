@@ -43,8 +43,11 @@ def _is_store_file(rel: Path) -> bool:
 
 
 def _marked(fn: ast.AST) -> bool:
-    """Does a function carry ``@<name>.reads`` or ``@<name>.writes``?"""
+    """Does a function carry ``@<name>.reads`` or ``@<name>.writes``, with or without options
+    (``@<name>.writes(idempotent=True)``, a store operation of operonx 2)?"""
     for dec in getattr(fn, "decorator_list", ()):
+        if isinstance(dec, ast.Call):
+            dec = dec.func
         if (
             isinstance(dec, ast.Attribute)
             and dec.attr in _MARKS

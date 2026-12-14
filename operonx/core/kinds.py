@@ -26,6 +26,7 @@ __all__ = [
     "TIERS",
     "Kind",
     "KindClass",
+    "door_of",
     "get_kind",
     "resolve_class",
 ]
@@ -198,6 +199,7 @@ KINDS: Tuple[Kind, ...] = (
         ("read", "write"),
         "The project's own records, read and written by named operations.",
         resource_category="store",
+        classes=(KindClass(f"{_PROV}.store.StoreOp"),),
     ),
     Kind(
         "cache",
@@ -324,6 +326,21 @@ KINDS: Tuple[Kind, ...] = (
 )
 
 _BY_NAME: Dict[str, Kind] = {k.name: k for k in KINDS}
+
+
+#: The door each 1.x ``door=`` value is (``@op(door="ingress")`` is a ``trigger``).
+_DOORS = {"ingress": "trigger", "egress": "reply"}
+
+
+def door_of(op: object) -> Optional[str]:
+    """The door ``op`` is on its caller's connection: ``"trigger"``, ``"reply"`` or None.
+
+    The one place a door is found (``V2_SYSTEM_PLAN.md`` §6 row 3): the library's
+    ``ingress`` / ``egress``, an op written ``@trigger`` / ``@reply``, and the 1.x
+    ``@op(door=...)``. An ``EmitOp`` is of kind ``reply`` but is not a door here: what it
+    sends goes to whoever follows the run, not to the caller.
+    """
+    return _DOORS.get(getattr(op, "door", None))
 
 
 def get_kind(name: str) -> Kind:

@@ -34,16 +34,44 @@ thread between a flow and a store, or a thing outside, from that.
 The decorators return the function they are given, with a mark on it: nothing
 is wrapped, so nothing costs at run time, and the engine does nothing with a
 store.
+
+**operonx 2** (``docs/V2_BLOCK_CONTRACTS.md``, ``store`` and ``http``). A store
+declared with its resource makes the marked function the operation itself::
+
+    LEDGER = Store("ledger", "Every transaction.", resource="store:main",
+                   tables=["transactions", "accounts"])
+
+    @LEDGER.reads
+    def transactions(db, until: str | None = None) -> list[dict]: ...
+
+    @LEDGER.writes(idempotent=True)
+    def change(db, added: list[dict] = ()) -> list[int]: ...
+
+Its first parameter is the backend's handle, given by the library. Called in a
+``@graph``, ``change(added=...)`` is a node of kind ``store``
+(:class:`operonx.providers.ops.store.StoreOp`); called anywhere else with
+keywords only, it runs at once on a handle of its own (a write in one database
+transaction); called with the handle first (``transactions(db)``, from another
+operation of the same store), it runs on that handle. A store with no
+``resource=`` keeps the 1.x marks above, with a deprecation warning.
+
+Something outside declared with its resource (``Outside("binance", "...",
+resource="http:binance")``) makes its nodes with ``binance.call(method=...,
+path=...)``: an ``http`` block (:class:`operonx.providers.ops.http.HttpOp`).
 """
 
 from __future__ import annotations
 
 import dis
 import functools
+import inspect
 import sys
 import types
+import warnings
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
+
+from operonx.core.utils.auto_name import register_skip
 
 __all__ = ["Outside", "Store", "declared", "touched_by"]
 
@@ -94,43 +122,197 @@ class _Declared:
         return fn
 
 
+def _resource_of(owner: str, resource: Any, category: str) -> Optional[str]:
+    """A declaration's ``resource=``: ``"<category>:<name>"``, or None."""
+    if resource is None:
+        return None
+    head, sep, name = resource.partition(":") if isinstance(resource, str) else ("", "", "")
+    if head != category or not sep or not name.strip():
+        raise TypeError(f'{owner}: resource= is "{category}:<name>", got {resource!r}')
+    return resource
+
+
 class Store(_Declared):
-    """The project's own data under one name: ``ledger = Store("ledger", "What we own.")``."""
+    """The project's own data under one name: ``ledger = Store("ledger", "What we own.")``.
+
+    With ``resource="store:<name>"`` (operonx 2) the functions it marks are its
+    operations, and ``tables=`` names the tables they touch, for the IR."""
 
     kind = "store"
-    __slots__ = ()
+    __slots__ = ("resource", "tables")
+
+    def __init__(
+        self,
+        name: str,
+        description: str = "",
+        *,
+        resource: Optional[str] = None,
+        tables: Sequence[str] = (),
+    ) -> None:
+        super().__init__(name, description)
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        self.resource = _resource_of(f"Store({self.name!r})", resource, "store")
+        if isinstance(tables, str) or not all(isinstance(t, str) and t for t in tables):
+            raise TypeError(f"Store({self.name!r}): tables= is a list of table names, got {tables!r}")
+        if tables and self.resource is None:
+            raise TypeError(f'Store({self.name!r}): tables= goes with resource="store:<name>"')
+        self.tables: Tuple[str, ...] = tuple(tables)
 
     def reads(self, fn: F) -> F:
-        """Mark a function that reads this store."""
-        return self._mark(fn, "reads")
+        """The function is an operation that reads this store (a 1.x mark when the store
+        has no ``resource=``)."""
+        if self.resource is None:
+            return self._mark(_warn_1x(self, fn, "reads"), "reads")
+        return self._operation(fn, "reads", idempotent=False)
 
-    def writes(self, fn: F) -> F:
-        """Mark a function that writes this store."""
-        return self._mark(fn, "writes")
+    def writes(self, fn: Optional[F] = None, *, idempotent: bool = False) -> Any:
+        """The function is an operation that writes this store: ``@LEDGER.writes`` or
+        ``@LEDGER.writes(idempotent=True)``, when the same call twice is one change (only
+        then is it retried). A 1.x mark when the store has no ``resource=``."""
+        if fn is None:
+            if self.resource is None:
+                raise TypeError(
+                    f'@{self.name}.writes(idempotent=...) needs Store({self.name!r}, ..., '
+                    f'resource="store:<name>")'
+                )
+            return lambda f: self._operation(f, "writes", idempotent=idempotent)
+        if self.resource is None:
+            return self._mark(_warn_1x(self, fn, "writes"), "writes")
+        return self._operation(fn, "writes", idempotent=idempotent)
+
+    def _operation(self, fn: Callable[..., Any], how: str, *, idempotent: bool) -> Callable[..., Any]:
+        """The operation ``fn`` is: a node in a graph, a call on a handle of its own elsewhere."""
+        from operonx.core.ops._shortcuts import split_shorthand_kwargs
+        from operonx.core.ops.transform.func_op import _snapshot_source
+
+        if not isinstance(fn, types.FunctionType):
+            raise TypeError(f"@{self.name}.{how} takes a function, got {fn!r}")
+        params = list(inspect.signature(fn).parameters.values())
+        if not params or params[0].kind not in (params[0].POSITIONAL_ONLY, params[0].POSITIONAL_OR_KEYWORD):
+            raise TypeError(
+                f"store operation {fn.__name__}() takes the backend's handle as its first "
+                f"parameter: def {fn.__name__}(db, ...)"
+            )
+        self._mark(fn, how)
+        _snapshot_source(fn)
+        own = frozenset(p.name for p in params[1:] if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL))
+        store, verb = self, ("read" if how == "reads" else "write")
+
+        def node(kwargs: Dict[str, Any]) -> Any:
+            from operonx.providers.ops.store import StoreOp
+
+            mappings, settings = split_shorthand_kwargs(kwargs, None, own=own)
+            return StoreOp(
+                code_fn=fn,
+                store=store,
+                verb=verb,
+                idempotent=idempotent,
+                _mappings=mappings or None,
+                **settings,
+            )
+
+        @functools.wraps(fn)
+        def operation(*args: Any, **kwargs: Any) -> Any:
+            if args:  # the handle given: another operation of this store, in its own transaction
+                return fn(*args, **kwargs)
+            from operonx.core.ops.graph.graph_op import GraphOp
+
+            if GraphOp.get_current_graph() is not None:
+                return node(kwargs)
+            return store._run(fn, verb == "write", kwargs)
+
+        register_skip(operation)
+        register_skip(node)
+        return operation
+
+    def _run(self, fn: Callable[..., Any], write: bool, kwargs: Dict[str, Any]) -> Any:
+        """Run an operation outside a graph, on a handle of its own."""
+        from operonx.providers.ops._utils import resolve_hub
+
+        backend = resolve_hub().get(self.resource)
+        if inspect.iscoroutinefunction(fn):
+
+            async def run() -> Any:
+                with backend.handle(write) as db:
+                    return await fn(db, **kwargs)
+
+            return run()
+        with backend.handle(write) as db:
+            return fn(db, **kwargs)
+
+
+#: The stores already warned about: one warning for each, not one for each function.
+_WARNED: set = set()
+
+
+def _warn_1x(store: Store, fn: F, how: str) -> F:
+    """A 1.x mark (a store with no ``resource=``): it keeps working through 2.x, and says so once."""
+    if store.name not in _WARNED:
+        _WARNED.add(store.name)
+        warnings.warn(
+            f"@{store.name}.{how} on a Store with no resource= is the 1.x mark, deprecated in 2.0. "
+            f'Declare Store({store.name!r}, ..., resource="store:<name>") and give each operation '
+            f"the backend's handle as its first parameter (docs/V2_BLOCK_CONTRACTS.md, store)",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+    return fn
 
 
 class Outside(_Declared):
-    """Something the project reaches and does not own: ``binance = Outside("binance", "The exchange's API.")``."""
+    """Something the project reaches and does not own: ``binance = Outside("binance", "The exchange's API.")``.
+
+    With ``resource="http:<name>"`` (operonx 2), ``binance.call(method=..., path=...)`` makes an
+    ``http`` block on that resource."""
 
     kind = "outside"
-    __slots__ = ()
+    __slots__ = ("resource",)
+
+    def __init__(self, name: str, description: str = "", *, resource: Optional[str] = None) -> None:
+        super().__init__(name, description)
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        self.resource = _resource_of(f"Outside({self.name!r})", resource, "http")
 
     def calls(self, fn: F) -> F:
         """Mark a function that calls this thing."""
         return self._mark(fn, "calls")
 
+    def call(self, **kwargs: Any) -> Any:
+        """An ``http`` block on this thing's resource: ``binance.call(method="GET",
+        path="/api/v3/account", query=...)``. Takes what ``HttpOp.of`` takes but ``resource``."""
+        if self.resource is None:
+            raise TypeError(
+                f'{self.name}.call(...) needs Outside({self.name!r}, ..., resource="http:<name>")'
+            )
+        if "resource" in kwargs:
+            raise TypeError(f"{self.name}.call(...): the resource is the Outside's, {self.resource!r}")
+        from operonx.providers.ops.http import HttpOp
 
-def declared(root: Optional[Path] = None) -> Dict[str, List[Dict[str, str]]]:
+        return HttpOp.of(resource=self.resource, **kwargs)
+
+
+# `account = binance.call(...)` is named `account`: the call's own frame is not the line
+register_skip(Outside.call)
+
+
+def declared(root: Optional[Path] = None) -> Dict[str, List[Dict[str, Any]]]:
     """Every store and outside thing declared so far, by name: ``{"stores": [...], "outside": [...]}``.
 
-    With ``root``, only what was declared in a file under it."""
+    Each has its ``name`` and ``description``; one declared with ``resource=`` also its
+    ``resource`` (and a store its ``tables``). With ``root``, only what was declared in a
+    file under it."""
     root = Path(root).resolve() if root is not None else None
+
+    def entry(d: _Declared) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"name": d.name, "description": d.description}
+        if getattr(d, "resource", None) is not None:
+            out["resource"] = d.resource
+            if isinstance(d, Store):
+                out["tables"] = list(d.tables)
+        return out
+
     return {
-        key: [
-            {"name": d.name, "description": d.description}
-            for _, d in sorted(_DECLARED[kind].items())
-            if _within(d.file, root)
-        ]
+        key: [entry(d) for _, d in sorted(_DECLARED[kind].items()) if _within(d.file, root)]
         for key, kind in (("stores", "store"), ("outside", "outside"))
     }
 
@@ -260,3 +442,4 @@ def touched_by(fn: Any, root: Optional[Path] = None) -> List[Tuple[str, str, str
 def _reset_for_tests() -> None:
     for table in _DECLARED.values():
         table.clear()
+    _WARNED.clear()

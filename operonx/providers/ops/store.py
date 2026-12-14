@@ -1,0 +1,183 @@
+"""StoreOp — one operation of a project's store, as a node of a graph (kind ``store``).
+
+A store operation is a function a project writes in its ``store.py`` and marks with its
+store (``docs/V2_BLOCK_CONTRACTS.md``, ``store``)::
+
+    LEDGER = Store("ledger", "Every transaction.", resource="store:main",
+                   tables=["transactions", "accounts"])
+
+    @LEDGER.reads
+    def transactions(db, until: str | None = None) -> list[dict]:
+        "Every transaction up to the day until, oldest first."
+        ...
+
+    @LEDGER.writes(idempotent=True)
+    def change(db, added: list[dict] = ()) -> list[int]:
+        ...
+
+Called in a ``@graph``, ``transactions(until=...)`` is a ``StoreOp``: verb ``read`` (or
+``write``), its resource the store's. Its inputs are the function's parameters after the
+first, its one output ``value`` is what the function returns. The first parameter, the
+backend's handle, is given by the library when the node runs: a write runs in one database
+transaction.
+
+Policies: a read may take ``retry=`` and ``cache=``. A write is never retried (not even by
+the run's default retry) unless it is declared ``idempotent=True``, and is never memoised.
+"""
+
+from __future__ import annotations
+
+import inspect
+from functools import wraps
+from typing import Any, Callable, Dict, List, Optional
+
+from operonx.core.configs import OpType
+from operonx.core.ops.base import SCALAR_OUTPUT
+from operonx.core.ops.transform.func_op import FuncOp, _return_annotation, _shape_of
+from operonx.core.utils.common import Param
+from operonx.providers.ops._utils import resolve_hub
+
+__all__ = ["StoreOp", "operation_signature"]
+
+#: A store operation's verbs: the kind ``store``'s (``operonx.core.kinds``).
+VERBS = ("read", "write")
+
+
+def _annotation(t: Any) -> Optional[str]:
+    """An annotation as text: ``"list[dict]"``, ``"str"``; None when there is none."""
+    if t is None or t is inspect.Parameter.empty:
+        return None
+    return t if isinstance(t, str) else inspect.formatannotation(t)
+
+
+def operation_signature(fn: Callable) -> Dict[str, Any]:
+    """An operation's parameters (the handle left out) and return, as the IR shows them."""
+    params = list(inspect.signature(fn).parameters.values())[1:]
+    ret = _return_annotation(fn)
+    return {
+        "parameters": [
+            {
+                "name": p.name,
+                "type": _annotation(p.annotation),
+                "required": p.default is inspect.Parameter.empty,
+            }
+            for p in params
+            if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
+        ],
+        "returns": _annotation(ret),
+    }
+
+
+class StoreOp(FuncOp):
+    """A node that runs one operation of a store on its backend.
+
+    Made by calling a function marked ``@<store>.reads`` / ``@<store>.writes`` in a graph,
+    on a ``Store`` declared with ``resource=``; not made by hand.
+
+    Inputs:
+        The operation's parameters after the first (the handle).
+
+    Outputs:
+        value: What the operation returns.
+    """
+
+    type: OpType = "code"
+    kind_default = "store"
+
+    __slots__ = ["store", "verb", "resource", "idempotent", "backend"]
+
+    def __init__(
+        self,
+        code_fn: Callable,
+        store: Any,
+        verb: str,
+        idempotent: bool = False,
+        **kwargs: Any,
+    ):
+        if verb not in VERBS:
+            raise ValueError(f"a store operation's verb is 'read' or 'write', got {verb!r}")
+        name = getattr(code_fn, "__name__", "operation")
+        if verb == "write":
+            if kwargs.get("cache"):
+                raise ValueError(
+                    f"store operation {name}() writes {store.name!r}: a write is never memoised; "
+                    f"cache= is for a read"
+                )
+            if not idempotent:
+                if kwargs.get("retry") not in (None, False):
+                    raise ValueError(
+                        f"store operation {name}() writes {store.name!r} and is not idempotent: it is "
+                        f"never retried. Declare it @{store.name}.writes(idempotent=True) if the same "
+                        f"call twice is one change"
+                    )
+                kwargs["retry"] = False
+        self.store = store
+        self.verb = verb
+        self.resource = store.resource
+        self.idempotent = bool(idempotent)
+        self.backend = None
+        kwargs.setdefault("name_hint", name)
+        super().__init__(code_fn=code_fn, **kwargs)
+        self._set_core(self._core_of(code_fn))
+
+    def _parse_function(self, code_fn: Optional[Callable], return_keys: Optional[List[str]]) -> tuple:
+        """The function's parameters after the handle are the inputs; its return is ``value``."""
+        shape = _shape_of(code_fn)
+        if not shape.inputs:
+            raise TypeError(
+                f"store operation {code_fn.__name__}() takes the backend's handle as its first "
+                f"parameter: def {code_fn.__name__}(db, ...)"
+            )
+        inputs = {
+            name: Param(type=ann, required=required, default=default)
+            for name, ann, required, default in shape.inputs[1:]
+        }
+        ret = _return_annotation(code_fn)
+        outputs = {SCALAR_OUTPUT: Param(type=None if ret is inspect.Signature.empty else ret)}
+        return inputs, outputs, frozenset({SCALAR_OUTPUT})
+
+    def _ensure_backend(self) -> Any:
+        """The store's backend, from the hub (once)."""
+        if self.backend is None:
+            self.backend = resolve_hub().get(self.resource)
+        return self.backend
+
+    def warmup(self) -> None:
+        """Resolve the backend when the engine starts."""
+        self._ensure_backend()
+
+    def _core_of(self, fn: Callable) -> Callable:
+        """The op's core: open the handle, run the operation on it, give ``value``."""
+        write = self.verb == "write"
+
+        if inspect.iscoroutinefunction(fn):
+
+            @wraps(fn)
+            async def run_async(**inputs: Any) -> Dict[str, Any]:
+                with self._ensure_backend().handle(write) as db:
+                    return {SCALAR_OUTPUT: await fn(db, **inputs)}
+
+            return run_async
+
+        @wraps(fn)
+        def run(**inputs: Any) -> Dict[str, Any]:
+            with self._ensure_backend().handle(write) as db:
+                return {SCALAR_OUTPUT: fn(db, **inputs)}
+
+        return run
+
+    @property
+    def operation(self) -> Dict[str, Any]:
+        """What the IR says of the operation: its store, name, verb, tables, parameters, return."""
+        return {
+            "store": self.store.name,
+            "name": self.code_fn.__name__,
+            "verb": self.verb,
+            "tables": list(self.store.tables),
+            "idempotent": self.idempotent,
+            **operation_signature(self.code_fn),
+        }
+
+    @property
+    def specific_metadata(self) -> Dict[str, Any]:
+        return {**super().specific_metadata, "store": self.store.name, "verb": self.verb}

@@ -284,12 +284,36 @@ def _row(error: BaseException) -> Optional[str]:
         found = _GRPC_TYPES.get(code)
         if found is not None:
             return found
+    found = _sqlite_type(error)
+    if found is not None:
+        return found
     from operonx.core.exceptions import LLMRefusalError, ParserError, ValidatorError
 
     if isinstance(error, LLMRefusalError):
         return "refused"
     if isinstance(error, (ParserError, ValidatorError)):
         return "invalid"
+    return None
+
+
+def _sqlite_type(error: BaseException) -> Optional[str]:
+    """The type of an error a ``store:`` resource's sqlite backend raises: a unique key or
+    another constraint is a ``conflict``; a lock not given in time a ``timeout``; a write on
+    a read's connection (``query_only``) or a read-only file ``denied``; a file that cannot
+    be opened ``transport``. ``sqlite3`` is read only when already imported."""
+    sqlite3 = sys.modules.get("sqlite3")
+    if sqlite3 is None:
+        return None
+    if isinstance(error, sqlite3.IntegrityError):
+        return "conflict"
+    if isinstance(error, sqlite3.OperationalError):
+        text = str(error).lower()
+        if "locked" in text or "busy" in text:
+            return "timeout"
+        if "readonly" in text:
+            return "denied"
+        if "unable to open" in text:
+            return "transport"
     return None
 
 

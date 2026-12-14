@@ -620,11 +620,21 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         value = _slot(op, extra)
         if value is not None:
             node[extra] = _json_safe(value)
+    # A store operation (`@LEDGER.reads`, operonx 2): its store, name, verb, tables,
+    # parameters and return, so a reader knows which node touches which table.
+    if _slot(op, "kind") == "store":
+        try:
+            node["operation"] = _json_safe(op.operation)
+        except Exception:  # noqa: BLE001 — an operation that cannot be read costs its record only
+            pass
     # The project's stores the op says it reads and writes (`@op(reads=,
     # writes=)`, operonx ≥ 1.39): names, declared and not checked.
     # And what its function reaches (`operonx.stores`, operonx ≥ 1.56): the
     # stores behind the marked functions it calls, and the things outside.
     touched: Dict[str, List[str]] = {"reads": [], "writes": [], "calls": []}
+    # an `http` block made by `binance.call(...)` calls the Outside it was made from
+    if _slot(op, "outside") is not None:
+        touched["calls"].append(str(_slot(op, "outside")))
     core = _slot(op, "core")
     if callable(core):
         try:
@@ -1048,13 +1058,19 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
         except Exception:  # noqa: BLE001 — the manifest already parsed; a bad [stores] costs its text only
             described = {}
     # A `Store` declared in the project's code says what it is itself.
-    for d in stores_declared(manifest.root)["stores"]:
+    found = stores_declared(manifest.root)["stores"]
+    for d in found:
         if d["description"] or d["name"] not in described:
             described[d["name"]] = d["description"]
     stores: Dict[str, Dict[str, Any]] = {
         name: {"name": name, "description": text, "readers": [], "writers": []}
         for name, text in described.items()
     }
+    # operonx 2: a store declared with its resource names it, and its tables
+    for d in found:
+        for key in ("resource", "tables"):
+            if key in d:
+                stores[d["name"]][key] = d[key]
 
     def walk(who: Dict[str, str], nodes: List[Dict[str, Any]]) -> None:
         for node in nodes:
@@ -1129,7 +1145,12 @@ def extract_outside(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Di
     """What the project reaches outside itself (``Outside``): each with its
     description and the ops that call it, as ``extract_stores`` lists a store's users."""
     things: Dict[str, Dict[str, Any]] = {
-        d["name"]: {"name": d["name"], "description": d["description"], "callers": []}
+        d["name"]: {
+            "name": d["name"],
+            "description": d["description"],
+            "callers": [],
+            **({"resource": d["resource"]} if "resource" in d else {}),
+        }
         for d in stores_declared(manifest.root)["outside"]
     }
 
