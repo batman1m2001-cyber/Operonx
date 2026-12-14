@@ -50,6 +50,7 @@ class BranchOp(BaseOp):
         "_input_keys",
         "condition_ops",
         "max_iterations",
+        "_join",
     ]
 
     def __init__(
@@ -86,6 +87,9 @@ class BranchOp(BaseOp):
         #: its arms is the loop's back-edge. None keeps the default cap;
         #: the cycle rewrite reads it (see `cycle_rewrite.loop_cap`).
         self.max_iterations = _checked_max_iterations(max_iterations)
+        #: The hidden node of `.join()`, made by its first call. None: the
+        #: branch does not join, and the graph is built as in 1.57.
+        self._join: Optional["_BranchJoin"] = None
 
         self._set_core(self._create_core_function())
 
@@ -210,6 +214,35 @@ class BranchOp(BaseOp):
         """Get the routed target from state."""
         return state[self.full_name, "target", context_id]
 
+    def join(self, name: str, default: Any = None) -> Ref:
+        """One value from the arms: the output ``name`` of the arm that ran.
+
+        Each arm gives ``name`` from its last op that has that output. An
+        arm that does nothing needs no op: leave it out (no ``.else_()``)
+        and the join gives ``default`` there, a value or a ``Ref``::
+
+            routed = if_(frames["kind"] == "audio", transcribe).build()
+            heard = routed.join("heard", default=None)
+            transcript = pick_transcript(kind=frames["kind"], heard=heard)
+
+        The block that reads the join runs after it, whichever arm ran;
+        no edge is written for it. The join is a hidden node added to the
+        graph and wired when the graph is built; on the picture it is part
+        of the branch.
+        """
+        graph = get_current()
+        if graph is None or graph is not self.parent:
+            raise TypeError(
+                f"{self.name}.join({name!r}) is written outside the graph that holds "
+                f"{self.name}: join a branch inside its own @graph"
+            )
+        if not isinstance(name, str) or not name or name.startswith("__"):
+            raise ValueError(f"{self.name}.join(name): an output name, got {name!r}")
+        if self._join is None:
+            self._join = _BranchJoin(self)
+        self._join.add(name, default)
+        return Ref(self._join, name)
+
     def serialize(self) -> dict:
         """Serialize branch op with its conditions."""
         base = super().serialize()
@@ -233,6 +266,146 @@ class BranchOp(BaseOp):
             "candidates": self.candidates,
             "num_conditions": len(self.cases),
         }
+
+
+class _BranchJoin(BaseOp):
+    """Hidden: the value of whichever arm of a branch ran (``BranchOp.join``).
+
+    Made by the branch's first ``.join()``; ``wire_joins`` gives it its
+    edges when the graph is built. One edge in from each arm's last op that
+    has a joined output, all soft (one of them arrives), and when the branch
+    has no ``.else_()`` the branch's own else routes here: that arm did
+    nothing and each joined output takes its default. One edge out to each
+    op that reads it. It reads the branch's ``target`` to know which arm ran.
+    """
+
+    type: OpType = "code"
+    kind_default = "branch"
+
+    __slots__ = ["of", "_defaults", "_arms"]
+
+    def __init__(self, of: BranchOp):
+        super().__init__(name=f"{of.name}__join")
+        self.of = of
+        #: joined output -> its default (a value or a Ref)
+        self._defaults: Dict[str, Any] = {}
+        #: joined output -> {arm target: the input carrying that arm's value}
+        self._arms: Dict[str, Dict[str, str]] = {}
+        self._init_io({"__target__": Param(value=Ref(of, "target"))}, {}, None, None)
+        self._set_core(self._pick)
+        self.description = f"The value of whichever arm of {of.name} ran"
+
+    @property
+    def hidden(self) -> dict:
+        """How the IR marks it: the join of the branch it belongs to."""
+        return {"role": "join", "of": self.of.name}
+
+    def add(self, name: str, default: Any) -> None:
+        if name in self._defaults:
+            if self._defaults[name] is not default:
+                raise ValueError(
+                    f"{self.of.name}.join({name!r}) is joined twice, with two defaults"
+                )
+            return
+        self._defaults[name] = default
+        self.outputs[name] = Param()
+        key = f"__default_{name}"
+        self.inputs[key] = (
+            self._normalize_params({key: default})[key] if default is not None else Param()
+        )
+        self._input_cache = None
+
+    def _pick(self, **inputs) -> Dict[str, Any]:
+        target = inputs.get("__target__")
+        out = {}
+        for name in self._defaults:
+            key = self._arms.get(name, {}).get(target)
+            out[name] = inputs.get(key if key is not None else f"__default_{name}")
+        return out
+
+
+def wire_joins(graph) -> None:
+    """Give each join of *graph* its edges (see :class:`_BranchJoin`).
+
+    Called by ``GraphOp.build`` before the schema and the checks, on a graph
+    that has joins only. A join nested in another's arm is wired first, so
+    the outer arm sees the inner join as its last op.
+    """
+    joins = [op for op in graph._ops.values() if isinstance(op, _BranchJoin)]
+    if not joins:
+        return
+    from operonx.core.ops.base import END
+
+    for join in joins:
+        branch = join.of
+        if graph._ops.get(branch.name) is not branch:
+            raise TypeError(
+                f"{branch.name}.join(...): the branch is not in graph {graph.name!r} when it is "
+                f"built (a branch that closes a loop cannot join)"
+            )
+        if END.name in branch.candidates:
+            raise TypeError(
+                f"{branch.name}.join(...): an arm of {branch.name} goes to END; an arm that "
+                f"does nothing is left out (no .else_()), and the join gives its default there"
+            )
+        # Every op that reads the join runs after it.
+        for op in list(graph._ops.values()):
+            if op is join:
+                continue
+            for param in op.inputs.values():
+                ref = param.value
+                if isinstance(ref, Ref) and ref.raw_source is join:
+                    graph.add_edge(join.name, op.name)
+                    break
+        # The arm that does nothing: the branch's else routes to the join.
+        if branch.default is None:
+            branch.default = join.name
+            graph.add_edge(branch.name, join.name, type="condition", soft=True)
+
+    def reach(start: str, stop: str) -> set:
+        seen, todo = {start}, [start]
+        while todo:
+            for nxt in graph.nexts.get(todo.pop(), ()):
+                if nxt != stop and nxt not in seen:
+                    seen.add(nxt)
+                    todo.append(nxt)
+        return seen
+
+    # Inner first: a branch downstream of another reaches fewer ops.
+    joins.sort(key=lambda j: len(reach(j.of.name, "")))
+    for join in joins:
+        branch = join.of
+        arms = [t for t in dict.fromkeys(branch.candidates) if t != join.name]
+        regions = {t: reach(t, join.name) for t in arms}
+        for t in arms:
+            if t not in graph._ops:
+                raise ValueError(f"{branch.name}.join(...): arm {t!r} is not an op of the graph")
+        for i, t in enumerate(arms):
+            others = set().union(*(r for a, r in regions.items() if a != t))
+            own = regions[t] - others
+            for name in join._defaults:
+                givers = [n for n in own if name in (graph._ops[n].outputs or {})]
+                last = [
+                    n for n in givers if not any(m in reach(n, join.name) for m in givers if m != n)
+                ]
+                if not last:
+                    raise ValueError(
+                        f"{branch.name}.join({name!r}): the arm that starts at {t!r} has no op "
+                        f"with an output {name!r}"
+                    )
+                if len(last) > 1:
+                    raise ValueError(
+                        f"{branch.name}.join({name!r}): the arm that starts at {t!r} ends in "
+                        f"{len(last)} ops with an output {name!r} ({', '.join(sorted(last))}); "
+                        f"it must end in one"
+                    )
+                giver = last[0]
+                key = f"__arm{i}_{name}"
+                join.inputs[key] = Param(value=Ref(graph._ops[giver], name))
+                join._arms.setdefault(name, {})[t] = key
+                if (giver, join.name) not in graph._edges:
+                    graph.add_edge(giver, join.name, soft=True)
+        join._input_cache = None
 
 
 def _checked_max_iterations(value: Optional[int]) -> Optional[int]:

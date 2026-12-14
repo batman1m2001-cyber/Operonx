@@ -17,7 +17,7 @@ import pytest
 
 from operonx.core.configs.op_config import OpType
 from operonx.core.kinds import KINDS, REMOVED_OP_TYPES, TIERS, get_kind, resolve_class
-from operonx.core.ops import DummyOp, FuncOp, GraphOp, op
+from operonx.core.ops import DummyOp, FuncOp, GraphOp, check, op
 
 pytestmark = pytest.mark.unit
 
@@ -72,14 +72,18 @@ def walk_classes(root: str) -> dict:
 
 def instance_kinds(cls: type) -> set:
     """The kinds an instance of ``cls`` may have: its class default, and for a
-    ``FuncOp`` the kind each door gives it."""
+    ``FuncOp`` the kind each door gives it, and ``check`` for one made by ``@check``."""
     if cls is FuncOp:
 
         @op
         def f(x: int):
             return {"y": x}
 
-        return {f(x=1, door=door).kind for door in (None, "ingress", "egress")}
+        @check
+        def ok(x: int) -> bool:
+            return x > 0
+
+        return {f(x=1, door=door).kind for door in (None, "ingress", "egress")} | {ok(x=1).kind}
     return {cls.kind_default}
 
 

@@ -39,7 +39,10 @@ from operonx.core.ops import (
     Interrupt,
     InterruptOp,
     ScratchAccessor,
+    Verdict,
+    check,
     graph,
+    map_,
     op,
 )
 from operonx.core.policy import (
@@ -119,6 +122,9 @@ __all__ = [
     # Decorators
     "op",
     "graph",
+    "check",
+    "Verdict",
+    "map_",
     # State
     "StateSchema",
     "MemoryState",

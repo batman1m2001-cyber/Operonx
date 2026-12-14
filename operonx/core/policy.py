@@ -334,8 +334,12 @@ class Failed(TypedDict):
 
 
 def failed_of(error: BaseException, *, attempts: int, block: str, kind: Optional[str]) -> Failed:
-    """The :class:`Failed` value of *error*, which ended op *block*."""
-    found = failure_type(error)
+    """The :class:`Failed` value of *error*, which ended op *block*.
+
+    Any exception a ``check`` raises is ``invalid``: a check judges data, and a
+    rule that cannot be applied to it is the data's fault
+    (``V2_BLOCK_CONTRACTS.md``, ``check``)."""
+    found = "invalid" if kind == "check" else failure_type(error)
     text = str(error)
     name = type(error).__name__
     if found == "internal" or not text:

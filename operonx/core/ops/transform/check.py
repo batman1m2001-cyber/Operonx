@@ -1,0 +1,241 @@
+"""``@check`` — a rule on the data: yes or no, and why (``V2_BLOCK_CONTRACTS.md``, ``check``).
+
+A check is a function op of kind ``check``. Its outputs are ``ok`` and ``reason``; it does
+not change its input, so the blocks after it read the data where it came from.
+
+* ``@check def short(text: str) -> bool`` only answers. A ``branch`` on ``ok`` picks the path.
+* ``@check def scope(code: str) -> Verdict`` may also end the graph it is in: a
+  ``Verdict(ok=False, reason, result=...)`` ends that graph there. The graph gives ``result``
+  and sets its output ``decided`` to ``True``; the graph that holds it goes on and may branch
+  on ``decided`` (``V2_BLOCK_CONTRACTS.md``, ``graph``, "Ending early"). A ``Verdict`` with no
+  ``result`` ends nothing. Only a check declared ``-> Verdict`` can end its graph.
+
+Any exception a check raises is a failure of type ``invalid`` (``operonx.core.policy``).
+
+How it is built: when the graph is built, each check declared ``-> Verdict`` gets a hidden
+exit node (:class:`_GraphEnd`). A check that ends routes only to it, the way a branch routes
+to the arm it chose (``__branch_target__``); the exit node writes ``result`` and ``decided``,
+and the graph's scheduler starts nothing more in that run (``GraphOp.build``,
+``Scheduler``).
+"""
+
+from __future__ import annotations
+
+import inspect
+from dataclasses import dataclass
+from functools import wraps
+from typing import Any, Callable, Optional
+
+from operonx.core.configs.op_config import OpType
+from operonx.core.ops.base import END, BaseOp
+from operonx.core.states.ref import Ref
+from operonx.core.utils.auto_name import register_skip
+from operonx.core.utils.common import Param
+
+__all__ = ["Verdict", "check"]
+
+_NO_RESULT = object()
+
+#: The outputs every check has, and the two a check that can end its graph adds. The
+#: hidden ones are read by the exit node and the scheduler, never by a project.
+_ANSWER = ("ok", "reason")
+_ENDING = ("__result__", "__branch_target__")
+
+#: The outputs of a graph that holds a check declared ``-> Verdict``: reserved there.
+_ENDED_OUTPUTS = ("result", "decided")
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What a check answers: ``ok``, ``reason``, and on a no, optionally the ``result`` its
+    graph gives when it ends there.
+
+    ``Verdict(False, "out of scope", result={...})`` ends the graph the check is in;
+    ``Verdict(False, "too short")`` only says no.
+    """
+
+    ok: bool
+    reason: Optional[str] = None
+    result: Any = _NO_RESULT
+
+
+def _ends_graph(fn: Callable) -> bool:
+    """True when ``fn`` is declared ``-> Verdict``: a check that may end its graph."""
+    from operonx.core.ops.transform.func_op import _return_annotation
+
+    ann = _return_annotation(fn)
+    return ann is Verdict or (isinstance(ann, str) and ann.rsplit(".", 1)[-1] == "Verdict")
+
+
+def _answer(node: BaseOp, got: Any, ends: bool) -> dict:
+    """A check's outputs from what its function returned."""
+    if isinstance(got, bool):
+        return {"ok": got, "reason": None}
+    if not isinstance(got, Verdict):
+        raise TypeError(
+            f"check '{node.name}' returned {type(got).__name__}; a check returns a bool "
+            f"or a Verdict(ok, reason, result=...)"
+        )
+    out = {"ok": bool(got.ok), "reason": got.reason}
+    if not got.ok and got.result is not _NO_RESULT:
+        if not ends:
+            raise TypeError(
+                f"check '{node.name}' answered no with a result, which ends its graph; a "
+                f"check that can end its graph is declared `-> Verdict`"
+            )
+        out["__result__"] = got.result
+        out["__branch_target__"] = _GraphEnd.name_for(node)
+    return out
+
+
+def _core(fn: Callable, node: BaseOp, ends: bool) -> Callable:
+    """The op's core: ``fn``, its answer turned into the check's outputs."""
+    if inspect.iscoroutinefunction(fn):
+
+        @wraps(fn)
+        async def answer_async(**inputs):
+            return _answer(node, await fn(**inputs), ends)
+
+        return answer_async
+
+    @wraps(fn)
+    def answer(**inputs):
+        return _answer(node, fn(**inputs), ends)
+
+    return answer
+
+
+def check(fn: Callable) -> Callable:
+    """Turn a function into a check: a block of kind ``check`` with outputs ``ok`` and
+    ``reason``.
+
+    ::
+
+        @check
+        def digit_count(text: str) -> bool:
+            "Twelve digits, no more."
+            return sum(c.isdigit() for c in text) == 12
+
+        @check
+        def in_scope(call_code: str) -> Verdict:
+            "A call of a third party is not judged."
+            if call_code.startswith("Ben_thu_3"):
+                return Verdict(False, "third party", result={"violation": False})
+            return Verdict(True)
+
+    It does no I/O and does not change its input. Any exception it raises is a failure of
+    type ``invalid``.
+    """
+    from operonx.core.ops.transform.func_op import op
+
+    if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
+        raise TypeError(f"@check {fn.__name__}: a check answers once; it cannot be a generator")
+    ends = _ends_graph(fn)
+    keys = list(_ANSWER) + (list(_ENDING) if ends else [])
+    make = op(fn)
+
+    @wraps(fn)
+    def wrapper(**kwargs):
+        node = make(return_keys=keys, **kwargs)
+        node.kind = "check"
+        node._set_core(_core(fn, node, ends))
+        return node
+
+    register_skip(wrapper)
+    wrapper.__wrapped__ = fn
+    return wrapper
+
+
+class _GraphEnd(BaseOp):
+    """Hidden: where a check declared ``-> Verdict`` ends its graph.
+
+    Added by ``GraphOp.build`` for each such check, on an edge from it. It runs when the
+    check ends the graph and writes the graph's ``result`` (the ``Verdict``'s) and
+    ``decided`` (``True``); when the check let the graph go on, it writes nothing, and the
+    graph's ``decided`` is ``False`` (``GraphOp.run``, ``ExecOp.run``): with two such
+    checks, two exit nodes writing ``False`` would give the graph two answers.
+    Once a check ended the graph, no other check's exit node runs there.
+    """
+
+    type: OpType = "code"
+    kind_default = "check"
+
+    __slots__ = ["of"]
+
+    def __init__(self, of: BaseOp, graph: Any):
+        super().__init__(name=self.name_for(of))
+        self.of = of
+        self._init_io(
+            {
+                "__result__": Param(value=Ref(of, "__result__", optional=True)),
+                "__target__": Param(value=Ref(of, "__branch_target__", optional=True)),
+            },
+            {"result": Param(), "decided": Param(type=bool)},
+            None,
+            {"result": Ref(graph, "result"), "decided": Ref(graph, "decided")},
+        )
+        self._set_core(self._end)
+        self.description = f"Where {of.name} ends the graph"
+
+    @staticmethod
+    def name_for(of: BaseOp) -> str:
+        return f"{of.name}__end"
+
+    @property
+    def hidden(self) -> dict:
+        """How the IR marks it: the exit of the check it belongs to."""
+        return {"role": "exit", "of": self.of.name}
+
+    def _end(self, __result__: Any = None, __target__: Optional[str] = None) -> dict:
+        if __target__ != self.name:
+            return {}  # `decided` is False when no exit wrote it (`GraphOp.run`)
+        return {"result": __result__, "decided": True}
+
+
+def wire_ends(graph: Any) -> bool:
+    """Give each check of *graph* declared ``-> Verdict`` its exit node; True if any.
+
+    Called by ``GraphOp.build`` once the graph's children are built. ``result`` and
+    ``decided`` are then the graph's outputs, written by the exit nodes only.
+    """
+    from operonx.core.utils.context import _current_graph
+
+    enders = [
+        op
+        for op in list(graph._ops.values())
+        if op.kind == "check" and "__result__" in (op.outputs or {})
+    ]
+    if not enders:
+        return False
+    if getattr(graph, "_synthetic", False):
+        raise TypeError(
+            f"check {enders[0].name!r} can end its graph and sits in a loop; a check in a "
+            f"loop only answers: declare it `-> bool`"
+        )
+    # an output an op of the graph writes (`op["x"] >> PARENT["result"]`)
+    taken = [name for name in _ENDED_OUTPUTS if (graph._output_writers or {}).get(name)]
+    if taken:
+        raise ValueError(
+            f"graph {graph.name!r} holds check {enders[0].name!r}, which can end it, and "
+            f"declares its own output {taken[0]!r}: `result` and `decided` are the outputs "
+            f"an ending check gives"
+        )
+    for of in enders:
+        # `check >> END` forwards every output of the check to the graph; the two
+        # the exit node reads are not the graph's, and a `__branch_target__` among
+        # the graph's outputs would route the graph that holds it.
+        for key in _ENDING:
+            param = of.outputs[key]
+            if isinstance(param.value, Ref) and param.value.raw_source is graph:
+                param.value = None
+            (graph.outputs or {}).pop(key, None)
+    token = _current_graph.set(graph)
+    try:
+        for of in enders:
+            end = _GraphEnd(of, graph)
+            graph.add_edge(of.name, end.name)
+            if graph.exits:  # else found as one: it has no successor
+                graph.add_edge(end.name, END.name)
+    finally:
+        _current_graph.reset(token)
+    return True

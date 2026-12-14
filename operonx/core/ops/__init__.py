@@ -12,7 +12,7 @@ pure functions live in ``operonx.providers.parsing`` for callers that need
 text parsing without an LLM call.
 
 Markers: ``START``, ``END``, ``PARENT``, ``PENDING``.
-Decorators: ``op``, ``graph``, ``if_``.
+Decorators: ``op``, ``graph``, ``if_``, ``check`` (with ``Verdict``), ``map_``.
 """
 
 from operonx.core.configs.op_config import OpType
@@ -33,7 +33,9 @@ from .base import (
 from .flow.branch_op import Branch, BranchOp, if_
 from .flow.emit_op import EmitOp
 from .flow.interrupt_op import InterruptOp
+from .flow.map_op import MapOp, map_
 from .graph.graph_op import GraphOp, graph
+from .transform.check import Verdict, check
 from .transform.func_op import FuncOp, op
 
 
@@ -77,6 +79,11 @@ __all__ = [
     "if_",
     "EmitOp",
     "InterruptOp",
+    "MapOp",
+    "map_",
+    # Guard
+    "check",
+    "Verdict",
     # Transform
     "FuncOp",
     "op",

@@ -62,9 +62,12 @@ from operonx.core import (
     TaskFinished,
     TaskStarted,
     Timeout,
+    Verdict,
+    check,
     child,
     graph,
     invoke,
+    map_,
     measure,
     op,
     retry_call,
@@ -148,6 +151,9 @@ __all__ = [
     # Decorators
     "op",
     "graph",
+    "check",
+    "Verdict",
+    "map_",
     # Markers
     "START",
     "END",

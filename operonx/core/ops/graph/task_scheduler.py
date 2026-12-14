@@ -238,6 +238,7 @@ class Scheduler:
         "_join_edges",
         "_sibling_edges",
         "_release_cells",
+        "_ending",
     )
 
     def __init__(self, graph):
@@ -449,6 +450,17 @@ class Scheduler:
                 if u in graph._ops:
                     is_branch = getattr(graph._ops[u], "type", None) == "branch"
                     self._loop_watch[u] = (frozenset(back), frozenset(exits), is_branch)
+
+        # Checks that can end this graph (`@check ... -> Verdict`; each has a
+        # hidden exit node, `check._GraphEnd`). A check that ends routes only
+        # to its exit node, as a branch to its arm; from then on nothing more
+        # starts in that context or below it. Empty for a graph with no such
+        # check, and the hot path tests that first.
+        self._ending: frozenset = frozenset(
+            child.of.name
+            for child in graph._ops.values()
+            if (getattr(child, "hidden", None) or {}).get("role") == "exit"
+        )
 
     def _reachable(self, origin: str) -> frozenset:
         """``origin`` and every op downstream of it (normal and soft edges)."""
@@ -689,6 +701,10 @@ class Scheduler:
         # arrival forwarded (`_forward`).
         join_edges = self._join_edges
         sibling_edges = self._sibling_edges
+        # Contexts a check ended (`Scheduler._ending`): nothing more is
+        # routed in them or below them, but the ending check to its exit node.
+        ending = self._ending
+        ended: List[tuple] = []
         arrivals: Dict[tuple, List[Tuple[str, str, bool]]] = {}
         below: Dict[tuple, List[Tuple[tuple, str]]] = {}
 
@@ -1297,6 +1313,8 @@ class Scheduler:
             # that routes nowhere. Only an absent key means "not a branch".
             is_branch = "__branch_target__" in result
             branch_target = result.get("__branch_target__")
+            if is_branch and ending and src in ending:
+                ended.append(ctx)
 
             if loop_watch:
                 watched = loop_watch.get(src)
@@ -1327,6 +1345,12 @@ class Scheduler:
 
         def _route(src: str, dst: str, ctx: tuple, result: dict) -> None:
             """Dispatch dst using the correct stream policy (seq/parallel/collect)."""
+            if (
+                ended
+                and result.get("__branch_target__") != dst
+                and any(ctx[: len(e)] == e for e in ended)
+            ):
+                return  # a check ended the graph here: nothing more starts
             if getattr(g._ops.get(src), "transient", False):
                 transient_ctxs[ctx] = src
 

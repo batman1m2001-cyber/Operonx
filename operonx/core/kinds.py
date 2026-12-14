@@ -257,9 +257,19 @@ KINDS: Tuple[Kind, ...] = (
         "plain",
         ("route",),
         "Chooses the path.",
-        classes=(KindClass(f"{_CORE}.flow.branch_op.BranchOp"),),
+        classes=(
+            KindClass(f"{_CORE}.flow.branch_op.BranchOp"),
+            # hidden: the join of a branch (`BranchOp.join`), part of it on the picture
+            KindClass(f"{_CORE}.flow.branch_op._BranchJoin"),
+        ),
     ),
-    Kind("map", "plain", ("each",), "One graph or block per item of a list."),
+    Kind(
+        "map",
+        "plain",
+        ("each",),
+        "One graph or block per item of a list.",
+        classes=(KindClass(f"{_CORE}.flow.map_op.MapOp"),),
+    ),
     Kind(
         "graph",
         "plain",
@@ -275,7 +285,17 @@ KINDS: Tuple[Kind, ...] = (
         classes=(KindClass(f"{_CORE}.flow.interrupt_op.InterruptOp"),),
     ),
     # Guard
-    Kind("check", "plain", (), "A rule on the data: yes or no, and why."),
+    Kind(
+        "check",
+        "plain",
+        (),
+        "A rule on the data: yes or no, and why.",
+        classes=(
+            KindClass(_FUNC),
+            # hidden: where a check declared `-> Verdict` ends its graph
+            KindClass(f"{_CORE}.transform.check._GraphEnd"),
+        ),
+    ),
     Kind(
         "guardrail",
         "composite",

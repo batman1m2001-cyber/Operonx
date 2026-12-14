@@ -20,6 +20,7 @@ from operonx.core.configs.op_config import OpType
 from operonx.core.loggings import LOGGER
 from operonx.core.ops._events import ERROR_EDGE_VARS, Failure
 from operonx.core.ops.base import END, PARENT, START, BaseOp
+from operonx.core.ops.flow.branch_op import wire_joins
 from operonx.core.ops.graph.task_scheduler import (
     LoopConfig,
     Scheduler,
@@ -34,6 +35,7 @@ from operonx.core.ops.graph.validation import (  # noqa: E402, F401
     ValidationResult,
     validate_graph,
 )
+from operonx.core.ops.transform.check import wire_ends
 from operonx.core.policy import Failed, _Deadline, fail_fast, failed_of
 from operonx.core.states import MemoryState, Ref
 from operonx.core.states.cell import DEFAULT_CONTEXT
@@ -131,6 +133,9 @@ class GraphOp(BaseOp):
         # The `@graph` function that built it (`@graph`'s factory sets it);
         # unset for a graph written `with GraphOp(...)` or made by the library
         "_built_by",
+        # True when a check of this graph can end it (`@check ... -> Verdict`):
+        # the graph then gives `decided` (operonx 2, step 4)
+        "_ends",
     ]
 
     type: OpType = "graph"
@@ -198,6 +203,7 @@ class GraphOp(BaseOp):
         # exits — and only if u took that edge in the final iteration.
         self._exit_edges: list = []
         self._rewritten_from = None  # audit dict populated by rewrite_cycles_to_loops
+        self._ends = False
 
     def _check_graph_policy(self, retry, timeout) -> None:
         """A graph used as an op takes ``timeout=Timeout(run=...)``, and nothing else.
@@ -383,6 +389,12 @@ class GraphOp(BaseOp):
                     "a subgraph runs per call. Move it to the root graph."
                 )
         self._check_finals()
+
+        # The hidden nodes of the v2 graph mechanics: a branch's join and the
+        # exit of a check that ends the graph. A graph with neither is built
+        # as in 1.57.
+        wire_joins(self)
+        self._ends = wire_ends(self)
 
         self._setup_schema()
         self._setup_endpoints()
@@ -1092,6 +1104,9 @@ class GraphOp(BaseOp):
                                 Failure(self.name, context_id, error_msg, dict(_inputs), failure),
                             )
                 else:
+                    if self._ends and _outputs.get("decided") is None:
+                        # No check ended this graph: it went on to its end.
+                        _outputs["decided"] = False
                     self.store_result(state, _outputs, context_id)
                     yield context_id, _outputs
             else:

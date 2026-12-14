@@ -616,6 +616,7 @@ class ExecOp:
         "_on_resume",
         "_fingerprint",
         "_carry",
+        "_params",
     ]
 
     def __init__(
@@ -737,7 +738,8 @@ class ExecOp:
             raise TypeError(
                 f"retry= takes a Retry, as in retry=Retry(max_attempts=3); got {retry!r}"
             )
-        if callable(graph) and not isinstance(graph, GraphOp):
+        given_graph = isinstance(graph, GraphOp)
+        if callable(graph) and not given_graph:
             graph = graph(**(params or {}))
 
         self._errors = errors
@@ -762,6 +764,12 @@ class ExecOp:
         self._fingerprint: Optional[str] = None
         self.graph = graph
         self.name = graph.name
+        # The build parameters the graph was made with (`params=`, given a
+        # graph function; a None there is a run input, not a build value):
+        # the IR shows them on the entry that runs it.
+        self._params = (
+            {k: v for k, v in params.items() if v is not None} if params and not given_graph else {}
+        )
         self._carry = tuple(carry)
         if self._carry:
             if journal is None:
@@ -1668,6 +1676,10 @@ class ExecOp:
             # still ran. The run belongs to this call, so it ends with it.
             handle.cancel()
             raise
+        if getattr(self.graph, "_ends", False) and "decided" not in result:
+            # No check ended the root graph: it went on to its end (`GraphOp.run`
+            # says the same of a nested graph).
+            result["decided"] = False
         result["$state"] = handle.state
 
         return result
