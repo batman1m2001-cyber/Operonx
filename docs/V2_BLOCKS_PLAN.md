@@ -28,7 +28,7 @@ Three projects use operonx: mr-finance, qc-snatcher and the call bot (educa-remi
 | finding | evidence |
 |---|---|
 | The standard guide is what costs tokens, not the studio's prompt | The studio appends about 1k tokens. `AGENTS.md` tells the model to read `.operonx/guide/`: 19 pages, 223,853 bytes in mr-finance (about 56k tokens at bytes ÷ 4), the same in every project |
-| The library has no machine-readable list of its blocks | The closest is the `OpType` literal (`core/configs/op_config.py:5`): 22 entries, 7 with no class, and 3 types in use that are not in it |
+| The library has no machine-readable list of its blocks | The closest is the `OpType` literal (`core/configs/op_config.py:5`): 22 entries, 7 with no class; child records in traces use types that are not in it |
 | "Storage" is three unrelated things | config storage, the `Store`/`Outside` marks (no behaviour), `MediaStore`; the store marks were added in three layers |
 | Projects hand-write what a block should do | HTTP calls, SQL, Redis, files, STT/TTS/VAD, ONNX: all in bare ops. The call bot wrote its own speech ops and a 378-line Redis store |
 | Much of a flow is glue | qc-snatcher's scoring flow: about 38 llm nodes, 38 `parsed` nodes, 36 `exit` constants. The call flow: about 10 of 26 nodes are routers, empty arms and merges |
@@ -57,8 +57,8 @@ overlap: `memory` is the role, the database is the place.
 
 - A **primitive** kind touches the world through one resource: `store`, `cache`, `blob`, `queue`,
   `search`, `fetch`, `http`, `tool`, `llm`, `embed`, `rerank`, `decide`, `speech`, `ocr`.
-- Eight kinds name no resource and are in neither tier: `trigger`, `reply`, `branch`, `map`, `graph`,
-  `human`, `check`, `transform`.
+- Eight kinds are in neither tier, because they name no resource of their own: `trigger`, `reply`,
+  `branch`, `map`, `graph`, `human`, `check`, `transform` (a `trigger` on a queue names that queue's).
 - A **composite** kind has a meaning of its own and is built on other kinds. It declares which:
   `memory` (on `store`, with `embed` and `search` when it recalls by meaning), `session` (on the run, or
   a `cache`), `agent` (on `llm`, its tools and a `memory`), `notify` (on `http` or `queue`), `guardrail`
@@ -95,9 +95,9 @@ overlap: `memory` is the role, the database is the place.
 | | `map` | each | — | generators and `Ref.parallel`, no op |
 | | `graph` | run | — | `@graph` |
 | | `human` | ask, approve | — | `InterruptOp` |
-| Guard | `check` | yes / no / fail | — | bare ops; `validators=` inside `LLMOp` |
-| | `guardrail` | pass / fail | `guard:*` | resource guards |
-| | `auth` | allow / deny | `auth:*` | keycloak / oauth2 token providers |
+| Guard | `check` | — (it answers yes, no or fail) | — | bare ops; `validators=` inside `LLMOp` |
+| | `guardrail` | — (it answers pass or fail) | `guard:*` | resource guards |
+| | `auth` | — (it answers allow or deny) | `auth:*` | keycloak / oauth2 token providers |
 | Pure | `transform` | — | none, by rule | `FuncOp` "code" (which may do anything) |
 
 Not nodes, set on a block or its resource: `retry`, `timeout`, `fallback`, rate limit, guard, and the
@@ -164,7 +164,7 @@ it may call and what it remembers with.
    names a declared resource. This reverses `OP_TAXONOMY_REFACTOR_PLAN`, which sent STT, TTS, OCR, HTTP
    and SQL to bare ops on purpose.
 2. **Glue belongs to the block.** `llm` parses its answer and has a `failed` port. `branch` joins its own
-   arms. A `check` that says no ends the graph it is in with the check's own result. No node exists only to
+   arms. A `check` whose verdict carries a result and says no ends the graph it is in with that result. No node exists only to
    pass a constant or a None.
 3. **A REST controller is not a flow.** Each route is its own `ServiceOp` with its own graph. The
    `if action == …` fan goes away.
