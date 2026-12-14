@@ -272,6 +272,23 @@ class TestResources:
         )
         assert "sk-do-not-leak" not in json.dumps(extract_project(m))
 
+    def test_a_resource_built_on_another_shows_what_it_is_on(self, tmp_path):
+        """A bare ``on:`` key is YAML 1.1's ``true``; the IR still says
+        ``on``, so the viewer shows memory:assistant on store:main."""
+        (tmp_path / "resources.yaml").write_text(
+            "store:main:\n  path: data.db\nmemory:assistant:\n  on: store:main\n",
+            encoding="utf-8",
+        )
+        m = project(
+            tmp_path,
+            LINEAR,
+            '[project]\nname="d"\n[resources]\noverlay="resources.yaml"\n'
+            '[[graph]]\nname="flow"\nentry="wf:flow"\n',
+        )
+        details = extract_project(m)["resources"]["details"]
+        assert details["memory:assistant"]["on"] == "store:main"
+        assert True not in details["memory:assistant"]
+
 
 class TestBinding:
     def test_bind_supplies_a_module_level_graphs_parameter(self, tmp_path):

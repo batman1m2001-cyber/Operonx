@@ -1304,6 +1304,8 @@ def _resource_fields(entry: Dict[str, Any]) -> Dict[str, Any]:
     """
     fields: Dict[str, Any] = {}
     for key, value in entry.items():
+        if key is True:  # YAML 1.1 reads a bare ``on:`` key as true
+            key = "on"
         if isinstance(value, str):
             secretish = _SECRET_FIELD.search(str(key)) and not _SECRET_EXEMPT.search(str(key))
             if secretish and not _PLACEHOLDER_ONLY.match(value):
