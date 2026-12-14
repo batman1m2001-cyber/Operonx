@@ -121,8 +121,9 @@ class Job:
         graph: A module-level ``@graph``, a ``GraphOp``, an ``Operon``, or
             ``"module:attr"`` naming one. Runs once per item.
         items: What to loop over: a function returning an iterable (called
-            on every run), an iterable or async iterable, or a ``.jsonl``
-            path. ``None`` runs the graph once.
+            on every run), an iterable or async iterable, a ``.jsonl``
+            path, or a ``Queue`` (what is waiting in it, one message for
+            each item). ``None`` runs the graph once.
         input: The graph parameter that receives the whole item. Without
             it, a dict item fills parameters by name and anything else goes
             to the graph's only free parameter. A graph with ``ingress``

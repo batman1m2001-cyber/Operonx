@@ -223,6 +223,7 @@ KINDS: Tuple[Kind, ...] = (
         ("publish", "consume"),
         "Hands work to another graph, or takes a message inside a run.",
         resource_category="queue",
+        classes=(KindClass(f"{_PROV}.queue.QueueOp"),),
     ),
     Kind(
         "memory",

@@ -1541,7 +1541,111 @@ def extract_system(app: Any) -> Dict[str, Any]:
                 "variants": None,
             }
         )
-    return {"name": name, "source": source, "zones": zones, "entries": entries}
+    # the threads of the picture its blocks state (§3): a queue's publishers, consumers and
+    # the jobs that drain it
+    built = [(entry, obj, _entry_graph(obj)) for entry, (obj, _z, _p) in zip(entries, listed)]
+    for entry, obj, graph in built:
+        entry["items"] = _items_of(obj)
+        entry["queues"] = _queue_blocks(graph)
+    return {
+        "name": name,
+        "source": source,
+        "zones": zones,
+        "entries": entries,
+        "queues": _queues(built),
+    }
+
+
+def _entry_graph(obj: Any) -> Any:
+    """The ``GraphOp`` an entry runs: as handed over, or its ``@graph`` built with every
+    parameter unset (as a job builds it). ``None`` for steps, an ``asgi`` app, or a graph
+    that cannot be built here."""
+    value = getattr(obj, "graph", None)
+    if value is None or getattr(obj, "steps", None):
+        return None
+    built = _built_graph(value)
+    if built is not None:
+        return built
+    if callable(value) and getattr(value, "_operonx_graph", False):
+        try:
+            params = {p: None for p in inspect.signature(value).parameters}
+            return value(name=value.__name__, **params)
+        except Exception:  # noqa: BLE001 — a graph that cannot be built costs its threads only
+            return None
+    return None
+
+
+def _ops_in(graph: Any) -> List[Any]:
+    """Every op of *graph*, the graphs it holds included, depth first."""
+    out: List[Any] = []
+    todo = list((_slot(graph, "_ops") or {}).values())
+    while todo:
+        op = todo.pop(0)
+        out.append(op)
+        inner = _slot(op, "_ops")
+        if isinstance(inner, dict):
+            todo = list(inner.values()) + todo
+    return out
+
+
+def _queue_blocks(graph: Any) -> List[Dict[str, Any]]:
+    """The ``queue`` blocks of an entry's graph: ``{queue, resource, verb, op}`` each."""
+    if graph is None:
+        return []
+    return [
+        {
+            "queue": op.queue.name,
+            "resource": op.resource,
+            "verb": op.verb,
+            "op": op.full_name,
+        }
+        for op in _ops_in(graph)
+        if _slot(op, "kind") == "queue" and _slot(op, "queue") is not None
+    ]
+
+
+def _items_of(obj: Any) -> Optional[Dict[str, Any]]:
+    """A job's ``items=`` when it is a source the picture draws: a queue (``{queue,
+    resource}``). ``None`` otherwise."""
+    from operonx.stores import Queue
+
+    items = getattr(obj, "items", None)
+    if isinstance(items, Queue):
+        return {"queue": items.name, "resource": items.resource}
+    return None
+
+
+def _queues(built: List[Tuple[Dict[str, Any], Any, Any]]) -> List[Dict[str, Any]]:
+    """Each queue the entries touch: who publishes to it, who consumes from it inside a run,
+    and which jobs drain it. A publisher and a drainer of one queue are the thread
+    "this graph hands work to that job"."""
+    from operonx.stores import Queue
+
+    found: Dict[str, Dict[str, Any]] = {}
+
+    def queue(q: Any) -> Dict[str, Any]:
+        return found.setdefault(
+            q.name,
+            {
+                "name": q.name,
+                "resource": q.resource,
+                "description": q.description,
+                "publishers": [],
+                "consumers": [],
+                "drained_by": [],
+            },
+        )
+
+    for entry, obj, graph in built:
+        for op in _ops_in(graph) if graph is not None else []:
+            if _slot(op, "kind") != "queue" or not isinstance(_slot(op, "queue"), Queue):
+                continue
+            side = "publishers" if op.verb == "publish" else "consumers"
+            queue(op.queue)[side].append({"entry": entry["path"], "op": op.full_name})
+        items = getattr(obj, "items", None)
+        if isinstance(items, Queue):
+            queue(items)["drained_by"].append(entry["path"])
+    return list(found.values())
 
 
 def graph_specs(manifest: Manifest) -> List[GraphSpec]:

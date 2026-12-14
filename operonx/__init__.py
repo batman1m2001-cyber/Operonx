@@ -80,7 +80,7 @@ from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
     ResourceHub,
 )
-from operonx.stores import Outside, Store
+from operonx.stores import Outside, Queue, Store
 
 try:
     __version__ = version("operonx")
@@ -189,6 +189,7 @@ __all__ = [
     # What a project keeps, and what it reaches outside itself
     "Store",
     "Outside",
+    "Queue",
     # Logging
     "LOGGER",
     # Setup

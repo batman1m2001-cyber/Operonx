@@ -58,6 +58,11 @@ operation of the same store), it runs on that handle. A store with no
 Something outside declared with its resource (``Outside("binance", "...",
 resource="http:binance")``) makes its nodes with ``binance.call(method=...,
 path=...)``: an ``http`` block (:class:`operonx.providers.ops.http.HttpOp`).
+
+A queue (``ORDERS = Queue("orders", "...", resource="queue:main")``) makes its
+nodes with ``ORDERS.publish(message=...)`` and ``ORDERS.consume(max=...)``: a
+``queue`` block (:class:`operonx.providers.ops.queue.QueueOp`); a job drains it
+with ``JobOp("orders", graph=..., items=ORDERS)``.
 """
 
 from __future__ import annotations
@@ -73,7 +78,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from operonx.core.utils.auto_name import register_skip
 
-__all__ = ["Outside", "Store", "declared", "touched_by"]
+__all__ = ["Outside", "Queue", "Store", "declared", "touched_by"]
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -84,7 +89,11 @@ _MARK = "__operonx_touches__"
 _LOADS_A_NAME = frozenset({"LOAD_GLOBAL", "LOAD_NAME", "LOAD_DEREF", "LOAD_CLASSDEREF"})
 
 #: Everything declared in this process, by kind then name.
-_DECLARED: Dict[str, Dict[str, "_Declared"]] = {"store": {}, "outside": {}}
+_DECLARED: Dict[str, Dict[str, "_Declared"]] = {
+    "store": {},
+    "outside": {},
+    "queue": {},
+}
 
 
 class _Declared:
@@ -304,6 +313,50 @@ class Outside(_Declared):
 
 # `account = binance.call(...)` is named `account`: the call's own frame is not the line
 register_skip(Outside.call)
+
+
+class Queue(_Declared):
+    """Messages handed from one graph to another: ``ORDERS = Queue("orders", "...",
+    resource="queue:main")`` (``docs/V2_BLOCK_CONTRACTS.md``, ``queue``).
+
+    Its name is its topic on the resource. ``ORDERS.publish(message=..., key=...)`` and
+    ``ORDERS.consume(max=..., wait=...)`` make its nodes in a ``@graph``;
+    ``JobOp("orders", graph=..., items=ORDERS)`` drains what is waiting, one message for
+    each item, and ends."""
+
+    kind = "queue"
+    __slots__ = ("resource",)
+
+    def __init__(self, name: str, description: str = "", *, resource: str) -> None:
+        super().__init__(name, description)
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        self.resource = _resource_of(f"Queue({self.name!r})", resource, "queue")
+
+    def publish(self, **kwargs: Any) -> Any:
+        """A ``queue`` block that publishes to this queue: ``ORDERS.publish(message=order,
+        key=order_id)``; it gives ``id``. Takes the block's settings too (``retry=``...)."""
+        from operonx.providers.ops.queue import QueueOp
+
+        return QueueOp.of(self, "publish", **kwargs)
+
+    def consume(self, **kwargs: Any) -> Any:
+        """A ``queue`` block that takes from this queue inside a run:
+        ``ORDERS.consume(max=10, wait=1.0)``; it gives ``messages``."""
+        from operonx.providers.ops.queue import QueueOp
+
+        return QueueOp.of(self, "consume", **kwargs)
+
+    async def _drain(self) -> Any:
+        """What a job whose items are this queue loops over (``operonx.app.jobs.items``)."""
+        from operonx.providers.ops._utils import resolve_hub
+
+        async for message in resolve_hub().get(self.resource).drain(self.name):
+            yield message
+
+
+# `sent = ORDERS.publish(...)` is named `sent`
+register_skip(Queue.publish)
+register_skip(Queue.consume)
 
 
 def declared(root: Optional[Path] = None) -> Dict[str, List[Dict[str, Any]]]:

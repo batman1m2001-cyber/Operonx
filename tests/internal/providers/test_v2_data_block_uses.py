@@ -7,12 +7,17 @@ the projects reach outside is a stand-in:
   from MSN's public configuration and kept for a day, ``fresh=True`` to fetch it again.
 * ``blob``: mr-finance's evidence files (``src/ledger/evidence.py``, ``keep`` and ``path``): a
   proof kept once under the hash of its bytes, read back by a name that must be one.
+* ``queue``: mr-finance's inbox (``src/inbox/store.py`` ``keep`` / ``unread``,
+  ``src/inbox/ops.py`` ``receive`` / ``retry``): a bank email kept once by its ref, and read
+  into the ledger later by whoever takes what is unread. With the block, ``receive``
+  publishes and a job drains the queue. Reading an email (``_book.settle``) is a stand-in.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import sqlite3
 import textwrap
 import time
 from pathlib import Path
@@ -20,7 +25,8 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-from operonx import END, START, ExecOp, check, graph, op, transform
+from operonx import END, PARENT, START, ExecOp, Queue, check, graph, op, transform
+from operonx.app import JobOp
 from operonx.core.ops import if_
 from operonx.providers.ops.blob import BlobOp
 from operonx.providers.ops.cache import CacheOp
@@ -236,3 +242,143 @@ async def test_mr_finance_evidence_kept_in_a_blob(hub, tmp_path):
     out = await _run(proof, errors="record", name=missing)
     assert path_157(missing) is None and out.get("data") is None
     assert [e["failed"] for e in out["$errors"].values()] == ["not_found"]
+
+
+# ─── queue: mr-finance's inbox ──────────────────────────────────────────
+
+BANKS = {"vib.com.vn": "vib", "mbbank.com.vn": "mb"}
+
+
+def settle_stand_in(bank: Optional[str], text: str) -> Dict[str, Any]:
+    """Stand-in for ``_book.settle``: a known bank's email that says an amount is read."""
+    found = re.search(r"(\d[\d,]*) VND", text)
+    if bank is None:
+        return {"status": "unread", "problem": "no reader for this sender"}
+    if not found:
+        return {"status": "ignored", "problem": None}
+    return {"status": "added", "amount": float(found.group(1).replace(",", ""))}
+
+
+def bank_of(sender: str) -> Optional[str]:
+    domain = sender.rpartition("@")[2].lower()
+    return next((b for d, b in BANKS.items() if domain == d or domain.endswith("." + d)), None)
+
+
+# The 1.57 way: an `inbox` table with a status; `retry` reads what is still unread.
+INBOX_DB: Dict[str, Path] = {}
+
+
+def _db():
+    con = sqlite3.connect(INBOX_DB["path"])
+    con.row_factory = sqlite3.Row
+    con.execute("create table if not exists inbox (ref text primary key, bank text, sender text, "
+                "text text, status text not null default 'unread', result text, at real)")  # fmt: skip
+    return con
+
+
+def keep_mail_157(ref: str, bank: Optional[str], sender: str, text: str) -> bool:
+    """The email kept as it came; False when that ``ref`` is already kept."""
+    with _db() as con:
+        cur = con.execute("insert or ignore into inbox (ref, bank, sender, text, at) values (?, ?, ?, ?, ?)",
+                          (ref, bank, sender, text, time.time()))  # fmt: skip
+        return cur.rowcount == 1
+
+
+def retry_157() -> Dict[str, Dict[str, Any]]:
+    """Every email not read yet, read; what each gave."""
+    import json
+
+    with _db() as con:
+        rows = list(con.execute("select * from inbox where status = 'unread' order by at, ref"))
+    done = {}
+    for r in rows:
+        done[r["ref"]] = settle_stand_in(r["bank"], r["text"])
+        with _db() as con:
+            con.execute("update inbox set status = ?, result = ? where ref = ?",
+                        (done[r["ref"]]["status"], json.dumps(done[r["ref"]]), r["ref"]))  # fmt: skip
+    return done
+
+
+# With the block: `receive` publishes the email, keyed by its ref (the same email twice is a
+# `conflict`, handled: `new` is False); the job `read_inbox` drains the queue, one email for
+# each item, and its record holds what each gave.
+INBOX = Queue("t5b_inbox", "Bank emails received and not read into the ledger yet.",
+              resource="queue:inbox")  # fmt: skip
+
+
+@transform
+def mail_of(ref: str, sender: str, text: str) -> dict:
+    return {"mail": {"ref": ref, "bank": bank_of(sender), "sender": sender, "text": text}}
+
+
+@op
+def already_kept() -> dict:
+    """The error edge of a publish whose ref is taken: the email was kept before."""
+    return {"new": False}
+
+
+@transform
+def kept_now(id: int) -> dict:
+    return {"new": True}
+
+
+@graph
+def receive(ref: str, sender: str, text: str):
+    """One bank email in: handed to whoever reads the inbox, once by its ref."""
+    mail = mail_of(ref=ref, sender=sender, text=text)
+    sent = INBOX.publish(message=mail["mail"], key=ref)
+    new = kept_now(id=sent["id"])
+    seen = already_kept()
+    sent.on_error(seen)
+    new["new"] >> PARENT["new"]
+    seen["new"] >> PARENT["new"]
+    START >> mail >> sent >> new >> END
+    seen >> END
+
+
+@op
+def settle(mail: dict) -> dict:
+    """Stand-in for ``_book.settle``: read one email into the ledger."""
+    return {"read": settle_stand_in(mail["bank"], mail["text"])}
+
+
+@graph
+def read_mail(mail: dict):
+    s = settle(mail=mail)
+    START >> s >> END
+
+
+MAILS = [
+    ("gmail:1", "alerts@vib.com.vn", "Tai khoan -250,000 VND luc 07:02"),
+    ("gmail:2", "news@mbbank.com.vn", "Uu dai thang 12"),
+    (
+        "gmail:1",
+        "alerts@vib.com.vn",
+        "Tai khoan -250,000 VND luc 07:02",
+    ),  # the script sent it again
+    ("gmail:3", "someone@example.com", "Chuyen khoan 1,000 VND"),
+]
+
+
+async def test_mr_finance_inbox_handed_over_by_a_queue(hub, tmp_path):
+    INBOX_DB["path"] = tmp_path / "inbox_157.db"
+    hub("queue:inbox:\n  api_type: memory\n")
+
+    old_new = [keep_mail_157(ref, bank_of(sender), sender, text) for ref, sender, text in MAILS]
+    old = retry_157()
+
+    new_new = []
+    for ref, sender, text in MAILS:
+        out = await _run(receive, ref=ref, sender=sender, text=text)
+        new_new.append(out["new"])
+    job = JobOp("t5b_read_inbox", graph=read_mail, items=INBOX, input="mail",
+                key=lambda mail: mail["ref"], record_dir=tmp_path / "runs")  # fmt: skip
+    run = await job.run()
+
+    assert new_new == old_new == [True, True, False, True]
+    assert run.status == "ok"
+    assert {ref: r["read"] for ref, r in run.results.items()} == old
+    assert {k: v["status"] for k, v in old.items()} == {
+        "gmail:1": "added", "gmail:2": "ignored", "gmail:3": "unread",
+    }  # fmt: skip
+    assert (await job.run()).counts["ok"] == 0  # drained: nothing waits
