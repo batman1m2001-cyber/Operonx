@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 from operonx.core import LOGGER
 from operonx.core.configs import OpType
-from operonx.core.exceptions import LLMRefusalError, PromptError
+from operonx.core.exceptions import LLMRefusalError, ParserError, PromptError, ValidatorError
 from operonx.core.media import Media
 from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, should_emit_for_channel, split_shorthand_kwargs
@@ -405,12 +405,16 @@ class LLMOp(BaseOp):
             retry_hint: When True (default) and retrying, append the previous
                 LLM response and a "that failed — <error>, try again" user turn
                 so the model sees what went wrong.
-            on_failure: What a **hard** failure does once retries and
-                ``fallback`` are spent — a timeout, a transport error, a
-                refusal. ``"raise"`` (default) fails the op. ``"error"``
-                returns what a parse failure returns: every field ``None``
-                and ``error`` set — for a step whose output is optional, so
-                a downstream op can carry on without it. Requires ``fields``.
+            on_failure: Deprecated, with the ``error`` output; both go in
+                operonx 2 (step 5): wire a handler with ``op.on_error(handler)``
+                and read its ``failed``. What a **hard** failure does once
+                retries and ``fallback`` are spent — a timeout, a transport
+                error, a refusal. ``"raise"`` (default) fails the op.
+                ``"error"`` returns what a parse failure returns: every field
+                ``None`` and ``error`` set — for a step whose output is
+                optional, so a downstream op can carry on without it.
+                Requires ``fields``. Ignored when the op has an error edge:
+                the failure raises and the handler gets it.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp.
@@ -870,7 +874,7 @@ class LLMOp(BaseOp):
             if not self._fallback_llms:
                 raise
             LOGGER.error(f"Primary {resource} failed: {e}")
-            return await self._fallback_generate(llm_params)
+            return await self._fallback_generate(llm_params, last_error=e)
 
         if self._is_refusal(result):
             reason = result.get("finish_reason")
@@ -885,14 +889,25 @@ class LLMOp(BaseOp):
             LOGGER.warning(
                 f"Primary {resource} refused (finish_reason={reason!r}); trying fallback"
             )
-            return await self._fallback_generate(llm_params)
+            return await self._fallback_generate(llm_params, last_refusal_reason=reason)
 
         return result
 
-    async def _fallback_generate(self, llm_params):
+    async def _fallback_generate(
+        self,
+        llm_params,
+        *,
+        last_error: Optional[BaseException] = None,
+        last_refusal_reason: Optional[str] = None,
+    ):
         """Try fallback LLMs in order. Skips refusers + hard-failers; raises
-        when the list is exhausted."""
-        last_refusal_reason: Optional[str] = None
+        when the list is exhausted.
+
+        *last_error* is the primary's error when it raised, else it refused.
+        Exhausted: ``LLMRefusalError`` when every model refused, else an
+        error raised ``from`` the last model's error, so its type (a
+        timeout, a 429) is what the op's ``failed`` reads.
+        """
         for idx, fallback_llm in enumerate(self._fallback_llms):
             fallback_key = self.fallback[idx]
             try:
@@ -914,9 +929,13 @@ class LLMOp(BaseOp):
                 return result
             except Exception as fallback_error:
                 LOGGER.error(f"Fallback {fallback_key} failed: {fallback_error}")
-        raise RuntimeError(
+                last_error = fallback_error
+        message = (
             f"All fallback models failed or refused (last_refusal_reason={last_refusal_reason!r})"
         )
+        if last_error is None:
+            raise LLMRefusalError(message=message, reason=last_refusal_reason)
+        raise RuntimeError(message) from last_error
 
     # =========================================================================
     # Transport retry + per-resource generation knobs
@@ -1061,8 +1080,8 @@ class LLMOp(BaseOp):
             try:
                 last_result = await self._call_once(attempt_params)
             except Exception as e:
-                if self.on_failure != "error":
-                    raise
+                if self.on_failure != "error" or self._error_routes:
+                    raise  # with an error edge, `on_failure=` is ignored
                 LOGGER.warning("LLMOp hard failure, reported as error: %s", e)
                 self._record_failure(e, handled=True)
                 field_nones = {f.output_key: None for f in self._extract_fields}
@@ -1087,11 +1106,25 @@ class LLMOp(BaseOp):
                 last_error,
             )
 
-        self._record_failure(f"ParserError: {last_error}")
+        if self._error_routes:
+            # An error edge takes it: a failure like any other, `invalid`.
+            # Without one the op does not raise, as in 1.57 (below).
+            if last_error.startswith("Validation failed"):  # apply_validators' text
+                raise ValidatorError(message=last_error, field="", value=None, allowed=[])
+            raise ParserError(
+                message=last_error, input_text=last_content or "", format_type=self.parser
+            )
+        self._record_failure(f"ParserError: {last_error}", failed="invalid")
         field_nones = {f.output_key: None for f in self._extract_fields}
         return {**last_result, **field_nones, "error": last_error}
 
-    def _record_failure(self, error: Union[BaseException, str], *, handled: bool = False) -> None:
+    def _record_failure(
+        self,
+        error: Union[BaseException, str],
+        *,
+        handled: bool = False,
+        failed: Optional[str] = None,
+    ) -> None:
         """Put a failure this op returns as ``error`` in the run's ``"$errors"``.
 
         The op does not raise — a downstream op branches on ``error`` — so
@@ -1106,7 +1139,9 @@ class LLMOp(BaseOp):
         """
         state = _current_state_var.get(None)
         if state is not None:
-            state.record_op_error(self.full_name, error, _current_ctx(), handled=handled)
+            state.record_op_error(
+                self.full_name, error, _current_ctx(), handled=handled, failed=failed
+            )
 
     # =========================================================================
     # Core: stream
@@ -1151,13 +1186,13 @@ class LLMOp(BaseOp):
                 )
                 raise
             LOGGER.error(f"Streaming from {resource} failed: {e}")
-            async for result in self._fallback_stream(llm_params):
+            async for result in self._fallback_stream(llm_params, e):
                 yield result
             return
 
         yield self._stream_final(acc, resource)
 
-    async def _fallback_stream(self, llm_params):
+    async def _fallback_stream(self, llm_params, last_error: Optional[BaseException] = None):
         """Try fallback LLMs for streaming. Yields chunks, final yield has metadata.
 
         Same rule as the primary (see :meth:`_stream_core`): a fallback that
@@ -1183,7 +1218,8 @@ class LLMOp(BaseOp):
                 if emitted:
                     raise
                 LOGGER.error(f"Streaming fallback {fallback_key} failed: {fallback_error}")
-        raise RuntimeError("All streaming fallback models failed")
+                last_error = fallback_error
+        raise RuntimeError("All streaming fallback models failed") from last_error
 
     def _stream_final(self, acc, resource):
         """Build the final metadata yield for a stream.
