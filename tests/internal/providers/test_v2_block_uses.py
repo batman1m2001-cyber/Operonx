@@ -909,6 +909,13 @@ def expand_evidence(
     return {"result": _expanded(llm_result, conversation, role)}
 
 
+@transform
+def unparsed(failed: dict = None) -> dict:
+    """The model's reply did not parse (``failed`` is ``invalid``): the case has no verdict, and
+    says why. It takes the place of 1.57's ``parsed`` node, on the llm's error edge."""
+    return {"unparsed": failed["message"]}
+
+
 @graph
 def verify_card_number_v2(conversation: Any):
     worth_it = suspicious(conversation=conversation)
@@ -919,6 +926,9 @@ def verify_card_number_v2(conversation: Any):
     gate = card_read(llm_result=verify["result"], idxs=cited["idxs"], digits=cited["digits"])
     expanded = expand_evidence(llm_result=verify["result"], conversation=conversation, role="agent")
     expanded["result"] >> PARENT["checked"]
+    not_parsed = unparsed()
+    verify.on_error(not_parsed)
+    not_parsed["unparsed"] >> PARENT["unparsed"]
     START >> worth_it >> text >> verify >> cited >> gate >> expanded
 
 
@@ -986,9 +996,29 @@ async def test_qc_snatcher_card_number_with_checks_gives_the_same_verdict(
     assert len(hub.get("llm:card").calls) == 2 * old_calls == (0 if answer is None else 2)
 
 
+async def test_qc_snatcher_card_number_a_reply_that_does_not_parse(card_hub):
+    """The parse-failure path. 1.57's ``parsed`` node raises, so with ``errors="raise"`` the run
+    fails; in v2 the llm's error edge takes it as ``invalid``: no verdict, the reason given, the
+    failure recorded as handled. The model is asked as often on both."""
+    from operonx.core.policy import OpFailed
+
+    conversation = _conversation(AGENT_16)
+    hub = card_hub("no tags here, just prose")
+    with pytest.raises(OpFailed, match="did not parse"):
+        await _run(verify_card_number_157, conversation=conversation)
+    old_calls = len(hub.get("llm:card").calls)
+    new = await _run(verify_card_number_v2, conversation=conversation)
+    assert "checked" not in new and not new.get("decided")
+    assert new["unparsed"]
+    (entry,) = [e for k, e in new["$errors"].items() if k.endswith(".verify")]
+    assert (entry["failed"], entry["handled"]) == ("invalid", True)
+    assert len(hub.get("llm:card").calls) == 2 * old_calls > 0
+
+
 def test_qc_snatcher_card_number_node_count(card_hub):
-    """7 blocks written in 1.57; 6 with the blocks. Built, each has the nodes the library adds:
-    the branch of ``if_`` in 1.57, the exit of each check that can end the graph in v2."""
+    """7 blocks written in 1.57; 7 with the blocks (``unparsed``, on the llm's error edge, takes
+    the place of ``parsed``). Built, each has the nodes the library adds: the branch of ``if_``
+    in 1.57, the exit of each check that can end the graph in v2."""
 
     def counts(g):
         card_hub(None)
@@ -1001,5 +1031,7 @@ def test_qc_snatcher_card_number_node_count(card_hub):
         7, 8, ["branch", "llm", "transform", "transform", "transform", "transform", "transform", "transform"],
     )  # fmt: skip
     assert counts(verify_card_number_v2) == (
-        6, 8, ["check", "check", "check", "check", "llm", "transform", "transform", "transform"],
+        7, 9,
+        ["check", "check", "check", "check", "llm", "transform", "transform", "transform",
+         "transform"],
     )  # fmt: skip
