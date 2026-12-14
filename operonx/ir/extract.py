@@ -721,7 +721,57 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
             node["routes"] = routes
     if _slot(op, "_ops"):
         node["graph"] = _held(op, root, anchors, module)
+    # A node the library added when the graph was built (operonx 2, step 4):
+    # the join of a branch, the exit of a check that ends its graph. On the
+    # picture it is part of the block it belongs to, `of`.
+    hidden = _slot(op, "hidden")
+    if isinstance(hidden, dict):
+        node["hidden"] = dict(hidden)
     return node
+
+
+def _literal_params(g: Any) -> Dict[str, List[Any]]:
+    """The parameters of the ``@graph`` that built *g* typed ``Literal[...]``,
+    with their choices."""
+    fn = _slot(g, "_built_by")
+    if fn is None:
+        return {}
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    out = {}
+    for name, p in params.items():
+        info = _type_info(p.annotation)
+        if info.get("type") == "choice":
+            out[name] = list(info["choices"])
+    return out
+
+
+def _build_params(g: Any) -> Dict[str, Any]:
+    """The values *g* was built with: its inputs given as plain values (a
+    ``@graph`` passes them into its body), not as ``Ref``s or left unset."""
+    out = {}
+    for name, param in (_slot(g, "inputs") or {}).items():
+        value = _slot(param, "value")
+        if value is not None and type(value).__name__ not in (_REF, _SCRATCH_REF):
+            out[name] = value
+    return out
+
+
+def _resource_candidates(g: Any, op: Any, choices: Dict[str, List[Any]]) -> Optional[List[Any]]:
+    """Every resource *op* may use, when its resource is a parameter of *g*
+    typed ``Literal[...]`` (``V2_SYSTEM_PLAN.md`` §9.4): given as a ``Ref`` to
+    it, or as the value *g* was built with."""
+    given = _slot((_slot(op, "inputs") or {}).get("resource"), "value")
+    if type(given).__name__ == _REF and _slot(given, "_source") is g:
+        return choices.get(_slot(given, "var"))
+    resource = _slot(op, "resource")
+    if isinstance(resource, str):
+        for name, value in _build_params(g).items():
+            if value == resource and name in choices:
+                return choices[name]
+    return None
 
 
 def _held(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str, Any]:
@@ -825,8 +875,13 @@ def _expand_branch_edges(
 
 def _subgraph(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str, Any]:
     nodes, loops = [], {}
+    choices = _literal_params(g)
     for name, op in (_slot(g, "_ops") or {}).items():
         nodes.append(_node(op, root, anchors, module))
+        if choices:
+            candidates = _resource_candidates(g, op, choices)
+            if candidates:
+                nodes[-1]["resource_candidates"] = candidates
         loop = _loop_of(op)
         if loop is not None:
             loops[op.full_name] = loop
@@ -960,6 +1015,11 @@ def extract_graph(
         doc = ""
     if doc.strip():
         out["description"] = " ".join(doc.split())
+    # The build parameters it was drawn with (V2_SYSTEM_PLAN.md §9.2): a
+    # variant's binding, an ExecOp's params=. None: its shape takes none.
+    params = _build_params(instance)
+    if params:
+        out["params"] = _json_safe(params)
     out.update(_subgraph(instance, root, fn_anchors, module))
     return out
 
@@ -1427,6 +1487,9 @@ def extract_system(app: Any) -> Dict[str, Any]:
                     "schedule": None,
                     "on_startup": [ref_name(h) for h in obj.on_startup],
                     "uses": [named(u) for u in obj.options.get("uses") or []],
+                    # its graph's build parameters, one binding per variant
+                    "params": None,
+                    "variants": _json_safe(dict(obj.variants)) if obj.variants else None,
                 }
             )
             continue
@@ -1446,6 +1509,11 @@ def extract_system(app: Any) -> Dict[str, Any]:
                 "schedule": clock,
                 "on_startup": [],
                 "uses": [],
+                # the build parameters its ExecOp passes: JobOp(graph=ExecOp(g, params=...))
+                "params": _json_safe(_slot(obj.graph, "_params")) or None
+                if obj.steps is None
+                else None,
+                "variants": None,
             }
         )
     return {"name": name, "source": source, "zones": zones, "entries": entries}
