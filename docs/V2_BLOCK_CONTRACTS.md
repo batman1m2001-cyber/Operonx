@@ -91,7 +91,9 @@ Set on the block or on its resource. The defaults are per kind (see each section
 
 ### 1.5 Resources
 
-- A primitive names one resource: `Block.of(resource="<kind>:<name>")`, as the provider ops do today. The
+- A primitive names one resource: `Block.of(resource="<kind>:<name>")`, as the provider ops do today.
+  The value is a literal, a build parameter of the graph, or `one_of("decide:a", "decide:b")` with an
+  input that picks among them (`V2_SYSTEM_PLAN.md` §9.4); the IR lists every candidate. The
   category **is** the kind's name (`rerank:`, `vector:` → see `search`). 1.57 names (`reranking`,
   `vector_store`, `doc_store`) are read with a deprecation note through 2.x and removed in 3.
 - A composite names a resource of its own kind, and that resource says what it stands on:
@@ -348,8 +350,10 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 
 - In a graph: `LEDGER.change(changes=…)` is a node of kind `store`, verb `write`, drawn with `store:main`.
 - `db` is the backend's handle, given by the library. An operation's body is the only place SQL (or a
-  Redis or ClickHouse call) may be. A graph has none; there is no free `query` verb. *(review 1:
-  mr-finance's assistant needs one typed `query` over its ontology; open point 3.)*
+  Redis or ClickHouse call) may be. A graph has none; there is no free `query` verb.
+- *(review 1, agreed)* A store may declare **one** `query` operation: `@ONTOLOGY.query def ask(db, q:
+  OntologyQuery) -> Rows`. Its parameter is a typed query that the backend checks before it runs; it is
+  never SQL text. It is `effect: reads`, and the picture draws it as reading the whole store.
 - The operation's name, parameters, return and tables go to the IR, so the picture and the knowledge
   graph know which node touches which table.
 
@@ -469,9 +473,9 @@ arguments (qc-snatcher's `corpus_side` for two stores) is two nodes, each with i
 
 **Its shape (B6).** It does not depend on config or environment read inside its body. *(review 1)*
 qc-snatcher's sentiment_agent has 6 such switches; two change a prompt, one swaps an `llm` for a
-`decide`, and a `branch` for each would need both arms' resources alive. Proposed (open point 2): the
-shape may depend on build parameters the `ExecOp` passes, which are in the IR; prompt text that config
-chose becomes named prompts picked by the same parameters.
+`decide`, and a `branch` for each would need both arms' resources alive. Agreed
+(`V2_SYSTEM_PLAN.md` §9.2): the shape may depend on build parameters the `ExecOp` passes, which are in
+the IR; prompt text that config chose becomes named prompts picked by the same parameters.
 
 **Ending early.** A `check` whose `Verdict` carries a `result` and says no, or a branch arm with
 `.end(result=…)`, ends **the graph it is in**, not the run. That graph gives its `result` and sets its

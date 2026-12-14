@@ -2,7 +2,8 @@
 
 **Status (2026-12-14):** approved by the owner on 2026-12-14, then revised the same day after a first
 review round against the code and the three projects; what the review changed is marked *(review 1)*,
-and two agreed rules it puts in question are open points 2 and 3 of `V2_SYSTEM_PLAN.md` §9. Nothing is
+and two agreed rules it changed (B6, and "no free query") were agreed again as `V2_SYSTEM_PLAN.md`
+§9.2 and §9.3. Nothing is
 built. The four pictures are mocks (`docs/v2/figs.html` is their source; they still label the `graph`
 kind `flow`). In the prose below, "flow" means a `@graph`.
 
@@ -144,8 +145,9 @@ it may call and what it remembers with.
   operation has a name, typed parameters, what it returns, and whether it reads or writes. The SQL (or
   the Redis or ClickHouse call) lives only there.
 - A node is `store · <store>.<operation>`, for example `ledger.change`. There is no free `query` verb.
-  A new question to the data is a new named operation, not SQL in a flow. *(review 1: mr-finance's
-  assistant runs queries the model writes over the ontology, which this forbids; open point 3.)*
+  A new question to the data is a new named operation, not SQL in a flow. *(review 1)* One exception,
+  agreed: a store may declare one `query` operation that takes a typed query its backend checks, never
+  SQL text (mr-finance's assistant asks its ontology this way).
 - A view that needs several reads and some logic is a graph of store reads and transforms, not one
   operation (mr-finance's `book` makes 7 reads, reads the clock and runs a review).
 - Why: a small model picks an operation from a short list instead of writing SQL; the picture shows
@@ -178,7 +180,7 @@ New lint rules (the B series), errors in 2.0 unless marked:
 | B3 | an I/O block names a declared resource of its kind's category |
 | B4 | a flow is not an action router (an `if` fan over unrelated blocks keyed on one input) |
 | B5 | no node only forwards a constant or a None |
-| B6 | the shape of a flow does not depend on config or environment read inside its body (qc-snatcher's `if prefilter_on`). *(review 1)* Proposed: it may depend on build parameters its `ExecOp` passes; open point 2 |
+| B6 | the shape of a flow does not depend on config or environment read inside its body (qc-snatcher's `if prefilter_on`). *(review 1, agreed)* It may depend on build parameters its `ExecOp` passes, which are in the IR |
 | B7 (warning) | a primitive is used for a role that has a composite kind |
 | B8 | an agent's tool is a block of a known kind, a flow, or a `tool`; a composite names what it is built on |
 | B9 | a one-shot flow has no door node; a stream flow has one `reply` for each kind of answer (`V2_BLOCK_CONTRACTS.md` §2.0) |
@@ -255,5 +257,5 @@ scoring path and 42 in the call bot's local copy are reclassified, and the mixed
 ## Open questions for the owner
 
 They are in `V2_SYSTEM_PLAN.md` §9. Settled on 2026-12-14: the agent is a shut composite whose tools
-are blocks; a store has named operations; the release bar is half the input tokens at the same pass
-rate, on Sonnet.
+are blocks; a store has named operations, and at most one typed `query`; a graph's shape may depend on its
+`ExecOp`'s build parameters; the release bar is half the input tokens at the same pass rate, on Sonnet.

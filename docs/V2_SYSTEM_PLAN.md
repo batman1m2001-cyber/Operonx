@@ -1,7 +1,8 @@
 # operonx 2: one tree of ops, from the socket to the picture
 
 **Status (2026-12-14):** the direction of §2 is agreed by the owner: one tree of ops, written with
-`@operon`, with `ExecOp` as the unit that runs. The rest is proposed. Nothing here is built. Revised the
+`@operon`, with `ExecOp` as the unit that runs; so are the four decisions of §9.1 to §9.4. The rest is
+proposed. Nothing here is built. Revised the
 same day after a first review round (three read-only passes: the three documents against each other,
 against the library, against the three projects); what that round changed is marked *(review 1)*.
 
@@ -61,7 +62,7 @@ packages 80, examples 50), plus the three projects. In v2 that class is `ExecOp`
 `Operon`.
 
 The project is made only by the `@operon` decorator. So the call `Operon(<a graph>)` can keep its old
-meaning without a clash: **proposed**, through 2.x it returns an `ExecOp` and warns once, and
+meaning without a clash: through 2.x it returns an `ExecOp` and warns once (agreed, §9.1), and
 `operonx migrate` rewrites it. Nothing changes meaning silently. `Operon.serve()` goes (a service is
 declared, §6 row 2).
 
@@ -161,7 +162,7 @@ graph of the `call` entry **is** the thread "call writes calls".
 | entry starts an `ExecOp` | `entry >> ExecOp(graph)` in the `@operon` | yes |
 | clock starts a job | `JobOp(schedule=)` | yes |
 | graph reads / writes a store, cache, blob | a `store` / `cache` / `blob` block: resource and verb | yes |
-| graph uses a model | an `llm`, `embed`, `decide`, `speech`… block: resource | yes, when the resource is fixed at build (open point 4) |
+| graph uses a model | an `llm`, `embed`, `decide`, `speech`… block: resource | yes: a literal, a build parameter, or every candidate of a declared list (§9.4) |
 | graph calls outside | an `http` or `tool` block: resource `http:<name>` | yes |
 | graph holds a graph | a `graph` block that names the `@graph` it runs | yes |
 | graph hands work to an entry | a `queue · publish` block, and a `JobOp` whose trigger is that queue | yes |
@@ -246,9 +247,9 @@ resume and `reduce`.
 |---|---|---|---|
 | 1 | The kind registry; every existing op class gets its kind; `operonx blocks --json`; the IR gains `block_kind` (old keys kept); one registration per provider category | the JSON lists all 28 kinds and tests compare it with the code; the studio still opens the three projects | nothing open |
 | 2 | Failing (`CONTRACTS` §1.3): the typed `failed` value on the error edge `BaseOp.on_error` already has; the map from exceptions to the 8 types | contract tests for each type on `llm` and one I/O block; `errors=` behaves as today when `failed` is not wired | nothing open |
-| 3 | The tree: `ExecOp` (the engine class, with `Operon(graph)` as its deprecated form); the `@operon` builder and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 1, 5, 7 |
-| 4 | Graph mechanics (`CONTRACTS` §7): the branch join, ending a graph early with `decided`, the strict join of `map`, build parameters | sentiment_agent's root graph and the call bot's `is_audio` route are rewritten in tests and give the same outputs | open point 2 |
-| 5 | The blocks, in the order of `CONTRACTS` §10; doors renamed to `trigger` / `reply`; the `runs:` read | each has a contract test, one backend and one real use | open points 3, 4, 8 |
+| 3 | The tree: `ExecOp` (the engine class, with `Operon(graph)` as its deprecated form); the `@operon` builder and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 5, 7 (the proposals are built unless refused) |
+| 4 | Graph mechanics (`CONTRACTS` §7): the branch join, ending a graph early with `decided`, the strict join of `map`, build parameters | sentiment_agent's root graph and the call bot's `is_audio` route are rewritten in tests and give the same outputs | nothing open |
+| 5 | The blocks, in the order of `CONTRACTS` §10; doors renamed to `trigger` / `reply`; the `runs:` read | each has a contract test, one backend and one real use | open point 8 |
 | 6 | Lint B1–B10 and `operonx migrate` (it reports, and rewrites only mechanical renames); the dead code of §6 row 11 | run on the three projects; the reports are read by hand | — |
 | 7 | Routes without a router graph (rule 3): one graph for each action | mr-finance's ledger has no `keep_ledger_flow` | — |
 | 8 | Cards, recipes, the map, `operonx know`; the `AGENTS.md` template shrinks | every example runs in tests; map and card sizes are measured | — |
@@ -256,31 +257,30 @@ resume and `reduce`.
 | 10 | The studio draws kinds and the system zoom from the IR; the old IR keys go | needs its own mock and approval first | — |
 | 11 | Measure; improve cards and recipes until the target is met; release 2.0.0 | `BLOCKS_PLAN`, "How it is measured" | the owner's approval |
 
-Steps 1 and 2 can be given to a builder now. Step 3 waits for three answers in §9. Each step is its
+Steps 1, 2 and 4 depend on nothing open. Steps 3 and 5 use the proposals of §9.5, §9.7 and §9.8; say
+no to one before its step starts, or it is built as proposed. Each step is its
 own pull request on `v2`, with the tests of 1.57 green unless the step says which ones change.
 
-## 9. For the owner to settle (the only list)
+## 9. Decisions and open points (the only list)
 
-Two of these change a rule that was agreed, because the projects' code does not fit it:
+**Agreed by the owner on 2026-12-14** (after review 1; the second and third change a rule agreed
+earlier, because the projects' code did not fit it):
 
-1. **`Operon(graph)`.** Keep it through 2.x as a deprecated form that returns an `ExecOp` (proposed,
-   §2.1), or make it an error at once?
-2. **Rule B6, a graph's shape.** sentiment_agent has 6 build-time switches; two change a prompt and one
-   swaps an `llm` block for a `decide` block. Turning each into a `branch` needs both arms' resources
-   declared and alive; two named graphs for each is up to 64 graphs. Proposed: a graph's shape may
-   depend on **build parameters the `ExecOp` passes** (`ExecOp(graph, params={…})`, as `Operon(graph,
-   params=)` today), which are in the IR and on the picture, and never on config or environment read
-   inside the graph's body.
-3. **"No free query".** mr-finance's assistant runs queries the model writes over the ontology
-   (`assistant/ops.py:89-105`, `:475`). Proposed: a store may declare **one** `query` operation that
-   takes a typed query its backend checks (the ontology's own query form), never SQL text; every other
-   operation stays named.
-4. **A resource picked when the run starts.** qc-snatcher's Jev evals pass the model as a `--set` input;
-   the call bot looks up `agent:<type>` for each call. Proposed: a block's resource is a literal, a
-   build parameter, or one of a declared closed list (`one_of("decide:glide-2b", "decide:sl-2b")`), so
-   the picture shows every candidate.
+1. **`Operon(graph)`** stays through 2.x as a deprecated form that returns an `ExecOp` and warns once
+   (§2.1). The project is made only by `@operon`.
+2. **Rule B6, a graph's shape.** A graph's shape may depend on **build parameters its `ExecOp` passes**
+   (`ExecOp(graph, params={…})`, as `Operon(graph, params=)` today), which are in the IR and on the
+   picture. It may not depend on config or environment read inside the graph's body. Why: sentiment_agent
+   has 6 build-time switches; two change a prompt and one swaps an `llm` block for a `decide` block; a
+   `branch` for each would need both arms' resources declared and alive.
+3. **One typed `query`.** A store may declare **one** `query` operation that takes a typed query its
+   backend checks (for mr-finance, the ontology's own query form, which the assistant's model writes:
+   `assistant/ops.py:89-105`, `:475`). It never takes SQL text. Every other operation stays named.
+4. **A block's resource** is a literal, a build parameter, or one of a declared closed list
+   (`one_of("decide:glide-2b", "decide:sl-2b")`), so the picture shows every candidate. qc-snatcher's
+   Jev evals pass the model as a `--set` input; the call bot looks up one script for each call.
 
-The rest are preferences; each has a proposal that is used in the pages until it is refused:
+**Still open.** Each has a proposal that is used in the pages until it is refused:
 
 5. **Folders.** One package for each zone, with `zone.py` holding its `@operon` (proposed), or keep
    `app/` for declarations and `src/` for graphs, as mr-finance does on purpose.
