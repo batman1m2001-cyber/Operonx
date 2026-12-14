@@ -63,7 +63,8 @@ packages 80, examples 50), plus the three projects. In v2 that class is `ExecOp`
 
 The project is made only by the `@operon` decorator. So the call `Operon(<a graph>)` can keep its old
 meaning without a clash: through 2.x `Operon` is a deprecated subclass of `ExecOp` that warns once
-(agreed, §9.1), so `isinstance(x, Operon)` still holds (`app/jobs/job.py:90` relies on it), and
+(agreed, §9.1), so an old `Operon(g)` is still an `Operon`; the library's own checks
+(`app/jobs/job.py:90`) change to `isinstance(x, ExecOp)`, and
 `operonx migrate` rewrites it. The class of the tree that `@operon` returns is not a public name in
 2.x. Nothing changes meaning silently. `Operon.serve()` goes (a service is
 declared, §6 row 2).
@@ -74,8 +75,10 @@ declared, §6 row 2).
 written with what exists: the trigger factories (`http`, `websocket`, `webhook`, `schedule`), `graph=`,
 `steps=[…]`, `items=`, `on_startup=`, `@X.reads` / `@X.writes`, `on_error`, `transient=`, and plain
 Python (`Literal[…]`, `if`). A helper made to patch one case is refused in review. The new names are
-only: `@operon`, `ServiceOp`, `JobOp`, `ExecOp`, `Session`, `Queue`, `Verdict`, `.join()`, `map_`,
-`uses=`, `@transform`, `@check`, `@trigger`, `@reply`.
+only: `@operon`, `ServiceOp`, `JobOp`, `ExecOp`, `Session`, `Queue` (with `.publish` and `.consume`),
+`Verdict`, `.join()`, `map_`, `@transform`, `@check`, `@trigger`, `@reply`; and the options `uses=`,
+`session=` on a block, `fallback=` on a block, `idempotent=` on a write, `resource=` and `tables=` on
+a `Store`.
 
 **`>>` has one meaning in operonx: data flows, inside a `@graph`** *(review 3, agreed)*. An earlier
 draft wired the top level with `START >> entry >> ExecOp(graph) >> END`. It is dropped: no data flows
@@ -96,8 +99,8 @@ def educa_reminder_agent():
 
 | in an `@operon` | means |
 |---|---|
-| `ServiceOp(…)`, `JobOp(…)` | an entry of the project. It is registered where it is made, as a block is in a `@graph`; nothing is returned or listed |
-| `graph=` | the graph the entry runs; the entry builds its `ExecOp` from it. Build parameters and the engine's options are passed as today (`variants=`, and `ExecOp(graph, params=…)` given as `graph=` when they are needed) |
+| `ServiceOp(…)`, `JobOp(…)` | an entry of the project. It is registered where it is made, as a block is in a `@graph`; the function returns nothing. The call still gives the entry, so a job in the same function can be a step: `steps=[preflight, score]` |
+| `graph=` | the graph the entry runs; the entry builds its `ExecOp` from it. Build parameters are passed as today: `variants=` on a service (`app/declare.py:206`); a job also takes `ExecOp(graph, params=…)` as its graph (`app/jobs/job.py:90`), and in 2.0 the project's trace, retry and journal settings apply to it too (1.57 drops them there, `job.py:79-83`) |
 | `on_startup=` | as 1.57: hooks that run in each worker process of that entry, in order, before it accepts |
 | an `@operon` called inside | a zone |
 | the same graph in two entries | two ways to start the same work. Each start is its own run |
@@ -105,22 +108,35 @@ def educa_reminder_agent():
 Declaring a job does not run it: a job runs when it is started by hand (`operonx run`) or by its clock
 (`schedule=`). A service is up while `operonx serve` runs.
 
-**It checks itself when it is built** *(asked by the owner)*. An error at import, with the file and
-line:
+**When it is built** *(review 4; proposed, open point 12)*. Decorating does nothing but record the
+function. The tree is built when the project is loaded: `[project] app = "main:educa_reminder_agent"`
+in `operonx.toml` names the root, as it names the `Application` today, and the CLI, the server and
+`operonx extract` build it once. A zone is built when its parent calls it, never as a root of its own.
+
+**It checks itself when it is built** *(asked by the owner)*. An error when the project is loaded,
+with the file and line. "A graph" below is a `@graph` or a `with GraphOp(...)` block:
 
 | refused | what to do instead |
 |---|---|
 | `>>`, `START` or `END` in an `@operon` | wiring is for a `@graph`; an entry names its graph with `graph=` |
 | a block or a `@graph` called directly in an `@operon` | give it to an entry: `graph=` |
-| a `ServiceOp` or `JobOp` made inside a `@graph`, or outside any `@operon` | hand work over through a `queue` |
-| two entries with one name in a zone | |
+| a `ServiceOp` or `JobOp` made inside a graph | hand work over through a `queue` |
+| two entries with one name in the project, in any zone | a job's name is its command-line name and its record folder (`<record_dir>/<name>`), so it is one for the whole project |
 | an entry with neither `graph=`, `steps=` nor an `asgi` app | |
-| `>>` between ops outside any `@graph` | in 1.57 this does nothing and says nothing; in v2 it raises |
+| `>>` between ops outside any graph | in 1.57 this does nothing and says nothing; in v2 it raises |
+
+An entry made outside any `@operon` is not refused: it belongs to no project and can be run
+directly, as scripts, tests and `Eval` do today (`JobOp(...).run()`).
+
+**An entry of another zone** *(review 4; proposed, open point 13)* is named by its address:
+`steps=["eval/qc_eval", report]`, `uses=["eval/qc_eval"]`. It is looked up when the tree is built,
+and a wrong address is an error there.
 
 ### 2.3 Entries keep their options; a job's steps
 
 - **`ServiceOp` takes what `Service()` takes, `JobOp` what `Job` takes, `@operon(...)` what
-  `Application` takes, `ExecOp` what `Operon(graph)` takes.** Nothing moves; `on_session` /
+  `Application` takes except `services=` and `jobs=` (the entries register themselves), `ExecOp` what
+  `Operon(graph)` takes.** Nothing moves; `on_session` /
   `on_close` / `session=` (already deprecated) are removed. So `graph`, `on_startup`, `inputs`, `output`, `on_item`, `record_dir`, `fail_run`, `preflight`, `keep_runs`, `variants`, `body`,
   `middleware`, per-item `retry` / `timeout` / `concurrency` / `on_error` all stay where they are.
   `Eval` and `OnlineEval` stay subclasses of the job. *(review 1: an earlier draft grouped options into
@@ -254,7 +270,7 @@ resume and `reduce`.
 |---|---|---|---|
 | 1 | The kind registry; every existing op class gets its kind; `operonx blocks --json`; the IR gains `block_kind` (§8.1) | the JSON lists all 28 kinds and tests compare it with the code; the IR's old keys are unchanged | nothing open |
 | 2 | Failing (`CONTRACTS` §1.3): the typed `failed` value on the error edge `BaseOp.on_error` already has; the map from exceptions to the 9 types (§8.2) | the tests of §8.2; with no handler wired everything behaves as in 1.57 | nothing open |
-| 3 | The tree: `ExecOp` (the engine class, with `Operon` as its deprecated subclass); the `@operon` registry and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 7, 9 (the proposals are built unless refused) |
+| 3 | The tree: `ExecOp` (the engine class, with `Operon` as its deprecated subclass); the `@operon` registry and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 7, 8, 9, 12, 13 (the proposals are built unless refused) |
 | 4 | Graph mechanics (`CONTRACTS` §7): the branch join, ending a graph early with `decided`, the strict join of `map`, build parameters | sentiment_agent's root graph and the call bot's `is_audio` route are rewritten in tests and give the same outputs | nothing open |
 | 5 | The blocks, in the order of `CONTRACTS` §10; doors renamed to `trigger` / `reply` and found by one function; one registration per provider category, and the category names; the `runs:` read; the names used twice (§6 rows 3, 5, 8, 10) | each has a contract test, one backend and one real use | open point 10 |
 | 6 | Lint B1–B10 and `operonx migrate` (it reports, and rewrites only mechanical renames); the dead code of §6 row 11 | run on the three projects; the reports are read by hand | built on §9.1 and §9.2 (agreed) |
@@ -264,7 +280,7 @@ resume and `reduce`.
 | 10 | The studio draws kinds and the system zoom from the IR; the old IR keys go | needs its own mock and approval first | — |
 | 11 | Measure; improve cards and recipes until the target is met; release 2.0.0 | `BLOCKS_PLAN`, "How it is measured" | the owner's approval |
 
-Steps 1, 2 and 4 depend on nothing open. Steps 3 and 5 use the proposals of §9.7, §9.9 and §9.10; say
+Steps 1, 2 and 4 depend on nothing open. Step 3 uses the proposals of §9.7, §9.8, §9.9, §9.12 and §9.13, and step 5 that of §9.10; say
 no to one before its step starts, or it is built as proposed. Each step is its
 own pull request on `v2`, with the tests of 1.57 green unless the step says which ones change.
 
@@ -273,7 +289,9 @@ own pull request on `v2`, with the tests of 1.57 green unless the step says whic
 Nothing changes how anything runs. It adds a registry, a command and one IR key.
 
 **Every existing class and its kind.** `kind` is a class default; `FuncOp` takes it for each instance
-from how it was declared, as `door` is set today (`core/ops/base.py:407`, set at `:502-505`).
+from how it was declared, as `door` is set today (`core/ops/base.py:407`, `:437`, set at `:502-505`):
+the class attribute is `kind_default` and the instance has a `kind` slot. `FuncOp`'s default is
+`transform`; its instances may be `trigger` or `reply`.
 
 | 1.57 | kind |
 |---|---|
@@ -287,7 +305,7 @@ from how it was declared, as `door` is set today (`core/ops/base.py:407`, set at
 | a `FuncOp` with `door="ingress"` | `trigger` |
 | any other `FuncOp` (`@op`) | `transform`, until step 5 sorts them |
 | the agent ops of operonx-agents (`compose.py`, `serve.py`, type `agent`) | `agent` |
-| the agent "parts" the IR draws (`ir/extract.py:370`, `:395-470`) | the model part: `llm`; memory: `memory`; every tool part, whatever backs it (function, op, graph, agent, MCP): `tool` |
+| the agent "parts" the IR draws (`ir/extract.py:370`, `:395-470`) | the model part: `llm`; memory: `memory`; a tool part keeps the kind of what backs it, as `_TOOL_NODE_KIND` already tells them apart (`ir/extract.py:369-376`): function or op → `transform`, graph → `graph`, agent → `agent`, MCP → `tool` |
 | `DummyOp` (`START`, `END`, `PARENT`) | none: a marker, not a block; B1 does not apply to it |
 
 `OpType` entries with no class (`data`, `lambda`, `prompt`, `doc-processor`, `default`,
@@ -301,8 +319,8 @@ backend of `decide` and `speech`.
 
 **Where the registry is.** One table in a new module `operonx/core/kinds.py`: for each kind its
 tier, verbs, categories, what it is built on, a one-line description, and its classes as dotted names
-(strings, so the core does not import `operonx-agents`). A class also carries `kind` as a class
-attribute; the test checks the two agree. Verbs belong to the kind; a class that covers only some
+(strings, so the core does not import `operonx-agents`). A class also carries `kind_default`; the
+test checks the two agree. Verbs belong to the kind; a class that covers only some
 (`VectorUpsertOp`) lists its own.
 
 **`operonx blocks --json`**: a new module `operonx/cli/blocks.py`, added to the `DELEGATED` table
@@ -320,8 +338,12 @@ attribute; the test checks the two agree. Verbs belong to the kind; a class that
 ```
 
 `tier` is `primitive`, `composite` or `plain` (the kinds that name no resource). There is no `group`:
-the groups are headings in the documents, not part of the model *(review 3)*. Ports are per class. A
-class whose ports are set per instance (`FuncOp`, `GraphOp`, `BranchOp`, the agent ops) has
+the groups are headings in the documents, not part of the model *(review 3)*. Ports are per class.
+No class has ports today: every provider op builds its schema in `__init__` (`llm.py:466-547`,
+`embedding.py:61-73`, `vector_search.py:66-78`). Step 1 adds a classmethod `static_ports()` to each
+provider op, giving the ports every instance has (without the `resource` port, which exists only
+when the resource is a parameter, and without an llm's per-field outputs); `__init__` builds on it.
+A class whose ports are set per instance (`FuncOp`, `GraphOp`, `BranchOp`, the agent ops) has
 `"ports": null`. A kind with no class yet has `"status": "planned"` and `"classes": []`. Policies and
 lint rules are added by the steps that build them.
 
@@ -332,12 +354,15 @@ up at step 3.
 
 **Done when**:
 
-- a test builds the JSON and checks that every dotted name resolves and that its ports are the class's;
+- a test builds the JSON and checks that every dotted name resolves (a name whose package is not
+  installed is skipped) and that its ports are the class's `static_ports()`, and that an instance has
+  at least those;
 - a test walks every `BaseOp` subclass defined under `operonx.` (not under a `tests` package) and fails
-  for one with no kind. The same test for `operonx_agents.` lives in `packages/operonx-agents/tests` and
+  for one with no kind. Exempt: `DummyOp` (a marker) and abstract bases (`VectorStoreOpBase`,
+  `vector_search.py:27`). The same test for `operonx_agents.` lives in `packages/operonx-agents/tests` and
   runs when that package is installed;
 - a golden test: the first commit of the step saves the IR of two example projects under `examples/`
-  (one with a service, one with a job) as it is in 1.57; the last commit shows it is unchanged except
+  (`examples/python/ex17_jobs`: a service and three jobs, one of steps; `ex18_variants`: services) as it is in 1.57; the last commit shows it is unchanged except
   for the added key;
 - the studio is opened by hand on one project once.
 
@@ -345,11 +370,10 @@ up at step 3.
 
 `CONTRACTS` §1.3 has the rule. What is built:
 
-- **Where.** The exception is classified in `BaseOp.run` where it is caught (`core/ops/base.py`, near
-  line 1781), while it is still an object. Today it becomes the string `"Type: message"` first.
+- **Where.** The exception is classified in `BaseOp.run` where it is caught (`core/ops/base.py:1731`), while it is still an object. Today it becomes the string `"Type: message"` first.
 - **The handler's value.** `block.on_error(handler)` stays the way to wire it. The handler gains one
   parameter, `failed` (the typed value), and keeps `error`, `op` and `inputs` through 2.x. In `failed`,
-  `block` is the op's full name.
+  `block` is the op's name as the error record has it today (`self.name`, `base.py:1784`).
 - **The map.** `core/policy.py` already sorts errors for retry (`_http_status` at `:71`, the gRPC
   status, `_Transient` at `:113-199`); the map is built on it, not beside it. It maps only what the
   code raises today. Rows are tried from the top, so a timeout that is also a transport error
@@ -359,24 +383,26 @@ up at step 3.
 
 | exception | type |
 |---|---|
-| `TimeoutError`, a deadline of `Timeout`; gRPC `DEADLINE_EXCEEDED` | `timeout` |
-| a connection error; HTTP 5xx; gRPC `UNAVAILABLE`; a type added with `TRANSIENT.also` | `transport` |
+| `TimeoutError`, `asyncio.TimeoutError` (Python 3.10), a deadline of `Timeout`; gRPC `DEADLINE_EXCEEDED` | `timeout` |
+| a connection error; HTTP 5xx; gRPC `UNAVAILABLE`, `INTERNAL`; a type added with `TRANSIENT.also` | `transport` |
 | HTTP 429; gRPC `RESOURCE_EXHAUSTED` | `limit` |
 | HTTP 401, 403; gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED` | `denied` |
 | HTTP 404; gRPC `NOT_FOUND` | `not_found` |
-| HTTP 409; gRPC `ALREADY_EXISTS`, `ABORTED` | `conflict` |
+| HTTP 409; gRPC `ALREADY_EXISTS`, `ABORTED` (still retried, as `policy.py:86-88` does today) | `conflict` |
 | other HTTP 4xx; gRPC `INVALID_ARGUMENT`, `FAILED_PRECONDITION`; `LLMRefusalError` | `refused` |
 | an llm parse or validator failure (below) | `invalid` |
 | anything else | `internal`, with the exception's class name in `message` |
 
 - **`attempts`** in `failed` is the op's own count under its retry policy (the frame's attempt). The
   llm's inner transport retries are not counted.
-- **`$errors` and the trace.** The entry in `$errors` (`core/state.py:407`) and the op's trace record
+- **`$errors` and the trace.** The entry in `$errors` (`core/states/state.py:389`) and the op's trace record
   gain one key, `failed`, with the type. No existing key changes.
 
 - **A survey first.** Providers raise mostly plain `ValueError` and `RuntimeError`; the builder lists
   each raise under `operonx/providers` with the type it should get, before changing any. The llm's
-  fallback chain ends in a bare `RuntimeError` (`providers/ops/llm.py:905`) and must keep its cause.
+  fallback chain ends in a bare `RuntimeError` with no cause (`providers/ops/llm.py:880-906`; the
+  primary's error is swallowed at `:857-861`). In this step it raises `LLMRefusalError` when every
+  model refused, and otherwise raises `from` the last error, so the map sees it.
 - **`llm` in this step.** `on_failure=` and the `error` output stay, marked deprecated. In 1.57 a
   parse or validator failure raises nothing: it is recorded as a string (`providers/ops/llm.py:1078`),
   and `ParserError` / `ValidatorError` exist but are never raised. In this step, when a handler is
@@ -384,7 +410,7 @@ up at step 3.
   with a warning when the graph is built. With no handler wired it behaves as today (the fields are
   `None`, `error` is set, and what follows runs). `on_failure=` and `error` are removed at step 5.
 - **A 1.57 handler** that already has a parameter named `failed` starts to receive the value
-  (`ERROR_EDGE_VARS`, `core/ops/graph/_events.py:107`); the release notes say so.
+  (`ERROR_EDGE_VARS`, `core/ops/_events.py:109`); the release notes say so.
 - **Tests.** On `llm`, each type its Fails row lists. On one I/O block (`EmbeddingOp` with a fake
   backend), `timeout`, `transport` and `limit`. That a failure with a handler is still recorded in
   `$errors` as handled; that `errors="record"` and `errors="raise"` behave as in 1.57 with no handler.
@@ -439,3 +465,7 @@ earlier, because the projects' code did not fit it):
    `store` backend, records by key (proposed).
 11. **The call bot's `agent:` resources** are dialogue scripts, not agents, and clash with the `agent`
    kind. Proposed: the project renames them `script:` when it moves.
+12. **When the tree is built** *(review 4)*. Proposed: lazily, when the project is loaded;
+    `[project] app = "module:function"` names the root `@operon`; a zone is built by its parent (§2.2).
+13. **An entry of another zone** *(review 4)*. Proposed: named by its address, a string
+    (`"eval/qc_eval"`), in `steps=` and `uses=`. The other way is for a zone to return its entries.

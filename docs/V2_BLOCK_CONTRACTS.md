@@ -57,7 +57,7 @@ a typed value in place of the raw error. It is not a second mechanism.
 {"type": "timeout", "message": "...", "attempts": 3, "block": "detect_card", "kind": "llm"}
 ```
 
-`block` is the op's full name. `type` is one of a closed list of nine, the same for every kind:
+`block` is the op's name, as the error record has it today. `type` is one of a closed list of nine, the same for every kind:
 
 | type | means |
 |---|---|
@@ -136,7 +136,8 @@ deprecated name for `@transform`, so lint points at each one that does I/O.
 A block that runs for every packet of a stream (the call bot: 50 audio packets a second for each call,
 one dispatch for each packet) is **hot**. There is no new flag: a block is hot when it has 1.57's
 `transient=True`, as the library's own per-packet door has (`app/serve/ops.py:33`); lint and the
-picture read that. For such a block:
+picture read that. A hot `@reply` sets it too, though it yields nothing (in 1.57 the flag is about a
+generator's yields, `base.py:1543-1557`). For such a block:
 
 - It stays **one block**, however much it does per packet. It still has one kind (rule 1), but it may
   also read its session and keep a timer; splitting work into several blocks is for work done once per
@@ -186,8 +187,9 @@ mark (the call bot's `receive_audio`, `play_frame`, `record_call`). In v2:
 
 - The words are `trigger` and `reply`. `ingress`, `egress` and `door=` are 1.x names; `operonx migrate`
   rewrites them.
-- A project writes its own door only as a hot block (§1.8), with `@trigger` or `@reply`, and it names
-  what it reads or writes. Any other door is the library's.
+- A project writes its own door with `@trigger` or `@reply` in two cases only: a hot block (§1.8),
+  and a timer inside a running stream (a `@trigger` with verb `schedule`, not hot). It names what it
+  reads or writes. Any other door is the library's.
 - A door that is not the caller's connection is not a door: the call bot's `record_call` writes Redis,
   so it is a `store` write.
 - Lint (B9): a one-shot flow has no door node; a stream flow has one `reply` for each kind of answer
