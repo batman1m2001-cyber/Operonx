@@ -397,6 +397,15 @@ MIGRATIONS: List[Tuple[int, str, List[str]]] = [
             "ALTER TABLE {db}.runs ADD COLUMN IF NOT EXISTS environment LowCardinality(Nullable(String)) AFTER version_dirty",
         ],
     ),
+    (
+        # the type of a node's failure (`timeout`, `invalid`...: V2_BLOCK_CONTRACTS §1.3); a row
+        # an older writer inserts, or one that did not fail, keeps the default ''
+        7,
+        "nodes: failed",
+        [
+            "ALTER TABLE {db}.nodes ADD COLUMN IF NOT EXISTS failed LowCardinality(String) DEFAULT ''",
+        ],
+    ),
 ]
 
 
@@ -432,12 +441,12 @@ NODE_COLUMNS: Tuple[str, ...] = (
     "trace_id", "seq", "run_started", "origin", "name", "op_id", "op_name",
     "op_full_name", "op_type", "ctx", "start_time", "end_time", "wall_start",
     "duration_ms", "is_yield", "status", "error", "inputs", "outputs",
-    "upstreams", "expires_at", "attempt", "attrs", "inputs_from",
+    "upstreams", "expires_at", "attempt", "attrs", "inputs_from", "failed",
 )  # fmt: skip
 _NODE_READ = (
     "op_id", "op_name", "op_full_name", "ctx", "start_time", "end_time",
     "wall_start", "duration_ms", "op_type", "is_yield", "status", "error",
-    "inputs", "outputs", "upstreams", "attempt", "attrs", "inputs_from",
+    "inputs", "outputs", "upstreams", "attempt", "attrs", "inputs_from", "failed",
 )  # fmt: skip
 ROLLUP_COLUMNS: Tuple[str, ...] = (
     "trace_id", "op", "op_type", "run_started", "origin", "name", "count",
@@ -579,6 +588,7 @@ def node_row(
         int(r.get("attempt") or 1),
         _to_json(attrs, default) if attrs else "",
         str(r.get("inputs_from") or ""),
+        str(r.get("failed") or ""),
     ]
 
 
@@ -618,7 +628,7 @@ def summary_of(row: Sequence[Any]) -> RunSummary:
 
 def node_of(row: Sequence[Any]) -> Dict[str, Any]:
     """A ``nodes`` row back as the row every store returns: the keys a
-    record left at their default (``attempt``, ``attrs``, ``inputs_from``)
+    record left at their default (``attempt``, ``attrs``, ``inputs_from``, ``failed``)
     absent, as :func:`~.model.row_of` writes them."""
     d = dict(zip(_NODE_READ, row))
     d["ctx"] = list(d["ctx"] or [])
@@ -634,6 +644,9 @@ def node_of(row: Sequence[Any]) -> Dict[str, Any]:
     if inputs_from:
         d["inputs_from"] = inputs_from
         d.pop("inputs", None)
+    failed = d.pop("failed")
+    if failed:
+        d["failed"] = failed
     return d
 
 

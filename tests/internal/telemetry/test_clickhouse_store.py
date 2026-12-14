@@ -238,6 +238,19 @@ def test_build_maps_every_column_and_offloads_media(tmp_path):
     assert by_op["reply"]["origin"] == "service" and by_op["reply"]["exact"] is True
 
 
+def test_a_node_s_failure_type_is_a_column_and_reads_back(tmp_path):
+    from operonx.telemetry.runs.clickhouse import _NODE_READ, node_of
+
+    store = _store(tmp_path, ttl_days=None)
+    t = _trace()
+    t.nodes[1].status, t.nodes[1].error, t.nodes[1].failed = "error", "slow", "timeout"
+    _, _, nodes, _ = store.build(t)
+    speak, reply = (dict(zip(NODE_COLUMNS, n)) for n in nodes)
+    assert (speak["failed"], reply["failed"]) == ("", "timeout")
+    back = [node_of([row[c] for c in _NODE_READ]) for row in (speak, reply)]
+    assert "failed" not in back[0] and back[1]["failed"] == "timeout"
+
+
 def test_put_trace_inserts_nodes_then_rollups_then_runs_with_async_insert(tmp_path):
     client = FakeClient()
     store = _store(tmp_path, client=client)
@@ -267,6 +280,7 @@ def test_schema_is_created_once_and_versioned(tmp_path):
         "input",
         "output",
         "environment",
+        "failed",
     ]
     # a second process finding version 1 creates nothing new
     again = _store(tmp_path, client=client)

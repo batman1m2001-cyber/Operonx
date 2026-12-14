@@ -51,8 +51,8 @@ ClickHouse uses the same column names with its own types (`LowCardinality`,
 `Nullable`, `CODEC(ZSTD(3))`), `ReplacingMergeTree(written_at)` and a TTL on
 `expires_at`. Its migrations, in order: 1 runs, nodes and op_rollups; 2 media;
 3 experiments, experiment_items, scores, judge_cache; 4 nodes: attempt, attrs,
-inputs_from; 5 runs: input, output; 6 runs: environment. A node's `failed` (the
-failure's type) is not a ClickHouse column yet: its rows read without it.
+inputs_from; 5 runs: input, output; 6 runs: environment; 7 nodes: failed (the
+failure's type, `''` on a node that did not fail and on a row an older writer inserts).
 
 ## A run directory (the files store)
 
