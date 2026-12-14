@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Application` takes except `services=` and `jobs=`; a zone takes its name and
   description only. `Service`, `Job`, `Eval` and `OnlineEval` made in an `@operon`
   register too; made outside one, nothing changes.
+- **IR version 2** (`operonx extract`). A new top-level key, `system`: the system
+  zoom, the project's zones and entries, each entry with its address, graph, steps,
+  clock, startup hooks and `uses`; and `source` (`module:qualname` of the `@graph` that
+  built it) on a held graph. Every key of version 1 keeps its value
+  (`docs/contracts/ir.md`).
 - **`ExecOp`**: the engine class, `Operon` until now (`operonx.ExecOp`,
   `operonx.core.ExecOp`). The library builds `ExecOp`s.
 

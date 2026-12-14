@@ -6,7 +6,7 @@ commands and read the JSON it prints. This page is what they may rely on.
 
 | Command | Prints | Version key |
 |---|---|---|
-| `operonx extract [DIR]` | the IR, one JSON document | `ir_version` (now **1**) |
+| `operonx extract [DIR]` | the IR, one JSON document | `ir_version` (now **2**) |
 | `operonx edit [DIR] [--apply]` | the answer to one edit read from stdin | shape below, unversioned while additive |
 | `operonx doctor [DIR] --json` | one check per line of the answer | `doctor_version` (now **1**) |
 
@@ -28,13 +28,18 @@ to upgrade.
 - The test `tests/internal/ir/test_ir_shape.py` holds the IR of four small projects;
   a change to extraction fails it until the saved copy is updated on purpose.
 
-## `operonx extract`: the IR, version 1
+## `operonx extract`: the IR, version 2
 
 Exit 0 and the document on stdout, or exit 1 and the reason on stderr.
 
+Version 2 (operonx 2, step 3) adds the system zoom, `system`, and `source` on a held
+graph. Every key of version 1 is there with the value it had: a reader of version 1
+that accepts 2 reads the same project. The keys `serves`, the inline copy of a held
+graph and the store lists on both sides go only once the studio reads the new ones.
+
 | Key | What it holds |
 |---|---|
-| `ir_version` | `1` |
+| `ir_version` | `2` (`1` until operonx 2, step 3) |
 | `project`, `description` | from `operonx.toml` `[project]` |
 | `graphs` | one per graph: `name`, `entry` (`module:attr`), `description` (the docstring's first paragraph), `inputs`, `nodes`, `edges`, `entries`, `exits`, `finals`, `exports`, `variants` |
 | `serves` | the manifest's `[[serve]]` blocks (deprecated in favour of `services`) |
@@ -44,12 +49,30 @@ Exit 0 and the document on stdout, or exit 1 and the reason on stderr.
 | `zones` | the groups of flows `operonx.toml` names under `[zones]` (operonx ≥ 1.57): `name`, `flows` (graph names, each in one zone at most). Empty when the file names none: nothing is grouped by folder |
 | `outside` | what the project reaches outside itself (`Outside`, operonx ≥ 1.56): `name`, `description`, `callers` (each `{graph or job, op}`) |
 | `dependencies` | from `pyproject.toml` `[project]`: `declared`, `name`, `requires_python`, `dependencies`, `extras`; declarations only, never what is installed |
+| `system` | the system zoom (IR 2): the project's tree. `name` (the root), `source` (`module:qualname` of the root `@operon`; `null` for an `Application`), `zones` and `entries`, below. `null` when the application could not be loaded (the reason is in the other keys' `error`) |
+
+`system.zones`: each zone below the root, parents before children: `name`, `path`
+(`root/zone/...`), `parent` (its parent's `path`), `source` (`module:qualname` of its
+`@operon`), `description`. An `Application` has none.
+
+`system.entries`: each service and job in the order it was declared: `name`, `path`
+(its address: the zone's `path`, `/`, the name), `zone` (the zone's `path`), `kind`
+(`service` or `job`), `trigger` (a service's listener kind: `http`, `websocket`,
+`webhook`, `asgi`…; `schedule` for a job with a clock, else `null`), `graph`
+(`module:qualname` of the `@graph` it runs, `null` for a job of steps or an `asgi`
+service), `app` (an `asgi` service's app, `module:qualname`), `steps` (a job's steps,
+each by its `path`), `schedule` (`{every or at, port}` or `null`), `on_startup` (a
+service's hooks, `module:qualname`), `uses` (what a service reaches outside its graph:
+an entry by its `path`, anything else `module:qualname`). A scheduled job's clock is
+the job's `schedule`, not an entry of its own.
 
 A node: `id`, `name`, `kind`, `op_type`, `block_kind`, `inputs` (each `name`, `type`, `required`,
 `optional`, `default`, `binding`), `outputs`, `source` (`defined_at` and `wired_at`,
 each `{file, line}`, the file relative to the project when it is inside it),
 `resource`, `routes` (each `{condition, target}`), `graph` (a nested graph's own
-`nodes`, `edges`, `entries`, `exits`, `finals`, `exports`), `reads`, `writes`, `calls`,
+`nodes`, `edges`, `entries`, `exits`, `finals`, `exports`, and from IR 2 `source`: the
+`module:qualname` of the `@graph` that built it, absent for a graph written `with
+GraphOp(...)` or made by the library, such as a loop), `reads`, `writes`, `calls`,
 `show_keys`, `bound`, `transient`, `is_gen`, `start`, `end`, `serve_role`,
 `description`, `code`. Absent keys mean "not set". `kind` is the op's class;
 `block_kind` its kind of block (`operonx blocks --json` lists them), `null` for
