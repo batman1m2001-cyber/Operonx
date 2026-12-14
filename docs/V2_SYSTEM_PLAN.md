@@ -2,7 +2,7 @@
 
 **Status (2026-12-14):** the direction of §2 is agreed by the owner: one tree of ops, declared in one
 `@operon` as a plain list of entries (no `>>` above a graph: review 3), with `ExecOp` as the unit that
-runs; so are the decisions of §9.1 to §9.6, §9.12 and §9.13. The rest is proposed. Nothing here is built. Revised the
+runs; so are the decisions of §9.1 to §9.6, §9.9, §9.12 and §9.13. The rest is proposed. Nothing here is built. Revised the
 same day after a first review round (three read-only passes: the three documents against each other,
 against the library, against the three projects); what that round changed is marked *(review 1)*.
 
@@ -233,7 +233,7 @@ is removed.
 
 | # | today | proposed | risk | when |
 |---|---|---|---|---|
-| 1 | "session" is five things: the connection (`BoundedSession` family), `Service(session=)` (read only to print it), `session_id` = `thread_id`, an eval target, and the v2 `session` kind | the transport object is a **connection**; `session` means only the v2 kind; `Service(session=)` and `session_id` go (open point 9) | low; medium for the rename, since the call bot's doors call `current_session()` | 2.0, step 3 |
+| 1 | "session" is five things: the connection (`BoundedSession` family), `Service(session=)` (read only to print it), `session_id` = `thread_id`, an eval target, and the v2 `session` kind | the transport object is a **connection**; `session` means only the v2 kind; `Service(session=)` and `session_id` go (agreed, §9.9) | low; medium for the rename, since the call bot's doors call `current_session()` | 2.0, step 3 |
 | 2 | a service is declared three ways: `[[serve]]` (deprecated), `Service()`, `Operon.serve()`; and a `schedule` listener may sit on a Service | `ServiceOp` only; a clock only on a `JobOp` (`schedule=`, as 1.57) | low | 2.0, step 3 |
 | 3 | a door is detected in three places by the strings "ingress" / "egress" (`doors.py:93`, `engine.py:100`, `engine.py` near 1043) | one function, on the kind | low | 2.0, step 5 |
 | 4 | where things are kept has six syntaxes: `[durable] journal=`, `queue=`, `run_store:` / `score_store:`, `[prompts] store`, `[jobs] dir`, `[evals] scores` | each is a resource key; the toml names which key | medium (deployed configs migrate) | later |
@@ -270,7 +270,7 @@ resume and `reduce`.
 |---|---|---|---|
 | 1 | The kind registry; every existing op class gets its kind; `operonx blocks --json`; the IR gains `block_kind` (§8.1) | the JSON lists all 28 kinds and tests compare it with the code; the IR's old keys are unchanged | nothing open |
 | 2 | Failing (`CONTRACTS` §1.3): the typed `failed` value on the error edge `BaseOp.on_error` already has; the map from exceptions to the 9 types (§8.2) | the tests of §8.2; with no handler wired everything behaves as in 1.57 | nothing open |
-| 3 | The tree: `ExecOp` (the engine class, with `Operon` as its deprecated subclass); the `@operon` registry and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 7, 8, 9 (the proposals are built unless refused) |
+| 3 | The tree: `ExecOp` (the engine class, with `Operon` as its deprecated subclass); the `@operon` registry and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 7, 8 (the proposals are built unless refused) |
 | 4 | Graph mechanics (`CONTRACTS` §7): the branch join, ending a graph early with `decided`, the strict join of `map`, build parameters | sentiment_agent's root graph and the call bot's `is_audio` route are rewritten in tests and give the same outputs | nothing open |
 | 5 | The blocks, in the order of `CONTRACTS` §10; doors renamed to `trigger` / `reply` and found by one function; one registration per provider category, and the category names; the `runs:` read; the names used twice (§6 rows 3, 5, 8, 10) | each has a contract test, one backend and one real use | open point 10 |
 | 6 | Lint B1–B10 and `operonx migrate` (it reports, and rewrites only mechanical renames); the dead code of §6 row 11 | run on the three projects; the reports are read by hand | built on §9.1 and §9.2 (agreed) |
@@ -280,7 +280,7 @@ resume and `reduce`.
 | 10 | The studio draws kinds and the system zoom from the IR; the old IR keys go | needs its own mock and approval first | — |
 | 11 | Measure; improve cards and recipes until the target is met; release 2.0.0 | `BLOCKS_PLAN`, "How it is measured" | the owner's approval |
 
-Steps 1, 2 and 4 depend on nothing open. Step 3 uses the proposals of §9.7, §9.8 and §9.9, and step 5 that of §9.10; say
+Steps 1, 2 and 4 depend on nothing open. Step 3 uses the proposals of §9.7 and §9.8, and step 5 that of §9.10; say
 no to one before its step starts, or it is built as proposed. Each step is its
 own pull request on `v2`, with the tests of 1.57 green unless the step says which ones change.
 
@@ -457,9 +457,6 @@ earlier, because the projects' code did not fit it):
    `app/` for declarations and `src/` for graphs, as mr-finance does on purpose.
 8. **A job's items.** A store operation, a blob, a queue or a list is drawn with its source; any other function
    still runs and is drawn as "unknown source" (proposed).
-9. **Connection.** Rename the transport's "session" to "connection" in 2.0 (proposed). It also frees the
-   class name `Session` for the kind: today it is the transport's Protocol
-   (`app/serve/protocol.py:102`).
 10. **Three smaller ones from the contracts:** keep the class names (`LLMOp`… and add `HttpOp`,
    `CacheOp`…) (proposed); keep `@op` through 2.x as a deprecated `@transform` (proposed); `redis` as a
    `store` backend, records by key (proposed).
@@ -468,6 +465,10 @@ earlier, because the projects' code did not fit it):
 
 **Agreed by the owner on 2026-12-14, after review 4** (they keep their numbers):
 
+9. **Connection.** The transport's "session" is renamed "connection" in 2.0: `BoundedConnection`,
+   `WebSocketConnection`, `current_connection()`, and the Protocol (`app/serve/protocol.py:102`). Only
+   names change; feed, recv and backpressure are not touched. `Session` then means only the kind.
+   `operonx migrate` rewrites the names.
 12. **When the tree is built** Lazily, when the project is loaded;
     `[project] app = "module:function"` names the root `@operon`; a zone is built by its parent (§2.2).
 13. **An entry of another zone** Named by its address, a string

@@ -427,7 +427,7 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 |---|---|
 | For | state shared by the blocks of one run and gone when it ends (a call's clock, its interrupt gate, a vad's state) |
 | Verbs | `get`, `set`, and the session's own named operations |
-| Declared | `CALL = Session("call", fields={"clock": Clock, "gate": Gate, …})`, and operations on it as on a store: `@CALL.writes def claim_turn(s, chain_id, text) -> Claim`. The class name `Session` is free only if the transport's is renamed (open point 9); until then read it as the kind's class |
+| Declared | `CALL = Session("call", fields={"clock": Clock, "gate": Gate, …})`, and operations on it as on a store: `@CALL.writes def claim_turn(s, chain_id, text) -> Claim`. The class name `Session` is free because the transport's becomes `Connection` (agreed, `V2_SYSTEM_PLAN.md` §9.9) |
 | In / Out | by field, typed; for an operation, its own |
 | By reference | a block that declares `session=CALL` gets the live object. No node and no dispatch are added; the edge is in the IR and the picture draws it as a thread |
 | Operations | one operation is one node and is not split. It may wait, read again and write (the call bot's `decide_interrupt` sleeps 700 ms on a short fragment, reads `gate.latest_chain_id` again, merges the text and writes clock and gate: it becomes `claim_turn`; `pick_spoken_text`, which drops a turn that was passed and opens the new one, becomes `start_turn`). A rule that writes session state is an operation, never a `check` |
