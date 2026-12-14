@@ -3,7 +3,7 @@
 import threading
 import warnings
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional, Type
+from typing import Any, Callable, Dict, Optional, Tuple, Type
 
 from operonx.core.kinds import KINDS
 from operonx.core.loggings import LOGGER
@@ -12,14 +12,15 @@ from operonx.core.utils.yaml_model import YamlModel
 #: The 1.57 resource categories that took the name of their kind in operonx 2
 #: (``docs/V2_BLOCK_CONTRACTS.md`` §1.5): ``embedding`` is ``embed``. The old names are read
 #: through 2.x, in ``resources.yaml``, in ``Block.of(resource="embedding:bge")`` and in code,
-#: with one deprecation warning per name, and removed in 3. ``keycloak`` and ``oauth2`` (both
-#: ``auth``) are not here: two config classes cannot share one category name.
+#: with one deprecation warning per name, and removed in 3. ``keycloak`` and ``oauth2`` are both
+#: ``auth``: an ``auth:`` resource names one of them as its ``api_type``, and each keeps its own
+#: config class under its old name, so an old entry is read without one.
 RENAMED_CATEGORIES: Dict[str, str] = {
-    k.category_1x[0]: k.resource_category
-    for k in KINDS
-    if len(k.category_1x) == 1 and k.category_1x[0] != k.resource_category
+    old: k.resource_category for k in KINDS for old in k.category_1x if old != k.resource_category
 }
-_OLD_NAMES: Dict[str, str] = {new: old for old, new in RENAMED_CATEGORIES.items()}
+_OLD_NAMES: Dict[str, Tuple[str, ...]] = {}
+for _old, _new in RENAMED_CATEGORIES.items():
+    _OLD_NAMES[_new] = _OLD_NAMES.get(_new, ()) + (_old,)
 _WARNED: set = set()
 _WARNED_LOCK = threading.Lock()
 
@@ -45,14 +46,21 @@ def current_category(category: str) -> str:
     return new
 
 
-def other_name(key: str) -> Optional[str]:
-    """*key* under the other name of its category (``embedding:bge`` ↔ ``embed:bge``), or
-    None when its category was not renamed."""
+def other_names(key: str) -> Tuple[str, ...]:
+    """*key* under each other name of its category (``embedding:bge`` ↔ ``embed:bge``;
+    ``auth:x`` → ``keycloak:x``, ``oauth2:x``); empty when its category was not renamed."""
     category, sep, name = key.partition(":")
     if not sep:
-        return None
-    other = RENAMED_CATEGORIES.get(category) or _OLD_NAMES.get(category)
-    return f"{other}:{name}" if other else None
+        return ()
+    new = RENAMED_CATEGORIES.get(category)
+    others = (new,) if new else _OLD_NAMES.get(category, ())
+    return tuple(f"{other}:{name}" for other in others)
+
+
+def other_name(key: str) -> Optional[str]:
+    """The first of :func:`other_names`, or None when its category was not renamed."""
+    found = other_names(key)
+    return found[0] if found else None
 
 
 @dataclass

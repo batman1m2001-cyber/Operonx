@@ -8,7 +8,7 @@ Each backend is lazy-loaded via PEP 562
 backend is actually accessed.
 """
 
-from .config import KeycloakTokenConfig, OAuth2TokenConfig
+from .config import AuthConfig, AuthType, KeycloakTokenConfig, OAuth2TokenConfig
 from .factory import create_auth, create_oauth2
 
 _LAZY_BACKENDS = {
@@ -29,6 +29,8 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "AuthConfig",
+    "AuthType",
     "KeycloakTokenConfig",
     "KeycloakTokenProvider",
     "create_auth",

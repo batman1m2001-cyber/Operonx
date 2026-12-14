@@ -1,6 +1,8 @@
 """HTTP resource configuration (``http:<name>``)."""
 
-from typing import ClassVar, Dict
+from typing import ClassVar, Dict, Optional
+
+from pydantic import field_validator
 
 from operonx.core.utils import YamlModel
 
@@ -16,11 +18,18 @@ class HttpConfig(YamlModel):
             X-MBX-APIKEY: ${BINANCE_API_KEY}
           rate_limit: {per_second: 10}
 
+        http:lakehouse:
+          base_url: https://workspace.cloud.databricks.com/api/2.0
+          auth: auth:databricks
+
     Attributes:
         base_url: Where every path of the block is joined to.
         headers: Sent with every call (a key from the environment goes here, as ``${VAR}``).
             A call's own ``headers`` input is added over them.
         timeout: Seconds one call may take before it fails with type ``timeout``.
+        auth: An ``auth:<name>`` resource: every call carries ``Authorization: Bearer`` with
+            its token, fetched and renewed by it. A key from the environment is a header
+            instead.
 
     ``rate_limit:`` is the hub's, as on any resource.
     """
@@ -30,3 +39,13 @@ class HttpConfig(YamlModel):
     base_url: str
     headers: Dict[str, str] = {}
     timeout: float = 30.0
+    auth: Optional[str] = None
+
+    @field_validator("auth")
+    @classmethod
+    def _an_auth_resource(cls, value: Optional[str]) -> Optional[str]:
+        from operonx.core.registry.resource_hub import TOKEN_REF_PREFIXES
+
+        if value is not None and value.partition(":")[0] not in TOKEN_REF_PREFIXES:
+            raise ValueError(f"auth: names an auth:<name> resource, not {value!r}")
+        return value

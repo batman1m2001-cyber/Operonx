@@ -51,7 +51,7 @@ def _renames(record):
 def test_the_renamed_categories_are_the_kinds_names():
     assert cr.RENAMED_CATEGORIES == {
         "embedding": "embed", "reranking": "rerank", "decision": "decide",
-        "vector_store": "vector", "doc_store": "doc",
+        "keycloak": "auth", "oauth2": "auth", "vector_store": "vector", "doc_store": "doc",
     }  # fmt: skip
     from operonx.providers.decisions.config import DecisionConfig
     from operonx.providers.doc_stores.config import DocStoreConfig
@@ -158,6 +158,6 @@ def test_a_guard_holds_under_either_name(tmp_path):
 
 
 def test_a_name_that_was_not_renamed_is_left_alone(tmp_path):
-    assert cr.other_name("llm:gpt") is None and cr.other_name("keycloak:x") is None
+    assert cr.other_name("llm:gpt") is None and cr.other_names("llm:gpt") == ()
     assert cr.other_name("embedding:bge") == "embed:bge"
     assert cr.other_name("embed:bge") == "embedding:bge"

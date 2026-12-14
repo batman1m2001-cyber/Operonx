@@ -1,11 +1,60 @@
-"""Configuration for Keycloak token-based authentication."""
+"""Configuration of an ``auth:<name>`` resource: the token to call out with.
 
-from typing import ClassVar, Optional
+One category, ``auth`` (operonx 2, ``docs/V2_BLOCK_CONTRACTS.md``, ``auth``), whose
+``api_type`` names the backend: ``keycloak`` (:class:`KeycloakTokenConfig`) or ``oauth2``
+(:class:`OAuth2TokenConfig`). The 1.57 categories ``keycloak:`` and ``oauth2:`` are read
+through 2.x, each with one deprecation warning, and removed in 3.
+"""
+
+from enum import Enum
+from typing import Any, ClassVar, Dict, Optional
 
 from operonx.core.utils import YamlModel
 
 
-class KeycloakTokenConfig(YamlModel):
+class AuthType(Enum):
+    """The backends an ``auth:`` resource can name."""
+
+    KEYCLOAK = "keycloak"
+    OAUTH2 = "oauth2"
+
+
+class AuthConfig(YamlModel):
+    """The token to call out with: ``auth:databricks``, named by ``api_key: auth:databricks``
+    on a model's resource or by ``auth: auth:databricks`` on an ``http:`` resource.
+
+    ::
+
+        auth:databricks:
+          api_type: oauth2
+          token_url: https://workspace.cloud.databricks.com/oidc/v1/token
+          client_id: ${DATABRICKS_CLIENT_ID}
+          client_secret: ${DATABRICKS_CLIENT_SECRET}
+
+    Attributes:
+        api_type: Which backend: ``keycloak`` or ``oauth2``. The other fields are that
+            backend's.
+    """
+
+    _category: ClassVar[str] = "auth"
+
+    api_type: AuthType
+
+    @classmethod
+    def create_config(cls, config_data: Dict[str, Any]) -> "AuthConfig":
+        """The backend's config, by ``api_type``. Read under a 1.57 category (``keycloak:``,
+        ``oauth2:``), the class is that category's and ``api_type`` may be left out."""
+        if cls is not AuthConfig:
+            return cls.model_validate(config_data)
+        api_type = config_data.get("api_type")
+        if api_type is None:
+            raise ValueError("an auth: resource names its backend: api_type: keycloak or oauth2")
+        kind = api_type if isinstance(api_type, AuthType) else AuthType(api_type)
+        backend = KeycloakTokenConfig if kind is AuthType.KEYCLOAK else OAuth2TokenConfig
+        return backend.model_validate(config_data)
+
+
+class KeycloakTokenConfig(AuthConfig):
     """Configuration for Keycloak token-based authentication.
 
     Used for fetching access tokens from a Keycloak/identity endpoint
@@ -21,7 +70,8 @@ class KeycloakTokenConfig(YamlModel):
         refresh_buffer: Seconds before expiry to trigger refresh (default: 300)
 
     Example YAML:
-        keycloak:myapp:
+        auth:myapp:
+          api_type: keycloak
           url: https://identity.example.com/client/connect
           name: my_app
           secret: my_secret
@@ -32,6 +82,7 @@ class KeycloakTokenConfig(YamlModel):
 
     _category: ClassVar[str] = "keycloak"
 
+    api_type: AuthType = AuthType.KEYCLOAK
     url: str
     name: str
     secret: str
@@ -41,7 +92,7 @@ class KeycloakTokenConfig(YamlModel):
     refresh_buffer: float = 300.0  # Refresh 5 minutes before expiry
 
 
-class OAuth2TokenConfig(YamlModel):
+class OAuth2TokenConfig(AuthConfig):
     """Configuration for OAuth2 ``client_credentials`` authentication.
 
     The sibling of :class:`KeycloakTokenConfig` for endpoints that speak
@@ -68,7 +119,8 @@ class OAuth2TokenConfig(YamlModel):
 
     Example YAML::
 
-        oauth2:databricks:
+        auth:databricks:
+          api_type: oauth2
           token_url: https://workspace.cloud.databricks.com/oidc/v1/token
           client_id: ${DATABRICKS_CLIENT_ID}
           client_secret: ${DATABRICKS_CLIENT_SECRET}
@@ -78,6 +130,7 @@ class OAuth2TokenConfig(YamlModel):
 
     _category: ClassVar[str] = "oauth2"
 
+    api_type: AuthType = AuthType.OAUTH2
     token_url: str
     client_id: str
     client_secret: str

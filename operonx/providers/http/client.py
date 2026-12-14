@@ -18,7 +18,7 @@ PARSERS = ("json", "text", "bytes")
 
 
 class HttpClient:
-    """Calls one API: the resource's ``base_url``, headers and timeout.
+    """Calls one API: the resource's ``base_url``, headers, timeout and ``auth`` (a bearer token).
 
     A status the call does not count as success (by default anything but 2xx) raises
     ``httpx.HTTPStatusError``, whose status the failure map reads (``401`` is ``denied``,
@@ -70,7 +70,7 @@ class HttpClient:
             params=query,
             json=json,
             content=body,
-            headers={**self.config.headers, **(headers or {})},
+            headers={**self._auth(), **self.config.headers, **(headers or {})},
         )
         status = response.status_code
         good = (status in set(ok)) if ok is not None else 200 <= status < 300
@@ -81,6 +81,15 @@ class HttpClient:
                 response=response,
             )
         return {"status": status, "body": _read(response, parse), "headers": dict(response.headers)}
+
+    def _auth(self) -> Dict[str, str]:
+        """The bearer header of the resource's ``auth:``, from its provider's current token."""
+        if not self.config.auth:
+            return {}
+        from operonx.core.registry import ResourceHub
+
+        token = ResourceHub.instance().get(self.config.auth).get_token()
+        return {"Authorization": f"Bearer {token}"}
 
     async def aclose(self) -> None:
         """Close the client of the running loop."""

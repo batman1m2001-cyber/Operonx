@@ -5,7 +5,8 @@ function that builds its backend; importing this package registers them all with
 ResourceHub's :data:`~operonx.core.registry.REGISTRY`. A category is the name of its kind
 (``embed``, ``rerank``, ``decide``, ``vector``, ``doc``; the 1.57 names are still read,
 ``operonx.core.registry.config_registry.RENAMED_CATEGORIES``). ``onnx`` is a backend, not a
-kind. ``keycloak`` and ``oauth2`` keep their names (``auth`` in operonx 2: two config classes).
+kind. ``auth`` has two backends by ``api_type`` (``keycloak``, ``oauth2``); their 1.57
+categories ``keycloak`` and ``oauth2`` stay registered and are read with a deprecation warning.
 
 The ``*_plugin`` modules of 1.x stay as import paths: each one's ``register()`` registers its
 categories from this table.
@@ -34,6 +35,10 @@ CATEGORIES: Dict[str, Tuple[str, str]] = {
     "onnx": (
         "operonx.providers.onnx.config:OnnxInferenceConfig",
         "operonx.providers.onnx.factory:create_onnx",
+    ),
+    "auth": (
+        "operonx.providers.auth.config:AuthConfig",
+        "operonx.providers.auth.factory:create_auth",
     ),
     "keycloak": (
         "operonx.providers.auth.config:KeycloakTokenConfig",

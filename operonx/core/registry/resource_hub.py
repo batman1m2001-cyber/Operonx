@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
 from operonx.core.loggings import LOGGER
 from operonx.core.utils.yaml_model import YamlModel
 
-from .config_registry import REGISTRY, current_category, other_name
+from .config_registry import REGISTRY, current_category, other_names
 from .errors import (
     EnvVarUnsetError,
     ResourceCategoryError,
@@ -45,8 +45,9 @@ class CacheEntry:
 #: Resource categories whose instances expose ``get_token()``. An
 #: ``api_key: "<category>:<name>"`` on any other resource is resolved by
 #: fetching a bearer token from the named provider. Adding a category here
-#: plus a ``REGISTRY.register`` is all a new auth scheme needs.
-TOKEN_REF_PREFIXES = ("keycloak", "oauth2")
+#: plus a ``REGISTRY.register`` is all a new auth scheme needs. ``auth`` is the category's
+#: operonx 2 name; ``keycloak`` and ``oauth2`` its 1.57 ones.
+TOKEN_REF_PREFIXES = ("auth", "keycloak", "oauth2")
 
 
 #: The modules that register operonx's own categories when imported:
@@ -329,10 +330,8 @@ class ResourceHub:
         hub = cls._instance
         if hub is not None:
             for key, entry in hub._cache.items():
-                other = other_name(key) or key  # a renamed category is guarded by either name
-                if entry.instance is not None and (
-                    key.startswith(prefix) or other.startswith(prefix)
-                ):
+                names = (key, *other_names(key))  # a renamed category is guarded by either name
+                if entry.instance is not None and any(k.startswith(prefix) for k in names):
                     guard_instance(entry.instance, key=key)
         return remove
 
@@ -525,15 +524,16 @@ class ResourceHub:
         ``resources.yaml``, and the other way round), so both names give one instance. A 1.57
         category name, asked or declared, is warned of once (:func:`current_category`)."""
         key = self._resolve_alias(key)
-        other = other_name(key)
-        if other is None:
+        others = other_names(key)
+        if not others:
             return key
         current_category(key.partition(":")[0])
         if key in self._cache or self._storage.load_one(key) is not None:
             return key
-        if other in self._cache or self._storage.load_one(other) is not None:
-            current_category(other.partition(":")[0])
-            return other
+        for other in others:
+            if other in self._cache or self._storage.load_one(other) is not None:
+                current_category(other.partition(":")[0])
+                return other
         return key
 
     def keys(self) -> List[str]:
