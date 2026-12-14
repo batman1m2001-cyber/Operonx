@@ -7,7 +7,7 @@ and the two door hooks, written where a reader can see all three.
         "callbot",
         services=[
             Service("call", websocket("/ws/call", port=env("WS_PORT", 9922), workers=4),
-                    graph=ws_callbot_pipeline, session="per_connection", max_inflight=4000,
+                    graph=ws_callbot_pipeline, max_inflight=4000,
                     on_session=open_call, on_close=close_call,
                     on_startup=[startup.warmup]),
             Service("admin", asgi("/", port=9923), app=admin.app),
@@ -40,7 +40,6 @@ from operonx.core.utils.context import _current_operon
 from .doors import body_contract
 from .manifest import (
     MANIFEST_FILENAME,
-    SESSION_MODES,
     STREAM_KINDS,
     ManifestError,
     ServeSpec,
@@ -210,7 +209,6 @@ def Service(  # noqa: N802 — reads as a declaration
     *,
     graph: Any = None,
     app: Any = None,
-    session: Optional[str] = None,
     max_inflight: Optional[int] = None,
     concurrency: Optional[int] = None,
     trace: Optional[Sequence[str]] = None,
@@ -264,8 +262,9 @@ def Service(  # noqa: N802 — reads as a declaration
     one-shot door's body): a ``""`` value is absent, a key the graph does
     not take is ignored, a missing required parameter is refused before
     any run — a websocket before its handshake. ``?variant=`` picks one of
-    ``variants`` (the first when absent). ``on_session``, ``on_close`` and
-    ``session`` are deprecated (removed in 2.0): the graph's parameters
+    ``variants`` (the first when absent). ``session=`` is gone (operonx 2:
+    a websocket is one run per connection, an http door one per request).
+    ``on_session`` and ``on_close`` are deprecated: the graph's parameters
     are the connection's data, its first op opens what a run needs, and
     ``END >> op`` closes it however the run ended.
 
@@ -285,7 +284,9 @@ def Service(  # noqa: N802 — reads as a declaration
     """
     label = f"Service({name!r})"
     _refuse_moved(options, label)
-    _warn_hooks(label, on_session=on_session, on_close=on_close, session=session)
+    if "session" in options:
+        raise ManifestError(f"{label}: session= is gone in operonx 2.0 — {_HOOK_MOVES['session']}")
+    _warn_hooks(label, on_session=on_session, on_close=on_close)
     kind = listener.kind
     if kind == "asgi":
         if app is None:
@@ -297,11 +298,7 @@ def Service(  # noqa: N802 — reads as a declaration
     elif app is not None:
         raise ManifestError(f"{label} takes a graph or an app, not both")
 
-    session = session or _default_session(kind)
-    if session not in SESSION_MODES:
-        raise ManifestError(
-            f"{label} has session {session!r}; expected one of {', '.join(sorted(SESSION_MODES))}"
-        )
+    session = _default_session(kind)
     if kind in STREAM_KINDS and max_inflight is None:
         raise ManifestError(
             f"{label} is a {kind} listener and must set max_inflight= — "
@@ -394,8 +391,8 @@ _HOOK_MOVES = {
 
 
 def _warn_hooks(label: str, **given: Any) -> None:
-    """``on_session``, ``on_close`` and ``session``: deprecated, removed in
-    2.0. Warned once per name per process; they still work until then."""
+    """``on_session`` and ``on_close``: deprecated, removed in 2.0. Warned
+    once per name per process; they still work until then."""
     import warnings
 
     for name, value in given.items():

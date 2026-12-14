@@ -254,15 +254,17 @@ def test_key_ops_name_ops_the_graph_has():
     _app(_call(key_ops=["opened", "said"]))  # names that exist build
 
 
-def test_the_hooks_are_deprecated():
+def test_the_hooks_are_deprecated_and_session_is_gone():
     from operonx.app import declare
 
     declare._WARNED_HOOKS.clear()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        _call(on_session=lambda s: None, on_close=lambda s, h: None, session="per_connection")
+        _call(on_session=lambda s: None, on_close=lambda s, h: None)
     names = " ".join(str(w.message) for w in caught if w.category is DeprecationWarning)
-    assert "on_session=" in names and "on_close=" in names and "session=" in names
+    assert "on_session=" in names and "on_close=" in names
+    with pytest.raises(ManifestError, match="session= is gone"):
+        _call(session="per_connection")
 
 
 def test_a_default_is_a_copy_per_request():
