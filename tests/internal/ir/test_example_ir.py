@@ -67,14 +67,55 @@ def _extract(name: str) -> dict:
     return _portable(json.loads(got.stdout), root.resolve())
 
 
+#: Keys added since the saved copy was made (operonx 1.57). Each is removed from
+#: the IR before it is compared, so the copy shows that nothing else changed.
+ADDED = ("block_kind",)
+
+
+def _without(value, keys):
+    if isinstance(value, dict):
+        return {k: _without(v, keys) for k, v in value.items() if k not in keys}
+    if isinstance(value, list):
+        return [_without(v, keys) for v in value]
+    return value
+
+
+def _nodes(graph: dict):
+    for node in graph.get("nodes") or []:
+        yield node
+        yield from node.get("parts") or []
+        if isinstance(node.get("graph"), dict):
+            yield from _nodes(node["graph"])
+
+
 def test_the_examples_print_the_saved_ir():
     now = {name: _extract(name) for name in EXAMPLES}
     if os.environ.get("OPERONX_WRITE_GOLDEN"):
         GOLDEN.write_text(
-            json.dumps(now, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+            json.dumps(_without(now, ADDED), indent=1, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
     saved = json.loads(GOLDEN.read_text(encoding="utf-8"))
     for name in EXAMPLES:
-        assert now[name] == saved[name], (
+        assert _without(now[name], ADDED) == saved[name], (
             f"the IR of {name} changed: see this test's docstring for what to do"
         )
+
+
+def test_every_node_has_its_block_kind():
+    kinds = {}
+    for name in EXAMPLES:
+        for g in _extract(name)["graphs"]:
+            for node in _nodes(g):
+                assert "block_kind" in node, node["id"]
+                kinds[node["id"]] = (node["kind"], node["block_kind"])
+    assert kinds == {
+        "score_call.src": ("FuncOp", "trigger"),
+        "score_call.scored": ("FuncOp", "transform"),
+        "score_call.out": ("FuncOp", "reply"),
+        "report.t": ("FuncOp", "transform"),
+        "greet.request": ("FuncOp", "trigger"),
+        "greet.reply": ("FuncOp", "transform"),
+        "greet.out": ("FuncOp", "reply"),
+    }

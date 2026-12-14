@@ -367,12 +367,13 @@ def _code_of(fn: Any, root: Path) -> Dict[str, Any]:
 
 
 # A part's op kind, by what the tool is: each draws as that op's own card.
+# The third is its kind of block (operonx.core.kinds): what backs the tool.
 _TOOL_NODE_KIND = {
-    "function": ("FuncOp", "code"),
-    "op": ("FuncOp", "code"),
-    "graph": ("GraphOp", "graph"),
-    "agent": ("AgentOp", "agent"),
-    "mcp": ("MCPTool", "io"),
+    "function": ("FuncOp", "code", "transform"),
+    "op": ("FuncOp", "code", "transform"),
+    "graph": ("GraphOp", "graph", "graph"),
+    "agent": ("AgentOp", "agent", "agent"),
+    "mcp": ("MCPTool", "io", "tool"),
 }
 
 
@@ -402,6 +403,7 @@ def _agent_parts(
             "name": model[0] if model else "model",
             "kind": "LLMOp",
             "op_type": "llm",
+            "block_kind": "llm",
             "part": "model",
             "resource": model,
             "description": "The model the agent thinks with: it reads the conversation, then "
@@ -420,6 +422,7 @@ def _agent_parts(
                 "name": name,
                 "kind": "Session",
                 "op_type": "memory",
+                "block_kind": "memory",
                 "part": "memory",
                 "description": doc
                 or "Where the agent keeps each conversation, by session id: "
@@ -438,13 +441,14 @@ def _agent_parts(
         schema = getattr(getattr(t, "spec", None), "params_schema", None)
         if isinstance(schema, dict) and schema:
             tinfo["args"] = _json_safe(schema)
-        op_kind, op_type = _TOOL_NODE_KIND.get(kind, ("FuncOp", "code"))
+        op_kind, op_type, block_kind = _TOOL_NODE_KIND.get(kind, ("FuncOp", "code", "transform"))
         node: Dict[str, Any] = {
             **blank,
             "id": f"{base}.{name}",
             "name": name,
             "kind": op_kind,
             "op_type": op_type,
+            "block_kind": block_kind,
             "part": "tool",
             "tool": tinfo,
             "description": tinfo.get("description") or "",
@@ -592,6 +596,9 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         # operonx's OpType (`code`, `llm`, `graph`, `agent`, ...): what an
         # op IS, where `kind` is only its class
         "op_type": _slot(op, "type"),
+        # Its kind of block (operonx.core.kinds: `llm`, `graph`, `transform`,
+        # ...); null for START, END and PARENT, which are markers
+        "block_kind": _slot(op, "kind"),
         "bound": _slot(op, "bound"),
         # Semantics a normal workflow tool does not have, and the reason a
         # viewer must carry them: a generator op is invoked once and its

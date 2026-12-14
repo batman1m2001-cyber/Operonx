@@ -55,6 +55,7 @@
     "name": "looping",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef finish(n: int):\n    return {\"total\": n}\n",
       "end": true,
@@ -96,6 +97,7 @@
       "transient": false
      },
      {
+      "block_kind": "graph",
       "bound": "sync",
       "end": false,
       "graph": {
@@ -125,6 +127,7 @@
        "finals": [],
        "nodes": [
         {
+         "block_kind": "branch",
          "bound": "sync",
          "end": true,
          "id": "looping.__loop_0__.gate",
@@ -181,6 +184,7 @@
          "transient": false
         },
         {
+         "block_kind": "transform",
          "bound": "sync",
          "code": "@op\ndef step(n: int = 0):\n    return {\"n\": n + 1, \"done\": n >= 2}\n",
          "end": false,
@@ -315,6 +319,7 @@
     "name": "flow",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef first(x: int):\n    return {\"y\": x + 1}\n",
       "end": false,
@@ -356,6 +361,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef second(y: int):\n    return {\"z\": y * 2}\n",
       "end": true,
@@ -469,6 +475,7 @@
     "name": "flow",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op(show_keys=\"text\")\ndef declared(x: int):\n    return {\"text\": str(x), \"n\": x}\n",
       "end": false,
@@ -512,6 +519,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef passthrough(text: str, n: int):\n    # `text` goes in and comes out: plumbing. `flag` is this op's product.\n    return {\"text\": text, \"flag\": n > 1, \"n\": n}\n",
       "end": false,
@@ -566,6 +574,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef rare(text: str, flag: bool):\n    # `text` is produced by two other ops; `verdict` only here.\n    return {\"verdict\": flag, \"text\": text}\n",
       "end": false,
@@ -619,6 +628,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef sink(verdict: bool, text: str):\n    return {\"done\": verdict}\n",
       "end": true,
@@ -719,6 +729,7 @@
     "name": "ingest",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op(writes=\"inbox\")\ndef keep(rows: list):\n    \"\"\"Keep the new rows.\"\"\"\n    return {\"kept\": len(rows)}\n",
       "description": "Keep the new rows.",
@@ -786,6 +797,7 @@
     "name": "pages",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op(reads=[\"inbox\", \"events\"])\ndef feed(tick: int):\n    return {\"items\": tick}\n",
       "end": true,

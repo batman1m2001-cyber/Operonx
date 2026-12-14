@@ -45,13 +45,17 @@ Exit 0 and the document on stdout, or exit 1 and the reason on stderr.
 | `outside` | what the project reaches outside itself (`Outside`, operonx ≥ 1.56): `name`, `description`, `callers` (each `{graph or job, op}`) |
 | `dependencies` | from `pyproject.toml` `[project]`: `declared`, `name`, `requires_python`, `dependencies`, `extras`; declarations only, never what is installed |
 
-A node: `id`, `name`, `kind`, `op_type`, `inputs` (each `name`, `type`, `required`,
+A node: `id`, `name`, `kind`, `op_type`, `block_kind`, `inputs` (each `name`, `type`, `required`,
 `optional`, `default`, `binding`), `outputs`, `source` (`defined_at` and `wired_at`,
 each `{file, line}`, the file relative to the project when it is inside it),
 `resource`, `routes` (each `{condition, target}`), `graph` (a nested graph's own
 `nodes`, `edges`, `entries`, `exits`, `finals`, `exports`), `reads`, `writes`, `calls`,
 `show_keys`, `bound`, `transient`, `is_gen`, `start`, `end`, `serve_role`,
-`description`, `code`. Absent keys mean "not set".
+`description`, `code`. Absent keys mean "not set". `kind` is the op's class;
+`block_kind` its kind of block (`operonx blocks --json` lists them), `null` for
+`START`, `END` and `PARENT`. An agent's `parts` carry it too: the model `llm`, the
+memory `memory`, a tool the kind of what backs it (`transform`, `graph`, `agent`,
+or `tool` for an MCP server).
 
 An edge: `id`, `from`, `to`, `kind`, `type`, `label`, `soft`, `route`, `origin`.
 

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Kinds of block** (operonx 2, step 1). `operonx.core.kinds` is the one table of
+  the 28 kinds: tier, verbs, the 1.x and the v2 resource category, what each is
+  built on, and its op classes. Every op class says its kind (`kind_default`; a
+  `FuncOp` door is a `trigger` or a `reply`, other `FuncOp`s `transform`), and each
+  op has `kind`. The provider ops give the ports every instance has as
+  `static_ports()`. `operonx blocks --json` prints the table. The IR's nodes, and an
+  agent's parts, gain `block_kind`; nothing else in the IR changes. Nothing runs
+  differently: `type`, the `OpType` literal and the resource categories stay.
+
 ### Removed
 
 - **`operonx.telemetry.runs.alerts`** (`Alert`, `AlertState`, `evaluate`,

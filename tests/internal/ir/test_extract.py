@@ -689,6 +689,15 @@ class TestAgentOp:
         assert "def order_status" in parts["order_status"]["code"]
         assert parts["refund_op"]["tool"]["policy"] == "ask"
         assert all(p["id"].startswith(node["id"] + ".") for p in node["parts"])
+        # each part's kind of block: the model an llm, a tool the kind of what backs it
+        assert node["block_kind"] == "agent"
+        assert [p["block_kind"] for p in node["parts"]] == [
+            "llm",
+            "transform",
+            "transform",
+            "graph",
+            "transform",
+        ]
         json.dumps(ir)
 
     def test_an_agent_tool_brings_its_parts_and_a_session_its_memory(self, tmp_path):
@@ -713,6 +722,8 @@ class TestAgentOp:
             ("model", "assistant"),
             ("tool", "refund"),
         ]
+        assert [p["block_kind"] for p in node["parts"]] == ["llm", "memory", "agent"]
+        assert [p["block_kind"] for p in billing["parts"]] == ["llm", "transform"]
         json.dumps(ir)
 
     def test_an_op_without_an_agent_has_no_agent_entry(self, tmp_path):
