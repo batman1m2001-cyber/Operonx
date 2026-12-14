@@ -207,6 +207,7 @@ KINDS: Tuple[Kind, ...] = (
         ("get", "set", "drop"),
         "A value that may be lost and has a time to live.",
         resource_category="cache",
+        classes=(KindClass(f"{_PROV}.cache.CacheOp"),),
     ),
     Kind(
         "blob",

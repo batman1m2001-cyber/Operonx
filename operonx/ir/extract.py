@@ -616,7 +616,8 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         "outputs": sorted((_slot(op, "outputs") or {}).keys()),
         "source": _source_of(op, root, anchors.get(op.name), module),
     }
-    for extra in ("resource", "channel"):
+    # `verb`: which of its kind's verbs a block carries out (operonx 2: `get` on a cache)
+    for extra in ("resource", "channel", "verb"):
         value = _slot(op, extra)
         if value is not None:
             node[extra] = _json_safe(value)
