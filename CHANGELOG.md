@@ -149,9 +149,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     system's `queues` and `runs` (`docs/contracts/ir.md`).
   - `operonx blocks --json` lists `cache`, `blob`, `queue` and `session` as built, and
     `RunsOp` under `store`.
+- **Blocks, third group** (operonx 2, step 5c; `V2_BLOCK_CONTRACTS.md`).
+  - **`speech`**: `SpeechOp.of(resource="speech:<name>", verb=..., ...)`, verbs `stt`
+    (`audio`, `language` → `text`, `segments`, `embedding`), `tts` (`text`, `voice` →
+    `audio`) and `vad` (`frame` → `utterance`, `start`, `end`: one item when an utterance
+    ends). Audio is 16-bit PCM, mono. `vad` keeps the stream's state in a session:
+    `session=CALL`, a `Session` with a `VadState` field; on a live stream it is one hot
+    block (`transient=True`). Backends: `kserve` (stt: a KServe v2 model, the audio as one
+    binary FP32 tensor, the text and the embedding read back, as the call bot's `STTOp`),
+    `openai` (stt, tts), `onnx` (vad: a Silero model, `model_path`, onnxruntime) and
+    `fake`. Only `stt` may be memoised.
+  - **`ocr`**: `OcrOp.of(resource="ocr:<name>", image=..., language=...)` → `text`,
+    `blocks` (text and box). The `fake` backend; `http` is named and raises
+    `NotImplementedError`.
+  - **`notify`**: `NotifyOp.of(resource="notify:<name>", to=..., data=...)` → `sent`, `id`.
+    The resource stands on `on: http:<name>` (one `POST` to `path`) or `on:
+    queue:<name>` (one publish on `topic`), with a `template` filled from `data` and `to`,
+    and an optional `key`: with a key the block is idempotent (`Idempotency-Key`, or the
+    queue's key) and retried three times; with none it is never retried. It fails as the
+    kind it stands on. Never memoised.
+  - **`decide`**: `DecisionOp`'s ports are described; its failures are typed
+    (`timeout`, `transport`, `invalid`, a status).
+  - **The ClickHouse run store** keeps a node's `failed` type: migration 7 adds the
+    column (`ADD COLUMN IF NOT EXISTS`, default `''`), so a store made by 1.57 reads
+    on (`docs/contracts/stores.md`).
+  - `operonx blocks --json` lists `speech`, `ocr` and `notify` as built.
 
 ### Changed
 
+- **A resource category is the name of its kind** (operonx 2, `V2_SYSTEM_PLAN.md`
+  §6): `embed:` (was `embedding:`), `rerank:` (`reranking:`), `decide:` (`decision:`),
+  `vector:` (`vector_store:`), `doc:` (`doc_store:`). Every 1.57 name still works
+  through 2.x in `resources.yaml`, in `resource="old:name"` and in code, and warns once
+  per name (`DeprecationWarning` and a log line); a key declared by one name is found
+  by the other, as one instance. A bare `resource=` on `VectorSearchOp`,
+  `VectorUpsertOp`, `VectorDeleteOp` and `DocFetchOp` is now looked up as `vector:` /
+  `doc:` (and found under the 1.57 name). `keycloak:` and `oauth2:` stay as they are.
+  The provider plugin files register through one table, one entry per category
+  (`operonx.providers.registry.CATEGORIES`).
+- **Failure types behind the providers** (`V2_SYSTEM_PLAN.md` §8.2): tei and vllm
+  embeddings, and the tei, vllm and pinecone rerankers, raise a server's error status
+  as `aiohttp.ClientResponseError` (a 401 is `denied`, a 429 `limit`, a 5xx
+  `transport`), where they raised a bare `ConnectionError`; a timeout keeps its cause.
+  A malformed reply (embeddings, rerankings, decisions) is raised from a `ParserError`
+  (`invalid`); its exception class is unchanged. claude_code's timeouts keep their
+  cause (`timeout`, not `internal`).
 - **The transport's "session" is a "connection"** (operonx 2, `V2_SYSTEM_PLAN.md`
   §9.9): `Connection` (the Protocol), `BoundedConnection`, `HttpConnection`,
   `WebSocketConnection`, `MemoryConnection`, `QueuedConnection`, `JobConnection`,
@@ -171,8 +213,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
+- **The 1.57 resource categories** `embedding:`, `reranking:`, `decision:`,
+  `vector_store:`, `doc_store:`: read through 2.x, one warning per name.
 - **`LLMOp(on_failure=...)` and its `error` output.** Wire a handler with
   `op.on_error(handler)` and read `failed`. Both are removed in operonx 2.
+  `on_failure="error"` now warns (`DeprecationWarning`) when the block is built, and a
+  reply that does not parse, with no handler wired, warns when it is put in `error`.
+  The library's own judges are not warned about.
 - **`@X.reads` / `@X.writes` on a `Store` with no `resource=`**, the 1.x mark: it
   still returns the function unchanged, and `touched_by`, the IR's threads and lint C21
   read it as before. One `DeprecationWarning` for each such store. Kept through 2.x.

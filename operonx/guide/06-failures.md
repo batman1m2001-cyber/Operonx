@@ -343,7 +343,9 @@ asyncio.run(main())
 - It acts on an op that *raises*. A failure an op returns as data — an
   `LLMOp(fields=..., on_failure="error")` answer that would not parse, in
   its `error` output — is recorded in `"$errors"` and the run goes on, so
-  the op after it can branch on `error`.
+  the op after it can branch on `error`. Both forms are deprecated and warn
+  (`DeprecationWarning`): wire `llm.on_error(handler)` and read `failed`; with a
+  handler, a reply that does not parse is `invalid`.
 
 ## `max_concurrency=` — one cap for the whole run
 

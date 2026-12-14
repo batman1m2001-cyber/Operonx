@@ -111,9 +111,11 @@ Added in operonx 2, step 5 (each a new key or value: the version stays 2):
   `outside`: an `Outside` declared with `resource=` carries `resource`.
 - A node of a kind with verbs carries `verb`: `get`, `set` or `drop` on a `cache` node,
   `put`, `get`, `list` or `drop` on a `blob` node, `publish` or `consume` on a `queue`
-  node, `get` or `set` on a session operation, `read` on a `runs:` read. All but the
-  session operation have `resource` (`cache:<name>`, `blob:<name>`, `queue:<name>`,
-  `runs:<job>`).
+  node, `get` or `set` on a session operation, `read` on a `runs:` read, `stt`, `tts` or
+  `vad` on a `speech` node, `read` on an `ocr` node, `send` on a `notify` node. All but
+  the session operation have `resource` (`cache:<name>`, `blob:<name>`, `queue:<name>`,
+  `runs:<job>`, and as written for `speech`, `ocr` and `notify`). Their `op_type` values
+  `speech`, `ocr` and `notify` are new; a `vad` node holds a session (below).
 - A node that holds a session carries `session`, the session's name: a session operation
   (`block_kind` `session`, a function marked `@<session>.reads` / `.writes`, which also
   carries `operation`: `session`, `name`, `verb`, `idempotent`, `parameters`, `returns`),

@@ -365,6 +365,60 @@ def report(record_dir: str):
     START >> scored >> said >> END
 ```
 
+**Speech, OCR, telling someone (operonx 2).** Each is a block on its own
+resource. `speech` has three verbs: `stt` (`audio` → `text`, `segments`, and the
+model's `embedding` when it gives one), `tts` (`text` → `audio`) and `vad` (a
+stream of `frame`s → one item for each utterance: `utterance`, `start`, `end`, in
+ms). Audio is 16-bit PCM, mono.
+
+```yaml file=speech.yaml
+speech:stt:
+  api_type: kserve          # a KServe v2 model, binary tensors; openai: /audio/transcriptions
+  base_url: ${STT_URL}
+  model: fastconformer_asr
+  headers: {x-api-key: ${STT_API_KEY}}
+speech:vad:
+  api_type: onnx            # a Silero model, in the process (operonx[onnx])
+  model_path: models/silero_vad.onnx
+ocr:receipts:
+  api_type: fake            # http is to come
+notify:ops:
+  on: http:chat             # or queue:<name>
+  path: /hooks/ops
+  template: {text: "Order {order_id} is {status}"}
+  key: "order-{order_id}"   # optional: the same message twice is one
+```
+
+```python norun
+from operonx.providers.ops.notify import NotifyOp
+from operonx.providers.ops.ocr import OcrOp
+from operonx.providers.ops.speech import SpeechOp
+from operonx.providers.speech import VadState
+
+STREAM = Session("stream", "One audio stream.", fields={"vad": VadState})
+
+
+@graph
+def listen(frame: bytes):
+    # hot (one block for each packet): its state is in the session, not in the op
+    turn = SpeechOp.of(resource="speech:vad", verb="vad", session=STREAM, frame=frame,
+                       transient=True)
+    heard = SpeechOp.of(resource="speech:stt", verb="stt", audio=turn["utterance"])
+    START >> turn >> heard >> END
+
+
+@graph
+def paid(order: dict, photo: bytes):
+    read = OcrOp.of(resource="ocr:receipts", image=photo)  # text, blocks (text and box)
+    told = NotifyOp.of(resource="notify:ops", data=order)  # sent, id
+    START >> read >> told >> END
+```
+
+Each fails with `timeout`, `transport`, `invalid` (audio or an image the backend
+does not take) and what an HTTP status says. A `notify` fails as the kind it
+stands on; it is retried three times when its resource sets a `key`, and never
+when it sets none. Neither `tts` nor `vad` is memoised.
+
 ## `@graph` — a graph, and a graph inside a graph
 
 A `@graph` function wires ops. Its parameters are the graph's inputs, and
@@ -757,7 +811,7 @@ derived from your store of record: write to it when a document arrives,
 delete from it when one goes.
 
 ```yaml file=resources.yaml
-vector_store:docs:
+vector:docs:                # vector_store: until 1.57, still read
   api_type: faiss   # in memory, no server; pgvector and qdrant take the same ops
   metric: ip
   dim: 3
@@ -806,7 +860,8 @@ asyncio.run(main())
 
 ## Decisions — `DecisionOp`
 
-`DecisionOp` asks a `decision:` resource typed questions about a state and
+`DecisionOp` (kind `decide`) asks a `decide:` resource (`decision:` until 1.57,
+still read) typed questions about a state and
 gets probabilities back, all questions in one request, with no text
 generated. The backend is TypeSafe's Jev, reached directly or through
 OpenRouter. The questions use Jev's own wire format: name → `{type,
@@ -814,7 +869,7 @@ instructions, criteria}`, where `type` is `noul` (a yes/no probability),
 `choice`, `score` or `box`.
 
 ```yaml file=resources.yaml
-decision:jev:
+decide:jev:
   api_type: fake            # openrouter | typesafe for the real thing:
   script:                   #   api_key: ${OPENROUTER_API_KEY}
     - {refund: {noul: 0.93}, tone: {choice: angry}}   #   model: typesafe/jev-1.14
@@ -881,6 +936,11 @@ asyncio.run(main())
   5xx in it is retried. A host that takes the System One body at another
   path: `api_type: typesafe` with your `base_url:` and `path: /decisions`.
   Off TypeSafe's and OpenRouter's own hosts `api_key` is optional.
+- It fails with `timeout`, `transport`, `invalid` (a reply that is not an
+  answer to the questions) and what a status says (`limit`, `denied`...).
+- An llm in a graph and a decide block in its place: choose by a build
+  parameter (`ExecOp(graph, params={"jev": "decide:jev"})` and `if jev:` in
+  the graph), not by config read in the graph's body.
 
 ## Doors — how a served graph meets its caller
 
