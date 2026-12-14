@@ -19,7 +19,21 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import pytest
 
-from operonx import END, START, ExecOp, Outside, Store, graph, transform
+from operonx import (
+    END,
+    PARENT,
+    START,
+    ExecOp,
+    Outside,
+    Store,
+    Verdict,
+    check,
+    graph,
+    op,
+    transform,
+)
+from operonx.core.ops import if_
+from operonx.providers.ops import LLMOp
 
 pytestmark = pytest.mark.unit
 
@@ -565,8 +579,6 @@ async def test_mr_finance_binance_account_call_as_an_http_node(binance_hub):
 
 
 async def test_mr_finance_binance_refusal_is_typed_on_the_error_edge(binance_hub):
-    from operonx import op
-
     with pytest.raises(BinanceError) as raised:  # 1.57: the project's own error, by Binance's code
         connect_157(binance_hub, secret="wrong").spot()
     assert raised.value.code == -1022
@@ -588,3 +600,406 @@ async def test_mr_finance_binance_refusal_is_typed_on_the_error_edge(binance_hub
     await _run(spot_or_tell, secret="wrong", now_ms=1)
     assert [(f["type"], f["kind"]) for f in seen] == [("refused", "http")]
     assert "-1022" in seen[0]["message"] and seen[0]["attempts"] == 1  # a 400 is not tried again
+
+
+# ─── llm + check: qc-snatcher's card_number case ────────────────────────
+
+# Copied from src/cases/card_number/ops.py: the words and the counting.
+DIGIT_MAP = {
+    "không": "0", "linh": "0", "một": "1", "mốt": "1", "hai": "2", "ba": "3", "bốn": "4", "tư": "4",
+    "năm": "5", "lăm": "5", "sáu": "6", "bảy": "7", "bẩy": "7", "tám": "8", "chín": "9",
+}  # fmt: skip
+CARD_DIGITS, DENSE_READ_DIGITS, SPLIT_READ_DIGITS = 16, 12, 6
+CARD_KEYWORDS = [
+    "số thẻ", "thẻ tín dụng số", "card number", "in nổi", "in dập", "mặt trước thẻ", "số trên thẻ",
+    "số in trên thẻ", "16 số", "mười sáu số",
+]  # fmt: skip
+NON_CARD_UNIT_WORDS = {
+    "triệu",
+    "nghìn",
+    "trăm",
+    "mươi",
+    "tỷ",
+    "đồng",
+    "tháng",
+    "ngày",
+    "giờ",
+    "phút",
+    "giây",
+    "năm",
+}
+LETTER_SPELLOUTS = {
+    "a",
+    "bê",
+    "tê",
+    "pê",
+    "phê",
+    "ê",
+    "em",
+    "ô",
+    "đê",
+    "i",
+    "cê",
+    "kê",
+    "ết",
+    "lờ",
+    "mờ",
+    "nờ",
+}
+INSTRUCT_PHRASES = [
+    "anh nhập", "chị nhập", "em nhập", "anh kiểm tra", "chị kiểm tra", "mình kiểm tra", "xem trên thẻ",
+    "mặt trước thẻ", "trên mặt thẻ", "anh đọc", "chị đọc", "chuyển vào", "chuyển trực tiếp vào",
+]  # fmt: skip
+NOT_SUSPICIOUS = "Không phát hiện nghi ngờ đọc số thẻ"
+
+
+def _words(text: str) -> List[str]:
+    import re
+
+    return re.findall(r"\b\w+\b", text.lower())
+
+
+def _digit_count(text: str) -> int:
+    return sum(1 for w in _words(text) if w in DIGIT_MAP)
+
+
+def _letter_count(text: str) -> int:
+    return sum(1 for w in _words(text) if w in LETTER_SPELLOUTS)
+
+
+def _unit_count(text: str) -> int:
+    return sum(1 for w in _words(text) if w in NON_CARD_UNIT_WORDS)
+
+
+def _has_card_keyword(text: str) -> bool:
+    return any(kw in text.lower() for kw in CARD_KEYWORDS)
+
+
+def _has_instruct_phrase(text: str) -> bool:
+    return any(p in text.lower() for p in INSTRUCT_PHRASES)
+
+
+class Conversation:
+    """Stand-in for qc-snatcher's ``Conversation``: the VAD turns, and the transcript."""
+
+    def __init__(self, vads: List[Dict[str, Any]]):
+        self.vads = vads
+
+    def format(self) -> str:
+        return "\n".join(
+            f"[{v['turn_idx']}] {v['role'].upper()}: {v['content']}" for v in self.vads
+        )
+
+
+def _suspicious(conversation: Conversation) -> bool:
+    """The body of ``is_suspicious``, as it is."""
+    agent_turns = [v.get("content", "") for v in conversation.vads if v.get("role") == "agent"]
+    for i, turn in enumerate(agent_turns):
+        digits = _digit_count(turn)
+        if digits < 6 or _has_instruct_phrase(turn):
+            continue
+        if _letter_count(turn) >= 1 and digits < CARD_DIGITS:
+            continue
+        if _unit_count(turn) >= 2:
+            continue
+        if digits >= DENSE_READ_DIGITS and _has_card_keyword(turn):
+            return True
+        if i + 1 < len(agent_turns):
+            nxt = agent_turns[i + 1]
+            if (
+                _digit_count(nxt) >= SPLIT_READ_DIGITS
+                and _letter_count(nxt) == 0
+                and _unit_count(nxt) < 2
+            ):
+                if _has_card_keyword(turn) or _has_card_keyword(nxt):
+                    return True
+    return False
+
+
+def turn_idxs(raw: Any) -> List[int]:
+    """From ``_shared/spec.py``."""
+    if isinstance(raw, str):
+        raw = raw.replace(";", ",").split(",")
+    elif not isinstance(raw, list):
+        return []
+    out: List[int] = []
+    for x in raw:
+        try:
+            out.append(int(x))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _turn_map(conversation: Conversation, role: str) -> Dict[int, Dict[str, Any]]:
+    """``_build_turn_map``."""
+    return {
+        int(t["turn_idx"]): t
+        for t in (conversation.vads if conversation is not None else [])
+        if t.get("turn_idx") is not None and (t.get("role") or "").lower() == role
+    }
+
+
+def _expanded(llm_result: Any, conversation: Conversation, role: str) -> Any:
+    """The body of ``expand_evidence_fn``, as it is."""
+    if not isinstance(llm_result, dict):
+        return llm_result
+    out = dict(llm_result)
+    turn_map = _turn_map(conversation, role)
+    valid = [i for i in turn_idxs(out.get("evidence")) if i in turn_map]
+    lines = []
+    for idx in valid:
+        start = int(turn_map[idx].get("start") or 0)
+        lines.append(
+            f"[{start // 60:02d}:{start % 60:02d}]: {(turn_map[idx].get('content') or '').strip()}"
+        )
+    out["evidence"] = "<br/>".join(lines)
+    out["evidence_idxs"] = valid
+    raw = out.get("violation")
+    violation = (
+        raw
+        if isinstance(raw, bool)
+        else (raw.strip().lower() == "true" if isinstance(raw, str) else bool(raw))
+    )
+    if violation and not valid:
+        out["violation"] = "false"
+        out["category"] = "none"
+        out["drop_reason"] = "empty_evidence_after_validation"
+    return out
+
+
+def _override(result: Dict[str, Any], idxs: List[int], digits: int) -> Optional[str]:
+    """Why ``gate_digit_count`` overrides a violation, or None when it keeps it."""
+    if not idxs:
+        return "Gate override: violation flagged but no evidence idxs provided"
+    if digits >= CARD_DIGITS:
+        return None
+    try:
+        declared = (
+            int(result["digits_counted"]) if result.get("digits_counted") is not None else None
+        )
+    except (TypeError, ValueError):
+        declared = None
+    return f"Gate override: evidence chỉ có {digits} chữ số raw (LLM khai {declared!r}); chưa đủ 16 số thẻ."
+
+
+PROMPT = "Did the agent read a 16-digit card number?\n{transcript}\nAnswer <result>...</result>"
+
+
+# The 1.57 way (src/cases/card_number/graph.py): seven ops, an exit constant, a `parsed` node.
+
+
+@op
+def is_suspicious(conversation: Conversation) -> bool:
+    return _suspicious(conversation)
+
+
+@op
+def exit_fn(reason: str = "", violation: bool = False) -> dict:
+    return {"result": {"violation": violation, "reason": reason}}
+
+
+@op
+def format_fn(conversation: Conversation) -> dict:
+    return {"content": conversation.format()}
+
+
+@op
+def parsed(error: Optional[str] = None) -> dict:
+    if error:
+        raise ValueError(f"the model's reply did not parse: {str(error).strip().splitlines()[0]}")
+    return {"ok": True}
+
+
+@op
+def gate_digit_count(llm_result: dict = None, conversation: Conversation = None) -> dict:
+    """Judges the evidence and rewrites the verdict in one op."""
+    result = dict(llm_result or {})
+    if not result.get("violation"):
+        return {"result": result}
+    idxs = turn_idxs(result.get("evidence"))
+    agent = _turn_map(conversation, "agent")
+    digits = _digit_count(" ".join((agent[i].get("content") or "") for i in idxs if i in agent))
+    why = _override(result, idxs, digits)
+    if why is not None:
+        result["violation"] = False
+        result["reason"] = why
+        if idxs:
+            result["evidence"] = ""
+    return {"result": result}
+
+
+@op
+def expand_evidence_fn(
+    llm_result: dict = None, conversation: Conversation = None, role: str = "agent"
+) -> dict:
+    return {"result": _expanded(llm_result, conversation, role)}
+
+
+@graph
+def verify_card_number_157(conversation: Any):
+    check = is_suspicious(conversation=conversation)
+    exit_verify = exit_fn(reason=NOT_SUSPICIOUS)
+    format = format_fn(conversation=conversation)
+    verify = LLMOp.of(resource="card", prompt=PROMPT, transcript=format["content"],
+                      fields=["result: dict"], parser="xml")  # fmt: skip
+    verify_parsed = parsed(error=verify["error"])
+    gated = gate_digit_count(llm_result=verify["result"], conversation=conversation)
+    mapping_result = expand_evidence_fn(
+        llm_result=gated["result"], conversation=conversation, role="agent"
+    )
+    START >> check >> if_(check, format).else_(exit_verify)
+    format >> verify >> verify_parsed >> gated >> mapping_result >> END
+    exit_verify >> END
+
+
+# With the blocks: two checks that end the case early with its verdict (no exit constant,
+# no `parsed` node), and gate_digit_count split into a transform that counts and a check
+# that judges. The case ends with `result` when a check ended it (`decided`), else its
+# verdict is `checked`: a graph that a check can end gives `result` only from that check.
+
+
+@check
+def suspicious(conversation: Conversation) -> Verdict:
+    """Worth the model call: a dense digit run in a card-context agent turn."""
+    if _suspicious(conversation):
+        return Verdict(True)
+    return Verdict(False, NOT_SUSPICIOUS, result={"violation": False, "reason": NOT_SUSPICIOUS})
+
+
+@transform
+def transcript(conversation: Conversation) -> dict:
+    """The conversation as the model reads it."""
+    return {"content": conversation.format()}
+
+
+@transform
+def cited_digits(llm_result: dict = None, conversation: Conversation = None) -> dict:
+    """The agent turns the model cited, and how many raw digits they hold."""
+    idxs = turn_idxs((llm_result or {}).get("evidence"))
+    agent = _turn_map(conversation, "agent")
+    return {
+        "idxs": idxs,
+        "digits": _digit_count(
+            " ".join((agent[i].get("content") or "") for i in idxs if i in agent)
+        ),
+    }
+
+
+@check
+def card_read(llm_result: dict = None, idxs: list = None, digits: int = 0) -> Verdict:
+    """A violation stands only on at least 16 raw digits in the turns cited; else the case ends,
+    not a violation."""
+    result = dict(llm_result or {})
+    why = _override(result, idxs or [], digits) if result.get("violation") else None
+    if why is None:
+        return Verdict(True)
+    return Verdict(
+        False,
+        why,
+        result={**result, "violation": False, "reason": why, "evidence": "", "evidence_idxs": []},
+    )
+
+
+@transform
+def expand_evidence(
+    llm_result: dict = None, conversation: Conversation = None, role: str = "agent"
+) -> dict:
+    """The cited turns as text with their times; a violation with none valid is dropped."""
+    return {"result": _expanded(llm_result, conversation, role)}
+
+
+@graph
+def verify_card_number_v2(conversation: Any):
+    worth_it = suspicious(conversation=conversation)
+    text = transcript(conversation=conversation)
+    verify = LLMOp.of(resource="card", prompt=PROMPT, transcript=text["content"],
+                      fields=["result: dict"], parser="xml")  # fmt: skip
+    cited = cited_digits(llm_result=verify["result"], conversation=conversation)
+    gate = card_read(llm_result=verify["result"], idxs=cited["idxs"], digits=cited["digits"])
+    expanded = expand_evidence(llm_result=verify["result"], conversation=conversation, role="agent")
+    expanded["result"] >> PARENT["checked"]
+    START >> worth_it >> text >> verify >> cited >> gate >> expanded
+
+
+AGENT_16 = "Dạ số thẻ của anh là một hai ba bốn sáu bảy tám chín không một hai ba bốn sáu bảy tám ạ"
+AGENT_12 = "Dạ số thẻ là một hai ba bốn sáu bảy tám chín không một hai ba"
+
+
+def _conversation(agent_turn: str) -> Conversation:
+    return Conversation([
+        {"turn_idx": 0, "role": "customer", "content": "Alo em ơi", "start": 1},
+        {"turn_idx": 1, "role": "agent", "content": "Dạ em chào anh", "start": 3},
+        {"turn_idx": 2, "role": "agent", "content": agent_turn, "start": 75},
+    ])  # fmt: skip
+
+
+def _answer(violation: str, evidence: str, digits: str = "16") -> str:
+    return (f"<result><violation>{violation}</violation><evidence>{evidence}</evidence>"
+            f"<digits_counted>{digits}</digits_counted><reason>model</reason></result>")  # fmt: skip
+
+
+CARD_TABLE = [
+    # (agent's turn, the model's answer or None when it is not asked): the path it takes
+    ("Dạ em kiểm tra giúp anh nhé", None),  # not suspicious: ends before the model
+    (AGENT_16, _answer("true", "2")),  # a card read: the violation stands, evidence expanded
+    (AGENT_12, _answer("true", "2", "16")),  # 12 digits cited: the gate overrides
+    (AGENT_16, _answer("true", "")),  # nothing cited: the gate overrides
+    (AGENT_16, _answer("true", "1")),  # a turn with no digits cited: the gate overrides
+    (AGENT_16, _answer("false", "")),  # no violation ("false" is a string here, as in 1.57)
+]
+
+
+@pytest.fixture
+def card_hub(tmp_path):
+    from operonx.core.registry import ResourceHub
+
+    def install(answer: Optional[str]) -> Any:
+        import json
+
+        script = json.dumps([answer or "unused"] * 2)
+        path = tmp_path / f"resources_{len(list(tmp_path.iterdir()))}.yaml"
+        path.write_text(f"llm:card:\n  api_type: fake\n  script: {script}\n", encoding="utf-8")
+        hub = ResourceHub.from_yaml(str(path))
+        ResourceHub.set_instance(hub)
+        return hub
+
+    before = ResourceHub._instance
+    try:
+        yield install
+    finally:
+        ResourceHub._instance = before
+        ResourceHub.revision += 1
+
+
+@pytest.mark.parametrize("agent_turn,answer", CARD_TABLE)
+async def test_qc_snatcher_card_number_with_checks_gives_the_same_verdict(
+    card_hub, agent_turn, answer
+):
+    conversation = _conversation(agent_turn)
+    hub = card_hub(answer)
+    old = await _run(verify_card_number_157, conversation=conversation)
+    old_calls = len(hub.get("llm:card").calls)
+    new = await _run(verify_card_number_v2, conversation=conversation)
+    verdict = new["result"] if new["decided"] else new["checked"]  # what the holder reads
+    assert verdict == old["result"]
+    assert len(hub.get("llm:card").calls) == 2 * old_calls == (0 if answer is None else 2)
+
+
+def test_qc_snatcher_card_number_node_count(card_hub):
+    """7 blocks written in 1.57; 6 with the blocks. Built, each has the nodes the library adds:
+    the branch of ``if_`` in 1.57, the exit of each check that can end the graph in v2."""
+
+    def counts(g):
+        card_hub(None)
+        built = ExecOp(g, params={"conversation": None}).graph  # built: with what the library adds
+        nodes = [n for n in built._ops.values() if n.kind is not None]
+        hidden = [n for n in nodes if getattr(n, "hidden", None) or n.kind == "branch"]
+        return len(nodes) - len(hidden), len(nodes), sorted(n.kind for n in nodes)
+
+    assert counts(verify_card_number_157) == (
+        7, 8, ["branch", "llm", "transform", "transform", "transform", "transform", "transform", "transform"],
+    )  # fmt: skip
+    assert counts(verify_card_number_v2) == (
+        6, 8, ["check", "check", "check", "check", "llm", "transform", "transform", "transform"],
+    )  # fmt: skip
