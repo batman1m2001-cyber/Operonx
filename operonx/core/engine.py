@@ -1940,58 +1940,6 @@ class ExecOp:
         """
         return await self.run(inputs, **kwargs)
 
-    def serve(
-        self,
-        *,
-        path: str = "/",
-        host: str = "0.0.0.0",
-        port: int = 8000,
-        websocket: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        """Serve this workflow over HTTP or a WebSocket.
-
-        The one-endpoint convenience form. It builds the same ``ServeSpec``
-        an ``operonx.toml`` would and serves that, so a project outgrowing
-        it moves to the manifest without changing how anything runs.
-
-        Args:
-            path: URL path for the endpoint (default: "/").
-            host: Bind address.
-            port: Bind port.
-            websocket: Serve a WebSocket endpoint instead of HTTP.
-            **kwargs: Extra arguments forwarded to ``uvicorn.run()``.
-        """
-        # This used to delegate to `operonx.serve.OperonApp` — a package
-        # that is not installed, not a dependency and not in this
-        # repository, so every call raised ImportError. Meanwhile
-        # `operonx.toml` had been declaring the same endpoint by hand for
-        # the studio's benefit. The two halves are joined now: this is the
-        # one-endpoint convenience form, and it builds the same ServeSpec
-        # the manifest would have produced.
-        from operonx.app.manifest import ServeSpec
-        from operonx.app.serve.app import build_app
-
-        try:
-            import uvicorn
-        except ImportError:
-            raise ImportError(
-                'engine.serve() needs the serve extra: pip install "operonx[serve]"'
-            ) from None
-
-        spec = ServeSpec(
-            name=self.name or "serve",
-            kind="websocket" if websocket else "http",
-            graph="",  # the engine is passed directly
-            path=path,
-            host=host,
-            port=port,
-            session="per_connection" if websocket else "per_request",
-            max_inflight=kwargs.pop("max_inflight", 4096) if websocket else None,
-        )
-        app = build_app((spec,), engines={spec.name: self})
-        uvicorn.run(app, host=host, port=port, **kwargs)
-
     async def batch(
         self,
         inputs_list: List[Dict[str, Any]],
