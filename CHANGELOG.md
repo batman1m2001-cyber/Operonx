@@ -59,6 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The transport's "session" is a "connection"** (operonx 2, `V2_SYSTEM_PLAN.md`
+  §9.9): `Connection` (the Protocol), `BoundedConnection`, `HttpConnection`,
+  `WebSocketConnection`, `MemoryConnection`, `QueuedConnection`, `JobConnection`,
+  `PlayConnection`, `current_connection()`, `serve_connection()`, `CONNECTION_KEY`.
+  Only names changed: feed, recv, backpressure and the scratch key's value are as
+  they were, and a transport still yields from `sessions()`. Every old name still
+  resolves through 2.x and warns once (`DeprecationWarning`).
 - **`>>` that no graph receives raises `TypeError`.** Between two ops made outside any
   graph, or `START >> op` outside one, it added nothing and said nothing. Not one test
   of the library or of operonx-agents relied on it.
@@ -78,6 +85,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`Operon.serve()`**, the one-endpoint form. A service is declared: `ServiceOp` in
+  an `@operon`, or `Service` in an `Application`.
+- **`Service(session=...)`**: it was only printed. A websocket is one run per
+  connection, an http door one per request; passing it raises. `on_session` and
+  `on_close` stay deprecated.
 - **`operonx.telemetry.runs.alerts`** (`Alert`, `AlertState`, `evaluate`,
   `step`, `message`, `deliver`). Nothing in the library called it: it was
   the engine of the studio's Alerts page, which the desktop studio has
