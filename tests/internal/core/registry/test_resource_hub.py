@@ -1001,3 +1001,21 @@ def test_bootstrap_then_get_resolves_a_builtin_category_in_a_fresh_process(tmp_p
     lines = out.stdout.strip().splitlines()
     assert lines[0] == "VLLMEmbedding"
     assert "no package registers category 'widget'" in lines[-1]
+
+
+@pytest.mark.parametrize("suffix", ["yaml", "json"])
+def test_a_resources_file_is_read_and_written_as_utf8(tmp_path, suffix):
+    """Text that is not ASCII (a Vietnamese description) reads back as written, also where
+    the locale's encoding is not UTF-8 (Windows), and is written back as UTF-8."""
+    from operonx.core.registry.storage import JsonConfigStorage, YamlConfigStorage
+
+    path = tmp_path / f"resources.{suffix}"
+    if suffix == "yaml":
+        path.write_text('service:ong:\n  name: "Ong nhớ gì"\n', encoding="utf-8")
+        storage = YamlConfigStorage(path)
+    else:
+        path.write_text('{"service:ong": {"name": "Ong nhớ gì"}}', encoding="utf-8")
+        storage = JsonConfigStorage(path)
+    assert storage.load_one("service:ong") == {"name": "Ong nhớ gì"}
+    storage._save_file({"service:ong": {"name": "Đà Nẵng"}})
+    assert storage._load_file()["service:ong"]["name"] == "Đà Nẵng"

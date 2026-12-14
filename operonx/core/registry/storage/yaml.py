@@ -226,14 +226,14 @@ class YamlConfigStorage(ConfigStorage):
         if not self._file_path.exists():
             return {}
 
-        with open(self._file_path, "r") as f:
+        with open(self._file_path, "r", encoding="utf-8") as f:
             raw = yaml.safe_load(f) or {}
 
         return flatten_resources(raw)
 
     def _save_file(self, data: Dict[str, Any]):
         """Ghi dữ liệu vào file YAML."""
-        with open(self._file_path, "w") as f:
+        with open(self._file_path, "w", encoding="utf-8") as f:
             yaml.dump(data, f, default_flow_style=False, sort_keys=False)
 
     def load_one(self, key: str) -> Optional[Dict[str, Any]]:
