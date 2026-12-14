@@ -46,6 +46,9 @@ asyncio.run(main())
 - **Calls are keyword-only**, and a Ref cannot sit inside a dict or list
   argument; pass each value as its own input.
 - **Unit test an op** by calling it: `add(a=2)()` returns `{"total": 3}`.
+- **`@transform`** (operonx 2) is the name for an op that only computes: no
+  database, network, file, clock or unseeded randomness. It takes what `@op`
+  takes but `door=`, `reads=` and `writes=`. `@op` stays, unchanged.
 
 ## Generator ops — streaming
 
@@ -141,6 +144,94 @@ function that touches the store.
 `@op(reads="inbox")` / `@op(writes=...)`, the names kept by hand on the op, are
 still read and are on their way out (a lint warning, C24): they say the same
 thing a second time, and nothing checks them.
+
+**A store's operations (operonx 2).** Give the `Store` its resource and its
+tables, and each marked function *is* an operation: its first parameter is the
+backend's handle (for `sqlite`, a `sqlite3.Connection` with `sqlite3.Row`
+rows), given by the library. In a `@graph` an operation is a node of kind
+`store` with one output, `value`; anywhere else it runs at once. A write runs in
+one database transaction, and is never retried unless it says
+`idempotent=True`. A `Store` with no `resource=` keeps the marks above and warns
+once that they are deprecated.
+
+```yaml file=stores.yaml
+store:main:
+  api_type: sqlite        # postgres and clickhouse are to come
+  path: data/state.db
+```
+
+```python
+import asyncio
+
+from operonx import END, START, ExecOp, ResourceHub, Store, graph
+
+NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"])
+
+
+@NOTES.writes(idempotent=True)  # the same call twice is one change: it may be retried
+def keep(db, text: str) -> int:
+    db.execute("create table if not exists notes (text text primary key)")
+    db.execute("insert or ignore into notes values (?)", (text,))
+    return db.execute("select count(*) from notes").fetchone()[0]
+
+
+@NOTES.reads
+def texts(db, like: str = "%") -> list:
+    return [r["text"] for r in db.execute("select text from notes where text like ?", (like,))]
+
+
+@graph
+def remember(text):
+    k = keep(text=text)  # a node of kind `store`, verb `write`, on store:main
+    t = texts()
+    START >> k >> t >> END
+
+
+async def main():
+    ResourceHub.set_instance(ResourceHub.from_yaml("stores.yaml"))
+    out = await ExecOp(remember, params={"text": None}).run(inputs={"text": "milk"})
+    assert out["value"] == ["milk"]
+    assert texts(like="m%") == ["milk"]  # outside a graph it runs on a handle of its own
+
+
+asyncio.run(main())
+```
+
+An operation may call another of its store with the handle first
+(`keep(db, text)`), in the same transaction. A unique key that is taken fails
+with type `conflict`, a lock not given in time `timeout`, and a read that tries
+to write `denied` (guide 06, "`op.on_error(handler)`"). `operonx extract` writes
+each store node's `operation` (store, name, verb, tables, parameters, return).
+
+**An API outside (operonx 2).** An `Outside` with an `http:` resource makes
+`http` nodes, `HttpOp`: the resource holds the base URL, the headers every call
+sends (a key from the environment as `${VAR}`) and a `rate_limit`; the call says
+the method, the path (with `{name}` places filled from `params`), and how to
+read the answer (`parse="json"`, `"text"`, `"bytes"`).
+
+```yaml
+http:binance:
+  base_url: https://api.binance.com
+  headers: {X-MBX-APIKEY: "${BINANCE_API_KEY}"}
+```
+
+```python norun
+BINANCE = Outside("binance", "The exchange's API.", resource="http:binance")
+
+
+@graph
+def spot(secret, now_ms):
+    sign = signed(params={"omitZeroBalances": "true"}, secret=secret, now_ms=now_ms)  # a transform
+    account = BINANCE.call(method="GET", path="/api/v3/account", query=sign["query"])
+    START >> sign >> account >> END  # account gives status, body, headers
+```
+
+A status that is not success (2xx unless `ok=[...]` says more) fails with its
+type: `denied` (401, 403), `not_found` (404), `limit` (429), `refused` (another
+4xx), `transport` (5xx, or no answer), `timeout`; a body that does not parse is
+`invalid`. A `GET` is retried by default on a timeout, a transport failure or a
+rate limit; another method only when declared `idempotent=True`, and otherwise
+never.
 
 ## `@graph` — a graph, and a graph inside a graph
 
@@ -666,3 +757,9 @@ the reply — no door needed. A run that handles many items (a call, a
 socket) reads them with `ingress()`, which yields each item a client sends,
 and answers with `egress(item=...)`. Either shape runs unchanged as a web
 service and as a job; see [composition](02-composition.md).
+
+In operonx 2 a door is of kind `trigger` (what takes items in) or `reply` (what
+answers). A project writes its own only for a hot block on the caller's
+connection, one that runs for every packet: `@trigger(transient=True)` and
+`@reply` are the names of `@op(door="ingress")` and `@op(door="egress")`,
+which still work.

@@ -80,6 +80,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     has `params`; an entry of `system` has `params` and `variants`; a node whose resource
     is a `Literal[...]` build parameter has `resource_candidates`; the nodes added when
     a graph is built have `hidden` (`docs/contracts/ir.md`).
+- **Blocks, first group** (operonx 2, step 5a; `V2_BLOCK_CONTRACTS.md`).
+  - **`store`**: `Store(name, description, resource="store:<name>", tables=[...])` makes
+    each function it marks an operation. Its first parameter is the backend's handle;
+    `@LEDGER.writes(idempotent=True)` declares a write that may be retried. In a `@graph`
+    an operation is a `StoreOp` (kind `store`, verb `read` or `write`, one output
+    `value`); called anywhere else with keywords it runs on a handle of its own; called
+    with the handle first, on that one. A write runs in one database transaction and is
+    never retried, not even by the run's default retry, unless it is idempotent; it is
+    never memoised. The `store:` category has the `sqlite` backend (`path`, `timeout`;
+    a read's connection is `query_only`); `postgres` and `clickhouse` are named and
+    raise `NotImplementedError`.
+  - **`http`**: `HttpOp` (kind `http`, `op_type` `http`) on an `http:` resource
+    (`base_url`, `headers`, `timeout`, and the hub's `rate_limit`). Config `method`,
+    `path` (with `{name}` places), `parse` (`json`, `text`, `bytes`), `ok`; in `params`,
+    `query`, `json`, `body`, `headers`; out `status`, `body`, `headers`. A `GET` or
+    `HEAD` is retried by default (`Retry()`); another method only if
+    `idempotent=True`, and otherwise never. `Outside(..., resource="http:<name>")`
+    makes the node with `.call(method=..., path=...)`. Needs `httpx`.
+  - **`@transform`**, the name of a pure function block (kind `transform`); **`@trigger`**
+    and **`@reply`**, the names of `@op(door="ingress")` and `@op(door="egress")`. Each
+    takes what `@op` takes but `door=`, `reads=` and `writes=`. `@op` is unchanged.
+  - **`operonx.core.kinds.door_of(op)`**: the door an op is (`trigger`, `reply` or
+    `None`), the one place a door is found; `has_doors`, `sends` and the engine read it.
+  - **The failure map types sqlite's errors**: a constraint is `conflict`, a lock not
+    given in time `timeout`, a write on a read-only connection `denied`, a file that
+    cannot be opened `transport`.
+  - **The IR**: a store node's `operation`; an `http` node's `calls`; `resource` and
+    `tables` on a store, `resource` on an outside thing (`docs/contracts/ir.md`).
+  - `operonx blocks --json` lists `store` and `http` as built; lint C21 reads
+    `@X.writes(idempotent=True)` as a mark.
 
 ### Changed
 
@@ -104,6 +134,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`LLMOp(on_failure=...)` and its `error` output.** Wire a handler with
   `op.on_error(handler)` and read `failed`. Both are removed in operonx 2.
+- **`@X.reads` / `@X.writes` on a `Store` with no `resource=`**, the 1.x mark: it
+  still returns the function unchanged, and `touched_by`, the IR's threads and lint C21
+  read it as before. One `DeprecationWarning` for each such store. Kept through 2.x.
 - **`Operon`, the engine's 1.x name.** `Operon(graph, ...)` still builds the engine
   (a subclass of `ExecOp`) and warns once per process with a `DeprecationWarning`;
   `isinstance(x, Operon)` stays true of every `ExecOp`. Kept through 2.x.

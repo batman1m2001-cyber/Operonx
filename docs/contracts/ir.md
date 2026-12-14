@@ -98,6 +98,18 @@ Added in operonx 2, step 4 (each a new key: the version stays 2):
 - `system.entries`: each entry carries `params` (a job's graph built with parameters; else
   `null`) and `variants` (a service's `variants=`, name to parameters; else `null`).
 
+Added in operonx 2, step 5 (each a new key or value: the version stays 2):
+
+- A store node (`block_kind` `store`, a function marked `@<store>.reads` / `.writes` on a
+  `Store` declared with `resource=`) carries `operation`: `store`, `name`, `verb` (`read`
+  or `write`), `tables`, `idempotent`, `parameters` (each `name`, `type`, `required`; the
+  handle left out) and `returns`. Its `resource` is the store's, and `reads` or `writes`
+  name the store, as for a 1.x mark.
+- An `http` node (`block_kind` `http`, `op_type` `http`, a new value) has `resource`; its
+  `calls` names each `Outside` the project declares with that resource.
+- `stores`: a `Store` declared with `resource=` carries `resource` and `tables`.
+  `outside`: an `Outside` declared with `resource=` carries `resource`.
+
 ## `operonx edit`: one typed edit
 
 One JSON object on stdin. Actions:
