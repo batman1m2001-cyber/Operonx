@@ -128,6 +128,9 @@ class GraphOp(BaseOp):
         "_rewritten_from",
         # `END >> op`: the op the runtime calls once after the run (root only)
         "_finals",
+        # The `@graph` function that built it (`@graph`'s factory sets it);
+        # unset for a graph written `with GraphOp(...)` or made by the library
+        "_built_by",
     ]
 
     type: OpType = "graph"

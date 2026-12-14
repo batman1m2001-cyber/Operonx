@@ -62,7 +62,9 @@ __all__ = [
     "ExtractError",
 ]
 
-IR_VERSION = 1
+#: 2 (operonx 2, step 3): the system zoom, ``system``, and ``source`` on a
+#: held graph. Every key of version 1 is there with its value.
+IR_VERSION = 2
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
 
@@ -490,7 +492,7 @@ def _tool_graph(
         except Exception:  # noqa: BLE001 - the unbuilt ops still describe it
             pass
         module = getattr(fn, "__module__", "") or ""
-        return _subgraph(g, root, anchors, module)
+        return _held(g, root, anchors, module)
     except Exception:  # noqa: BLE001 - a tool that cannot build is shown flat
         return None
 
@@ -718,8 +720,19 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         if routes:
             node["routes"] = routes
     if _slot(op, "_ops"):
-        node["graph"] = _subgraph(op, root, anchors, module)
+        node["graph"] = _held(op, root, anchors, module)
     return node
+
+
+def _held(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str, Any]:
+    """A graph held by a node: its inline copy, and ``source``, the
+    ``module:qualname`` of the ``@graph`` that built it (none for a graph the
+    library made, such as a loop, or one written ``with GraphOp(...)``)."""
+    out = _subgraph(g, root, anchors, module)
+    fn = _slot(g, "_built_by")
+    if fn is not None:
+        out["source"] = f"{fn.__module__}:{fn.__qualname__}"
+    return out
 
 
 def _auto_show_keys(node: Dict[str, Any], nodes: List[Dict[str, Any]]) -> List[str]:
@@ -1311,6 +1324,7 @@ def extract_application(manifest: Manifest) -> Dict[str, Any]:
         "application": False,
         "services": [s.as_dict() for s in manifest.serves],
         "jobs": [],
+        "system": None,
     }
     try:
         from operonx.app import Application
@@ -1340,7 +1354,101 @@ def extract_application(manifest: Manifest) -> Dict[str, Any]:
         if not record_dir.is_absolute():
             record_dir = manifest.root / record_dir
         jobs.append({**entry, "record_dir": str(record_dir)})
-    return {"application": True, "services": described["services"], "jobs": jobs}
+    try:
+        system = extract_system(app)
+    except Exception as exc:  # noqa: BLE001 — reported, never fatal
+        system = {"error": f"{type(exc).__name__}: {exc}"}
+    return {
+        "application": True,
+        "services": described["services"],
+        "jobs": jobs,
+        "system": system,
+    }
+
+
+def extract_system(app: Any) -> Dict[str, Any]:
+    """The system zoom (``V2_SYSTEM_PLAN.md`` §2.5): the project's entries
+    and zones, each entry with its address, its graph, its steps, its clock,
+    its startup hooks and what it ``uses``. From the tree when the project is
+    an ``@operon``; an ``Application`` is one zone, the project itself."""
+    from operonx.app.declare import ref_name
+    from operonx.app.manifest import ServeSpec
+
+    tree = getattr(app, "_tree", None)
+    if tree is not None:
+        root = tree.root
+        listed = [(e.obj, e.zone.path, e.path) for e in tree.entries]
+        zones: List[Dict[str, Any]] = []
+        todo = list(root.zones)
+        while todo:
+            z = todo.pop(0)
+            zones.append(
+                {
+                    "name": z.name,
+                    "path": z.path,
+                    "parent": z.parent.path if z.parent else None,
+                    "source": z.source,
+                    "description": z.description,
+                }
+            )
+            todo = list(z.zones) + todo
+        name, source = root.path, root.source
+    else:
+        name, source, zones = app.name, None, []
+        listed = [(s, name, f"{name}/{s.name}") for s in app.services if not s.options.get("job")]
+        listed += [(j, name, f"{name}/{j.name}") for j in app._jobs.values()]
+    paths = {id(obj): path for obj, _zone, path in listed}
+
+    def graph_of(value: Any) -> Optional[str]:
+        if value is None or value == "":
+            return None
+        inner = _built_graph(value)
+        if inner is not None:
+            fn = _slot(inner, "_built_by")
+            return f"{fn.__module__}:{fn.__qualname__}" if fn is not None else inner.name
+        return ref_name(value)
+
+    def named(value: Any) -> str:
+        return paths.get(id(value)) or ref_name(value)
+
+    entries = []
+    for obj, zone, path in listed:
+        if isinstance(obj, ServeSpec):
+            entries.append(
+                {
+                    "name": obj.name,
+                    "path": path,
+                    "zone": zone,
+                    "kind": "service",
+                    "trigger": obj.kind,
+                    "graph": graph_of(obj.graph),
+                    "app": ref_name(obj.app) if obj.app is not None else None,
+                    "steps": [],
+                    "schedule": None,
+                    "on_startup": [ref_name(h) for h in obj.on_startup],
+                    "uses": [named(u) for u in obj.options.get("uses") or []],
+                }
+            )
+            continue
+        clock = None
+        if obj.schedule is not None:
+            clock = {**obj.schedule.options, "port": obj.schedule.port}
+        entries.append(
+            {
+                "name": obj.name,
+                "path": path,
+                "zone": zone,
+                "kind": "job",
+                "trigger": "schedule" if clock else None,
+                "graph": graph_of(obj.graph) if obj.steps is None else None,
+                "app": None,
+                "steps": [named(s) for s in obj.steps or []],
+                "schedule": clock,
+                "on_startup": [],
+                "uses": [],
+            }
+        )
+    return {"name": name, "source": source, "zones": zones, "entries": entries}
 
 
 def graph_specs(manifest: Manifest) -> List[GraphSpec]:
@@ -1493,6 +1601,8 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
         "application": application["application"],
         "services": application["services"],
         "jobs": application["jobs"],
+        # The system zoom (IR 2): entries and zones, from the @operon tree.
+        "system": application["system"],
         "resources": extract_resources(manifest),
         "stores": extract_stores(manifest, graphs),
         "outside": extract_outside(manifest, graphs),

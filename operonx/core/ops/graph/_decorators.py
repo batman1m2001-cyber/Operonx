@@ -118,6 +118,7 @@ def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False):
             # `out = await Operon(flow).run()`), a graph is named after its
             # function rather than a random id.
             g = GraphOp(inputs=input_mappings or None, name_hint=fn.__name__, **init_kwargs)
+            g._built_by = fn
             with g:
                 fn_args = _build_fn_args(input_mappings, param_names)
                 fn(**fn_args)

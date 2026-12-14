@@ -265,7 +265,7 @@
     }
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -280,6 +280,12 @@
   "serves": [],
   "services": [],
   "stores": [],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "source": null,
+   "zones": []
+  },
   "zones": []
  },
  "linear": {
@@ -405,7 +411,7 @@
     ]
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -420,6 +426,12 @@
   "serves": [],
   "services": [],
   "stores": [],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "source": null,
+   "zones": []
+  },
   "zones": []
  },
  "show": {
@@ -683,7 +695,7 @@
     ]
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -698,6 +710,12 @@
   "serves": [],
   "services": [],
   "stores": [],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "source": null,
+   "zones": []
+  },
   "zones": []
  },
  "stores": {
@@ -845,7 +863,7 @@
     ]
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -894,6 +912,12 @@
     ]
    }
   ],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "source": null,
+   "zones": []
+  },
   "zones": []
  }
 }
