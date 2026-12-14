@@ -1183,8 +1183,8 @@ class Scheduler:
         def _on_failure(event: Failure) -> None:
             """Route a failed op along its error edges (``op.on_error(handler)``).
 
-            The handler's ``error`` / ``op`` / ``inputs`` parameters get the
-            failure, written into its own input cells at the failing context
+            The handler's ``error`` / ``op`` / ``inputs`` / ``failed``
+            parameters get the failure, written into its own input cells at the failing context
             (as ``_flush_collect`` writes a collect's lists); then the error
             edge counts as an arrival, like any hard edge.
             """
@@ -1192,7 +1192,12 @@ class Scheduler:
             if rc is None:
                 return  # the context was swept
             src_op = g._ops[event.op]
-            payload = {"error": event.error, "op": src_op.full_name, "inputs": event.inputs}
+            payload = {
+                "error": event.error,
+                "op": src_op.full_name,
+                "inputs": event.inputs,
+                "failed": event.failed,
+            }
             schema = state.schema
             for dst, fed in err_adj.get(event.op, ()):
                 if dst not in rc:

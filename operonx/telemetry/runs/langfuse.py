@@ -73,7 +73,7 @@ def records_of_langfuse_trace(detail: Dict[str, Any]) -> Iterator[Dict[str, Any]
             "upstreams": meta.get("upstreams"),
         }
         # the keys LangfuseConsumer writes only when they are not the default
-        for key in ("attempt", "attrs", "inputs_from"):
+        for key in ("attempt", "attrs", "inputs_from", "failed"):
             if meta.get(key):
                 row[key] = meta[key]
         yield row

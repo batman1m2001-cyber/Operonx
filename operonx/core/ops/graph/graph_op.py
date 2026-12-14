@@ -34,7 +34,7 @@ from operonx.core.ops.graph.validation import (  # noqa: E402, F401
     ValidationResult,
     validate_graph,
 )
-from operonx.core.policy import _Deadline, fail_fast
+from operonx.core.policy import Failed, _Deadline, fail_fast, failed_of
 from operonx.core.states import MemoryState, Ref
 from operonx.core.states.cell import DEFAULT_CONTEXT
 from operonx.core.utils.common import Param
@@ -629,6 +629,14 @@ class GraphOp(BaseOp):
         self._err_adj = {src: tuple(routes) for src, routes in err_adj.items()}
         for name, child in self._ops.items():
             child._error_routes = name in err_adj
+            if child._error_routes and getattr(child, "on_failure", None) == "error":
+                # LLMOp's deprecated way of not failing; the error edge wins.
+                LOGGER.warning(
+                    "Graph %s: %s has on_failure='error' and an error edge; "
+                    "on_failure= is ignored, its failures go to the handler",
+                    self.name,
+                    name,
+                )
 
         # ── Phase 2: stream-context ready counts per generator ────────────────────
         # When generator G emits frame [0], downstream ops run in a new stream ctx,
@@ -995,6 +1003,8 @@ class GraphOp(BaseOp):
         _upstreams: list = []
         _yielded: list = []
         _cancelled = False
+        # This run's failure typed (`operonx.Failed`), when it failed.
+        failure = None
 
         try:
             _inputs = self.get_inputs(state, context_id=context_id)
@@ -1057,13 +1067,26 @@ class GraphOp(BaseOp):
                         # A synthetic loop is not an op its author wrote;
                         # the graph around it reports the failure.
                         error_msg = self._subgraph_error(failed)
+                        # A graph's own failure is `internal`; its child's
+                        # typed failure is under the child's name.
+                        failure = Failed(
+                            type="internal",
+                            message=error_msg,
+                            attempts=1,
+                            block=self.name,
+                            kind=self.kind,
+                        )
                         state.record_op_error(
-                            self.full_name, error_msg, context_id, handled=bool(self._error_routes)
+                            self.full_name,
+                            error_msg,
+                            context_id,
+                            handled=bool(self._error_routes),
+                            failed="internal",
                         )
                         if self._error_routes:
                             yield (
                                 context_id,
-                                Failure(self.name, context_id, error_msg, dict(_inputs)),
+                                Failure(self.name, context_id, error_msg, dict(_inputs), failure),
                             )
                 else:
                     self.store_result(state, _outputs, context_id)
@@ -1099,13 +1122,19 @@ class GraphOp(BaseOp):
             )
             # A child's failure is caught in the child's own `BaseOp.run`;
             # this is the subgraph failing around its children. Same record.
-            state.record_op_error(self.full_name, sys.exc_info()[1], context_id)
+            # A graph is never retried: one attempt.
+            caught = sys.exc_info()[1]
+            failure = failed_of(caught, attempts=1, block=self.name, kind=self.kind)
+            state.record_op_error(self.full_name, caught, context_id, failed=failure["type"])
             if self._error_routes:
-                failed = sys.exc_info()[1]
                 yield (
                     context_id,
                     Failure(
-                        self.name, context_id, f"{type(failed).__name__}: {failed}", dict(_inputs)
+                        self.name,
+                        context_id,
+                        f"{type(caught).__name__}: {caught}",
+                        dict(_inputs),
+                        failure,
                     ),
                 )
             else:
@@ -1138,6 +1167,7 @@ class GraphOp(BaseOp):
                     _yielded,
                     error_msg,
                     _cancelled,
+                    failure["type"] if failure is not None else None,
                 )
 
     def _record_step(
@@ -1152,6 +1182,7 @@ class GraphOp(BaseOp):
         yielded,
         error_msg,
         cancelled,
+        failed_type=None,
     ) -> None:
         """This run of a nested graph as one ``SUBGRAPH`` record — one per
         item when it streamed, like a generator op's yields."""
@@ -1193,6 +1224,7 @@ class GraphOp(BaseOp):
                 upstreams=upstreams,
                 status=status,
                 error=error_msg,
+                failed=failed_type,
                 op_type=SUBGRAPH,
             )
         )

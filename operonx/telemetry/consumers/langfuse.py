@@ -357,6 +357,8 @@ class LangfuseConsumer(Consumer):
                     body["metadata"]["inputs_from"] = ext(rec.inputs_from)
                 if rec.attempt != 1:
                     body["metadata"]["attempt"] = rec.attempt
+                if rec.failed is not None:
+                    body["metadata"]["failed"] = rec.failed
                 if rec.attrs:
                     body["metadata"]["attrs"] = self.sanitize(rec.attrs)
                 body["output"] = self.offload_media(

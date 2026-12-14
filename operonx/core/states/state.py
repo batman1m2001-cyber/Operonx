@@ -393,6 +393,7 @@ class MemoryState:
         ctx: Optional[tuple] = None,
         *,
         handled: bool = False,
+        failed: Optional[str] = None,
     ) -> None:
         """Note that *op* (its full name) failed with *error*, at *ctx*.
 
@@ -404,9 +405,13 @@ class MemoryState:
         released when it ends; the record has to outlive the item that
         failed.
 
-        One record per op, ``{type, message, count, first_ctx}``:
+        One record per op, ``{type, message, count, first_ctx, failed}``:
 
         * ``type`` — the exception's class name (``"ValueError"``).
+        * ``failed`` — the first failure's type, one of the nine of
+          :data:`~operonx.core.policy.FAILURE_TYPES` (``"timeout"``,
+          ``"limit"``, ``"internal"``…): what an error edge's handler gets
+          as ``failed["type"]``.
         * ``message`` — the first failure, a traceback trimmed to the
           user's frames (:func:`~operonx.core.utils.tracebacks.user_traceback`).
           The whole traceback stays in the trace node and the ``error``
@@ -436,6 +441,9 @@ class MemoryState:
                 ``LLMOp`` step's ``error``) — its text, ``"<Type>: <what>"``.
             ctx: The context the failure ran in.
             handled: The graph handles this failure (see ``handled`` above).
+            failed: The failure's type when the caller already knows it;
+                else read from *error* (:func:`~operonx.core.policy.failure_type`),
+                and ``"internal"`` for a text.
         """
         record = self._op_errors.get(op)
         if record is not None:
@@ -448,6 +456,10 @@ class MemoryState:
             return
         if isinstance(error, BaseException):
             kind, message = type(error).__name__, user_traceback(error)
+            if failed is None:
+                from operonx.core.policy import failure_type
+
+                failed = failure_type(error)
         else:
             message = str(error)
             head = message.split(":", 1)[0]
@@ -463,6 +475,7 @@ class MemoryState:
             "message": message,
             "count": 1,
             "first_ctx": format_ctx(ctx) if ctx is not None else None,
+            "failed": failed or "internal",
             **({"handled": True} if handled else {}),
             **said,
         }

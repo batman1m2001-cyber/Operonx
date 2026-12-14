@@ -6,7 +6,7 @@ a circular import for any module under ``ops/`` that needs these types).
 """
 
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Optional
 
 
 class _SelfContext:
@@ -105,8 +105,9 @@ class Interrupt:
 
 
 #: The handler parameters an error edge feeds, from a `Failure`: the error,
-#: the failed op's full name, and the inputs it was called with.
-ERROR_EDGE_VARS = ("error", "op", "inputs")
+#: the failed op's full name, the inputs it was called with, and the typed
+#: failure (`operonx.Failed`: type, message, attempts, block, kind).
+ERROR_EDGE_VARS = ("error", "op", "inputs", "failed")
 
 
 @dataclass
@@ -117,13 +118,17 @@ class Failure:
     error edges, after its last attempt — and routed by the scheduler along
     those edges alone. ``op`` is the op's name in its graph, ``ctx`` the
     context it failed at, ``error`` the error as ``"TypeName: message"``,
-    ``inputs`` what the op was called with. User code never constructs it.
+    ``inputs`` what the op was called with, ``failed`` the failure typed
+    (:class:`operonx.Failed`). User code never constructs it.
     """
 
     op: str
     ctx: tuple
     error: str
     inputs: dict
+    # None only on a `HandOff`, and on a Failure a durable run journaled
+    # before `failed` existed (the class attribute answers for it).
+    failed: Optional[dict] = None
 
 
 class HandOff(Failure):

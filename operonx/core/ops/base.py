@@ -27,7 +27,7 @@ from operonx.core.media import Media
 from operonx.core.ops import _cache
 from operonx.core.ops._events import Failure, HandOff, Interrupt
 from operonx.core.ops._params import merge_params, normalize_params, resolve_value
-from operonx.core.policy import _Deadline, _handed_off, backoff, fail_fast, op_policy
+from operonx.core.policy import _Deadline, _handed_off, backoff, fail_fast, failed_of, op_policy
 from operonx.core.runtime import (
     TaskFailed,
     TaskFinished,
@@ -1543,6 +1543,8 @@ class BaseOp(ABC):
         error_msg = None
         # "TypeName: message" of the op's own failure, for a TaskFailed.
         error_text = ""
+        # Its type (`operonx.Failed`), for the trace node; set only on failure.
+        failed_type = None
 
         # The frame `_current_frame` held before this op set its own;
         # _MISSING until it does. See the restore in `finally`.
@@ -1788,21 +1790,27 @@ class BaseOp(ABC):
                         error=error_msg.rstrip(),
                     ),
                 )
+            # Typed here, while it is still an object (`operonx.Failed`): on
+            # the failure path only, the run's success path never asks.
+            caught = sys.exc_info()[1]
+            failed = failed_of(caught, attempts=frame.attempt, block=self.name, kind=self.kind)
+            failed_type = failed["type"]
             # an error edge takes it: seen, but it does not fail the run
             state.record_op_error(
-                self.full_name, sys.exc_info()[1], ctx_for_end, handled=bool(self._error_routes)
+                self.full_name,
+                caught,
+                ctx_for_end,
+                handled=bool(self._error_routes),
+                failed=failed_type,
             )
-            error_text = f"{type(sys.exc_info()[1]).__name__}: {sys.exc_info()[1]}"
+            error_text = f"{type(caught).__name__}: {caught}"
             # Recorded first, so "$errors" and the trace show it either way.
             # Then an error edge handles it — `errors="raise"` leaves a
             # handled failure alone — or a fail-fast run ends here.
             if self._error_routes:
-                failed = sys.exc_info()[1]
                 yield (
                     ctx_for_end,
-                    Failure(
-                        self.name, ctx_for_end, f"{type(failed).__name__}: {failed}", dict(_inputs)
-                    ),
+                    Failure(self.name, ctx_for_end, error_text, dict(_inputs), failed),
                 )
             else:
                 run_policy = state._run_policy
@@ -1888,6 +1896,7 @@ class BaseOp(ABC):
                                 upstreams=_v3_upstreams,
                                 status=v3_status,
                                 error=error_msg,
+                                failed=failed_type,
                                 op_type=str(self.type),
                                 attempt=frame.attempt,
                                 attrs=_attrs_of(self, frame),
@@ -1921,6 +1930,7 @@ class BaseOp(ABC):
                                 upstreams=_v3_upstreams,
                                 status=v3_status,
                                 error=error_msg,
+                                failed=failed_type,
                                 op_type=str(self.type),
                                 attempt=frame.attempt,
                                 attrs=_attrs_of(self, frame),

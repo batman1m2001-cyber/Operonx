@@ -238,6 +238,10 @@ class OpExecution:
                       run's status ignores it).
         error:        Formatted traceback string when `status ==
                       STATUS_ERROR`; `None` otherwise.
+        failed:       The failure's type, one of the nine of
+                      `operonx.core.policy.FAILURE_TYPES` (`"timeout"`,
+                      `"limit"`…), on the record of an op that failed;
+                      `None` otherwise.
     """
 
     op_id: str
@@ -251,6 +255,7 @@ class OpExecution:
     upstreams: List[UpstreamRef] = field(default_factory=list)
     status: str = STATUS_OK
     error: Optional[str] = None
+    failed: Optional[str] = None
     # The op's kind ("code", "llm", "graph", "branch", …) so a consumer
     # can type an observation (an LLM call is a generation) without
     # reaching back into the graph.

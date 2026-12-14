@@ -1,6 +1,6 @@
 """``"$errors"`` says what failed, how often, and where first (C12, F10/F19/F27).
 
-Each entry is ``{type, message, count, first_ctx}``. Before, the value was
+Each entry is ``{type, message, count, first_ctx, failed}``. Before, the value was
 the first failure's text and nothing else: two items failing in a stream
 read as one, the text was a traceback that began in operonx's own frames,
 and a structured ``LLMOp`` step that failed returned ``error`` without the
@@ -52,8 +52,9 @@ class TestStructuredEntry:
         out = await handle.result()
 
         entry = out["$errors"][f"{engine.name}.en"]
-        assert set(entry) == {"type", "message", "count", "first_ctx"}
+        assert set(entry) == {"type", "message", "count", "first_ctx", "failed"}
         assert entry["type"] == "ValueError"
+        assert entry["failed"] == "internal"
         assert entry["count"] == 2
         assert "order 100 has a negative amount" in entry["message"]
 

@@ -465,8 +465,8 @@ def row_of(node: Any, trace: Any) -> Dict[str, Any]:
     (``OpExecution.exported``): this is where a trace leaves the process.
 
     Keys a record leaves at their default are omitted, so a row written
-    before they existed reads the same: ``attempt`` (1), ``attrs`` (empty)
-    and ``inputs_from``. A generator invocation's records share one inputs
+    before they existed reads the same: ``attempt`` (1), ``attrs`` (empty),
+    ``inputs_from`` and ``failed`` (the failure's type). A generator invocation's records share one inputs
     dict: the first row holds it, and every later row of that invocation
     names that row's ``op_id`` in ``inputs_from`` instead of repeating it
     (:func:`resolve_inputs` puts it back on read). A streamed LLM call with
@@ -506,6 +506,8 @@ def row_of(node: Any, trace: Any) -> Dict[str, Any]:
         row["attempt"] = node.attempt
     if node.attrs:
         row["attrs"] = node.attrs
+    if node.failed is not None:
+        row["failed"] = node.failed
     return row
 
 
