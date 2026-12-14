@@ -50,6 +50,7 @@ def op(
     timeout: Optional[Timeout] = None,
     reads: Optional[Any] = None,
     writes: Optional[Any] = None,
+    session: Optional[Any] = None,
 ) -> Any:
     """Decorator that turns a plain function into a FuncOp factory.
 
@@ -123,6 +124,10 @@ def op(
             op past it fails with ``TimeoutError``. A plain ``def`` op needs
             ``bound="cpu"`` for it. ``my_op(x=..., retry=..., timeout=...)``
             overrides either for one use of the op.
+        session: ``Session(...)`` (operonx 2) — the op gets the run's live
+            object of that session as its parameter ``session``, by
+            reference: no node and no dispatch are added. ``my_op(...,
+            session=CALL)`` gives it for one use of the op.
     """
     if door not in (None, "ingress", "egress"):
         raise ValueError(f"@op(door=...) must be 'ingress' or 'egress', got {door!r}")
@@ -135,6 +140,8 @@ def op(
     _decl_exclude, _decl_include = _normalise_observability(exclude, include)
 
     def decorator(fn):
+        if session is not None:
+            _check_session(fn, session)
         _snapshot_source(fn)
         module = fn.__module__ or ""
         if module in ("__main__", "") or "." not in module:
@@ -161,6 +168,8 @@ def op(
             _refuse_inside_op_body(fn)
             mappings, init_kwargs = split_shorthand_kwargs(kwargs, {"return_keys"}, own=own)
             init_kwargs.update(settings)
+            if session is not None or "session" in mappings:
+                _bind_session(fn, mappings, session)
             op_bound = init_kwargs.pop("bound", bound)
             op_delay = init_kwargs.pop("delay", delay)
             # Per-call kwargs override the @op-decoration filter, if provided.
@@ -207,11 +216,45 @@ def op(
     return decorator
 
 
+def _session_type() -> type:
+    from operonx.sessions import Session
+
+    return Session
+
+
+def _check_session(fn: Callable, session: Any) -> None:
+    """``session=`` names a ``Session``, and the function takes its live object."""
+    if not isinstance(session, _session_type()):
+        raise TypeError(f"{fn.__name__}: session= is a Session(...), got {session!r}")
+    if "session" not in inspect.signature(fn).parameters:
+        raise TypeError(
+            f"{fn.__name__} declares session={session.name!r}: it takes the live object as its "
+            f"parameter `session`: def {fn.__name__}(..., session)"
+        )
+
+
+def _bind_session(fn: Callable, mappings: dict, declared: Any) -> None:
+    """The input ``session`` bound to the run's live object: the one given where the op is
+    called (``my_op(..., session=CALL)``), else the decorator's."""
+    given = mappings.get("session")
+    if isinstance(given, _session_type()):
+        _check_session(fn, given)
+        mappings["session"] = given._ref
+    elif given is None and declared is not None:
+        mappings["session"] = declared._ref
+
+
 def _block(what: str, door: Optional[str]) -> Callable:
     """``@transform``, ``@trigger`` or ``@reply``: ``@op`` with the kind given by the name."""
 
     def decorator(func: Optional[Callable] = None, **options: Any) -> Any:
-        taken = [key for key in ("door", "reads", "writes") if key in options]
+        refused = ("door", "reads", "writes") + (("session",) if door is None else ())
+        taken = [key for key in refused if key in options]
+        if taken == ["session"]:
+            raise TypeError(
+                f"@{what} takes no session=: a transform reads no session; a block that "
+                f"changes one is a session operation (@<session>.writes)"
+            )
         if taken:
             raise TypeError(
                 f"@{what} takes no {taken[0]}=: the name says what the block is, and a block "

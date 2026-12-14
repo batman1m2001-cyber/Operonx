@@ -989,7 +989,11 @@ class BaseOp(ABC):
                     continue
                 value = fallback
             if isinstance(value, ScratchRef):
-                value = state._scratch.get(value.key)
+                ref = value
+                value = state._scratch.get(ref.key)
+                if value is None and ref.make is not None:
+                    # a session (`session=CALL`): made the first time the run reads it
+                    value = state._scratch[ref.key] = ref.make()
             if isinstance(value, Media):
                 # Only the op body gets the raw value; the wrapper is kept
                 # beside it for the trace. Nested Media (inside a dict or

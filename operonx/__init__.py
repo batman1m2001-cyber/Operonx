@@ -80,6 +80,7 @@ from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
     ResourceHub,
 )
+from operonx.sessions import Session
 from operonx.stores import Outside, Queue, Store
 
 try:
@@ -190,6 +191,7 @@ __all__ = [
     "Store",
     "Outside",
     "Queue",
+    "Session",
     # Logging
     "LOGGER",
     # Setup

@@ -93,6 +93,7 @@ _DECLARED: Dict[str, Dict[str, "_Declared"]] = {
     "store": {},
     "outside": {},
     "queue": {},
+    "session": {},
 }
 
 

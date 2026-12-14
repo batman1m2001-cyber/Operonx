@@ -9,6 +9,10 @@ pass at the end of `BaseOp.get_inputs()`.
 class ScratchRef:
     __slots__ = ("key",)
 
+    #: What makes the value when the run has none yet: a session's live object
+    #: (``operonx.sessions``). ``SCRATCH[key]`` makes nothing.
+    make = None
+
     def __init__(self, key: str) -> None:
         self.key = key
 

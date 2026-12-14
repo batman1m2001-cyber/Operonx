@@ -240,6 +240,7 @@ KINDS: Tuple[Kind, ...] = (
         "State shared by the blocks of one run and gone when it ends.",
         resource_category="session",
         built_on=("cache",),
+        classes=(KindClass("operonx.sessions.SessionOp"),),
     ),
     # Outside
     Kind(

@@ -72,6 +72,7 @@ _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
 # never probed — see the S9 note above.
 _REF = "Ref"
 _SCRATCH_REF = "ScratchRef"
+_SESSION_REF = "_SessionRef"
 
 
 class ExtractError(Exception):
@@ -147,6 +148,9 @@ def _binding(value: Any) -> Dict[str, Any]:
         return out
     if kind == _SCRATCH_REF:
         return {"kind": "scratch", "key": _slot(value, "key")}
+    if kind == _SESSION_REF:
+        # `session=CALL` (operonx 2): the block is handed the run's live session
+        return {"kind": "session", "session": _slot(_slot(value, "session"), "name")}
     if value is None:
         return {"kind": "unset"}
     if isinstance(value, (bool, int, float, str, list, tuple, dict)):
@@ -623,11 +627,21 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
             node[extra] = _json_safe(value)
     # A store operation (`@LEDGER.reads`, operonx 2): its store, name, verb, tables,
     # parameters and return, so a reader knows which node touches which table.
-    if _slot(op, "kind") == "store":
+    if _slot(op, "kind") in ("store", "session"):
         try:
             node["operation"] = _json_safe(op.operation)
         except Exception:  # noqa: BLE001 — an operation that cannot be read costs its record only
             pass
+    # The session a block holds (operonx 2): a session operation's own, or the one
+    # handed to it with `session=CALL`. An edge to the session, not a node.
+    session = _slot(op, "session") if _slot(op, "kind") == "session" else None
+    if session is None:
+        held = [i["binding"] for i in inputs if i["binding"]["kind"] == "session"]
+        session = held[0]["session"] if held else None
+    else:
+        session = _slot(session, "name")
+    if isinstance(session, str):
+        node["session"] = session
     # The project's stores the op says it reads and writes (`@op(reads=,
     # writes=)`, operonx ≥ 1.39): names, declared and not checked.
     # And what its function reaches (`operonx.stores`, operonx ≥ 1.56): the
