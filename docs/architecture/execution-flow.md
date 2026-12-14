@@ -220,6 +220,23 @@ failure is reported instead of propagated. An op can first try again
 (`op.on_error(handler)`); a job, a test or a batch script that wants the
 failure itself builds its engine with `errors="raise"` (below).
 
+A handler gets the failure through the parameters it declares: `error`
+(`"TypeName: message"`), `op` (the failed op's full name), `inputs`, and
+`failed`, the failure typed (`operonx.Failed`):
+
+```python
+@op
+def fall_back(failed: Failed) -> dict:
+    # {"type": "timeout", "message": "...", "attempts": 3, "block": "lookup", "kind": "transform"}
+    ...
+```
+
+`attempts` counts the op's own `retry=` attempts. A handled failure is
+still in `"$errors"` (with `handled`), and does not fail an
+`errors="raise"` run. A structured `LLMOp` with an error edge raises its
+parse or validator failure (`ParserError`, `ValidatorError`: `invalid`)
+instead of returning `error`, and ignores `on_failure=`.
+
 The op's own `BaseOp.run` catches the exception; it is the only handler
 that does. It logs it with the traceback, writes the text to the op's
 `error` cell, records a failed trace node, and records it on the run.
@@ -237,7 +254,12 @@ out["$errors"]   # {"engine.parse": {"type": "ValueError", "count": 1, "first_ct
 
 - `"$errors"` is `{op_name_in_state: record}`: the key is
   `"<graph>.<op>"` (a nested op by its full path), the record
-  `{type, message, count, first_ctx}`. `message` is the first failure's
+  `{type, message, count, first_ctx, failed}`. `failed` is the first
+  failure's type, one of nine (`operonx.FAILURE_TYPES`: `timeout`,
+  `transport`, `refused`, `denied`, `limit`, `not_found`, `conflict`,
+  `invalid`, `internal`), read from the exception and its `__cause__`
+  chain (`operonx.core.policy.failure_type`); the failed trace node
+  carries it too. `message` is the first failure's
   traceback trimmed to the user's frames — operonx's own `BaseOp.run` /
   `_exec_core` frames are the same for every failure and are dropped; an
   exception raised by operonx itself is its last line alone. `count` is

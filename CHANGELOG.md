@@ -17,6 +17,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `static_ports()`. `operonx blocks --json` prints the table. The IR's nodes, and an
   agent's parts, gain `block_kind`; nothing else in the IR changes. Nothing runs
   differently: `type`, the `OpType` literal and the resource categories stay.
+- **A typed failure on the error edge** (operonx 2, step 2). When an op raises,
+  `BaseOp.run` types the exception as one of nine (`operonx.FAILURE_TYPES`:
+  `timeout`, `transport`, `refused`, `denied`, `limit`, `not_found`, `conflict`,
+  `invalid`, `internal`), by the HTTP status, the gRPC status and the connection
+  errors `TRANSIENT` already reads, then through its `__cause__` chain
+  (`operonx.core.policy.failure_type`). A handler wired with `op.on_error(handler)`
+  may take a parameter `failed` (`operonx.Failed`: `type`, `message`, `attempts`,
+  `block`, `kind`); `error`, `op` and `inputs` stay. **A handler that already has a
+  parameter named `failed` starts to receive this value.** The `"$errors"` entry and
+  the op's trace node gain one key, `failed`, with the type; no other key changes.
+  With no handler wired a run behaves as before.
+- **`LLMOp` with an error edge** raises its parse failure (`ParserError`) or
+  validator failure (`ValidatorError`) after `max_retries`, and the handler gets
+  `invalid`; `on_failure=` is then ignored, with a warning when the graph is built.
+  With no handler nothing changes (the fields are `None`, `error` is set).
+
+### Changed
+
+- **`LLMOp`'s fallback chain** ends in `LLMRefusalError` when every model refused,
+  where it raised `RuntimeError`; otherwise in the same `RuntimeError`, now raised
+  from the last model's error (the primary's included), so its type reads through.
+  The streaming chain too.
+
+### Deprecated
+
+- **`LLMOp(on_failure=...)` and its `error` output.** Wire a handler with
+  `op.on_error(handler)` and read `failed`. Both are removed in operonx 2.
 
 ### Removed
 
