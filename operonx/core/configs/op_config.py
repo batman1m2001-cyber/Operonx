@@ -14,6 +14,7 @@ OpType = Literal[
     "vector-upsert",
     "vector-delete",
     "doc-fetch",
+    "http",
     # Node điều khiển luồng
     "branch",
     "interrupt",

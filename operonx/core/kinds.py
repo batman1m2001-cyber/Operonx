@@ -245,6 +245,7 @@ KINDS: Tuple[Kind, ...] = (
         ("call",),
         "Calls an API the project does not own, and uses the answer.",
         resource_category="http",
+        classes=(KindClass(f"{_PROV}.http.HttpOp"),),
     ),
     Kind(
         "tool",

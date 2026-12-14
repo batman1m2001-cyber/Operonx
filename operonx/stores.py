@@ -153,7 +153,9 @@ class Store(_Declared):
         self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
         self.resource = _resource_of(f"Store({self.name!r})", resource, "store")
         if isinstance(tables, str) or not all(isinstance(t, str) and t for t in tables):
-            raise TypeError(f"Store({self.name!r}): tables= is a list of table names, got {tables!r}")
+            raise TypeError(
+                f"Store({self.name!r}): tables= is a list of table names, got {tables!r}"
+            )
         if tables and self.resource is None:
             raise TypeError(f'Store({self.name!r}): tables= goes with resource="store:<name>"')
         self.tables: Tuple[str, ...] = tuple(tables)
@@ -172,7 +174,7 @@ class Store(_Declared):
         if fn is None:
             if self.resource is None:
                 raise TypeError(
-                    f'@{self.name}.writes(idempotent=...) needs Store({self.name!r}, ..., '
+                    f"@{self.name}.writes(idempotent=...) needs Store({self.name!r}, ..., "
                     f'resource="store:<name>")'
                 )
             return lambda f: self._operation(f, "writes", idempotent=idempotent)
@@ -180,7 +182,9 @@ class Store(_Declared):
             return self._mark(_warn_1x(self, fn, "writes"), "writes")
         return self._operation(fn, "writes", idempotent=idempotent)
 
-    def _operation(self, fn: Callable[..., Any], how: str, *, idempotent: bool) -> Callable[..., Any]:
+    def _operation(
+        self, fn: Callable[..., Any], how: str, *, idempotent: bool
+    ) -> Callable[..., Any]:
         """The operation ``fn`` is: a node in a graph, a call on a handle of its own elsewhere."""
         from operonx.core.ops._shortcuts import split_shorthand_kwargs
         from operonx.core.ops.transform.func_op import _snapshot_source
@@ -188,14 +192,19 @@ class Store(_Declared):
         if not isinstance(fn, types.FunctionType):
             raise TypeError(f"@{self.name}.{how} takes a function, got {fn!r}")
         params = list(inspect.signature(fn).parameters.values())
-        if not params or params[0].kind not in (params[0].POSITIONAL_ONLY, params[0].POSITIONAL_OR_KEYWORD):
+        if not params or params[0].kind not in (
+            params[0].POSITIONAL_ONLY,
+            params[0].POSITIONAL_OR_KEYWORD,
+        ):
             raise TypeError(
                 f"store operation {fn.__name__}() takes the backend's handle as its first "
                 f"parameter: def {fn.__name__}(db, ...)"
             )
         self._mark(fn, how)
         _snapshot_source(fn)
-        own = frozenset(p.name for p in params[1:] if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL))
+        own = frozenset(
+            p.name for p in params[1:] if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
+        )
         store, verb = self, ("read" if how == "reads" else "write")
 
         def node(kwargs: Dict[str, Any]) -> Any:
@@ -285,7 +294,9 @@ class Outside(_Declared):
                 f'{self.name}.call(...) needs Outside({self.name!r}, ..., resource="http:<name>")'
             )
         if "resource" in kwargs:
-            raise TypeError(f"{self.name}.call(...): the resource is the Outside's, {self.resource!r}")
+            raise TypeError(
+                f"{self.name}.call(...): the resource is the Outside's, {self.resource!r}"
+            )
         from operonx.providers.ops.http import HttpOp
 
         return HttpOp.of(resource=self.resource, **kwargs)

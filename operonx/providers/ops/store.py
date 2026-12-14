@@ -120,7 +120,9 @@ class StoreOp(FuncOp):
         super().__init__(code_fn=code_fn, **kwargs)
         self._set_core(self._core_of(code_fn))
 
-    def _parse_function(self, code_fn: Optional[Callable], return_keys: Optional[List[str]]) -> tuple:
+    def _parse_function(
+        self, code_fn: Optional[Callable], return_keys: Optional[List[str]]
+    ) -> tuple:
         """The function's parameters after the handle are the inputs; its return is ``value``."""
         shape = _shape_of(code_fn)
         if not shape.inputs:

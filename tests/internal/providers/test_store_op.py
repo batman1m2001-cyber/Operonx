@@ -56,7 +56,10 @@ def add_twice_then_fail(db, text: str) -> None:
 @NOTES.reads
 def texts(db, like: str = "%") -> List[str]:
     """The notes' texts, oldest first."""
-    return [r["text"] for r in db.execute("select text from notes where text like ? order by id", (like,))]
+    return [
+        r["text"]
+        for r in db.execute("select text from notes where text like ? order by id", (like,))
+    ]
 
 
 @NOTES.reads

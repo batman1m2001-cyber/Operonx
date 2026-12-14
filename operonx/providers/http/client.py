@@ -1,0 +1,107 @@
+"""The backend of an ``http:`` resource: one ``httpx.AsyncClient`` per event loop."""
+
+from __future__ import annotations
+
+import asyncio
+import json as _json
+import weakref
+from typing import Any, Dict, Iterable, Optional
+from urllib.parse import quote
+
+from operonx.core.exceptions import ParserError
+from operonx.providers.http.config import HttpConfig
+
+__all__ = ["HttpClient", "PARSERS"]
+
+#: What ``parse=`` takes: how the answer's body is read.
+PARSERS = ("json", "text", "bytes")
+
+
+class HttpClient:
+    """Calls one API: the resource's ``base_url``, headers and timeout.
+
+    A status the call does not count as success (by default anything but 2xx) raises
+    ``httpx.HTTPStatusError``, whose status the failure map reads (``401`` is ``denied``,
+    ``429`` ``limit``, ``5xx`` ``transport``...); a body that does not parse as asked raises
+    ``ParserError`` (``invalid``). The client is made on first use in each event loop.
+    """
+
+    bound = "io"
+
+    def __init__(self, config: HttpConfig):
+        self.config = config
+        self._clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Any]" = (
+            weakref.WeakKeyDictionary()
+        )
+
+    def _client(self) -> Any:
+        import httpx
+
+        loop = asyncio.get_running_loop()
+        client = self._clients.get(loop)
+        if client is None:
+            client = httpx.AsyncClient(base_url=self.config.base_url, timeout=self.config.timeout)
+            self._clients[loop] = client
+        return client
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Dict[str, Any]] = None,
+        query: Optional[Dict[str, Any]] = None,
+        json: Any = None,
+        body: Any = None,
+        headers: Optional[Dict[str, str]] = None,
+        parse: str = "json",
+        ok: Optional[Iterable[int]] = None,
+    ) -> Dict[str, Any]:
+        """One call: ``{"status", "body", "headers"}``.
+
+        ``params`` fill the ``{name}`` places of ``path`` (each value quoted); ``query`` is the
+        query string; ``json`` or ``body`` the request's body."""
+        import httpx
+
+        url = path.format_map({k: quote(str(v), safe="") for k, v in (params or {}).items()})
+        response = await self._client().request(
+            method.upper(),
+            url,
+            params=query,
+            json=json,
+            content=body,
+            headers={**self.config.headers, **(headers or {})},
+        )
+        status = response.status_code
+        good = (status in set(ok)) if ok is not None else 200 <= status < 300
+        if not good:
+            raise httpx.HTTPStatusError(
+                f"{method.upper()} {url}: {status} {response.reason_phrase}: {response.text[:300]}",
+                request=response.request,
+                response=response,
+            )
+        return {"status": status, "body": _read(response, parse), "headers": dict(response.headers)}
+
+    async def aclose(self) -> None:
+        """Close the client of the running loop."""
+        client = self._clients.pop(asyncio.get_running_loop(), None)
+        if client is not None:
+            await client.aclose()
+
+
+def _read(response: Any, parse: str) -> Any:
+    if parse == "bytes":
+        return response.content
+    if parse == "text":
+        return response.text
+    if not response.content:
+        return None
+    try:
+        return _json.loads(response.content)
+    except ValueError as e:
+        raise ParserError(
+            message=f"the answer is not JSON: {e}",
+            input_text=response.text[:500],
+            format_type="json",
+            original_error=e,
+        ) from e

@@ -632,9 +632,12 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
     # And what its function reaches (`operonx.stores`, operonx ≥ 1.56): the
     # stores behind the marked functions it calls, and the things outside.
     touched: Dict[str, List[str]] = {"reads": [], "writes": [], "calls": []}
-    # an `http` block made by `binance.call(...)` calls the Outside it was made from
-    if _slot(op, "outside") is not None:
-        touched["calls"].append(str(_slot(op, "outside")))
+    # an `http` block calls the Outside declared with its resource (`binance.call(...)`)
+    if _slot(op, "kind") == "http" and _slot(op, "resource") is not None:
+        resource = str(_slot(op, "resource"))
+        touched["calls"] += [
+            d["name"] for d in stores_declared(root)["outside"] if d.get("resource") == resource
+        ]
     core = _slot(op, "core")
     if callable(core):
         try:
