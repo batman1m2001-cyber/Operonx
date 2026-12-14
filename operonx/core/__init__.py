@@ -45,6 +45,7 @@ from operonx.core.ops import (
     map_,
     op,
 )
+from operonx.core.ops.transform.func_op import reply, transform, trigger
 from operonx.core.policy import (
     FAILURE_TYPES,
     TRANSIENT,
@@ -125,6 +126,9 @@ __all__ = [
     "check",
     "Verdict",
     "map_",
+    "transform",
+    "trigger",
+    "reply",
     # State
     "StateSchema",
     "MemoryState",

@@ -20,6 +20,7 @@ from typing import (
 )
 
 from operonx.core.configs.op_config import OpType
+from operonx.core.kinds import door_of
 from operonx.core.loggings import LOGGER
 from operonx.core.ops._cache import code_digest
 from operonx.core.ops._shortcuts import configurer
@@ -204,6 +205,56 @@ def op(
         return decorator(func)
     # @op(bound="cpu") with parentheses
     return decorator
+
+
+def _block(what: str, door: Optional[str]) -> Callable:
+    """``@transform``, ``@trigger`` or ``@reply``: ``@op`` with the kind given by the name."""
+
+    def decorator(func: Optional[Callable] = None, **options: Any) -> Any:
+        taken = [key for key in ("door", "reads", "writes") if key in options]
+        if taken:
+            raise TypeError(
+                f"@{what} takes no {taken[0]}=: the name says what the block is, and a block "
+                f"that reads or writes a store is a store operation (@<store>.reads / .writes)"
+            )
+        if door is not None:
+            options["door"] = door
+        return op(func, **options)
+
+    decorator.__name__ = decorator.__qualname__ = what
+    return decorator
+
+
+transform = _block("transform", None)
+transform.__doc__ = """A pure function block: kind ``transform`` (``V2_BLOCK_CONTRACTS.md``, ``transform``).
+
+    ::
+
+        @transform
+        def format(conversation: Conversation) -> dict:
+            return {"content": conversation.format()}
+
+    Takes what ``@op`` takes, but ``door=``, ``reads=`` and ``writes=``. A transform does no
+    I/O: no database, network, file, subprocess, clock or randomness without a seed. ``@op``
+    stays through 2.x as the 1.x name, and behaves as it always did.
+    """
+
+trigger = _block("trigger", "ingress")
+trigger.__doc__ = """A door that takes the caller's items into a running graph: kind ``trigger``.
+
+    The 2.0 name for ``@op(door="ingress")``. A project writes one only for a hot block on
+    the caller's connection (``transient=True``, ``V2_BLOCK_CONTRACTS.md`` §1.8); any other
+    door is the library's (``operonx.app.serve.ingress``). Takes what ``@op`` takes, but
+    ``door=``, ``reads=`` and ``writes=``.
+    """
+
+reply = _block("reply", "egress")
+reply.__doc__ = """A door that answers whoever started the run: kind ``reply``.
+
+    The 2.0 name for ``@op(door="egress")``. A project writes one only for a hot block on the
+    caller's connection (§1.8); any other door is the library's (``operonx.app.serve.egress``).
+    Takes what ``@op`` takes, but ``door=``, ``reads=`` and ``writes=``.
+    """
 
 
 def _snapshot_source(fn: Callable) -> None:
@@ -598,10 +649,6 @@ def _shape_of(code_fn: Callable) -> _FunctionShape:
     return shape
 
 
-#: A FuncOp's kind by its door (operonx.core.kinds); no door: "transform".
-_DOOR_KINDS = {"ingress": "trigger", "egress": "reply"}
-
-
 class FuncOp(BaseOp):
     """Op that executes a Python function.
 
@@ -674,8 +721,8 @@ class FuncOp(BaseOp):
 
         # Gọi super().__init__ không truyền inputs/outputs
         super().__init__(**kwargs)
-        # A door is the kind a served graph meets its caller with.
-        self.kind = _DOOR_KINDS.get(self.door, self.kind)
+        # A door is the kind a served graph meets its caller with; no door: "transform".
+        self.kind = door_of(self) or self.kind
 
         # Merge parsed schema with user-provided (handles {"*": PARENT} wildcard)
         self._init_io(parsed_inputs, parsed_outputs, inputs, outputs)

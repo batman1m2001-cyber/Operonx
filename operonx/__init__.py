@@ -70,8 +70,11 @@ from operonx.core import (
     map_,
     measure,
     op,
+    reply,
     retry_call,
     run_context,
+    transform,
+    trigger,
 )
 from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
@@ -154,6 +157,9 @@ __all__ = [
     "check",
     "Verdict",
     "map_",
+    "transform",
+    "trigger",
+    "reply",
     # Markers
     "START",
     "END",

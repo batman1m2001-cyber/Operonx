@@ -21,6 +21,8 @@ import inspect
 from collections.abc import Mapping
 from typing import Any, Dict, Iterable, Optional, Sequence
 
+from operonx.core.kinds import door_of
+
 __all__ = [
     "BindError",
     "RESERVED_QUERY",
@@ -91,8 +93,8 @@ def _graph_of(target: Any) -> Any:
 
 
 def has_doors(target: Any) -> bool:
-    """True when any op in the graph, at any depth, is an ingress door
-    (``op.door == "ingress"``). Takes an ``Operon``, a ``GraphOp`` or a
+    """True when any op in the graph, at any depth, is a door that takes the
+    caller's items in (``door_of(op) == "trigger"``). Takes an ``Operon``, a ``GraphOp`` or a
     module-level ``@graph``; the answer is kept on a compiled ``Operon``."""
     cached = getattr(target, "_doors", None) if hasattr(target, "graph") else None
     if cached is not None:
@@ -100,7 +102,7 @@ def has_doors(target: Any) -> bool:
 
     def walk(g: Any) -> bool:
         for op in (getattr(g, "_ops", None) or {}).values():
-            if getattr(op, "door", None) == "ingress" or walk(op):
+            if door_of(op) == "trigger" or walk(op):
                 return True
         return False
 
@@ -114,7 +116,7 @@ def has_doors(target: Any) -> bool:
 
 
 def sends(target: Any) -> bool:
-    """True when any op in the graph, at any depth, is an egress door: the
+    """True when any op in the graph, at any depth, is a ``reply`` door: the
     run answers with what it sends, not with its outputs. Takes what
     :func:`has_doors` takes; the answer is kept on a compiled ``Operon``."""
     cached = getattr(target, "_sends", None) if hasattr(target, "graph") else None
@@ -123,7 +125,7 @@ def sends(target: Any) -> bool:
 
     def walk(g: Any) -> bool:
         for op in (getattr(g, "_ops", None) or {}).values():
-            if getattr(op, "door", None) == "egress" or walk(op):
+            if door_of(op) == "reply" or walk(op):
                 return True
         return False
 

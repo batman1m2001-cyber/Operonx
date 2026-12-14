@@ -43,6 +43,7 @@ from typing import (
 )
 
 from operonx.core import loop_lag
+from operonx.core.kinds import door_of
 from operonx.core.loggings import LOGGER, format_event
 from operonx.core.ops.graph.graph_op import GraphOp
 from operonx.core.policy import ERRORS_MODES, Retry, RunPolicy, _FailFast
@@ -98,9 +99,9 @@ def _go_live(consumer: "Consumer", trace: Any) -> None:
 
 
 def _ingress_of(graph: Any) -> Optional[str]:
-    """The full name of an ingress door anywhere in *graph*, or None."""
+    """The full name of a ``trigger`` door anywhere in *graph*, or None."""
     for node in (getattr(graph, "_ops", None) or {}).values():
-        if getattr(node, "door", None) == "ingress":
+        if door_of(node) == "trigger":
             return node.full_name
         found = _ingress_of(node)
         if found is not None:
@@ -1042,9 +1043,9 @@ class ExecOp:
         carried are the run's input and output (at most ``_DOOR_ITEMS``; one
         item is itself)."""
         doors = {
-            f"{self.graph.name}.{name}": op.door
+            f"{self.graph.name}.{name}": door_of(op)
             for name, op in self.graph._ops.items()
-            if getattr(op, "door", None)
+            if door_of(op)
         }
         if not doors:
             return
@@ -1052,7 +1053,7 @@ class ExecOp:
         # first ones on the trace itself (operonx.app.serve.ops.ingress)
         got: Dict[str, List[Any]] = {"ingress": list(trace.ingress_items), "egress": []}
         for node in trace.nodes:
-            if doors.get(node.op_full_name) == "egress" and isinstance(node.inputs, dict):
+            if doors.get(node.op_full_name) == "reply" and isinstance(node.inputs, dict):
                 if "item" in node.inputs:
                     got["egress"].append(node.inputs["item"])
 
