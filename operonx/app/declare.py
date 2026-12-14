@@ -720,7 +720,7 @@ def load_declared(manifest: Any) -> Any:
         middleware=obj.manifest.middleware or manifest.middleware,
         on_startup=obj.manifest.on_startup or manifest.on_startup,
         jobs_dir=manifest.jobs_dir,
-        queues=manifest.queues,
+        reviews=manifest.reviews,
     )
     obj._bootstrapped = False  # the file's roots may differ from the object's guess
     return obj

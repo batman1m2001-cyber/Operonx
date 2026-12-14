@@ -1,4 +1,4 @@
-"""Review queues and reviews as scores (EVALS_PLAN §14 D72–D74)."""
+"""Review lists and reviews as scores (EVALS_PLAN §14 D72–D74)."""
 
 from __future__ import annotations
 
@@ -7,16 +7,16 @@ import json
 import pytest
 
 from operonx.app.evals.align import align
-from operonx.app.evals.queues import (
+from operonx.app.evals.reviews import (
     MIN_SHARED,
     REVIEW,
-    QueueSpec,
+    ReviewSpec,
     enqueue,
     migrate_reviews,
     pending,
-    queue_agreement,
-    queue_items,
     review,
+    review_agreement,
+    review_items,
     reviews_as_scores,
 )
 from operonx.telemetry.scores import Score, ScoreFilter, open_score_store
@@ -27,15 +27,24 @@ def store(tmp_path):
     return open_score_store({"backend": "sqlite", "path": str(tmp_path / "scores.sqlite")})
 
 
-def test_a_queue_spec_is_checked():
+def test_a_review_list_is_declared_as_review_in_the_manifest():
+    from operonx.app.manifest import Manifest, ManifestError
+
+    m = Manifest.from_dict({"review": [{"name": "q", "reviewers": 2}]})
+    assert [(r.name, r.reviewers) for r in m.reviews] == [("q", 2)]
+    with pytest.raises(ManifestError, match=r"\[\[queue\]\] was renamed \[\[review\]\]"):
+        Manifest.from_dict({"queue": [{"name": "q"}]})
+
+
+def test_a_review_spec_is_checked():
     with pytest.raises(ValueError, match="names a file"):
-        QueueSpec("a/b")
+        ReviewSpec("a/b")
     with pytest.raises(ValueError, match="rubric types"):
-        QueueSpec("q", rubric={"polite": "yes-no"})
+        ReviewSpec("q", rubric={"polite": "yes-no"})
     with pytest.raises(ValueError, match="leave it out"):
-        QueueSpec("q", rubric={"review": "bool"})
+        ReviewSpec("q", rubric={"review": "bool"})
     with pytest.raises(ValueError, match="reviewers"):
-        QueueSpec("q", reviewers=0)
+        ReviewSpec("q", reviewers=0)
 
 
 def test_the_same_thing_added_twice_is_one_item(tmp_path):
@@ -44,7 +53,7 @@ def test_the_same_thing_added_twice_is_one_item(tmp_path):
     enqueue(tmp_path, "q", target="item", experiment_id="e1", case_id="c1")
 
     assert a == b
-    items = queue_items(tmp_path, "q")
+    items = review_items(tmp_path, "q")
     assert [i.target for i in items] == ["trace", "item"]
     assert items[0].reason == "again"  # the latest line wins, the first add keeps its place
     with pytest.raises(ValueError, match="needs trace_id"):
@@ -52,7 +61,7 @@ def test_the_same_thing_added_twice_is_one_item(tmp_path):
 
 
 def test_an_item_is_done_when_enough_people_reviewed_it(tmp_path, store):
-    spec = QueueSpec("q", reviewers=2)
+    spec = ReviewSpec("q", reviewers=2)
     enqueue(tmp_path, "q", trace_id="t1")
     enqueue(tmp_path, "q", trace_id="t2")
     review(store, author="ann", verdict="good", trace_id="t1", queue="q")
@@ -95,7 +104,7 @@ def test_agreement_is_measured_only_with_enough_shared_items(store):
     for i in range(MIN_SHARED - 1):
         review(store, author="ann", verdict="good", trace_id=f"t{i}", queue="q")
         review(store, author="bob", verdict="good", trace_id=f"t{i}", queue="q")
-    few = queue_agreement(store, "q")
+    few = review_agreement(store, "q")
     assert few[REVIEW]["kappa"] is None and "fewer than" in few[REVIEW]["note"]
 
     # ann and bob agree on 16 of 20: 8 good/good, 8 bad/bad, 4 split
@@ -104,7 +113,7 @@ def test_agreement_is_measured_only_with_enough_shared_items(store):
         b = a if i not in (0, 1, 10, 11) else ("bad" if a == "good" else "good")
         review(store, author="ann", verdict=a, trace_id=f"s{i}", queue="r")
         review(store, author="bob", verdict=b, trace_id=f"s{i}", queue="r")
-    got = queue_agreement(store, "r")[REVIEW]
+    got = review_agreement(store, "r")[REVIEW]
     assert got["shared"] == 20 and got["agreement"] == pytest.approx(0.8)
     assert got["kappa"] == pytest.approx(0.6)
 

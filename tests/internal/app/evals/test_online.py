@@ -14,7 +14,7 @@ import pytest
 
 from operonx import END, START, graph, op
 from operonx.app.evals.online import Cursor, OnlineEval, RunStoreSource, sampled
-from operonx.app.evals.queues import queue_items
+from operonx.app.evals.reviews import review_items
 from operonx.app.jobs import Job
 from operonx.app.serve import egress, ingress
 from operonx.telemetry.runs.model import RunFilter
@@ -301,7 +301,7 @@ def test_failing_runs_go_to_the_queue(runs, scores, tmp_path):
     online = _online(runs, scores, tmp_path, queue={"to": "rude", "when": "any_failed"})
     run = asyncio.run(online.run())
 
-    items = queue_items(tmp_path / "queues", "rude")
+    items = review_items(tmp_path / "queues", "rude")
     assert len(items) == 2 and run.meta["online"]["queued"] == 2
     assert all(i.source == "online:quality" and "polite" in i.reason for i in items)
 

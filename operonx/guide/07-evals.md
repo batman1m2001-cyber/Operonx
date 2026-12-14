@@ -638,19 +638,19 @@ assert asyncio.run(online.run()).counts.get("ok", 0) == 0  # nothing new since
   answer. It gets `input`, `output` (the run's request and answer),
   `trace`, `trace_summary`, `run` and `judging`.
 
-## Review queues: what people look at
+## Review lists: what people look at
 
-A queue is declared in `operonx.toml` (`[[queue]]` with `name`,
+A review list is declared in `operonx.toml` (`[[review]]` with `name`,
 `reviewers`, `rubric`) and filled by an online eval's `queue = {to = …}` or
-by `operonx eval queue add`. A review is a human score, so it is what a
+by `operonx eval review add`. A review is a human score, so it is what a
 judge is aligned against.
 
 ```python
-from operonx.app.evals import QueueSpec, pending, queue_agreement, review
+from operonx.app.evals import ReviewSpec, pending, review_agreement, review
 from operonx.telemetry.scores import open_score_store
 
 scores = open_score_store({"backend": "files"})  # the online eval's store, from above
-spec = QueueSpec("refunds", rubric={"resolved": "bool"}, reviewers=1)
+spec = ReviewSpec("refunds", rubric={"resolved": "bool"}, reviewers=1)
 waiting = pending(scores, ".operonx/queues", spec)
 assert len(waiting) == 2  # the two runs the check failed
 item, reviewed_by = waiting[0]
@@ -664,14 +664,14 @@ review(
     queue="refunds",
 )
 assert len(pending(scores, ".operonx/queues", spec)) == 1
-print(queue_agreement(scores, "refunds"))  # κ needs two people on ≥ 10 items
+print(review_agreement(scores, "refunds"))  # κ needs two people on ≥ 10 items
 ```
 
-`operonx eval queue list refunds` prints what still waits, and
-`operonx eval queue add refunds --experiment <id> --failed` queues an
+`operonx eval review list refunds` prints what still waits, and
+`operonx eval review add refunds --experiment <id> --failed` adds an
 experiment's failed cases.
 
-- `reviewers = 2` sends each item to two people; `queue_agreement`
+- `reviewers = 2` sends each item to two people; `review_agreement`
   reports Cohen's κ between them per rubric entry — if people disagree,
   aligning a judge against them means little.
 - Studio's older `reviews.jsonl` reads as review scores

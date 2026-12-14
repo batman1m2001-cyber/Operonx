@@ -291,8 +291,8 @@ class Manifest:
     base: Optional[Path] = None
     #: ``[tracing]``: which trace sinks are on (`operonx.app.tracing`).
     tracing: Any = None
-    #: ``[[queue]]``: review queues (`operonx.app.evals.queues.QueueSpec`).
-    queues: Tuple[Any, ...] = ()
+    #: ``[[review]]``: review lists (`operonx.app.evals.reviews.ReviewSpec`).
+    reviews: Tuple[Any, ...] = ()
     #: ``[jobs] dir``: where the application's jobs record their runs,
     #: relative to the root (default ``.operonx/jobs``).
     jobs_dir: Optional[str] = None
@@ -447,7 +447,12 @@ class Manifest:
             # With `app =` the services are the object's, checked when it is
             # loaded (`load_declared`).
             check_names(tracing, where, serves, [])
-        queues = _queue_specs(_as_list(raw.get("queue")), where)
+        if "queue" in raw:
+            raise ManifestError(
+                f"{where}: [[queue]] was renamed [[review]] in operonx 2 (the word queue is "
+                "the queue kind's); the keys are the same"
+            )
+        reviews = _review_specs(_as_list(raw.get("review")), where)
         jobs_table = raw.get("jobs") or {}
         if not isinstance(jobs_table, dict) or set(jobs_table) - {"dir"}:
             raise ManifestError(f'{where}: [jobs] takes one key, dir = "<folder>"')
@@ -463,7 +468,7 @@ class Manifest:
             middleware=middleware,
             src=src,
             tracing=tracing,
-            queues=queues,
+            reviews=reviews,
             jobs_dir=str(jobs_table["dir"]) if jobs_table.get("dir") else None,
             retry=retry,
             durable=durable,
@@ -686,28 +691,30 @@ def _graph_spec(block: Any, where: str, index: int) -> GraphSpec:
     )
 
 
-def _queue_specs(blocks: List[Any], where: str) -> Tuple[Any, ...]:
-    """``[[queue]]`` blocks as QueueSpecs; names unique."""
-    from operonx.app.evals.queues import QueueSpec
+def _review_specs(blocks: List[Any], where: str) -> Tuple[Any, ...]:
+    """``[[review]]`` blocks as ReviewSpecs; names unique."""
+    from operonx.app.evals.reviews import ReviewSpec
 
     out: List[Any] = []
     for i, block in enumerate(blocks):
         if not isinstance(block, dict):
-            raise ManifestError(f"{where}: [[queue]] #{i} is not a table")
+            raise ManifestError(f"{where}: [[review]] #{i} is not a table")
         stray = sorted(set(block) - {"name", "rubric", "reviewers", "description"})
         if stray:
-            raise ManifestError(f"{where}: [[queue]] #{i} has keys a queue does not read: {stray}")
+            raise ManifestError(
+                f"{where}: [[review]] #{i} has keys a review list does not read: {stray}"
+            )
         try:
-            spec = QueueSpec(
+            spec = ReviewSpec(
                 name=str(block.get("name") or ""),
                 rubric=dict(block.get("rubric") or {}),
                 reviewers=block.get("reviewers", 1),
                 description=str(block.get("description") or ""),
             )
         except ValueError as exc:
-            raise ManifestError(f"{where}: [[queue]] #{i}: {exc}") from None
+            raise ManifestError(f"{where}: [[review]] #{i}: {exc}") from None
         if any(q.name == spec.name for q in out):
-            raise ManifestError(f"{where}: two [[queue]] blocks named {spec.name!r}")
+            raise ManifestError(f"{where}: two [[review]] blocks named {spec.name!r}")
         out.append(spec)
     return tuple(out)
 

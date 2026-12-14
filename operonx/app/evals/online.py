@@ -230,7 +230,7 @@ class OnlineEval(Job):
             conversation (the run's ``session_id`` metadata).
         budget_usd_per_day: What judges may spend in a UTC day.
         queue: ``{"to": "<queue>", "when": "any_failed" | "all",
-            "sample": 1.0}`` — judged runs to put in a review queue.
+            "sample": 1.0}`` — judged runs to put in a review list (a ``[[review]]``).
         queues_dir: Where queues live (``.operonx/queues``).
         trace: Trace consumers for the judges' runs.
         judge_concurrency: Judge runs in flight at once.
@@ -470,7 +470,7 @@ class OnlineEval(Job):
         }
         self._writer.submit(self._scores_of(raw, view, checks, session))
         if self.queue is not None and self._wants_queue(raw.trace_id, failed):
-            from .queues import enqueue
+            from .reviews import enqueue
 
             await asyncio.to_thread(
                 enqueue,

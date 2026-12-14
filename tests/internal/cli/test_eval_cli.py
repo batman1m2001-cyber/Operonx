@@ -564,7 +564,7 @@ app = "onlineapp:APP"
 [resources]
 overlay = "resources.yaml"
 
-[[queue]]
+[[review]]
 name      = "refunds"
 reviewers = 1
 rubric    = { resolved = "bool" }
@@ -581,7 +581,7 @@ def test_an_online_eval_runs_from_the_manifest_and_fills_its_queue(project, caps
     assert len(got) == 4 and sum(1 for s in got if not s.passed) == 2
 
     capsys.readouterr()
-    assert _eval("queue", "list", "refunds") == 0
+    assert _eval("review", "list", "refunds") == 0
     assert "refunds: 2 waiting for 1 reviewer(s)" in capsys.readouterr().out
 
     # a second live pass finds nothing new; a backfill judges the window again, same rows
@@ -591,10 +591,10 @@ def test_an_online_eval_runs_from_the_manifest_and_fills_its_queue(project, caps
     assert len(scores.scores(ScoreFilter(rule="quality"))) == 4
 
 
-def test_queue_commands_refuse_an_undeclared_queue(project, capsys):
+def test_review_commands_refuse_an_undeclared_review_list(project, capsys):
     _online_project(project)
-    assert _eval("queue", "list", "nope") == 2
-    assert "no [[queue]] named 'nope'" in capsys.readouterr().err
+    assert _eval("review", "list", "nope") == 2
+    assert "no [[review]] named 'nope'" in capsys.readouterr().err
 
 
 def test_migrate_reviews_writes_studio_reviews_as_scores(project, capsys):

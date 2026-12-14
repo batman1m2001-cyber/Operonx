@@ -1,15 +1,15 @@
-"""Review queues — what people should look at, and what they said.
+"""Reviews — what people should look at, and what they said.
 
-A **queue** is a named list of things to review — runs, sessions, ops, an
-experiment's cases — declared in ``operonx.toml``::
+A **review list** (``ReviewSpec``) is a named list of things to review — runs,
+sessions, ops, an experiment's cases — declared in ``operonx.toml``::
 
-    [[queue]]
+    [[review]]
     name      = "call_failures"
     rubric    = { polite = "bool", resolved = "categorical" }
     reviewers = 2          # people per item; κ between them is reported
 
 An online eval sends its failing runs to one (``queue = {to = …}``), and
-``operonx eval queue add`` fills one from a run filter or an experiment's
+``operonx eval review add`` fills one from a run filter or an experiment's
 failed cases. An item is a pointer, kept in ``.operonx/queues/<name>.jsonl``
 (append-only, the last line per item wins); the judgement is a **score**:
 :func:`review` writes a ``source="human"`` score named ``review``
@@ -40,14 +40,14 @@ from .align import _human_says, cohen_kappa
 from .dataset import _writing
 
 __all__ = [
-    "QueueItem",
-    "QueueSpec",
+    "ReviewItem",
+    "ReviewSpec",
     "REVIEW",
     "enqueue",
     "migrate_reviews",
     "pending",
-    "queue_agreement",
-    "queue_items",
+    "review_agreement",
+    "review_items",
     "review",
     "reviews_as_scores",
 ]
@@ -69,8 +69,8 @@ MIN_SHARED = 10
 
 
 @dataclass(frozen=True)
-class QueueSpec:
-    """A ``[[queue]]`` block. ``rubric`` maps score names to data types;
+class ReviewSpec:
+    """A ``[[review]]`` block. ``rubric`` maps score names to data types;
     ``review`` (good/bad) is always asked and never listed."""
 
     name: str
@@ -81,23 +81,23 @@ class QueueSpec:
     def __post_init__(self) -> None:
         if not self.name or not str(self.name).replace("_", "").replace("-", "").isalnum():
             raise ValueError(
-                f"queue name {self.name!r}: letters, digits, '-' and '_' (it names a file)"
+                f"review list name {self.name!r}: letters, digits, '-' and '_' (it names a file)"
             )
         bad = {k: v for k, v in self.rubric.items() if v not in RUBRIC_TYPES}
         if bad:
             raise ValueError(
-                f"queue {self.name!r}: rubric types {bad}; each is one of {', '.join(RUBRIC_TYPES)}"
+                f"review list {self.name!r}: rubric types {bad}; each is one of {', '.join(RUBRIC_TYPES)}"
             )
         if REVIEW in self.rubric:
             raise ValueError(
-                f"queue {self.name!r}: {REVIEW!r} is every queue's good/bad; leave it out of rubric"
+                f"review list {self.name!r}: {REVIEW!r} is every list's good/bad; leave it out of rubric"
             )
         if isinstance(self.reviewers, bool) or int(self.reviewers) < 1:
-            raise ValueError(f"queue {self.name!r}: reviewers is a number of people, ≥ 1")
+            raise ValueError(f"review list {self.name!r}: reviewers is a number of people, ≥ 1")
 
 
 @dataclass
-class QueueItem:
+class ReviewItem:
     """One thing to review: what it is (``target`` and its ids), where it
     came from (``source``: ``online:<rule>``, ``experiment:<id>``,
     ``runs``), and why (``reason``: the checks that failed)."""
@@ -119,7 +119,7 @@ class QueueItem:
 
 
 def _path(queues_dir: Union[str, Path], queue: str) -> Path:
-    QueueSpec(queue)  # the name is a file name: checked
+    ReviewSpec(queue)  # the name is a file name: checked
     return Path(queues_dir) / f"{queue}.jsonl"
 
 
@@ -155,7 +155,7 @@ def enqueue(
     missing = [k for k in _NEEDS[target] if not ids[k]]
     if missing:
         raise ValueError(f"a {target!r} queue item needs {', '.join(missing)}")
-    item = QueueItem(
+    item = ReviewItem(
         _item_id(target, ids),
         target,
         **{k: v for k, v in ids.items() if v},
@@ -170,12 +170,12 @@ def enqueue(
     return item.item_id
 
 
-def queue_items(queues_dir: Union[str, Path], queue: str) -> List[QueueItem]:
+def review_items(queues_dir: Union[str, Path], queue: str) -> List[ReviewItem]:
     """The queue's items, oldest first (by when each was first added)."""
     path = _path(queues_dir, queue)
     if not path.is_file():
         return []
-    latest: Dict[str, QueueItem] = {}
+    latest: Dict[str, ReviewItem] = {}
     first: Dict[str, float] = {}
     with path.open("r", encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
@@ -185,8 +185,8 @@ def queue_items(queues_dir: Union[str, Path], queue: str) -> List[QueueItem]:
                 raw = json.loads(line)
             except ValueError:
                 raise ValueError(f"{path}:{n}: not JSON") from None
-            item = QueueItem(
-                **{k: v for k, v in raw.items() if k in QueueItem.__dataclass_fields__}
+            item = ReviewItem(
+                **{k: v for k, v in raw.items() if k in ReviewItem.__dataclass_fields__}
             )
             latest[item.item_id] = item
             first.setdefault(item.item_id, item.added_at)
@@ -264,14 +264,14 @@ def _rubric_score(
 
 
 def pending(
-    store: ScoreStore, queues_dir: Union[str, Path], spec: QueueSpec
-) -> List[Tuple[QueueItem, List[str]]]:
+    store: ScoreStore, queues_dir: Union[str, Path], spec: ReviewSpec
+) -> List[Tuple[ReviewItem, List[str]]]:
     """The items still waiting for a review, each with who already reviewed
     it — done is ``spec.reviewers`` people's ``review`` scores in this
     queue."""
     seen = _reviewers(store, spec.name)
     out = []
-    for item in queue_items(queues_dir, spec.name):
+    for item in review_items(queues_dir, spec.name):
         who = sorted(seen.get(_target_key(item.target, item.ids()), ()))
         if len(who) < spec.reviewers:
             out.append((item, who))
@@ -294,7 +294,7 @@ def _reviewers(store: ScoreStore, queue: str) -> Dict[Tuple[Any, ...], set]:
     return out
 
 
-def queue_agreement(
+def review_agreement(
     store: ScoreStore, queue: str, score_names: Optional[Sequence[str]] = None
 ) -> Dict[str, Dict[str, Any]]:
     """How much reviewers agree, per score in *queue* (``review`` and each

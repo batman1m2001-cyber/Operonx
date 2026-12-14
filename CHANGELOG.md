@@ -204,6 +204,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The evals review queue is a review list** (operonx 2, `V2_SYSTEM_PLAN.md` §6 row
+  10: the word queue is the queue kind's and `RunQueue`'s). `operonx.app.evals.queues`
+  is `operonx.app.evals.reviews`; `QueueSpec` is `ReviewSpec`, its `QueueItem` is
+  `ReviewItem` (so `operonx.app.queue.QueueItem` is the only one), `queue_items` is
+  `review_items`, `queue_agreement` is `review_agreement`. In `operonx.toml`,
+  `[[queue]]` is `[[review]]` (same keys; a `[[queue]]` block is refused, naming the
+  new key) and `Manifest.queues` is `Manifest.reviews`. The command `operonx eval queue
+  add|list` is `operonx eval review add|list`. No old name is kept. What is stored does
+  not change: items stay in `.operonx/queues/`, a review score keeps its `queue` field,
+  and `review(..., queue=)` and `OnlineEval(queue={"to": ...})` keep their names.
 - **A resource category is the name of its kind** (operonx 2, `V2_SYSTEM_PLAN.md`
   §6): `embed:` (was `embedding:`), `rerank:` (`reranking:`), `decide:` (`decision:`),
   `vector:` (`vector_store:`), `doc:` (`doc_store:`). Every 1.57 name still works

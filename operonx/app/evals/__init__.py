@@ -67,7 +67,7 @@ a pytest session one experiment.
 service's stored runs, keeps a stable :func:`sampled` share, runs
 reference-free evaluators under a daily budget and writes scores with its
 ``rule`` name — never on the service's path (:mod:`.online`). Runs worth a
-person's look go to a review queue (:mod:`.queues`); a :func:`review` is a
+person's look go to a review list (:mod:`.reviews`); a :func:`review` is a
 human score, so :func:`~.align.align` measures judges against reviews.
 """
 
@@ -83,8 +83,8 @@ from .judges import GraphEvaluator, Judge, PairwiseJudge, judge, llm_judge, pair
 from .online import OnlineEval, sampled
 from .pairs import compare_pairwise
 from .publish import publish
-from .queues import QueueSpec, enqueue, pending, queue_agreement, review
 from .rescoring import Rescored, rescore
+from .reviews import ReviewSpec, enqueue, pending, review, review_agreement
 from .traceview import OpRow, ToolCall, TraceView
 from .trajectory import budget
 
@@ -98,7 +98,7 @@ __all__ = [
     "OnlineEval",
     "OpRow",
     "PairwiseJudge",
-    "QueueSpec",
+    "ReviewSpec",
     "Rescored",
     "ToolCall",
     "TraceView",
@@ -118,7 +118,7 @@ __all__ = [
     "pairwise",
     "pending",
     "publish",
-    "queue_agreement",
+    "review_agreement",
     "rescore",
     "review",
     "sampled",
