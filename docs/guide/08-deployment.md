@@ -36,6 +36,39 @@ app  = "app.main:APP"
 `operonx serve`, `operonx run` and the studio find the file, then read
 the object.
 
+### The same project as an `@operon` (operonx 2)
+
+The project may also be written as one function holding its entries; it is
+built into the same `Application` when the project is loaded:
+
+```python
+# app/main.py
+from operonx.app import JobOp, ServiceOp, asgi, env, http, operon, websocket
+
+@operon("callbot")
+def callbot():
+    ServiceOp("call", websocket("/ws/call", port=env("WS_PORT", 9922), workers=4),
+              graph=ws_callbot_pipeline, trace_id="call_id", max_inflight=4000,
+              on_startup=[startup.warmup])
+    ServiceOp("admin", asgi("/", port=env("HTTP_PORT", 9923)), app=admin.app,
+              uses=[record_call])                     # what the app reaches, for the picture
+    reports()                                         # an @operon called inside: a zone
+    JobOp("nightly", steps=[preflight, "reports/weekly"])   # another zone's job, by address
+```
+
+```toml
+[project]
+name = "callbot"
+app  = "app.main:callbot"
+```
+
+Each `ServiceOp` / `JobOp` registers itself where it is made and the call gives
+the entry, so entries built in a loop or under a plain `if` are the project's as
+written. `operonx run reports/weekly` names a job by its address. The build
+refuses, naming the file and line, `>>` / `START` / `END` in an `@operon`, a block
+or `@graph` called there instead of given to an entry with `graph=`, an entry made
+inside a graph, and two entries with one name anywhere in the project.
+
 - **The graph's signature is the door's contract.** The connection's
   query (and a one-shot door's body) fills the graph's parameters; a
   missing required one is refused at the door, before a websocket's

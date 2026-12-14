@@ -32,8 +32,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   validator failure (`ValidatorError`) after `max_retries`, and the handler gets
   `invalid`; `on_failure=` is then ignored, with a warning when the graph is built.
   With no handler nothing changes (the fields are `None`, `error` is set).
+- **The project as one tree: `@operon`, `ServiceOp`, `JobOp`** (operonx 2, step 3;
+  `operonx.app`). An `@operon` function holds the project's entries: `ServiceOp(...)`
+  takes what `Service()` takes (and `uses=[...]`, kept for the picture, never run),
+  `JobOp(...)` what `Job` takes; each registers itself where it is made, and the call
+  still gives the entry, so `steps=[preflight, score]` works. An `@operon` called inside
+  another is a zone; an entry of another zone is named by its address,
+  `steps=["eval/qc_eval"]`. `[project] app = "main:my_project"` names the root as it
+  names an `Application`; the tree is built when the project is loaded, once, into an
+  `Application`, so `operonx run` (`--resume`, `--set`, `--list`) and `operonx serve`
+  read it as they read one declared by hand, and also take an address
+  (`operonx run reports/weekly`). The build refuses, with the file and line: `>>`,
+  `START` or `END` in an `@operon`; a block or a `@graph` called directly in one; an
+  entry made inside a graph; two entries with one name, in any zone; an entry with no
+  graph, steps or asgi app; an address that names no entry. `@operon(...)` takes what
+  `Application` takes except `services=` and `jobs=`; a zone takes its name and
+  description only. `Service`, `Job`, `Eval` and `OnlineEval` made in an `@operon`
+  register too; made outside one, nothing changes.
+- **`ExecOp`**: the engine class, `Operon` until now (`operonx.ExecOp`,
+  `operonx.core.ExecOp`). The library builds `ExecOp`s.
 
 ### Changed
+
+- **`>>` that no graph receives raises `TypeError`.** Between two ops made outside any
+  graph, or `START >> op` outside one, it added nothing and said nothing. Not one test
+  of the library or of operonx-agents relied on it.
 
 - **`LLMOp`'s fallback chain** ends in `LLMRefusalError` when every model refused,
   where it raised `RuntimeError`; otherwise in the same `RuntimeError`, now raised
@@ -44,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`LLMOp(on_failure=...)` and its `error` output.** Wire a handler with
   `op.on_error(handler)` and read `failed`. Both are removed in operonx 2.
+- **`Operon`, the engine's 1.x name.** `Operon(graph, ...)` still builds the engine
+  (a subclass of `ExecOp`) and warns once per process with a `DeprecationWarning`;
+  `isinstance(x, Operon)` stays true of every `ExecOp`. Kept through 2.x.
 
 ### Removed
 
