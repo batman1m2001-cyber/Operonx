@@ -233,6 +233,138 @@ type: `denied` (401, 403), `not_found` (404), `limit` (429), `refused` (another
 rate limit; another method only when declared `idempotent=True`, and otherwise
 never.
 
+**A cache, a folder of bytes, a queue (operonx 2).** Each is a block on its own
+resource, and the block says which verb it carries out.
+
+```yaml file=data.yaml
+cache:main:
+  api_type: memory        # redis is to come
+  ttl: 3600               # seconds a value lives unless the set says otherwise
+blob:proofs:
+  api_type: local         # s3 is to come
+  root: data/proofs
+queue:main:
+  api_type: sqlite        # memory for one process; postgres and redis are to come
+  path: data/queue.db
+```
+
+```python
+import asyncio
+
+from operonx import END, PARENT, START, ExecOp, ResourceHub, graph
+from operonx.providers.ops.blob import BlobOp
+from operonx.providers.ops.cache import CacheOp
+
+
+@graph
+def keep(name, photo):
+    seen = CacheOp.of(resource="cache:main", verb="set", key=name, value=True)
+    kept = BlobOp.of(resource="blob:proofs", verb="put", key=name, data=photo)
+    START >> seen >> kept >> END  # kept gives a ref: {key, size, type}
+
+
+@graph
+def look(name):
+    hit = CacheOp.of(resource="cache:main", verb="get", key=name)  # value and hit
+    raw = BlobOp.of(resource="blob:proofs", verb="get", key=name)  # data: the bytes
+    hit["hit"] >> PARENT["hit"]
+    raw["data"] >> PARENT["data"]
+    START >> hit >> raw >> END
+
+
+async def main():
+    ResourceHub.set_instance(ResourceHub.from_yaml("data.yaml"))
+    await ExecOp(keep, params={"name": None, "photo": None}).run(
+        inputs={"name": "a.png", "photo": b"\x89PNG"}
+    )
+    out = await ExecOp(look, params={"name": None}).run(inputs={"name": "a.png"})
+    assert (out["hit"], out["data"]) == (True, b"\x89PNG")
+
+
+asyncio.run(main())
+```
+
+A cache miss is not a failure (`hit` is `False`); a blob `get` of a key that is
+not there is `not_found`, a key outside the folder `denied`. A `queue` hands work
+from one graph to a job: `ORDERS.publish(message=...)` is the node that sends,
+and `JobOp(..., items=ORDERS)` runs one item per message waiting when it starts.
+A `key=` published twice fails with `conflict`.
+
+```python norun
+ORDERS = Queue("orders", "Orders paid and not yet packed.", resource="queue:main")
+
+
+@graph
+def take_order(order: dict):
+    sent = ORDERS.publish(message=order, key=order["id"])
+    START >> sent >> END
+
+
+@operon
+def shop():
+    ServiceOp("orders_in", http("POST", "/orders"), graph=take_order)
+    JobOp("pack", graph=pack_one, items=ORDERS, input="order")
+```
+
+**A session (operonx 2): state that lives for one run.** A call bot's clock and
+the gate of its speech chains change while the run goes on, and many blocks read
+them. Declare them once; each run gets its own, made the first time it is read.
+
+```python
+import asyncio
+from dataclasses import dataclass
+
+from operonx import END, PARENT, START, ExecOp, Session, graph, op
+
+
+@dataclass
+class Clock:
+    turns: int = 0
+
+
+CALL = Session("call", "One phone call.", fields={"clock": Clock})
+
+
+@CALL.writes  # a node of kind `session`, verb `set`; the live object comes first
+def next_turn(s) -> int:
+    s.clock.turns += 1
+    return s.clock.turns
+
+
+@op(session=CALL)  # handed the live object by reference: no node, no dispatch
+def say(text: str, session) -> dict:
+    return {"said": f"{session.clock.turns}: {text}"}
+
+
+@graph
+def turn(text):
+    n = next_turn()
+    s = say(text=text)
+    s["said"] >> PARENT["said"]
+    START >> n >> s >> END
+
+
+out = asyncio.run(ExecOp(turn, params={"text": None}).run(inputs={"text": "hello"}))
+assert out["said"] == "1: hello"  # the next run starts again from 0
+```
+
+A write is not retried unless it says `idempotent=True`, and no operation is
+memoised. `operonx.app.serve.Session` is still the old name of `Connection`.
+
+**A step that reads the step before it.** A report reads the record the score
+job left; the read is a block, so the picture shows the thread:
+
+```python norun
+from operonx.app.jobs import RunsOp
+
+
+@graph
+def report(record_dir: str):
+    scored = RunsOp.of(resource="runs:score", record_dir=record_dir)  # run_id= for one run
+    said = summarize(run=scored["run"])  # a JobRun: the last run, or None
+    START >> scored >> said >> END
+```
+
 ## `@graph` — a graph, and a graph inside a graph
 
 A `@graph` function wires ops. Its parameters are the graph's inputs, and

@@ -110,6 +110,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `tables` on a store, `resource` on an outside thing (`docs/contracts/ir.md`).
   - `operonx blocks --json` lists `store` and `http` as built; lint C21 reads
     `@X.writes(idempotent=True)` as a mark.
+- **Blocks, second group** (operonx 2, step 5b; `V2_BLOCK_CONTRACTS.md`).
+  - **`cache`**: `CacheOp.of(resource="cache:<name>", verb=..., ...)`, verbs `get`
+    (in `key`; out `value`, `hit`: a miss is not a failure), `set` (`key`, `value`,
+    `ttl`; out `done`) and `drop` (`key`; out `done`). The `cache:` category has the
+    `memory` backend (`ttl`, the default time to live); `redis` is named and raises
+    `NotImplementedError`. A `set` or `drop` refuses `cache=`. `@op(cache=)` is unchanged.
+  - **`blob`**: `BlobOp.of(resource="blob:<name>", verb=..., ...)`, verbs `put` (`key`,
+    `data` or `path`, `content_type`; out `ref`), `get` (`key`; out `data`, the bytes),
+    `list` (`prefix`; out `refs`) and `drop` (`key`; out `done`). The `blob:` category
+    has the `local` backend (`root`): a key is a relative path inside it, written whole
+    or not at all. `s3` is named and raises `NotImplementedError`.
+  - **`queue`**: `Queue(name, description, resource="queue:<name>")`; `ORDERS.publish(
+    message=, key=)` and `ORDERS.consume(max=, wait=)` are its nodes (`QueueOp`, kind
+    `queue`). A key published twice fails with `conflict`; a publish is not retried
+    unless asked. `JobOp(..., items=ORDERS)` drains what is waiting when the run starts,
+    one item per message. Backends `memory` and `sqlite` (`path`, `timeout`; one file
+    shared by processes); `postgres` and `redis` are named and raise
+    `NotImplementedError`. `RunQueue` is unchanged.
+  - **`session`**: `operonx.Session(name, description, fields={...})` is state shared by
+    the blocks of one run and gone when it ends; each field's type is called with no
+    arguments the first time the run reads it. `@CALL.reads` / `@CALL.writes` make
+    operations (`SessionOp`, kind `session`, verb `get` / `set`, one output `value`; the
+    live object is the first parameter). `@op(session=CALL)`, or `session=CALL` where the
+    block is called, hands a block with a parameter `session` the live object by
+    reference: no node and no dispatch are added. A write is not retried unless
+    idempotent; no operation is memoised. `operonx.app.serve.Session` stays the
+    deprecated name of `Connection`.
+  - **`runs:<job>`**, the read side: `RunsOp.of(resource="runs:<job>", record_dir=,
+    run_id=)` (`operonx.app.jobs`, kind `store`, verb `read`) gives the job's run
+    (`JobRun`): the one named, else the last, else `None`. A run named and not there is
+    `not_found`.
+  - **The failure map** types a `blob` or `store` block's `FileNotFoundError` as
+    `not_found`, `PermissionError` as `denied`, any other `OSError` as `transport`.
+  - **The IR**: `verb` on a node of a kind with verbs; `session` on a node that holds
+    one, and the binding `{"kind": "session"}`; `operation` on a session operation; in
+    the system zoom, each entry's `items` (a queue), `queues` and `runs`, and the
+    system's `queues` and `runs` (`docs/contracts/ir.md`).
+  - `operonx blocks --json` lists `cache`, `blob`, `queue` and `session` as built, and
+    `RunsOp` under `store`.
 
 ### Changed
 

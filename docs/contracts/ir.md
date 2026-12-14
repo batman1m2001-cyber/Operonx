@@ -109,6 +109,26 @@ Added in operonx 2, step 5 (each a new key or value: the version stays 2):
   `calls` names each `Outside` the project declares with that resource.
 - `stores`: a `Store` declared with `resource=` carries `resource` and `tables`.
   `outside`: an `Outside` declared with `resource=` carries `resource`.
+- A node of a kind with verbs carries `verb`: `get`, `set` or `drop` on a `cache` node,
+  `put`, `get`, `list` or `drop` on a `blob` node, `publish` or `consume` on a `queue`
+  node, `get` or `set` on a session operation, `read` on a `runs:` read. All but the
+  session operation have `resource` (`cache:<name>`, `blob:<name>`, `queue:<name>`,
+  `runs:<job>`).
+- A node that holds a session carries `session`, the session's name: a session operation
+  (`block_kind` `session`, a function marked `@<session>.reads` / `.writes`, which also
+  carries `operation`: `session`, `name`, `verb`, `idempotent`, `parameters`, `returns`),
+  or a block handed it with `session=`. That block's input `session` has the binding
+  `{"kind": "session", "session": <name>}`: an edge to the session, not to a node.
+- `system.entries`: each entry carries `items` (`{queue, resource}` when a job drains a
+  queue, else `null`), `queues` (its graph's queue nodes, each `{queue, resource, verb,
+  op}`) and `runs` (the `runs:` reads in its graph and its steps' graphs, each `{job,
+  resource, step, op}`; `step` is the step's `path`, `null` for the entry's own graph).
+- `system.queues`: each queue an entry touches: `name`, `resource`, `description`,
+  `publishers` and `consumers` (each `{entry, op}`) and `drained_by` (the `path` of each
+  job whose `items=` is the queue). A publisher and a drainer are the thread "this graph
+  hands work to that job".
+- `system.runs`: each job whose record is read: `job`, `resource`, `read_by` (each
+  `{entry, step, op}`). The thread "this step reads the record of that job".
 
 ## `operonx edit`: one typed edit
 
