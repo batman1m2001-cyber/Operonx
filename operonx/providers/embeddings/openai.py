@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from openai import AsyncAzureOpenAI, AsyncOpenAI
 
+from operonx.core.exceptions import ParserError
 from operonx.providers._utils.http import create_http_client
 from operonx.providers.embeddings.base import BaseEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
@@ -129,13 +130,16 @@ class AzureOpenAIEmbedding(OpenAIEmbedding):
 def _check(
     vectors: List[List[float]], expected: int, dimensions: Optional[int], model: Optional[str]
 ) -> None:
-    """A reply that does not fit the request is an error, never a result."""
+    """A reply that does not fit the request is an error, never a result: a ``ValueError``
+    raised from a ``ParserError``, so its failure type is ``invalid``."""
     if len(vectors) != expected:
-        raise ValueError(f"{model}: asked for {expected} embeddings, got {len(vectors)}")
+        why = f"{model}: asked for {expected} embeddings, got {len(vectors)}"
+        raise ValueError(why) from ParserError(why, f"{len(vectors)} vectors", "embeddings")
     if dimensions:
         widths = {len(v) for v in vectors}
         if widths != {dimensions}:
-            raise ValueError(
+            why = (
                 f"{model}: vectors of width {sorted(widths)}, but dimensions is {dimensions} — "
                 "an index built for one cannot be searched with the other"
             )
+            raise ValueError(why) from ParserError(why, f"widths {sorted(widths)}", "embeddings")

@@ -572,8 +572,8 @@ class ClaudeCodeLLM(BaseLLM):
         timeout = self.config.timeout or 900.0
         try:
             out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout)
-        except asyncio.TimeoutError:
-            raise ClaudeCodeError(f"claude -p did not answer in {int(timeout)} s") from None
+        except asyncio.TimeoutError as e:  # the cause: type `timeout`
+            raise ClaudeCodeError(f"claude -p did not answer in {int(timeout)} s") from e
         finally:
             if proc.returncode is None:
                 proc.kill()
@@ -648,8 +648,8 @@ class ClaudeCodeLLM(BaseLLM):
                     result = event
             err = await asyncio.wait_for(proc.stderr.read(), 10)
             await asyncio.wait_for(proc.wait(), 10)
-        except asyncio.TimeoutError:
-            raise ClaudeCodeError(f"claude -p went silent for {int(timeout)} s") from None
+        except asyncio.TimeoutError as e:  # the cause: type `timeout`
+            raise ClaudeCodeError(f"claude -p went silent for {int(timeout)} s") from e
         finally:
             if proc.returncode is None:
                 proc.kill()

@@ -7,10 +7,11 @@ import uuid
 from typing import Any, Dict, List, Union
 
 import aiohttp
-from aiohttp.client_exceptions import ClientError
+from aiohttp.client_exceptions import ClientError, ClientResponseError
 from numpy import array, ndarray
 from pydantic import BaseModel, Field
 
+from operonx.core.exceptions import ParserError
 from operonx.providers.embeddings.base import BaseEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
 
@@ -104,12 +105,20 @@ class VLLMEmbedding(BaseEmbedder):
                 ) as response:
                     response.raise_for_status()
                     result = await response.json()
-                    embedding_response = EmbeddingResponse.model_validate(result)
+                    try:
+                        embedding_response = EmbeddingResponse.model_validate(result)
+                    except ValueError as e:  # a reply that is not embeddings: `invalid`
+                        bad = ParserError("not an embeddings reply", str(result)[:500], "json", e)
+                        raise ValueError(f"Invalid response format: {e}") from bad
                     return {"embeddings": embedding_response.embeddings()}
-        except ClientError as e:
-            raise ConnectionError(f"Failed to connect to VLLM server: {str(e)}") from e
         except asyncio.TimeoutError as e:
-            raise ConnectionError("Request timed out") from e
+            raise TimeoutError("Request timed out") from e
+        except ClientError as e:
+            if isinstance(e, ClientResponseError) and e.status >= 400:
+                # the server answered: its status is the failure's type (401 denied,
+                # 429 limit, 5xx transport...), and the retry reads it too
+                raise
+            raise ConnectionError(f"Failed to connect to VLLM server: {str(e)}") from e
 
     def get_output_dim(self) -> int:
         r"""The configured ``dimensions`` (validated positive in ``__init__``).

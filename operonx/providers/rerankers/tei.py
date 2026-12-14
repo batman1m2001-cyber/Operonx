@@ -7,9 +7,10 @@ import json
 from typing import Any, Dict, List, Union
 
 import aiohttp
-from aiohttp.client_exceptions import ClientError
+from aiohttp.client_exceptions import ClientError, ClientResponseError
 from pydantic import BaseModel, Field
 
+from operonx.core.exceptions import ParserError
 from operonx.providers.rerankers.config import RerankingConfig
 
 from .base import BaseReranker
@@ -90,9 +91,15 @@ class TEIReranker(BaseReranker):
 
             return rerank_response.filter(threshold=threshold, top_k=top_k)
 
-        except ClientError as e:
-            raise ConnectionError(f"Failed to connect to TEI server: {str(e)}") from e
         except asyncio.TimeoutError as e:
-            raise ConnectionError("Request timed out") from e
+            raise TimeoutError("Request timed out") from e
+        except ClientError as e:
+            if isinstance(e, ClientResponseError) and e.status >= 400:
+                # the server answered: its status is the failure's type (401 denied,
+                # 429 limit, 5xx transport...), and the retry reads it too
+                raise
+            raise ConnectionError(f"Failed to connect to TEI server: {str(e)}") from e
         except (json.JSONDecodeError, KeyError, ValueError) as e:
-            raise ValueError(f"Invalid response format: {str(e)}") from e
+            # a reply that is not a ranking: its failure type is `invalid`
+            bad = ParserError("not a rerank reply", str(e)[:500], "json", e)
+            raise ValueError(f"Invalid response format: {str(e)}") from bad

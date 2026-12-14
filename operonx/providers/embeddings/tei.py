@@ -6,8 +6,9 @@ from functools import lru_cache
 from typing import Any, Dict, List, Union
 
 import aiohttp
-from aiohttp.client_exceptions import ClientError
+from aiohttp.client_exceptions import ClientError, ClientResponseError
 
+from operonx.core.exceptions import ParserError
 from operonx.providers.embeddings.base import BaseEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
 
@@ -77,10 +78,14 @@ class TEIEmbedding(BaseEmbedder):
                 ) as response:
                     response.raise_for_status()
                     result = await response.json()
-        except ClientError as e:
-            raise ConnectionError(f"Failed to connect to TEI server: {str(e)}") from e
         except asyncio.TimeoutError as e:
-            raise ConnectionError("Request timed out") from e
+            raise TimeoutError("Request timed out") from e
+        except ClientError as e:
+            if isinstance(e, ClientResponseError) and e.status >= 400:
+                # the server answered: its status is the failure's type (401 denied,
+                # 429 limit, 5xx transport...), and the retry reads it too
+                raise
+            raise ConnectionError(f"Failed to connect to TEI server: {str(e)}") from e
 
         try:
             if not isinstance(result, list):
@@ -95,7 +100,9 @@ class TEIEmbedding(BaseEmbedder):
                 embeddings.append(embedding)
             return {"embeddings": embeddings}
         except (json.JSONDecodeError, ValueError) as e:
-            raise ValueError(f"Invalid response format: {str(e)}") from e
+            # a reply that is not embeddings: its failure type is `invalid`
+            bad = ParserError("not a list of embeddings", str(result)[:500], "json", e)
+            raise ValueError(f"Invalid response format: {str(e)}") from bad
 
     @lru_cache(maxsize=1)
     def get_output_dim(self) -> int:
