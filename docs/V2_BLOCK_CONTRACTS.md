@@ -1,7 +1,9 @@
 # operonx 2: the contract of every block
 
 **Status (2026-12-14):** proposed, waiting for the owner's approval. It details step 2 of
-`V2_BLOCKS_PLAN.md` (approved the same day). Nothing here is built.
+`V2_BLOCKS_PLAN.md` (approved the same day). Nothing here is built. Revised the same day after the call
+bot's interrupt path and qc-snatcher's sentiment_agent were read against it: §1.8, `session`, `speech`,
+`reply`, `check`, `branch`, `flow`, `map`, `decide` and §10 changed (agreed by the owner).
 
 **For whoever builds a block.** One section per kind: what it is for, its resource, how a project
 declares it, its ports, how it fails, and what it replaces in 1.57. Build a block from its section and
@@ -105,6 +107,22 @@ Models also tokens and cost, as today. The studio draws from this and from the I
 Everything else is a library block with config. `@op` stays through 2.x as a deprecated name for
 `@transform`, so lint points at each one that does I/O.
 
+### 1.8 The hot path
+
+A block that runs for every packet of a stream (the call bot: 50 audio packets a second for each call,
+one dispatch for each packet) is declared `hot=True`. For such a block:
+
+- It stays **one block**, however much it does per packet. The rule "one job per block" applies to work
+  done once per turn, per call or per request, not per packet.
+- It still names its kind, its resources and its session, so the picture and the IR show what it uses.
+- A timer it keeps inside (the 200 ms prompt timer) stays inside, declared as `ticks=`. It is not made a
+  `schedule` trigger, which would cost a dispatch on every tick.
+- Nothing is put between two hot blocks. A flow may not add a node on a hot edge.
+
+Why: about 30 calls a worker the event loop is the limit, and dispatch is about 18% of it
+(`docs/CCU_CAPACITY_PLAN.md`). Splitting the door ops was tried in the call bot and gave 49 to 70 ms
+event-loop spikes at 10 calls.
+
 ## 2. Doors
 
 ### `trigger`
@@ -117,7 +135,7 @@ Everything else is a library block with config. `@op` stays through 2.x as a dep
 | Config | per verb, as today: route and method; cron or interval; for `queue`, a `queue:*` resource and a topic |
 | Out | `item` (one per item, transient, as today) or the run's inputs |
 | Fails | `denied` (auth), `invalid` (the body does not fit the declared input) |
-| New | `queue` as a verb. Timers a project hid in ops (the call bot's `prompt_frames`, `send_heartbeat`) become `schedule` triggers inside the run: `trigger.every(seconds=…)` |
+| New | `queue` as a verb. A slow timer a project hid in an op (the call bot's `send_heartbeat`) becomes a `schedule` trigger inside the run: `trigger.every(seconds=…)`. A timer on the hot path (`prompt_frames`, every 200 ms) stays in its block as `ticks=` (§1.8) |
 | From 1.57 | Listener + `ingress` |
 
 ### `reply`
@@ -130,6 +148,8 @@ Everything else is a library block with config. `@op` stays through 2.x as a dep
 | Out | `sent: bool` |
 | Fails | `transport` (the caller has gone). Not wired by default: a reply that cannot be sent is recorded, and the run goes on, as today |
 | Rule | a flow replies in one place for each kind of answer. mr-finance's stream flow has 6 `egress` nodes of 19; with `branch` joining its arms it needs one per stream |
+| Rule | a message on the caller's own connection is a `reply`, also when it is a result and not the answer (the call bot's `call_result` on the call's websocket). `notify` is for someone else. The order of two replies is the order of the edges: `call_result` goes before the goodbye audio, because callers hang up during it, and it is sent once (`once=True`) |
+| Hot | a `stream` reply of audio is one hot block (§1.8): pacing, the check for an interrupt on every chunk, the fade, and dropping the frames of a turn that was passed all stay inside it. It takes `session=` for the interrupt flag |
 | From 1.57 | `egress` |
 
 ### `notify` · composite on `http` or `queue`
@@ -172,6 +192,7 @@ As today (`EmbeddingOp`: `texts` → `embeddings`; `RerankOp`: `query`, `documen
 | | |
 |---|---|
 | For | a trained model that classifies or scores; no free text out |
+| Meta | a backend may give several named scores from one run (qc-snatcher's prefilter: `main` and `doc`), and carries the model's own numbers (thresholds) as `meta`, an output port. A flow reads thresholds from there, not from a file |
 | Resource | `decide:<name>`; backends: the decision models of today, and **onnx** and **http** (new) |
 | In | as `DecisionOp` today (`state`, `questions`, `assets`) for decision models; for a classifier, `input` |
 | Out | `answers` (decision models) or `label`, `score`, `scores` (a classifier) |
@@ -186,9 +207,9 @@ As today (`EmbeddingOp`: `texts` → `embeddings`; `RerankOp`: `query`, `documen
 | Verbs | `stt`, `tts`, `vad` |
 | Resource | `speech:<name>`; backends: **http** (KServe or OpenAI-compatible) for stt and tts, **onnx** for vad |
 | In | `stt`: `audio: bytes`, `language`. `tts`: `text`, `voice`. `vad`: `frame: bytes` (a stream) |
-| Out | `stt`: `text`, `segments`. `tts`: `audio` (whole or a stream of frames). `vad`: `speech: bool`, `start`, `end` |
+| Out | `stt`: `text`, `segments`, and `embedding` when the backend gives one (the call bot's noise classifier reads it). `tts`: `audio` (whole or a stream of frames). `vad`: `utterance: bytes`, `start`, `end`, one item when an utterance ends, not a flag for each frame |
 | Fails | `timeout`, `transport`, `invalid` (an audio format the backend does not take) |
-| Note | `vad` keeps state between frames. That state lives in a `session`, not in the op |
+| Note | `vad` keeps state between frames. That state lives in a `session`, passed by reference (`session=`), not in the op. `vad` on a live stream is a hot block (§1.8) |
 | From 1.57 | hand-written (the call bot's `STTOp`, `TTSOp`, `vad_stream`, a 746-line worker pool). Rejected on purpose by `OP_TAXONOMY_REFACTOR_PLAN`; reversed by the owner on 2026-12-14 |
 
 ### `ocr`
@@ -318,10 +339,12 @@ def book(db, entry: Entry) -> Booked:
 | | |
 |---|---|
 | For | state shared by the blocks of one run and gone when it ends (a call's clock, its interrupt gate, a vad's state) |
-| Verbs | `get`, `set` |
-| Declared | `call = Session("call", fields={"clock": Clock, "gate": Gate, …})` |
-| In / Out | by field, typed |
-| Rule | a block reads session state only through a `session` node or a declared `session=` parameter, so the edge is in the IR. A read inside a body is lint (it is I/O for B2) |
+| Verbs | `get`, `set`, and the session's own named operations |
+| Declared | `call = Session("call", fields={"clock": Clock, "gate": Gate, …})`, and operations on it as on a store: `@call.op def claim_turn(s, chain_id, text) -> Claim` |
+| In / Out | by field, typed; for an operation, its own |
+| By reference | a block that declares `session=call` gets the live object. No node and no dispatch are added; the edge is in the IR and the picture draws it as a thread |
+| Operations | one operation is one node and is not split. It may wait, read again and write (the call bot's `decide_interrupt` sleeps 700 ms on a short fragment, reads `gate.latest_chain_id` again, merges the text and writes clock and gate: it becomes `call.claim_turn`; `pick_spoken_text`, which drops a turn that was passed and opens the new one, becomes `call.start_turn`). A rule that writes session state is an operation, never a `check` |
+| Rule | a block touches session state only through a `session` node, an operation, or a declared `session=` parameter. Anything else inside a body is lint (it is I/O for B2) |
 | Resource | none when it lives in the run. `session:<name>` with `on: cache:<name>` when a run spans processes |
 | From 1.57 | the `SCRATCH` marker and side store; the call bot reads it inside 11 ops |
 
@@ -354,7 +377,8 @@ project's own block offered to an agent is not this kind; it keeps its own.
 |---|---|
 | For | choosing the path |
 | Declared | `if_(…)` / `BranchOp(cases=…, default=…)`, as today |
-| New | **it joins.** `routed.join("name")` gives one value: the output of the arm that ran. The join is part of the branch node, not a node. An arm that does nothing needs no node |
+| New | **it joins.** `routed.join("name")` gives one value: the output of the arm that ran. The join is part of the branch node, not a node. An arm that does nothing needs no node; the join then gives the value named as its default, so a block after the join runs whichever arm ran (qc-snatcher's `apply_primary` writes its trace on the skipped arm too) |
+| New | **an arm may end the flow** with a result: `.end(result=…)`. It ends the flow the branch is in, as a `check` does (see `flow`) |
 | Out | `target` (the arm taken), and each join |
 | Rule | the conditions are refs and literals, as today. A rule that needs code is a `check` before the branch, so the rule has a name on the picture (qc-snatcher's hangup hides seven rules in `gate_flags`) |
 | From 1.57 | `BranchOp`; the `skip_*`, `pick_*` and `merge_*` ops go |
@@ -366,11 +390,20 @@ project's own block offered to an agent is not this kind; it keeps its own.
 | For | one flow or block per item of a list |
 | Declared | `map_(flow_or_block, over=ref, parallel=8, on_item_failed="skip" \| "fail")` |
 | Out | `results` (in the order of the items), `failed` (the items that failed, with their `failed` value) |
+| Rule | it joins strictly: what follows runs once, after every item, whatever each item's flow did (ended early, failed, skipped). An item's flow never ends the outer flow. qc-snatcher's `turn_neighbours_fn` calls three stores by hand because a fan-out per turn once gave one END per turn |
 | From 1.57 | generators and `Ref.parallel`; qc-snatcher runs 7 cases side by side by hand |
 
 ### `flow`
 
-`@graph`, as today. New rule (B6): its shape does not depend on config read when it is built.
+`@graph`, as today. New rule (B6): its shape does not depend on config read when it is built. A switch
+becomes a `branch` on an input of the run, or two named flows; prompt text that config chose becomes
+named prompts picked the same way (qc-snatcher's sentiment_agent has 5 such switches, and one changes
+the scanner's prompt).
+
+**Ending early.** A `check` that says no, or a branch arm with `.end`, ends **the flow it is in**, not
+the run. That flow gives its `result` and sets its output `decided: bool`; the flow that holds it goes
+on and may branch on `decided`. sentiment_agent's first two levels end early, and the fourth still runs
+and may turn the result over.
 
 ### `human`
 
@@ -384,10 +417,11 @@ project's own block offered to an agent is not this kind; it keeps its own.
 | | |
 |---|---|
 | For | a rule on the data: yes or no, and why |
-| Declared | `@check def digit_count(text: str) -> bool` or `-> Verdict(ok, reason, result=None)` |
+| Declared | `@check def digit_count(text: str) -> bool` or `-> Verdict(ok, reason, result=None)`; `Verdict.fail(reason)` for a no that is an error |
 | Out | `ok`, `reason`; the data passes through unchanged |
-| When no | the path ends there with `result` as its outcome, unless `no` is wired to something. This replaces the `exit` constants |
-| Rule | no I/O (B2), and it does not change its input |
+| When no | the flow it is in ends there with `result` as its outcome (see `flow`, ending early), unless `no` is wired to something. This replaces the `exit` constants |
+| When fail | `Verdict.fail` is `failed` with type `invalid`: the run fails unless `failed` is wired (§1.3). For a state that must not happen (qc-snatcher's `merge_sides` when both pools are empty), where 1.57 raises |
+| Rule | no I/O (B2), it does not change its input, and it writes no session state |
 | From 1.57 | bare ops (`is_suspicious`, `gate_digit_count`, mr-finance's `check`); `validators=` inside `LLMOp` stays, as part of the llm |
 
 ### `guardrail` · composite on `check`, `decide` or `llm`
@@ -431,6 +465,13 @@ For each block, before the next one starts:
 | `speech` | the call bot's STT call |
 | `session` | the call bot's clock and gate |
 | `cache`, `blob`, `queue`, `notify`, `map`, `ocr`, `decide` | one each, picked when the block is started |
+
+5. Two whole-flow bars, checked before 2.0 is released:
+
+| flow | the bar |
+|---|---|
+| the call bot's call | 100 calls on 4 workers with reply p95 no worse than 1.18 s (the 1.57 figure in `docs/CCU_CAPACITY_PLAN.md`), and the same interrupt behaviour on recorded barge-in cases |
+| qc-snatcher's sentiment_agent | the same verdict and the same exit on a fixed set of calls, with the model replies recorded |
 
 Order inside step 2: `failed` (§1.3) first, since every block needs it; then `store`, `http`, `check`,
 `transform`, `branch`; then `cache`, `blob`, `queue`, `session`, `map`; then `speech`, `ocr`, `decide`,
