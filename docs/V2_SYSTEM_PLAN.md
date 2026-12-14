@@ -1,8 +1,8 @@
 # operonx 2: one tree of ops, from the socket to the picture
 
-**Status (2026-12-14):** the direction of §2 is agreed by the owner: one tree of ops, written with
-`@operon`, with `ExecOp` as the unit that runs; so are the four decisions of §9.1 to §9.4. The rest is
-proposed. Nothing here is built. Revised the
+**Status (2026-12-14):** the direction of §2 is agreed by the owner: one tree of ops, declared in one
+`@operon` as a plain list of entries (no `>>` above a graph: review 3), with `ExecOp` as the unit that
+runs; so are the decisions of §9.1 to §9.6. The rest is proposed. Nothing here is built. Revised the
 same day after a first review round (three read-only passes: the three documents against each other,
 against the library, against the three projects); what that round changed is marked *(review 1)*.
 
@@ -14,7 +14,7 @@ two pages point here.
 the picture of the whole project (services, jobs, stores, outside systems and how they join). They are
 made by two mechanisms. Should v2 make them one?
 
-**The answer: yes.** One tree of ops, declared like a graph and read at three zooms. The picture is the
+**The answer: yes.** One tree of ops, declared in one place and read at three zooms. The picture is the
 tree at its top zoom, with threads computed from the blocks. It is not declared twice and not guessed.
 
 ## 1. What is wrong today
@@ -44,8 +44,8 @@ place; it still runs as separate graphs, one run for each start of an `ExecOp`, 
 | 0 | `Operon` | the whole project: declared, compiled, linted, drawn and looked up as one. It is never run as one | `Application`, and `[project]`, `[[graph]]`, `[zones]`, `[stores]` in `operonx.toml` |
 | 1 | zone | a group of entries: an `@operon` called inside an `@operon` | the name patterns in `[zones]` |
 | 2 | `ServiceOp` | an entry that waits for callers, up for as long as `operonx serve` runs | `Service()`, `[[serve]]` |
-| 2 | `JobOp` | an entry that runs when it is started: by hand, by a clock, by a queue. Over a list, with a record, resume and `reduce` | `Job`, `Eval`, `OnlineEval` |
-| 3 | `ExecOp` | **the unit of execution**: one graph and how it runs (build parameters, trace, errors, journal). One start is one run | `Operon(graph, …)`, which `Job` and `Service` build unseen (`app/jobs/job.py:68`) |
+| 2 | `JobOp` | an entry that runs when it is started: by hand or by a clock. Over a list, with a record, resume and `reduce` | `Job`, `Eval`, `OnlineEval` |
+| 3 | `ExecOp` | **the unit of execution**: one graph and how it runs (build parameters, trace, errors, journal). One start is one run. An entry builds it from its `graph=`, unseen, as today; a script or a test writes `ExecOp(graph)` to run a graph directly | `Operon(graph, …)`, which `Job` and `Service` build unseen (`app/jobs/job.py:68`) |
 | 4 | `GraphOp` | a graph of blocks; it may hold graphs. Unchanged | `GraphOp`, `@graph` |
 | 5 | a block | one of the 28 kinds | the op classes and `@op` |
 | — | a resource | `<category>:<name>`, declared once, used by blocks | `resources.yaml`, the `Store` / `Outside` marks |
@@ -62,80 +62,72 @@ packages 80, examples 50), plus the three projects. In v2 that class is `ExecOp`
 `Operon`.
 
 The project is made only by the `@operon` decorator. So the call `Operon(<a graph>)` can keep its old
-meaning without a clash: through 2.x it returns an `ExecOp` and warns once (agreed, §9.1), and
-`operonx migrate` rewrites it. Nothing changes meaning silently. `Operon.serve()` goes (a service is
+meaning without a clash: through 2.x `Operon` is a deprecated subclass of `ExecOp` that warns once
+(agreed, §9.1), so `isinstance(x, Operon)` still holds (`app/jobs/job.py:90` relies on it), and
+`operonx migrate` rewrites it. The class of the tree that `@operon` returns is not a public name in
+2.x. Nothing changes meaning silently. `Operon.serve()` goes (a service is
 declared, §6 row 2).
 
 ### 2.2 How it is written
 
-It reads like a graph: `@operon`, `START`, `>>`, `END`.
-
 **One syntax (owner, 2026-12-14).** 2.0 adds a name only where 1.57 has none. A new need is first
-written with what exists: the trigger factories (`http`, `websocket`, `webhook`, `schedule`), `steps=[…]`,
-`items=`, `uses=`, `@X.reads` / `@X.writes`, `on_error`, `transient=` / `bound=`, `ValidatorError`, and
-plain Python (`Literal[…]`, `if`). A helper made to patch one case is refused in review. The new names
-are only: `@operon`, `ServiceOp`, `JobOp`, `ExecOp`, `Session`, `Queue`, `Verdict`, `.join()`, `map_`,
-`@transform`, `@check`, `@trigger`, `@reply`.
+written with what exists: the trigger factories (`http`, `websocket`, `webhook`, `schedule`), `graph=`,
+`steps=[…]`, `items=`, `on_startup=`, `@X.reads` / `@X.writes`, `on_error`, `transient=`, and plain
+Python (`Literal[…]`, `if`). A helper made to patch one case is refused in review. The new names are
+only: `@operon`, `ServiceOp`, `JobOp`, `ExecOp`, `Session`, `Queue`, `Verdict`, `.join()`, `map_`,
+`uses=`, `@transform`, `@check`, `@trigger`, `@reply`.
+
+**`>>` has one meaning in operonx: data flows, inside a `@graph`** *(review 3, agreed)*. An earlier
+draft wired the top level with `START >> entry >> ExecOp(graph) >> END`. It is dropped: no data flows
+between entries, the edge from an entry to its graph is the option `graph=` that 1.57 already has, and
+a link between two entries written by hand can go stale. The links are computed (§3).
 
 ```python
 @operon
 def educa_reminder_agent():
-    call     = ServiceOp("call", websocket("/ws/call", workers=env("WS_WORKERS", 4)),
-                         trace_id="call_id", max_inflight=4000)
-    summary  = ServiceOp("call_summary", http("POST", "/api/v1/calls/summary/batch"), input="request")
-    backfill = JobOp("backfill_call_logs", items=call_log_files, input="file", key="name", concurrency=8)
-
-    START >> [configure_thread_pool, start_audio_pool, warmup_llm_at_boot] >> call >> ExecOp(ws_callbot_pipeline) >> END
-    START >> summary  >> ExecOp(call_summary_api) >> END
-    START >> backfill >> ExecOp(backfill_log)     >> END
+    ServiceOp("call", websocket("/ws/call", workers=env("WS_WORKERS", 4)),
+              graph=ws_callbot_pipeline, trace_id="call_id", max_inflight=4000,
+              on_startup=[configure_thread_pool, start_audio_pool, warmup_llm_at_boot])
+    ServiceOp("call_summary", http("POST", "/api/v1/calls/summary/batch"),
+              graph=call_summary_api, input="request")
+    JobOp("backfill_call_logs", graph=backfill_log,
+          items=call_log_files, input="file", key="name", concurrency=8)
 ```
 
 | in an `@operon` | means |
 |---|---|
-| `a >> b` | then start: a hook and then the entry; an entry and then its `ExecOp` |
-| `START` | the entry is started. A service: when `operonx serve` opens it. A job: when it is run by hand, by its clock or by its queue. Declaring a job does not run it |
-| `END` | the entry stops: the service shuts, or the job has run its list. `… >> END >> hook` is a closing hook of that entry |
-| a hook | a plain callable. Before an entry it runs in each worker process of that entry, in order, before the entry accepts, as `on_startup` does today; it may leave a task running |
+| `ServiceOp(…)`, `JobOp(…)` | an entry of the project. It is registered where it is made, as a block is in a `@graph`; nothing is returned or listed |
+| `graph=` | the graph the entry runs; the entry builds its `ExecOp` from it. Build parameters and the engine's options are passed as today (`variants=`, and `ExecOp(graph, params=…)` given as `graph=` when they are needed) |
+| `on_startup=` | as 1.57: hooks that run in each worker process of that entry, in order, before it accepts |
 | an `@operon` called inside | a zone |
-| several entries into one `ExecOp` | several ways to start the same work. Each start is its own run; nothing is joined |
+| the same graph in two entries | two ways to start the same work. Each start is its own run |
 
-**It is its own container, not a `GraphOp`** *(review 1)*. In 1.57 `>>` adds a data edge to the graph
-being built and does nothing outside one (`BaseOp.__rshift__`, `core/ops/base.py:645`); a node with
-several edges in waits for all of them (`core/ops/graph/task_scheduler.py:1207`); a graph has one closing chain
-after `END`. None of that fits here. `@operon` has its own builder: `>>` records "starts", there is no
-ready-count, no data, and each chain has its own `END`. An `ExecOp` builds its graph with the builder
-context reset, as `Job._compile` does today.
+Declaring a job does not run it: a job runs when it is started by hand (`operonx run`) or by its clock
+(`schedule=`). A service is up while `operonx serve` runs.
 
-**It checks itself when it is built** *(asked by the owner)*. A wrong `>>` is an error at import, with
-the file and line, not a silent no-op:
+**It checks itself when it is built** *(asked by the owner)*. An error at import, with the file and
+line:
 
-| allowed | |
+| refused | what to do instead |
 |---|---|
-| `START >> hook`, `START >> entry`, `hook >> hook`, `hook >> entry` | |
-| `entry >> ExecOp` | exactly one for each entry; an `asgi` service has none |
-| `ExecOp >> END`, `entry >> END` (asgi), `END >> hook` | |
-
-| refused, with what to do instead | |
-|---|---|
-| a block or a `GraphOp` wired directly in an `@operon` | wrap the graph: `ExecOp(graph)` |
-| a `ServiceOp` or `JobOp` inside a `@graph` | hand work over through a `queue` |
-| `ExecOp >> ExecOp`; `entry >> entry` | one run does not start another here; use `steps=[…]` (§2.3) or a queue |
-| a data reference between entries (`call["x"]`) | entries share data through a store or a queue |
-| an entry with no `ExecOp`, or a chain without `START` or `END` | |
+| `>>`, `START` or `END` in an `@operon` | wiring is for a `@graph`; an entry names its graph with `graph=` |
+| a block or a `@graph` called directly in an `@operon` | give it to an entry: `graph=` |
+| a `ServiceOp` or `JobOp` made inside a `@graph`, or outside any `@operon` | hand work over through a `queue` |
 | two entries with one name in a zone | |
-| `>>` between ops outside any `@graph` or `@operon` | in 1.57 this does nothing and says nothing; in v2 it raises |
+| an entry with neither `graph=`, `steps=` nor an `asgi` app | |
+| `>>` between ops outside any `@graph` | in 1.57 this does nothing and says nothing; in v2 it raises |
 
 ### 2.3 Entries keep their options; a job's steps
 
 - **`ServiceOp` takes what `Service()` takes, `JobOp` what `Job` takes, `@operon(...)` what
-  `Application` takes, `ExecOp` what `Operon(graph)` takes.** Nothing moves except: `on_startup` (hooks
-  in the chain, above), and `on_session` / `on_close` / `session=` (already deprecated, removed). So
-  `inputs`, `output`, `on_item`, `record_dir`, `fail_run`, `preflight`, `keep_runs`, `variants`, `body`,
+  `Application` takes, `ExecOp` what `Operon(graph)` takes.** Nothing moves; `on_session` /
+  `on_close` / `session=` (already deprecated) are removed. So `graph`, `on_startup`, `inputs`, `output`, `on_item`, `record_dir`, `fail_run`, `preflight`, `keep_runs`, `variants`, `body`,
   `middleware`, per-item `retry` / `timeout` / `concurrency` / `on_error` all stay where they are.
   `Eval` and `OnlineEval` stay subclasses of the job. *(review 1: an earlier draft grouped options into
   `Limits` and `Show`; dropped, it added names and no meaning.)*
 - **A job's steps** are a list, as in 1.57, and are *uses* of jobs:
-  `JobOp("main", steps=[preflight, ingest, score, report])`. `>>` is not used between entries anywhere. A job may be a step of several jobs
+  `JobOp("main", steps=[preflight, ingest, score, report])`. A job of steps has no graph of its own, as
+  in 1.57 (`Job._check_steps`). A job may be a step of several jobs
   and also run alone (qc-snatcher: `preflight` is a step of 4 jobs). Its address is its own; a step's
   run is recorded under the parent's run, as today. A step is not conditional and is not itself drawn as
   a child.
@@ -155,7 +147,7 @@ the tree instead of `Application`. A short name works when it is not ambiguous.
 
 | zoom | what is drawn | made from |
 |---|---|---|
-| **system** (the picture) | entries, `ExecOp`s, resources, zones | the `@operon`, and computed threads (§3) |
+| **system** (the picture) | entries, resources, outside systems, zones | the `@operon`, and computed threads (§3) |
 | **graph** | blocks and their edges | the `@graph` |
 | **block** | kind, verb, resource, ports, policies | the block's contract |
 
@@ -164,20 +156,26 @@ graph of the `call` entry **is** the thread "call writes calls".
 
 ## 3. How each thread of the picture is obtained
 
+Nothing joins two entries by hand. A block states the resource it touches and the direction (its
+verb); two entries are joined on the picture because they touch the same resource. The picture has
+seven kinds of thing: services, jobs, stores, queues, caches and blobs, models, outside systems. A zone
+is a frame around them.
+
 | thread | v2 source | exact? |
 |---|---|---|
-| entry starts an `ExecOp` | `entry >> ExecOp(graph)` in the `@operon` | yes |
+| entry runs a graph | the entry's `graph=` | yes |
 | clock starts a job | `JobOp(schedule=)` | yes |
 | graph reads / writes a store, cache, blob | a `store` / `cache` / `blob` block: resource and verb | yes |
 | graph uses a model | an `llm`, `embed`, `decide`, `speech`… block: resource | yes: a literal, a build parameter, or every candidate of a declared list (§9.4) |
 | graph calls outside | an `http` or `tool` block: resource `http:<name>` | yes |
 | graph holds a graph | a `graph` block that names the `@graph` it runs | yes |
-| graph hands work to an entry | a `queue · publish` block, and a `JobOp(items=ORDERS)` over that queue (`CONTRACTS`, `queue`) | yes |
+| graph hands work to an entry | a `queue · publish` block, and a `JobOp(items=ORDERS)` that drains that queue (`CONTRACTS`, `queue`) | yes |
 | a job's steps, in order | `steps=[a, b, c]` | yes |
 | a job reads another job's record | a `runs:<job>` read | yes |
-| a job's items | `items=` is a store operation, a blob, a queue or a list (open point 6) | yes, when it is one of the four |
+| a job's items | `items=` is a store operation, a blob, a queue or a list (open point 8) | yes, when it is one of the four |
 | a service resumes a run | `ServiceOp(resume=)` | yes |
-| startup and closing hooks | in the chain, before the entry and after `END` | yes |
+| an outside system calls in | the service's trigger, and `Outside(…)` for who calls | yes |
+| startup hooks | the entry's `on_startup=` | yes |
 | code outside the graphs | declared by hand: `uses=[…]` (§4) | as good as the declaration |
 
 **In the IR** *(review 1)*. The studio reads the IR through `operonx extract` and must keep working
@@ -194,16 +192,17 @@ reads the new ones (step 10).
 - **A resource's description**, with the resource (what `store:calls` is; that `http:markets` is six
   feeds). In one place, not also in `operonx.toml`.
 - **What runs outside the graphs**, by hand, so it is on the picture:
-  - an `asgi` app, a middleware, a script: `uses=[LEDGER.transactions, LEDGER.change]` (store operations
-    and `ExecOp`s it calls). mr-finance's `Gate` middleware writes to the ledger before any route runs;
+  - an `asgi` app, a middleware, a script: `uses=[transactions, change]` (the store operations and
+    graphs it calls). `uses=` is new in 2.0. mr-finance's `Gate` middleware writes to the ledger before any route runs;
   - a service that starts a job as a process (qc-snatcher's workbench runs `operonx run qc_eval`):
     the same option, `uses=[qc_eval]`;
   - another system that calls in (the telco): 1.57's `Outside("telco", …)`, as today.
 
 ## 5. What goes
 
-- The bytecode scan (`stores.touched_by`), the `@Store.reads/writes` and `@Outside.calls` marks, and
-  `@op(reads=, writes=)`.
+- The bytecode scan (`stores.touched_by`), the `@Outside.calls` mark (a call out is an `http` block)
+  and `@op(reads=, writes=)`. `@Store.reads` / `@Store.writes` do **not** go: they change meaning
+  (`CONTRACTS`, `store`), and lint C21, built on the old marks, is rebuilt on the operations.
 - `[stores.x]`, `[[graph]]`, `[zones]` and `[[serve]]` in `operonx.toml`.
 - The studio's matching of graphs by shape, and its second copy of the extractor's joins: the library
   gives the picture's nodes and threads in `operonx extract`, and the studio lays them out and draws them.
@@ -218,8 +217,8 @@ is removed.
 
 | # | today | proposed | risk | when |
 |---|---|---|---|---|
-| 1 | "session" is five things: the connection (`BoundedSession` family), `Service(session=)` (read only to print it), `session_id` = `thread_id`, an eval target, and the v2 `session` kind | the transport object is a **connection**; `session` means only the v2 kind; `Service(session=)` and `session_id` go (open point 7) | low; medium for the rename, since the call bot's doors call `current_session()` | 2.0, step 3 |
-| 2 | a service is declared three ways: `[[serve]]` (deprecated), `Service()`, `Operon.serve()`; and a `schedule` listener may sit on a Service | `ServiceOp` only; a clock only on a `JobOp` | low | 2.0, step 3 |
+| 1 | "session" is five things: the connection (`BoundedSession` family), `Service(session=)` (read only to print it), `session_id` = `thread_id`, an eval target, and the v2 `session` kind | the transport object is a **connection**; `session` means only the v2 kind; `Service(session=)` and `session_id` go (open point 9) | low; medium for the rename, since the call bot's doors call `current_session()` | 2.0, step 3 |
+| 2 | a service is declared three ways: `[[serve]]` (deprecated), `Service()`, `Operon.serve()`; and a `schedule` listener may sit on a Service | `ServiceOp` only; a clock only on a `JobOp` (`schedule=`, as 1.57) | low | 2.0, step 3 |
 | 3 | a door is detected in three places by the strings "ingress" / "egress" (`doors.py:93`, `engine.py:100`, `engine.py` near 1043) | one function, on the kind | low | 2.0, step 5 |
 | 4 | where things are kept has six syntaxes: `[durable] journal=`, `queue=`, `run_store:` / `score_store:`, `[prompts] store`, `[jobs] dir`, `[evals] scores` | each is a resource key; the toml names which key | medium (deployed configs migrate) | later |
 | 5 | a job's record is a folder read by path; trace sinks are set in 7 places; a trace consumer and a run store are the same thing twice | one `runs:<name>` resource that writes and reads. Only the read side that steps need is in 2.0 | medium | read side 2.0 (step 5); the rest later |
@@ -255,9 +254,9 @@ resume and `reduce`.
 |---|---|---|---|
 | 1 | The kind registry; every existing op class gets its kind; `operonx blocks --json`; the IR gains `block_kind` (§8.1) | the JSON lists all 28 kinds and tests compare it with the code; the IR's old keys are unchanged | nothing open |
 | 2 | Failing (`CONTRACTS` §1.3): the typed `failed` value on the error edge `BaseOp.on_error` already has; the map from exceptions to the 9 types (§8.2) | the tests of §8.2; with no handler wired everything behaves as in 1.57 | nothing open |
-| 3 | The tree: `ExecOp` (the engine class, with `Operon(graph)` as its deprecated form); the `@operon` builder and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 5, 7 (the proposals are built unless refused) |
+| 3 | The tree: `ExecOp` (the engine class, with `Operon` as its deprecated subclass); the `@operon` registry and its checks (§2.2); `ServiceOp` and `JobOp` over today's `Service` and `Job`; `Application` built from the tree; the CLI reads the tree; the IR gains the system zoom and `source` on held graphs and reads the app's manifest; `[[serve]]`, `Operon.serve()` and `Service(session=)` go, and "connection" replaces the transport's "session" (§6 rows 1, 2, 9) | the three projects' entries are declared with `@operon` in a test and `operonx run` / `serve` behave the same; every refused form in §2.2 has a test | open points 7, 9 (the proposals are built unless refused) |
 | 4 | Graph mechanics (`CONTRACTS` §7): the branch join, ending a graph early with `decided`, the strict join of `map`, build parameters | sentiment_agent's root graph and the call bot's `is_audio` route are rewritten in tests and give the same outputs | nothing open |
-| 5 | The blocks, in the order of `CONTRACTS` §10; doors renamed to `trigger` / `reply` and found by one function; one registration per provider category, and the category names; the `runs:` read; the names used twice (§6 rows 3, 5, 8, 10) | each has a contract test, one backend and one real use | open point 8 |
+| 5 | The blocks, in the order of `CONTRACTS` §10; doors renamed to `trigger` / `reply` and found by one function; one registration per provider category, and the category names; the `runs:` read; the names used twice (§6 rows 3, 5, 8, 10) | each has a contract test, one backend and one real use | open point 10 |
 | 6 | Lint B1–B10 and `operonx migrate` (it reports, and rewrites only mechanical renames); the dead code of §6 row 11 | run on the three projects; the reports are read by hand | built on §9.1 and §9.2 (agreed) |
 | 7 | Routes without a router graph (rule 3): one graph for each action | mr-finance's ledger has no `keep_ledger_flow` | — |
 | 8 | Cards, recipes, the map, `operonx know`; the `AGENTS.md` template shrinks | every example runs in tests; map and card sizes are measured | — |
@@ -265,7 +264,7 @@ resume and `reduce`.
 | 10 | The studio draws kinds and the system zoom from the IR; the old IR keys go | needs its own mock and approval first | — |
 | 11 | Measure; improve cards and recipes until the target is met; release 2.0.0 | `BLOCKS_PLAN`, "How it is measured" | the owner's approval |
 
-Steps 1, 2 and 4 depend on nothing open. Steps 3 and 5 use the proposals of §9.5, §9.7 and §9.8; say
+Steps 1, 2 and 4 depend on nothing open. Steps 3 and 5 use the proposals of §9.7, §9.9 and §9.10; say
 no to one before its step starts, or it is built as proposed. Each step is its
 own pull request on `v2`, with the tests of 1.57 green unless the step says which ones change.
 
@@ -274,7 +273,7 @@ own pull request on `v2`, with the tests of 1.57 green unless the step says whic
 Nothing changes how anything runs. It adds a registry, a command and one IR key.
 
 **Every existing class and its kind.** `kind` is a class default; `FuncOp` takes it for each instance
-from how it was declared, as `door` is set today (`core/ops/base.py:419`).
+from how it was declared, as `door` is set today (`core/ops/base.py:407`, set at `:502-505`).
 
 | 1.57 | kind |
 |---|---|
@@ -288,7 +287,7 @@ from how it was declared, as `door` is set today (`core/ops/base.py:419`).
 | a `FuncOp` with `door="ingress"` | `trigger` |
 | any other `FuncOp` (`@op`) | `transform`, until step 5 sorts them |
 | the agent ops of operonx-agents (`compose.py`, `serve.py`, type `agent`) | `agent` |
-| the agent "parts" the IR draws (`ir/extract.py:403-450`: memory, MCP tools) | `memory`, `tool` |
+| the agent "parts" the IR draws (`ir/extract.py:370`, `:395-470`) | the model part: `llm`; memory: `memory`; every tool part, whatever backs it (function, op, graph, agent, MCP): `tool` |
 | `DummyOp` (`START`, `END`, `PARENT`) | none: a marker, not a block; B1 does not apply to it |
 
 `OpType` entries with no class (`data`, `lambda`, `prompt`, `doc-processor`, `default`,
@@ -296,34 +295,51 @@ from how it was declared, as `door` is set today (`core/ops/base.py:419`).
 literal and each op's `type` stay as they are in this step.
 
 **Resource categories are not renamed in this step.** The registry records, for each kind, the 1.57
-category and the v2 one: `llm` → `llm`, `embedding` → `embed`, `rerank` → `rerank`, `decision` →
-`decide`, `vector_store` → `vector`, `doc_store` → `doc`, `auth` → `auth`. `onnx` is not a kind: it is a
+category and the v2 one: `llm` → `llm`, `embedding` → `embed`, `reranking` → `rerank`, `decision` →
+`decide`, `vector_store` → `vector`, `doc_store` → `doc`, `keycloak` and `oauth2` → `auth`. `onnx` is not a kind: it is a
 backend of `decide` and `speech`.
+
+**Where the registry is.** One table in a new module `operonx/core/kinds.py`: for each kind its
+tier, verbs, categories, what it is built on, a one-line description, and its classes as dotted names
+(strings, so the core does not import `operonx-agents`). A class also carries `kind` as a class
+attribute; the test checks the two agree. Verbs belong to the kind; a class that covers only some
+(`VectorUpsertOp`) lists its own.
 
 **`operonx blocks --json`**: a new module `operonx/cli/blocks.py`, added to the `DELEGATED` table
 (`cli/main.py:43`). Shape:
 
 ```json
 {"version": 1,
- "kinds": [{"name": "llm", "group": "models", "tier": "primitive", "verbs": ["complete", "stream"],
-            "resource_category": "llm", "category_1x": "llm", "built_on": [],
-            "status": "built", "classes": ["operonx.providers.ops.llm.LLMOp"],
-            "ports": {"in": [{"name": "prompt", "type": "str", "required": false, "description": "…"}],
-                      "out": [...]}}],
+ "kinds": [{"name": "llm", "tier": "primitive", "verbs": ["complete", "stream"],
+            "description": "…", "resource_category": "llm", "category_1x": ["llm"], "built_on": [],
+            "status": "built",
+            "classes": [{"name": "operonx.providers.ops.llm.LLMOp", "verbs": ["complete", "stream"],
+                         "ports": {"in": [{"name": "prompt", "type": "str", "required": false,
+                                           "description": "…"}], "out": [...]}}]}],
  "removed": ["data", "lambda", "prompt", "doc-processor", "default", "tool-executor", "mcp"]}
 ```
 
-`tier` is `primitive`, `composite` or `plain` (the kinds that name no resource). A kind with no class
-yet has `"status": "planned"`, `"classes": []` and `"ports": null`. Policies and lint rules are added
-by the steps that build them.
+`tier` is `primitive`, `composite` or `plain` (the kinds that name no resource). There is no `group`:
+the groups are headings in the documents, not part of the model *(review 3)*. Ports are per class. A
+class whose ports are set per instance (`FuncOp`, `GraphOp`, `BranchOp`, the agent ops) has
+`"ports": null`. A kind with no class yet has `"status": "planned"` and `"classes": []`. Policies and
+lint rules are added by the steps that build them.
 
-**The IR**: the node record (`ir/extract.py:588`) gains `block_kind`; the agent parts get it too.
+**The IR**: the node record (`ir/extract.py:588`) gains `block_kind`; the agent parts get it too. For
+`START`, `END` and `PARENT` it is `null`.
 `kind` (the class name) and `op_type` stay. Only a key is added, so `IR_VERSION` stays 1 here; it goes
 up at step 3.
 
-**Done when**: a test builds the JSON and compares every `classes` and `ports` entry with the code,
-and fails for a class with no kind; a golden test shows the IR of the repository's example projects is
-unchanged except for the added key; the studio is opened by hand on one project once.
+**Done when**:
+
+- a test builds the JSON and checks that every dotted name resolves and that its ports are the class's;
+- a test walks every `BaseOp` subclass defined under `operonx.` (not under a `tests` package) and fails
+  for one with no kind. The same test for `operonx_agents.` lives in `packages/operonx-agents/tests` and
+  runs when that package is installed;
+- a golden test: the first commit of the step saves the IR of two example projects under `examples/`
+  (one with a service, one with a job) as it is in 1.57; the last commit shows it is unchanged except
+  for the added key;
+- the studio is opened by hand on one project once.
 
 ### 8.2 Step 2, exactly *(review 2)*
 
@@ -335,26 +351,40 @@ unchanged except for the added key; the studio is opened by hand on one project 
   parameter, `failed` (the typed value), and keeps `error`, `op` and `inputs` through 2.x. In `failed`,
   `block` is the op's full name.
 - **The map.** `core/policy.py` already sorts errors for retry (`_http_status` at `:71`, the gRPC
-  status, `_Transient` at `:113-199`); the map is built on it, not beside it:
+  status, `_Transient` at `:113-199`); the map is built on it, not beside it. It maps only what the
+  code raises today. Rows are tried from the top, so a timeout that is also a transport error
+  (`httpx.TimeoutException`) is a `timeout`. An exception that matches no row is looked up again
+  through its `__cause__` chain, because `EmbeddingError` and `RerankError` wrap every error
+  (`providers/ops/embedding.py:105-111`, `rerank.py:164`):
 
 | exception | type |
 |---|---|
-| `TimeoutError`, a deadline of `Timeout` | `timeout` |
-| a connection error; HTTP 5xx | `transport` |
-| HTTP 429 | `limit` |
-| HTTP 401, 403 | `denied` |
-| HTTP 404 | `not_found` |
-| HTTP 409 | `conflict` |
-| other HTTP 4xx; `LLMRefusalError` | `refused` |
-| `ParserError`, `ValidatorError` | `invalid` |
+| `TimeoutError`, a deadline of `Timeout`; gRPC `DEADLINE_EXCEEDED` | `timeout` |
+| a connection error; HTTP 5xx; gRPC `UNAVAILABLE`; a type added with `TRANSIENT.also` | `transport` |
+| HTTP 429; gRPC `RESOURCE_EXHAUSTED` | `limit` |
+| HTTP 401, 403; gRPC `UNAUTHENTICATED`, `PERMISSION_DENIED` | `denied` |
+| HTTP 404; gRPC `NOT_FOUND` | `not_found` |
+| HTTP 409; gRPC `ALREADY_EXISTS`, `ABORTED` | `conflict` |
+| other HTTP 4xx; gRPC `INVALID_ARGUMENT`, `FAILED_PRECONDITION`; `LLMRefusalError` | `refused` |
+| an llm parse or validator failure (below) | `invalid` |
 | anything else | `internal`, with the exception's class name in `message` |
+
+- **`attempts`** in `failed` is the op's own count under its retry policy (the frame's attempt). The
+  llm's inner transport retries are not counted.
+- **`$errors` and the trace.** The entry in `$errors` (`core/state.py:407`) and the op's trace record
+  gain one key, `failed`, with the type. No existing key changes.
 
 - **A survey first.** Providers raise mostly plain `ValueError` and `RuntimeError`; the builder lists
   each raise under `operonx/providers` with the type it should get, before changing any. The llm's
   fallback chain ends in a bare `RuntimeError` (`providers/ops/llm.py:905`) and must keep its cause.
-- **`llm` in this step.** `on_failure=` and the `error` output stay, marked deprecated. A parse or
-  validator failure goes to the handler as `invalid` when one is wired; with none wired it behaves as
-  today (the fields are `None`, `error` is set, and what follows runs). They are removed at step 5.
+- **`llm` in this step.** `on_failure=` and the `error` output stay, marked deprecated. In 1.57 a
+  parse or validator failure raises nothing: it is recorded as a string (`providers/ops/llm.py:1078`),
+  and `ParserError` / `ValidatorError` exist but are never raised. In this step, when a handler is
+  wired, the llm raises those two there, and the handler gets `invalid`; `on_failure=` is then ignored,
+  with a warning when the graph is built. With no handler wired it behaves as today (the fields are
+  `None`, `error` is set, and what follows runs). `on_failure=` and `error` are removed at step 5.
+- **A 1.57 handler** that already has a parameter named `failed` starts to receive the value
+  (`ERROR_EDGE_VARS`, `core/ops/graph/_events.py:107`); the release notes say so.
 - **Tests.** On `llm`, each type its Fails row lists. On one I/O block (`EmbeddingOp` with a fake
   backend), `timeout`, `transport` and `limit`. That a failure with a handler is still recorded in
   `$errors` as handled; that `errors="record"` and `errors="raise"` behave as in 1.57 with no handler.
@@ -379,16 +409,33 @@ earlier, because the projects' code did not fit it):
    candidate. Plain Python typing, no new function. qc-snatcher's
    Jev evals pass the model as a `--set` input; the call bot looks up one script for each call.
 
+**Agreed by the owner on 2026-12-14, after review 3** (the design had grown; these cut it):
+
+5. **No `>>` above a graph.** An `@operon` is a plain list of entries; an entry names its graph with
+   `graph=`; a job's steps are the list `steps=[…]`. `START`, `>>` and `END` belong to `@graph` only
+   (§2.2). This replaces the chain form agreed earlier the same day.
+6. **Six smaller cuts.**
+   - `@X.reads` / `@X.writes` become the operation itself: the first parameter is the backend's
+     handle, and the decorator takes options (`CONTRACTS`, `store`). It is a change of meaning, said
+     as one.
+   - `JobOp(items=QUEUE)` drains what is waiting and then ends; it is started by hand or by its clock.
+     One message is one item.
+   - A hot block is one with `transient=True`. No flag is added.
+   - Any exception raised in a `@check` is a failure of type `invalid`.
+   - `group` is not part of the model. The eight groups are headings in the documents.
+   - The nine failure types stay; the map covers only what the code raises today (§8.2).
+
 **Still open.** Each has a proposal that is used in the pages until it is refused:
 
-5. **Folders.** One package for each zone, with `zone.py` holding its `@operon` (proposed), or keep
+7. **Folders.** One package for each zone, with `zone.py` holding its `@operon` (proposed), or keep
    `app/` for declarations and `src/` for graphs, as mr-finance does on purpose.
-6. **A job's items.** A store operation, a blob or a list is drawn with its source; any other function
+8. **A job's items.** A store operation, a blob, a queue or a list is drawn with its source; any other function
    still runs and is drawn as "unknown source" (proposed).
-7. **Connection.** Rename the transport's "session" to "connection" in 2.0 (proposed). It also frees the
-   class name `Session` for the kind, which `operonx.app.serve` exports today.
-8. **Three smaller ones from the contracts:** keep the class names (`LLMOp`… and add `HttpOp`,
+9. **Connection.** Rename the transport's "session" to "connection" in 2.0 (proposed). It also frees the
+   class name `Session` for the kind: today it is the transport's Protocol
+   (`app/serve/protocol.py:102`).
+10. **Three smaller ones from the contracts:** keep the class names (`LLMOp`… and add `HttpOp`,
    `CacheOp`…) (proposed); keep `@op` through 2.x as a deprecated `@transform` (proposed); `redis` as a
    `store` backend, records by key (proposed).
-9. **The call bot's `agent:` resources** are dialogue scripts, not agents, and clash with the `agent`
+11. **The call bot's `agent:` resources** are dialogue scripts, not agents, and clash with the `agent`
    kind. Proposed: the project renames them `script:` when it moves.

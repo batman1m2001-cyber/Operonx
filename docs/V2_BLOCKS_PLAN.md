@@ -9,7 +9,7 @@ kind `flow`). In the prose below, "flow" means a `@graph`.
 
 **Above the blocks** (agreed 2026-12-14, `V2_SYSTEM_PLAN.md` §2): the project is one tree of ops,
 `Operon` › zone › `ServiceOp` / `JobOp` › `ExecOp` › `GraphOp` › block. `ExecOp` is what `Operon(graph)`
-is in 1.57; the kind of a graph inside a graph is `graph`, where this page first said `flow`. **The
+is in 1.57, and an entry builds it from its `graph=`; `>>` is used only inside a `@graph`; the kind of a graph inside a graph is `graph`, where this page first said `flow`. **The
 order of work and the open points are in `V2_SYSTEM_PLAN.md` §8 and §9, and only there.**
 
 **The ask.** Working on an operonx project costs too many tokens: the model reads the same standard
@@ -44,7 +44,7 @@ from a local copy of 2026-12-02; the server's is two days newer and is read agai
 
 ![the block map](v2/blocks.png)
 
-28 kinds in 8 groups. A node of a flow is exactly one kind. A kind is a lowercase noun, and its resource
+28 kinds. The 8 groups in the table are headings for the reader, not part of the model (review 3). A node of a flow is exactly one kind. A kind is a lowercase noun, and its resource
 category has the same name (today: op type `rerank` beside category `reranking`, `vector-search` beside
 `vector_store`). Three categories keep a clearer word than their kind: `search` uses `vector:`, `fetch`
 uses `doc:`, `guardrail` uses `guard:`.
@@ -53,11 +53,11 @@ uses `doc:`, `guardrail` uses `guard:`.
 Where its data lives is a *resource* and its backend. An agent's memory kept in a database is not an
 overlap: `memory` is the role, the database is the place.
 
-**Two tiers.**
+**Three tiers** (`primitive`, `plain`, `composite`).
 
 - A **primitive** kind touches the world through one resource: `store`, `cache`, `blob`, `queue`,
   `search`, `fetch`, `http`, `tool`, `llm`, `embed`, `rerank`, `decide`, `speech`, `ocr`.
-- Eight kinds are in neither tier, because they name no resource of their own: `trigger`, `reply`,
+- Eight kinds are **plain**, because they name no resource of their own: `trigger`, `reply`,
   `branch`, `map`, `graph`, `human`, `check`, `transform` (a `trigger` on a queue names that queue's).
 - A **composite** kind has a meaning of its own and is built on other kinds. It declares which:
   `memory` (on `store`, with `embed` and `search` when it recalls by meaning), `session` (on the run, or
@@ -190,7 +190,7 @@ New lint rules (the B series), errors in 2.0 unless marked:
 
 ![the knowledge graph](v2/knowledge.png)
 
-- **Generated from code, never edited:** `operonx blocks --json` gives every kind with its group, verbs,
+- **Generated from code, never edited:** `operonx blocks --json` gives every kind with its tier, verbs,
   ports, config keys, policies, resource category, backends, lint rules and what it is built on. This is the list that does
   not exist today. The project layer is the IR that `operonx extract` already makes, with a kind on every
   node and the named operations of every store.
@@ -201,7 +201,7 @@ New lint rules (the B series), errors in 2.0 unless marked:
     schedule"). Each step is marked easy or hard, so the easy ones go to a small model.
   - Every example in a card or recipe is run by the tests, as the guide's are today.
 - **How a model gets it:**
-  1. **The map**, always in context, target 1.5k tokens or less: the groups, the kinds in one line each,
+  1. **The map**, always in context, target 1.5k tokens or less: the kinds in one line each,
      the three rules, how to look up. It replaces the standard part of `AGENTS.md` (about 60% of
      mr-finance's) and the "read the guide" order.
   2. **Lookup:** `operonx know <kind | recipe | words>` and the same as a studio tool. It returns one

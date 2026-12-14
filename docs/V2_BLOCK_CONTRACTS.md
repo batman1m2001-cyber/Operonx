@@ -69,7 +69,7 @@ a typed value in place of the raw error. It is not a second mechanism.
 | `not_found` | the thing asked for is not there |
 | `conflict` | a write lost (a unique key, a version) |
 | `invalid` | the answer could not be parsed or did not pass its validators |
-| `internal` | the block's own code raised; nothing outside is at fault. The only type a `transform` or a `graph` gives; a `check` may also give `invalid` by raising `ValidatorError` |
+| `internal` | the block's own code raised; nothing outside is at fault. The only type a `transform` or a `graph` gives. Any exception raised in a `check` is `invalid` instead |
 
 This replaces: `LLMOp(on_failure="error")` with its `error` output, the `parsed` nodes after an llm, and
 error paths drawn as data edges (`failed["error"] >> told["error"]`). A job's per-item `on_error="skip"`
@@ -122,20 +122,21 @@ Models also tokens and cost, as today. The studio draws from this and from the I
 |---|---|---|
 | a `transform` | `@transform def …` | do I/O (B2) |
 | a `check` | `@check def … -> bool` (or a `Verdict`) | do I/O, change data |
-| a store operation | `@LEDGER.reads` / `@LEDGER.writes` in `store.py`: 1.57's two decorators, kept. In 1.57 they only mark a function; in 2.0 the marked function **is** the operation | be called in a graph except as a `store` node. Another operation of the same store may call it. Code outside the graphs (an asgi app, a middleware, a script) may call it and says so with `uses=` (`V2_SYSTEM_PLAN.md` §4) |
+| a store operation | `@LEDGER.reads` / `@LEDGER.writes` in `store.py`. The names are 1.57's; the meaning changes: in 1.57 they only mark a function, in 2.0 the function **is** the operation, its first parameter is the backend's handle, and the decorator takes options (see `store`) | be called in a graph except as a `store` node. Another operation of the same store may call it. Code outside the graphs (an asgi app, a middleware, a script) may call it and says so with `uses=` (`V2_SYSTEM_PLAN.md` §4) |
 | a session operation | `@CALL.reads` / `@CALL.writes` beside the `Session`, as on a store | do I/O other than the session |
-| a hot door | `@trigger` / `@reply` with 1.57's `transient=True, bound="sync"` (§1.8) | be anything but a door on the caller's connection |
+| a hot door | `@trigger` / `@reply` with 1.57's `transient=True` (§1.8) | be anything but a door on the caller's connection |
 | a backend for a resource | a class registered for a category, as today | add a kind |
 | a graph, an agent, an entry | `@graph`, as today; `@operon` (`V2_SYSTEM_PLAN.md` §2) | |
 
-Everything else is a library block with config. Proposed (open point 8): `@op` stays through 2.x as a
+Everything else is a library block with config. Proposed (open point 10): `@op` stays through 2.x as a
 deprecated name for `@transform`, so lint points at each one that does I/O.
 
 ### 1.8 The hot path
 
 A block that runs for every packet of a stream (the call bot: 50 audio packets a second for each call,
 one dispatch for each packet) is **hot**. There is no new flag: a block is hot when it has 1.57's
-`transient=True` and `bound="sync"`, and lint and the picture read those two. For such a block:
+`transient=True`, as the library's own per-packet door has (`app/serve/ops.py:33`); lint and the
+picture read that. For such a block:
 
 - It stays **one block**, however much it does per packet. It still has one kind (rule 1), but it may
   also read its session and keep a timer; splitting work into several blocks is for work done once per
@@ -157,18 +158,20 @@ Read in 1.57 for this: `app/declare.py` (`Listener`, `Service`), `app/doors.py`,
 the `Job` signature (`app/jobs/job.py:115`). The runtime under them (listeners, codecs, workers, the job
 runner and its record) is not changed by this section.
 
-**An entry is a trigger and an `ExecOp`.** There are two, both ops of the project's tree, wired in its
-`@operon` (`V2_SYSTEM_PLAN.md` §2):
+**An entry is a trigger and a graph.** There are two, both ops of the project's tree, made in its
+`@operon` (`V2_SYSTEM_PLAN.md` §2). The entry builds the `ExecOp` of its graph, unseen, as today:
 
 | entry | it is | keeps |
 |---|---|---|
-| `ServiceOp(name, trigger)` `>> ExecOp(graph)` | waits for callers: one run for each request or connection | as `Service` today |
-| `JobOp(name, items=…)` `>> ExecOp(graph)` | runs over a list when started, with a record, resume, `reduce` and retry for each item | as `Job` today |
+| `ServiceOp(name, trigger, graph=…)` | waits for callers: one run for each request or connection | as `Service` today |
+| `JobOp(name, graph=…, items=…)` | runs over a list when started, with a record, resume, `reduce` and retry for each item | as `Job` today |
 
 A clock that starts a run belongs to a `JobOp` (`schedule=schedule(every=…)`, as 1.57), never to a
-`ServiceOp`. A queue that feeds runs is the job's list: `JobOp("orders", items=ORDERS)`. A job with
-neither is started by hand. A timer inside a running stream is a
-`trigger` node of that graph: it gives items to a run, it does not start one. Nothing else starts a run.
+`ServiceOp`. A job with no clock is started by hand. A job whose list is a queue
+(`JobOp("orders", graph=…, items=ORDERS)`) drains what is waiting, one message for each item, and
+ends; its clock or a hand starts it again. A timer inside a running stream is a `trigger` block the
+project writes in that graph: it gives items to a run, it does not start one. Nothing else starts a
+run.
 
 **A flow has one of two shapes** (as `app/doors.py` says today), and v2 names them by kind:
 
@@ -191,9 +194,8 @@ mark (the call bot's `receive_audio`, `play_frame`, `record_call`). In v2:
   (see `reply`).
 
 **Options stay where they are** *(review 1)*: `ServiceOp` takes what `Service()` takes, `JobOp` what
-`Job` takes, `ExecOp` what `Operon(graph)` takes (`V2_SYSTEM_PLAN.md` §2.3). Two things move:
-`on_startup` hooks are written in the `@operon` chain before the entry, and `on_session`, `on_close` and
-`session=` go in 2.0, as 1.57 already warns: the graph's parameters are the connection's data, a
+`Job` takes, `ExecOp` what `Operon(graph)` takes (`V2_SYSTEM_PLAN.md` §2.3). `on_startup=` stays on
+the entry. `on_session`, `on_close` and `session=` go in 2.0, as 1.57 already warns: the graph's parameters are the connection's data, a
 `session` (§5) holds what a run shares, and `END >> block` closes it.
 
 ### `trigger`
@@ -206,7 +208,7 @@ mark (the call bot's `receive_audio`, `play_frame`, `record_call`). In v2:
 | Config | per verb, as today: route and method; cron or interval; for `queue`, a `queue:*` resource and a topic |
 | Out | `item` (one per item, transient, as today) or the run's inputs |
 | Fails | `denied` (auth), `invalid` (the body does not fit the declared input) |
-| New | `queue` as a verb. A slow timer a project hid in an op (the call bot's `send_heartbeat`) becomes a `schedule` trigger inside the run, made by the same factory: `schedule(every=…)`. A timer on the hot path (`prompt_frames`, every 200 ms) stays in its block (§1.8) |
+| New | `queue` as a verb. A slow timer a project hid in an op (the call bot's `send_heartbeat`) becomes a `trigger` block of its own in that graph (verb `schedule`), written by the project with `@trigger`. A timer on the hot path (`prompt_frames`, every 200 ms) stays in its block (§1.8) |
 | From 1.57 | Listener + `ingress` |
 
 ### `reply`
@@ -328,7 +330,7 @@ It is for documents kept for retrieval. A project's own rows are a `store`.
 |---|---|
 | For | the project's own records: its truth |
 | Verbs | `read`, `write` |
-| Resource | `store:<name>`; backends in 2.0: **sqlite**, **postgres**, **clickhouse** (read), and, proposed (open point 8), **redis** (records by key) |
+| Resource | `store:<name>`; backends in 2.0: **sqlite**, **postgres**, **clickhouse** (read), and, proposed (open point 10), **redis** (records by key) |
 | Declared | once, in the feature's `store.py` |
 | In / Out | the operation's own typed parameters and return |
 | Fails | `not_found` (only if the operation says a miss is a failure), `conflict`, `denied`, `timeout`, `transport` |
@@ -353,7 +355,11 @@ def change(db, changes: list[Change]) -> Changed:
 The names are examples; mr-finance's real ones are read at step 9. Its `book` is not one operation: it
 is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and transforms.
 
-- In a graph: `LEDGER.change(changes=…)` is a node of kind `store`, verb `write`, drawn with `store:main`.
+- In a graph: `change(changes=…)` is a node of kind `store`, verb `write`, drawn with `store:main`,
+  called as any `@op` is. The decorated function is the block; nothing is looked up on `LEDGER`.
+- *(review 3)* What changes from 1.57 (`operonx/stores.py:69`, `:103-109`): `Store(...)` gains
+  `resource=` and `tables=`; `reads` / `writes` take options (`idempotent=`); the function gains the
+  handle as its first parameter. `operonx migrate` reports every marked function.
 - `db` is the backend's handle, given by the library. An operation's body is the only place SQL (or a
   Redis or ClickHouse call) may be. A graph has none; there is no free `query` verb.
 - *(review 1, agreed)* A store may have **one** open read: an ordinary `@ONTOLOGY.reads def ask(db, q:
@@ -398,7 +404,7 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 | Out | `publish`: `id`. `consume`: `messages` |
 | Fails | `transport`, `timeout`, `conflict` (a duplicate key) |
 | Declared | `ORDERS = Queue("orders", resource="queue:main")`; in a graph `ORDERS.publish(message=…)` and `ORDERS.consume(max=…)` are the nodes |
-| Not | what starts a run from a queue: that is `trigger` with verb `queue`, written as the job's list: `JobOp("orders", items=ORDERS)`. The trigger forms keep their 1.57 names (`http(…)`, `websocket(…)`, `webhook(…)`, `schedule(…)`); they are not the `http` and `queue` kinds |
+| Not | what starts a run from a queue: that is a job whose list is the queue: `JobOp("orders", graph=…, items=ORDERS)`, which drains what is waiting and ends (§2.0). The trigger forms keep their 1.57 names (`http(…)`, `websocket(…)`, `webhook(…)`, `schedule(…)`); they are not the `http` and `queue` kinds |
 | From 1.57 | none for data; `RunQueue` queues runs |
 
 ### `memory` · composite on `store`, and `embed` + `search`
@@ -419,10 +425,10 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 |---|---|
 | For | state shared by the blocks of one run and gone when it ends (a call's clock, its interrupt gate, a vad's state) |
 | Verbs | `get`, `set`, and the session's own named operations |
-| Declared | `CALL = Session("call", fields={"clock": Clock, "gate": Gate, …})`, and operations on it as on a store: `@CALL.writes def claim_turn(s, chain_id, text) -> Claim`. The class name `Session` is free only if the transport's is renamed (open point 7); until then read it as the kind's class |
+| Declared | `CALL = Session("call", fields={"clock": Clock, "gate": Gate, …})`, and operations on it as on a store: `@CALL.writes def claim_turn(s, chain_id, text) -> Claim`. The class name `Session` is free only if the transport's is renamed (open point 9); until then read it as the kind's class |
 | In / Out | by field, typed; for an operation, its own |
 | By reference | a block that declares `session=CALL` gets the live object. No node and no dispatch are added; the edge is in the IR and the picture draws it as a thread |
-| Operations | one operation is one node and is not split. It may wait, read again and write (the call bot's `decide_interrupt` sleeps 700 ms on a short fragment, reads `gate.latest_chain_id` again, merges the text and writes clock and gate: it becomes `CALL.claim_turn`; `pick_spoken_text`, which drops a turn that was passed and opens the new one, becomes `CALL.start_turn`). A rule that writes session state is an operation, never a `check` |
+| Operations | one operation is one node and is not split. It may wait, read again and write (the call bot's `decide_interrupt` sleeps 700 ms on a short fragment, reads `gate.latest_chain_id` again, merges the text and writes clock and gate: it becomes `claim_turn`; `pick_spoken_text`, which drops a turn that was passed and opens the new one, becomes `start_turn`). A rule that writes session state is an operation, never a `check` |
 | Rule | a block touches session state only through a `session` node, an operation, or a declared `session=` parameter. Anything else inside a body is lint (it is I/O for B2) |
 | Resource | none when it lives in the run. `session:<name>` with `on: cache:<name>` when a run spans processes |
 | From 1.57 | the `SCRATCH` marker and side store, which the call bot reads inside op bodies; also `PARENT` state cells written by two ops (`call/graph.py:116`) |
@@ -505,10 +511,10 @@ own.
 | | |
 |---|---|
 | For | a rule on the data: yes or no, and why |
-| Declared | `@check def digit_count(text: str) -> bool`, which only answers; or `-> Verdict(ok, reason, result=…)`, whose no ends the graph; it raises 1.57's `ValidatorError` for a no that is an error |
+| Declared | `@check def digit_count(text: str) -> bool`, which only answers; or `-> Verdict(ok, reason, result=…)`, whose no ends the graph; it raises for a no that is an error |
 | Out | `ok`, `reason`; the data passes through unchanged |
 | When no | a `bool` check, or a `Verdict` without `result`: nothing ends; a `branch` on `ok` picks the path. A `Verdict` with `result`: the graph it is in ends there with that result (see `graph`, ending early). This replaces the `exit` constants |
-| When fail | a raised `ValidatorError` is a failure of type `invalid`, handled as §1.3 says. For a state that must not happen (qc-snatcher's `merge_sides` when both pools are empty), where 1.57 raises |
+| When fail | any exception raised in a check is a failure of type `invalid`, handled as §1.3 says. For a state that must not happen (qc-snatcher's `merge_sides` when both pools are empty), where 1.57 raises |
 | Rule | no I/O (B2), it does not change its input, and it writes no session state |
 | From 1.57 | bare ops (`is_suspicious`, mr-finance's `check`); `validators=` inside `LLMOp` stays, as part of the llm. An op that judges and also rewrites fields (qc-snatcher's `gate_digit_count`) is a `transform` and then a `check` |
 
