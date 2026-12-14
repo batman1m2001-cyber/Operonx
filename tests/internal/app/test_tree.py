@@ -285,6 +285,18 @@ def test_refused_start_and_end_in_an_operon(load):
     )
 
 
+def test_refused_start_and_end_named_as_written():
+    """The message names START and END as the code writes them, not by
+    their op names (``__START__``)."""
+    from operonx.core.ops.base import _no_graph_for
+
+    for edge, shown in (("__START__ >> a", "`START >> a`"), ("a >> __END__", "`a >> END`")):
+        with pytest.raises(TypeError) as info:
+            _no_graph_for(edge)
+        assert shown in str(info.value)
+        assert "__START__" not in str(info.value) and "__END__" not in str(info.value)
+
+
 def test_refused_a_block_called_directly(load):
     _assert_refused(
         load,

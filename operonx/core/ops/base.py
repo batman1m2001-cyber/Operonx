@@ -247,6 +247,9 @@ def _no_graph_for(edge: str) -> None:
     nothing; it raises now (``V2_SYSTEM_PLAN.md`` §2.2), in an ``@operon``
     as anywhere: wiring is for a ``@graph``."""
     where = " in an @operon" if _current_operon.get() is not None else ""
+    # the markers by the names they are written with, not their op names
+    for marker in ("START", "END", "PARENT"):
+        edge = edge.replace(f"__{marker}__", marker)
     raise TypeError(
         f"`{edge}` is written outside any graph{where}: `>>`, START and END wire blocks "
         "inside a @graph (or a `with GraphOp(...)` block); an entry names its graph with graph="
