@@ -319,6 +319,7 @@ KINDS: Tuple[Kind, ...] = (
         "A safety rule on text, in or out.",
         resource_category="guard",
         built_on=("check", "decide", "llm"),
+        classes=(KindClass(f"{_PROV}.guardrail.GuardrailOp"),),
     ),
     Kind(
         "auth",

@@ -21,6 +21,8 @@ OpType = Literal[
     "speech",
     "ocr",
     "notify",
+    "guardrail",
+    "memory",
     # Node điều khiển luồng
     "branch",
     "interrupt",

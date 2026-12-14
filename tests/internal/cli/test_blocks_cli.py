@@ -62,7 +62,9 @@ def test_a_class_has_its_static_ports_and_an_instance_has_at_least_those(data):
                         p.description,
                     ), (c["name"], side, name)
             assert "resource" not in static["in"]
-    assert checked == 12, "the eight provider ops, HttpOp, RunsOp, OcrOp and NotifyOp have static ports"
+    assert checked == 13, (
+        "the eight provider ops, HttpOp, RunsOp, OcrOp, NotifyOp and GuardrailOp have static ports"
+    )
 
 
 def test_ports_are_set_per_instance_for_code_graphs_and_branches(data):
