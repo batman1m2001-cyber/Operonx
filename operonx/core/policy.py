@@ -29,13 +29,16 @@ import re
 import sys
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, NamedTuple, Optional, Tuple, Type, Union
+from typing import Any, Callable, NamedTuple, Optional, Tuple, Type, TypedDict, Union
 
 __all__ = [
+    "FAILURE_TYPES",
     "TRANSIENT",
+    "Failed",
     "OpFailed",
     "Retry",
     "Timeout",
+    "failure_type",
     "mark_retried",
     "resource_retry",
     "retry_call",
@@ -171,9 +174,8 @@ class _Transient:
             if found not in self._types:
                 self._types += (found,)
 
-    def __call__(self, error: BaseException) -> bool:
-        if isinstance(error, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
-            return True
+    def added(self, error: BaseException) -> bool:
+        """Is *error* one of the types the project added with :meth:`also`?"""
         if self._names:
             try:
                 self.check()
@@ -181,7 +183,12 @@ class _Transient:
                 from operonx.core.loggings import LOGGER
 
                 LOGGER.error("%s; it is not counted as transient", e)
-        if self._types and isinstance(error, self._types):
+        return bool(self._types) and isinstance(error, self._types)
+
+    def __call__(self, error: BaseException) -> bool:
+        if isinstance(error, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
+            return True
+        if self.added(error):
             return True
         status = _http_status(error)
         if status is not None:
@@ -206,6 +213,136 @@ TRANSIENT: Callable[[BaseException], bool] = _Transient()
 RetryOn = Union[
     Type[BaseException], Tuple[Type[BaseException], ...], Callable[[BaseException], bool]
 ]
+
+#: The nine types of failure (``docs/V2_BLOCK_CONTRACTS.md`` §1.3), the same
+#: for every kind of block. ``failed["type"]`` is one of them.
+FAILURE_TYPES = (
+    "timeout",
+    "transport",
+    "refused",
+    "denied",
+    "limit",
+    "not_found",
+    "conflict",
+    "invalid",
+    "internal",
+)
+
+# gRPC status -> failure type. DEADLINE_EXCEEDED is a timeout, tried first.
+_GRPC_TYPES = {
+    "DEADLINE_EXCEEDED": "timeout",
+    "UNAVAILABLE": "transport",
+    "INTERNAL": "transport",
+    "RESOURCE_EXHAUSTED": "limit",
+    "UNAUTHENTICATED": "denied",
+    "PERMISSION_DENIED": "denied",
+    "NOT_FOUND": "not_found",
+    "ALREADY_EXISTS": "conflict",
+    "ABORTED": "conflict",
+    "INVALID_ARGUMENT": "refused",
+    "FAILED_PRECONDITION": "refused",
+}
+
+# HTTP status -> failure type; any other 4xx is "refused", any 5xx "transport".
+_HTTP_TYPES = {
+    429: "limit",
+    401: "denied",
+    403: "denied",
+    404: "not_found",
+    409: "conflict",
+}
+
+
+def _row(error: BaseException) -> Optional[str]:
+    """The type of *error* itself, by the rows of the map tried from the top;
+    None when no row matches. The same reading :data:`TRANSIENT` does."""
+    if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
+        return "timeout"
+    httpx = sys.modules.get("httpx")
+    openai = sys.modules.get("openai")
+    # A timeout that is also a transport error is a timeout.
+    if httpx is not None and isinstance(error, httpx.TimeoutException):
+        return "timeout"
+    if openai is not None and isinstance(error, openai.APITimeoutError):
+        return "timeout"
+    status = _http_status(error)
+    code = None if status is not None else _grpc_code(error)
+    if code == "DEADLINE_EXCEEDED":
+        return "timeout"
+    if (
+        isinstance(error, ConnectionError)
+        or (status is not None and 500 <= status <= 599)
+        or (httpx is not None and isinstance(error, httpx.TransportError))
+        or (openai is not None and isinstance(error, openai.APIConnectionError))
+        or TRANSIENT.added(error)
+    ):
+        return "transport"
+    if status is not None:
+        if 400 <= status <= 499:
+            return _HTTP_TYPES.get(status, "refused")
+    elif code is not None:
+        found = _GRPC_TYPES.get(code)
+        if found is not None:
+            return found
+    from operonx.core.exceptions import LLMRefusalError, ParserError, ValidatorError
+
+    if isinstance(error, LLMRefusalError):
+        return "refused"
+    if isinstance(error, (ParserError, ValidatorError)):
+        return "invalid"
+    return None
+
+
+def failure_type(error: BaseException) -> str:
+    """Which of :data:`FAILURE_TYPES` *error* is.
+
+    Asked on the failure path only, once an op has given up. The rows are
+    the ones :data:`TRANSIENT` reads (the HTTP status, the gRPC status, the
+    connection errors, ``TRANSIENT.also``), tried from the top. An error that
+    matches none is looked up again through its ``__cause__`` chain: a
+    wrapper (``EmbeddingError``, ``RerankError``) raised ``from`` a timeout
+    is a timeout. Nothing matches: ``"internal"``.
+    """
+    seen = set()
+    while error is not None and id(error) not in seen:
+        try:
+            found = _row(error)
+        except Exception:  # noqa: BLE001 — a strange error is still a failure
+            found = None
+        if found is not None:
+            return found
+        seen.add(id(error))
+        error = error.__cause__
+    return "internal"
+
+
+class Failed(TypedDict):
+    """What an error edge's handler gets as ``failed`` (``block.on_error(handler)``).
+
+    ``type`` is one of :data:`FAILURE_TYPES`; ``message`` the error's text
+    (for ``internal``, ``"TypeName: text"``); ``attempts`` the attempts the
+    op made under its own ``retry=`` (a resource's call retries inside one
+    attempt are not counted); ``block`` the op's name in its graph, as its
+    error record has it; ``kind`` the op's kind of block (``"llm"``).
+    """
+
+    type: str
+    message: str
+    attempts: int
+    block: str
+    kind: Optional[str]
+
+
+def failed_of(error: BaseException, *, attempts: int, block: str, kind: Optional[str]) -> Failed:
+    """The :class:`Failed` value of *error*, which ended op *block*."""
+    found = failure_type(error)
+    text = str(error)
+    name = type(error).__name__
+    if found == "internal" or not text:
+        message = f"{name}: {text}" if text else name
+    else:
+        message = text
+    return Failed(type=found, message=message, attempts=attempts, block=block, kind=kind)
 
 
 def _is_exception_type(value: Any) -> bool:

@@ -39,6 +39,7 @@ _aliases.install()  # operonx.agents / operonx.kb: the separately installed pack
 
 from operonx.core import (
     END,
+    FAILURE_TYPES,
     LOGGER,
     PARENT,
     PENDING,
@@ -47,6 +48,7 @@ from operonx.core import (
     TRANSIENT,
     BranchOp,
     EmitOp,
+    Failed,
     FuncOp,
     GraphOp,
     Interrupt,
@@ -157,6 +159,8 @@ __all__ = [
     "Timeout",
     "TRANSIENT",
     "OpFailed",
+    "Failed",
+    "FAILURE_TYPES",
     "retry_call",
     # What an op body can know about its run
     "RunContext",
