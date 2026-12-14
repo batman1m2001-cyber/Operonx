@@ -1,4 +1,10 @@
-"""DecisionOp — typed questions about a state, answered with probabilities."""
+"""DecisionOp — typed questions about a state, answered with probabilities (kind ``decide``).
+
+``docs/V2_BLOCK_CONTRACTS.md``, ``decide``. Fails with ``timeout``, ``transport``, ``invalid``
+(a reply that is not an answer to the questions asked), and what an HTTP status says
+(``limit``, ``denied``, ``refused``...). The backend retries a 429 or a 5xx itself (the
+resource's ``retry:``); the block is not retried unless asked (``retry=``).
+"""
 
 from typing import Any, Dict, Optional
 
@@ -64,15 +70,23 @@ class DecisionOp(BaseOp):
         """The ports every DecisionOp has (``resource`` too when it is an input)."""
         return {
             "in": {
-                "state": Param(type=(str, dict, list), required=True),
-                "questions": Param(type=dict, required=True),
-                "assets": Param(type=dict, default=None),
+                "state": Param(
+                    type=(str, dict, list), required=True, description="What is asked about"
+                ),
+                "questions": Param(
+                    type=dict, required=True, description="name -> question (System One's form)"
+                ),
+                "assets": Param(
+                    type=dict, default=None, description="Images the state names, by placeholder"
+                ),
             },
             "out": {
-                "answers": Param(type=dict, required=True),
-                "usage": Param(type=dict, default={}),
-                "cost_usd": Param(type=float, default=None),
-                "model_used": Param(type=str, default=None),
+                "answers": Param(
+                    type=dict, required=True, description="name -> answer, with its confidence"
+                ),
+                "usage": Param(type=dict, default={}, description="Tokens in and out"),
+                "cost_usd": Param(type=float, default=None, description="Its cost, if known"),
+                "model_used": Param(type=str, default=None, description="The model that answered"),
             },
         }
 
