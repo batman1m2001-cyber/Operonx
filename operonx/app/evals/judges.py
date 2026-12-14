@@ -38,6 +38,7 @@ import asyncio
 import contextlib
 import inspect
 import json
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple, Union
@@ -478,7 +479,15 @@ class Judge(GraphEvaluator):
         self.include_trace = bool(include_trace)
         self.temperature = float(temperature)
         self.max_retries = int(max_retries)
-        super().__init__(self._build(), name=check_name or f"judge:{name}")
+        with warnings.catch_warnings():
+            # The judge's own graph still uses the llm's deprecated `on_failure="error"`: its
+            # cached verdicts are keyed by the code of `_build`, so that code moves to the error
+            # edge with its next change, not before. Whoever uses a judge is not warned of it.
+            warnings.filterwarnings(
+                "ignore", message=r"LLMOp\(on_failure='error'\)", category=DeprecationWarning
+            )
+            built = self._build()
+        super().__init__(built, name=check_name or f"judge:{name}")
 
     def _check_example(self, ex: Any, name: str, labels: Sequence[str]) -> None:
         if not isinstance(ex, Mapping) or str(ex.get("verdict")) not in labels:

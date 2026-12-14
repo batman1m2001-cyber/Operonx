@@ -9,6 +9,8 @@ streaming, load balancing, fallback chains, and OpenAI Batch API mode.
 import asyncio
 import random
 import re
+import sys
+import warnings
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 from operonx.core import LOGGER
@@ -56,6 +58,17 @@ _LLM_PARAM_KEYS = (
     "user",
 )
 RESERVED_KEYS = frozenset(_LLM_PARAM_KEYS)
+
+
+def _call_site() -> int:
+    """The ``stacklevel`` of the code that built this op, for a warning raised in
+    ``LLMOp.__init__``: the first frame outside the op machinery (``LLMOp.of``, ``@shorthand``)."""
+    frame, level = sys._getframe(1), 1
+    while frame is not None and frame.f_globals.get("__name__", "").startswith(
+        ("operonx.providers.ops", "operonx.core.ops")
+    ):
+        frame, level = frame.f_back, level + 1
+    return level
 
 
 def _mime_from_data_url(url: str) -> Optional[str]:
@@ -483,6 +496,14 @@ class LLMOp(BaseOp):
             raise TypeError(
                 "LLMOp(on_failure='error') requires fields=[...] — the failure is "
                 "reported in the `error` output, which only structured mode has."
+            )
+        if on_failure == "error":
+            warnings.warn(
+                "LLMOp(on_failure='error') and its `error` output are deprecated and will be removed: "
+                "wire a handler with llm.on_error(handler) and read its `failed` "
+                "(type, message)",
+                DeprecationWarning,
+                stacklevel=_call_site(),
             )
         self.on_failure = on_failure
         self.fields = fields
@@ -1115,6 +1136,14 @@ class LLMOp(BaseOp):
                 message=last_error, input_text=last_content or "", format_type=self.parser
             )
         self._record_failure(f"ParserError: {last_error}", failed="invalid")
+        if self.on_failure != "error":  # that one was warned of when the op was built
+            warnings.warn(
+                f"LLMOp {self.name!r}: a reply that does not parse is reported in the `error` "
+                "output, which is deprecated: it will be a failure (`invalid`) that "
+                "stops what depends on the llm. Wire a handler with llm.on_error(handler)",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         field_nones = {f.output_key: None for f in self._extract_fields}
         return {**last_result, **field_nones, "error": last_error}
 
