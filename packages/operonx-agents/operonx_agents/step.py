@@ -157,6 +157,7 @@ class LLMStepOp(BaseOp):
     ]
 
     type = "llm"
+    kind_default = "llm"
 
     def __init__(
         self,

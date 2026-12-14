@@ -42,6 +42,7 @@ class RerankOp(BaseOp):
     __slots__ = ["resource", "backend", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "rerank"
+    kind_default = "rerank"
 
     @classmethod
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:

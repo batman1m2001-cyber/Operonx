@@ -55,6 +55,7 @@ class VectorUpsertOp(VectorStoreOpBase):
     __slots__ = []
 
     type: OpType = "vector-upsert"
+    kind_default = "search"
 
     @classmethod
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:
@@ -122,6 +123,7 @@ class VectorDeleteOp(VectorStoreOpBase):
     __slots__ = []
 
     type: OpType = "vector-delete"
+    kind_default = "search"
 
     @classmethod
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:

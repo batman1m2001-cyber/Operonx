@@ -295,6 +295,7 @@ class LLMOp(BaseOp):
     ]
 
     type: OpType = "llm"
+    kind_default = "llm"
 
     @classmethod
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:

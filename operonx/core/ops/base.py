@@ -405,6 +405,9 @@ class BaseOp(ABC):
         # "ingress" | "egress" | None — this op is where a served graph meets
         # its caller. See door_default.
         "door",
+        # The kind of block this op is (operonx.core.kinds): "llm", "graph",
+        # "transform", ...; None for a marker. See kind_default.
+        "kind",
         # Tuples of names: the project's stores this op reads and writes (a
         # table, a queue, a folder). Declared, never checked by the engine —
         # a project picture draws flow → store → flow from them.
@@ -436,6 +439,13 @@ class BaseOp(ABC):
     # a door and a service needs no list of door names.
     door_default: Optional[str] = None
     _VALID_DOORS = (None, "ingress", "egress")
+
+    # The class's kind of block, one of operonx.core.kinds.KINDS, which lists
+    # the class under it. An instance's `kind` is this, except where the
+    # class says otherwise (a FuncOp door is a "trigger" or a "reply").
+    # None only for a marker (START, END, PARENT). Read by viewers; the
+    # engine never looks at it.
+    kind_default: Optional[str] = None
 
     # Op-level cache stores shared across instances and engines, keyed by the
     # file path for ``cache="path"`` and by the op's scope digest otherwise.
@@ -503,6 +513,7 @@ class BaseOp(ABC):
         if door not in self._VALID_DOORS:
             raise ValueError(f"door must be 'ingress', 'egress' or None, got {door!r}")
         self.door = door
+        self.kind = type(self).kind_default
         self.reads = _normalise_names("reads", reads)
         self.writes = _normalise_names("writes", writes)
 

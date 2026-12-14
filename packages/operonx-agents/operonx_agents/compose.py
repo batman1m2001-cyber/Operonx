@@ -191,6 +191,7 @@ class AgentOp(BaseOp):
     __slots__ = ["agent", "stream", "store", "sessions", "durability"]
 
     type = "agent"
+    kind_default = "agent"
 
     def __init__(
         self,

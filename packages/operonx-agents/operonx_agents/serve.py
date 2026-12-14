@@ -142,6 +142,7 @@ class AgentDoorOp(BaseOp):
     __slots__ = ["agent", "store", "sessions", "deps", "durability", "_lines"]
 
     type = "agent"
+    kind_default = "agent"
 
     def __init__(
         self,

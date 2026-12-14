@@ -60,6 +60,7 @@ class DocFetchOp(BaseOp):
     __slots__ = ["resource", "backend", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "doc-fetch"
+    kind_default = "fetch"
 
     @classmethod
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:

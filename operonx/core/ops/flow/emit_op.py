@@ -49,6 +49,7 @@ class EmitOp(BaseOp):
     """
 
     type: OpType = "emit"
+    kind_default = "reply"
 
     __slots__ = ("channel",)
 

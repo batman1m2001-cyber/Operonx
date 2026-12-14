@@ -598,6 +598,10 @@ def _shape_of(code_fn: Callable) -> _FunctionShape:
     return shape
 
 
+#: A FuncOp's kind by its door (operonx.core.kinds); no door: "transform".
+_DOOR_KINDS = {"ingress": "trigger", "egress": "reply"}
+
+
 class FuncOp(BaseOp):
     """Op that executes a Python function.
 
@@ -624,6 +628,7 @@ class FuncOp(BaseOp):
     """
 
     type: OpType = "code"
+    kind_default = "transform"
 
     __slots__ = ["code_fn", "source"]
 
@@ -669,6 +674,8 @@ class FuncOp(BaseOp):
 
         # Gọi super().__init__ không truyền inputs/outputs
         super().__init__(**kwargs)
+        # A door is the kind a served graph meets its caller with.
+        self.kind = _DOOR_KINDS.get(self.door, self.kind)
 
         # Merge parsed schema with user-provided (handles {"*": PARENT} wildcard)
         self._init_io(parsed_inputs, parsed_outputs, inputs, outputs)

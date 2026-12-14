@@ -173,6 +173,7 @@ class VectorSearchOp(VectorStoreOpBase):
     __slots__ = []
 
     type: OpType = "vector-search"
+    kind_default = "search"
 
     @classmethod
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:

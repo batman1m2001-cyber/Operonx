@@ -131,6 +131,7 @@ class GraphOp(BaseOp):
     ]
 
     type: OpType = "graph"
+    kind_default = "graph"
 
     # ═══════════════════════════════════════════════════════════════════
     # 1. DEFINE — build the graph structure

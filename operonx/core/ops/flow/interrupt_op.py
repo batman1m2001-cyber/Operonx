@@ -78,6 +78,7 @@ class InterruptOp(BaseOp):
     """
 
     type: OpType = "interrupt"
+    kind_default = "human"
 
     __slots__ = ("timeout",)
 

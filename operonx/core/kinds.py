@@ -1,0 +1,323 @@
+"""The closed set of block kinds (operonx 2, ``docs/V2_BLOCKS_PLAN.md`` §1).
+
+A node of a graph is exactly one kind: the role it plays. This module is the
+one table of them: for each kind its tier, verbs, resource category (the 1.57
+one and the v2 one), the kinds it is built on, a one-line description, and
+the op classes that are of it, as dotted names (strings, so the core does not
+import ``operonx-agents``).
+
+An op class says its own kind too (``BaseOp.kind_default``; a ``FuncOp`` sets
+``kind`` per instance from its door). The tests check that the two agree.
+``operonx blocks --json`` prints this table with each class's ports.
+
+Nothing here changes how anything runs: the ``OpType`` literal, each op's
+``type`` and the resource categories stay as they are in 1.x.
+"""
+
+from __future__ import annotations
+
+import importlib
+from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
+
+__all__ = [
+    "KINDS",
+    "REMOVED_OP_TYPES",
+    "TIERS",
+    "Kind",
+    "KindClass",
+    "get_kind",
+    "resolve_class",
+]
+
+#: ``primitive``: touches the world through one resource. ``composite``: has a
+#: meaning of its own and is built on other kinds. ``plain``: names no resource.
+TIERS = ("primitive", "composite", "plain")
+
+#: ``OpType`` entries that no class has: not in the registry.
+REMOVED_OP_TYPES = ("data", "lambda", "prompt", "doc-processor", "default", "tool-executor", "mcp")
+
+
+@dataclass(frozen=True)
+class KindClass:
+    """An op class of a kind. ``verbs`` is ``None`` when it covers all the kind's."""
+
+    name: str
+    verbs: Optional[Tuple[str, ...]] = None
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One kind of block."""
+
+    name: str
+    tier: str
+    verbs: Tuple[str, ...]
+    description: str
+    #: The v2 resource category (``None`` for a plain kind).
+    resource_category: Optional[str] = None
+    #: The 1.57 categories it reads today (``embedding`` for ``embed``).
+    category_1x: Tuple[str, ...] = ()
+    built_on: Tuple[str, ...] = ()
+    classes: Tuple[KindClass, ...] = ()
+
+    @property
+    def status(self) -> str:
+        """``built`` when some class is of this kind, else ``planned``."""
+        return "built" if self.classes else "planned"
+
+    def class_verbs(self, cls: KindClass) -> Tuple[str, ...]:
+        return self.verbs if cls.verbs is None else cls.verbs
+
+
+_CORE = "operonx.core.ops"
+_PROV = "operonx.providers.ops"
+_AGENTS = "operonx_agents"
+_FUNC = f"{_CORE}.transform.func_op.FuncOp"
+
+KINDS: Tuple[Kind, ...] = (
+    # Doors
+    Kind(
+        "trigger",
+        "plain",
+        ("http", "websocket", "webhook", "schedule", "queue"),
+        "What starts a run and hands it its input, or gives a running graph its items.",
+        classes=(KindClass(_FUNC, ("http", "websocket", "webhook")),),
+    ),
+    Kind(
+        "reply",
+        "plain",
+        ("whole", "stream"),
+        "The answer to whoever started the run.",
+        classes=(
+            KindClass(_FUNC),
+            KindClass(f"{_CORE}.flow.emit_op.EmitOp", ("stream",)),
+        ),
+    ),
+    Kind(
+        "notify",
+        "composite",
+        ("send",),
+        "Tells a person or a system outside, one way; the graph does not use the answer.",
+        resource_category="notify",
+        built_on=("http", "queue"),
+    ),
+    # Models
+    Kind(
+        "llm",
+        "primitive",
+        ("complete", "stream"),
+        "Text in, text or parsed fields out.",
+        resource_category="llm",
+        category_1x=("llm",),
+        classes=(
+            KindClass(f"{_PROV}.llm.LLMOp"),
+            KindClass(f"{_AGENTS}.step.LLMStepOp", ("complete",)),
+        ),
+    ),
+    Kind(
+        "embed",
+        "primitive",
+        ("embed",),
+        "Texts to vectors.",
+        resource_category="embed",
+        category_1x=("embedding",),
+        classes=(KindClass(f"{_PROV}.embedding.EmbeddingOp"),),
+    ),
+    Kind(
+        "rerank",
+        "primitive",
+        ("rerank",),
+        "Orders documents by how well they answer a query.",
+        resource_category="rerank",
+        category_1x=("reranking",),
+        classes=(KindClass(f"{_PROV}.rerank.RerankOp"),),
+    ),
+    Kind(
+        "decide",
+        "primitive",
+        ("decide",),
+        "A trained model that classifies or scores; no free text out.",
+        resource_category="decide",
+        category_1x=("decision",),
+        classes=(KindClass(f"{_PROV}.decision.DecisionOp"),),
+    ),
+    Kind(
+        "speech",
+        "primitive",
+        ("stt", "tts", "vad"),
+        "Audio to text, text to audio, and finding speech in audio.",
+        resource_category="speech",
+    ),
+    Kind(
+        "ocr",
+        "primitive",
+        ("read",),
+        "An image or a page to text.",
+        resource_category="ocr",
+    ),
+    Kind(
+        "agent",
+        "composite",
+        ("run",),
+        "A model that picks its own steps among a closed list of tools.",
+        resource_category="agent",
+        built_on=("llm", "memory"),
+        classes=(
+            KindClass(f"{_AGENTS}.compose.AgentOp"),
+            KindClass(f"{_AGENTS}.serve.AgentDoorOp"),
+        ),
+    ),
+    # Retrieval
+    Kind(
+        "search",
+        "primitive",
+        ("search", "upsert", "delete"),
+        "Finds by likeness in a vector index, and writes to it.",
+        resource_category="vector",
+        category_1x=("vector_store",),
+        classes=(
+            KindClass(f"{_PROV}.vector_search.VectorSearchOp", ("search",)),
+            KindClass(f"{_PROV}.vector_write.VectorUpsertOp", ("upsert",)),
+            KindClass(f"{_PROV}.vector_write.VectorDeleteOp", ("delete",)),
+        ),
+    ),
+    Kind(
+        "fetch",
+        "primitive",
+        ("fetch",),
+        "Documents kept for retrieval, by their ids.",
+        resource_category="doc",
+        category_1x=("doc_store",),
+        classes=(KindClass(f"{_PROV}.doc_fetch.DocFetchOp"),),
+    ),
+    # Data
+    Kind(
+        "store",
+        "primitive",
+        ("read", "write"),
+        "The project's own records, read and written by named operations.",
+        resource_category="store",
+    ),
+    Kind(
+        "cache",
+        "primitive",
+        ("get", "set", "drop"),
+        "A value that may be lost and has a time to live.",
+        resource_category="cache",
+    ),
+    Kind(
+        "blob",
+        "primitive",
+        ("put", "get", "list", "drop"),
+        "Bytes: a file, a recording, an export.",
+        resource_category="blob",
+    ),
+    Kind(
+        "queue",
+        "primitive",
+        ("publish", "consume"),
+        "Hands work to another graph, or takes a message inside a run.",
+        resource_category="queue",
+    ),
+    Kind(
+        "memory",
+        "composite",
+        ("recall", "keep", "forget"),
+        "What an agent keeps between runs.",
+        resource_category="memory",
+        built_on=("store", "embed", "search"),
+    ),
+    Kind(
+        "session",
+        "composite",
+        ("get", "set"),
+        "State shared by the blocks of one run and gone when it ends.",
+        resource_category="session",
+        built_on=("cache",),
+    ),
+    # Outside
+    Kind(
+        "http",
+        "primitive",
+        ("call",),
+        "Calls an API the project does not own, and uses the answer.",
+        resource_category="http",
+    ),
+    Kind(
+        "tool",
+        "primitive",
+        ("call",),
+        "A tool served by something outside: an MCP server.",
+        resource_category="tool",
+    ),
+    # Control
+    Kind(
+        "branch",
+        "plain",
+        ("route",),
+        "Chooses the path.",
+        classes=(KindClass(f"{_CORE}.flow.branch_op.BranchOp"),),
+    ),
+    Kind("map", "plain", ("each",), "One graph or block per item of a list."),
+    Kind(
+        "graph",
+        "plain",
+        ("run",),
+        "A graph of blocks, run as one node.",
+        classes=(KindClass(f"{_CORE}.graph.graph_op.GraphOp"),),
+    ),
+    Kind(
+        "human",
+        "plain",
+        ("ask", "approve"),
+        "Waits for a person's answer.",
+        classes=(KindClass(f"{_CORE}.flow.interrupt_op.InterruptOp"),),
+    ),
+    # Guard
+    Kind("check", "plain", (), "A rule on the data: yes or no, and why."),
+    Kind(
+        "guardrail",
+        "composite",
+        (),
+        "A safety rule on text, in or out.",
+        resource_category="guard",
+        built_on=("check", "decide", "llm"),
+    ),
+    Kind(
+        "auth",
+        "composite",
+        (),
+        "Who may call, and the token to call out with.",
+        resource_category="auth",
+        category_1x=("keycloak", "oauth2"),
+        built_on=("http",),
+    ),
+    # Pure
+    Kind(
+        "transform",
+        "plain",
+        (),
+        "Plain code between blocks: shapes data, computes, formats.",
+        classes=(KindClass(_FUNC),),
+    ),
+)
+
+_BY_NAME: Dict[str, Kind] = {k.name: k for k in KINDS}
+
+
+def get_kind(name: str) -> Kind:
+    """The kind called ``name``; ``KeyError`` for a name that is not one."""
+    return _BY_NAME[name]
+
+
+def resolve_class(dotted: str) -> Optional[type]:
+    """The class a dotted name names; ``None`` when its package is not installed."""
+    module, _, name = dotted.rpartition(".")
+    try:
+        mod = importlib.import_module(module)
+    except ModuleNotFoundError as exc:
+        if exc.name and module.startswith(exc.name):
+            return None  # the package itself is missing, not something it imports
+        raise
+    return getattr(mod, name)

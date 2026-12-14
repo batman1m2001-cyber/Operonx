@@ -38,6 +38,7 @@ class BranchOp(BaseOp):
     """
 
     type: OpType = "branch"
+    kind_default = "branch"
 
     show_keys_default = ("target",)
 

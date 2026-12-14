@@ -33,6 +33,7 @@ class EmbeddingOp(BaseOp):
     __slots__ = ["resource", "backend", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "embedding"
+    kind_default = "embed"
 
     @classmethod
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:
