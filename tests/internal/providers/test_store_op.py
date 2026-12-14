@@ -307,7 +307,10 @@ def test_the_store_kind_is_built_and_lists_its_class():
     assert kind["status"] == "built"
     assert kind["resource_category"] == "store"
     assert kind["verbs"] == ["read", "write"]
-    assert [c["name"] for c in kind["classes"]] == ["operonx.providers.ops.store.StoreOp"]
+    assert [c["name"] for c in kind["classes"]] == [
+        "operonx.providers.ops.store.StoreOp",
+        "operonx.app.jobs.runs.RunsOp",  # the read of a job's record, `runs:<job>` (step 5b)
+    ]
     assert kind["classes"][0]["ports"] is None  # an operation's ports are its own
 
 
