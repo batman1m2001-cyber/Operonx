@@ -233,9 +233,9 @@ def fall_back(failed: Failed) -> dict:
 
 `attempts` counts the op's own `retry=` attempts. A handled failure is
 still in `"$errors"` (with `handled`), and does not fail an
-`errors="raise"` run. A structured `LLMOp` with an error edge raises its
-parse or validator failure (`ParserError`, `ValidatorError`: `invalid`)
-instead of returning `error`, and ignores `on_failure=`.
+`errors="raise"` run. A structured `LLMOp` raises its parse or validator
+failure (`ParserError`, `ValidatorError`: `invalid`) like any op; it has
+no `error` output and no `on_failure=` (removed in operonx 2).
 
 The op's own `BaseOp.run` catches the exception; it is the only handler
 that does. It logs it with the traceback, writes the text to the op's
@@ -268,11 +268,9 @@ out["$errors"]   # {"engine.parse": {"type": "ValueError", "count": 1, "first_ct
   ran, so the failed trace node is `f"{op}#{first_ctx}"`. The full
   traceback, operonx frames included, stays in the trace node and the
   per-context `error` cell.
-- A structured `LLMOp` (`fields=`) that fails returns `error` instead of
-  raising, so its node is `ok`; it records itself in `"$errors"` all the
-  same (`type` `"ParserError"`, or the exception's class under
-  `on_failure="error"`). Otherwise only the next step's `PromptError` on
-  the `None` fields would show.
+- A structured `LLMOp` (`fields=`) whose reply does not parse raises
+  (`ParserError` / `ValidatorError`), so it is recorded like any op's
+  failure and the steps after it do not run.
 - The trace carries the same records (`trace.errors`), and
   `trace.status` is `"error"` when a node failed or a record exists; the
   local consumer writes both into `meta.json` (`status`, `errors`).

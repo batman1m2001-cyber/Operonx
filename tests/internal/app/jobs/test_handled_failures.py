@@ -1,14 +1,14 @@
 """A failure the graph handles does not fail the item, the request or the run.
 
-`LLMOp(on_failure="error")` declares a step's output optional, and an error
-edge (`op.on_error`) declares where a failure goes. Both were still read as
-the run's failure: `"$errors"` carried the record, and a `Job` marked the
-item `failed` from it — sentiment's soften step timed out, its verdict was
-kept by the graph, and the call was written as `{"error": ...}` anyway.
+An error edge (`op.on_error`) declares where a failure goes — for an llm
+step whose output is optional too. It was still read as the run's failure:
+`"$errors"` carried the record, and a `Job` marked the item `failed` from it —
+sentiment's soften step timed out, its verdict was kept by the graph, and the
+call was written as `{"error": ...}` anyway.
 
 The record stays (`handled: true`): handled is not hidden. Everything that
-decides "failed" reads `unhandled(errors)` instead. A parse failure is not
-handled — left unchecked it reads as "no" — and still fails the item.
+decides "failed" reads `unhandled(errors)` instead. A parse failure with no
+handler is not handled and still fails the item.
 """
 
 import asyncio
@@ -71,12 +71,16 @@ def test_the_handled_record_stays_on_the_run():
     assert unhandled(out["$errors"]) == {}
 
 
-def _llm_graph(**kwargs):
+def _llm_graph(optional=False, **kwargs):
     from operonx.providers.ops import LLMOp
 
     @op
-    def carry_on(summary=None, error=None) -> dict:
-        return {"result": {"summary": summary, "error": (error or "").split(":")[0] or None}}
+    def carry_on(summary=None) -> dict:
+        return {"result": {"summary": summary, "error": None}}
+
+    @op
+    def without_it(error=None) -> dict:
+        return {"result": {"summary": None, "error": (error or "").split(":")[0] or None}}
 
     with GraphOp(name="chain") as g:
         ex = LLMOp.of(
@@ -87,8 +91,12 @@ def _llm_graph(**kwargs):
             text=PARENT["text"],
             **kwargs,
         )
-        go = carry_on(summary=ex["summary"], error=ex["error"])
+        go = carry_on(summary=ex["summary"])
         START >> ex >> go >> END
+        if optional:
+            skip = without_it()
+            ex.on_error(skip)
+            skip >> END
     return g
 
 
@@ -109,7 +117,7 @@ def test_an_optional_llm_step_that_fails_keeps_the_item_ok(tmp_path):
         raise TimeoutError("exceeded 90s after 2 attempts")
 
     with patch.object(LLMOp, "_call_once", boom):
-        run = _run_job(_llm_graph(on_failure="error"), tmp_path, ["unused"])
+        run = _run_job(_llm_graph(optional=True), tmp_path, ["unused"])
     assert run.status == "ok" and run.counts.get("failed", 0) == 0
     assert run.results["x"] == {"result": {"summary": None, "error": "TimeoutError"}}
 

@@ -116,8 +116,8 @@ class TestStructuredEntry:
 
 
 class TestStructuredLLMFailure:
-    """p1 edge C: extraction fails, the next templated step raises
-    `PromptError`; the cause — the parse failure — must be in `$errors`."""
+    """p1 edge C: extraction fails. The parse failure fails the llm (operonx 2), so
+    it is the run's one `$errors` entry and the next templated step never runs."""
 
     def _run(self, responses, **ex_kwargs):
         from operonx.providers.ops import LLMOp
@@ -128,6 +128,7 @@ class TestStructuredLLMFailure:
             mock_cls.instance.return_value = mock_hub
             with GraphOp(name="chain") as g:
                 ex = LLMOp.of(
+                    name="ex",
                     resource="mock",
                     prompt={"user": "{text}"},
                     fields=["urgency: int", "summary: str"],
@@ -144,26 +145,31 @@ class TestStructuredLLMFailure:
                 START >> ex >> dr >> END
             return asyncio.run(Operon(g).run(inputs={"text": "ticket"}))
 
+    @staticmethod
+    def _entry(out):
+        (key,) = out["$errors"]  # the llm's own failure; the step after it never ran
+        assert key.endswith(".ex"), key
+        return out["$errors"][key]
+
     def test_parse_failure_lands_in_errors(self):
         out = self._run(["not json at all"])
-        entry = out["$errors"]["chain.ex"]
-        assert entry["type"] == "ParserError"
-        assert entry["message"].startswith("ParserError: Parse error (json)")
+        entry = self._entry(out)
+        assert entry["type"] == "ParserError" and entry["failed"] == "invalid"
+        assert "Parse error (json)" in entry["message"]
         assert entry["count"] == 1
         assert entry["first_ctx"] == "main"
-        # The op's `error` output is unchanged, and is where the text came from.
-        assert entry["message"] == f"ParserError: {out['$state']['chain.ex', 'error']}"
+        assert "handled" not in entry
 
-    def test_a_hard_failure_reported_as_error_lands_in_errors(self):
+    def test_a_hard_failure_lands_in_errors(self):
         from operonx.providers.ops import LLMOp
 
         async def boom(self, params):
             raise ConnectionError("gateway down")
 
         with patch.object(LLMOp, "_call_once", boom):
-            out = self._run(["unused"], on_failure="error")
-        entry = out["$errors"]["chain.ex"]
-        assert entry["type"] == "ConnectionError"
+            out = self._run(["unused"])
+        entry = self._entry(out)
+        assert entry["type"] == "ConnectionError" and entry["failed"] == "transport"
         assert "gateway down" in entry["message"]
 
     def test_success_records_nothing(self):

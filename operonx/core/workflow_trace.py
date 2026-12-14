@@ -75,9 +75,8 @@ SUBGRAPH = "subgraph"
 
 def unhandled(errors: Optional[Dict[str, Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
     """The records of *errors* (``handle.errors``, a run's ``"$errors"``)
-    that fail the run: every one but those the graph handled — an
-    ``LLMOp(on_failure="error")`` hard failure, a failure an error edge
-    took. A job's item, a served request, a judge and a trace's status all
+    that fail the run: every one but those the graph handled — a failure
+    an error edge took. A job's item, a served request, a judge and a trace's status all
     decide "failed" from this, never from ``errors`` itself."""
     return {
         op: r for op, r in (errors or {}).items() if not (isinstance(r, dict) and r.get("handled"))

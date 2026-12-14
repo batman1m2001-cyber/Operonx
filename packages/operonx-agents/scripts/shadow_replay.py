@@ -150,7 +150,7 @@ async def main(args) -> None:
                 if arm == "control":
                     out = await eng_c.run({"system": t["system"], "user": t["user"]})
                     row["control"] = out.get("intent")
-                    row["control_error"] = bool(out.get("$errors")) or out.get("error")
+                    row["control_error"] = bool(out.get("$errors"))
                 else:
                     out = await eng_s.run(
                         {"system": t["system"], "user": t["user"], "allowed": t["allowed"]}

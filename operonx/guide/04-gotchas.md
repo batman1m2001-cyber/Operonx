@@ -47,9 +47,9 @@ asyncio.run(main())
 
 An op raising inside a subgraph stops the ops after the subgraph too, and
 `$errors` gets a `"<graph>.<sub>"` entry (`type` `"SubgraphError"`) naming
-the op that raised. A structured `LLMOp` step that fails returns `error`
-rather than raising, and is in `$errors` too (`type` `"ParserError"`), so
-the cause shows beside whatever failed downstream of it.
+the op that raised. A structured `LLMOp` step whose reply does not parse
+fails like any op (`type` `"ParserError"` or `"ValidatorError"`, `failed`
+`invalid`); it has no `error` output.
 
 `handle.errors` is the same dict on a started run. Over HTTP a failed run
 is a `500 {"error": "the graph produced no output", "trace_id": ...}`; the

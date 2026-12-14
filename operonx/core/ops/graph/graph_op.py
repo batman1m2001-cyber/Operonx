@@ -644,14 +644,6 @@ class GraphOp(BaseOp):
         self._err_adj = {src: tuple(routes) for src, routes in err_adj.items()}
         for name, child in self._ops.items():
             child._error_routes = name in err_adj
-            if child._error_routes and getattr(child, "on_failure", None) == "error":
-                # LLMOp's deprecated way of not failing; the error edge wins.
-                LOGGER.warning(
-                    "Graph %s: %s has on_failure='error' and an error edge; "
-                    "on_failure= is ignored, its failures go to the handler",
-                    self.name,
-                    name,
-                )
 
         # ── Phase 2: stream-context ready counts per generator ────────────────────
         # When generator G emits frame [0], downstream ops run in a new stream ctx,
@@ -909,7 +901,7 @@ class GraphOp(BaseOp):
                 continue
             record = state._op_errors.get(child.full_name)
             if record is not None and record.get("handled"):
-                continue  # on_failure="error", an error edge: the graph carried on
+                continue  # an error edge took it: the graph carried on
             for ctx, err in cells[idx].items():
                 if err is not None and ctx[:n] == context_id:
                     failed.append(child.full_name)

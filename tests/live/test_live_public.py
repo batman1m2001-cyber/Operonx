@@ -169,12 +169,13 @@ class TestCallableValidator:
                 "max_tokens": 64,
             }
         )
-        assert result.get("error") is None, result.get("error")
+        assert "error" not in result
         assert isinstance(result["answer"], str) and result["answer"]
 
     async def test_a_rejecting_validator_surfaces_an_error(self, live_hub, require_key):
         """The other half of the contract: a predicate that never passes
-        must exhaust the semantic retries and report, not hang or crash."""
+        must exhaust the semantic retries and fail the op, not hang."""
+        from operonx.core.exceptions import ValidatorError
         from operonx.core.registry import ResourceHub
         from operonx.providers.ops.llm import LLMOp
 
@@ -190,17 +191,16 @@ class TestCallableValidator:
             name="live_probe_reject",
         )
         op._ensure_initialized()
-        result = await op._structured_generate(
-            {
-                "messages": [
-                    {"role": "system", "content": 'Reply ONLY with JSON: {"answer": "x"}'},
-                    {"role": "user", "content": "Say x."},
-                ],
-                "max_tokens": 32,
-            }
-        )
-        assert result.get("error") is not None
-        assert "rejected the parsed output" in result["error"]
+        with pytest.raises(ValidatorError, match="rejected the parsed output"):
+            await op._structured_generate(
+                {
+                    "messages": [
+                        {"role": "system", "content": 'Reply ONLY with JSON: {"answer": "x"}'},
+                        {"role": "user", "content": "Say x."},
+                    ],
+                    "max_tokens": 32,
+                }
+            )
 
 
 class TestResourceHubAlias:

@@ -81,7 +81,7 @@ def _first_error(trace: Any, handle: Any = None) -> Optional[str]:
     without the second look its item was recorded ``empty``.
     """
     errors = getattr(handle, "errors", None) or getattr(trace, "errors", None) or {}
-    # a failure the graph handled (on_failure="error", an error edge) is in
+    # a failure the graph handled (an error edge took it) is in
     # the record and the trace, but it is not the item's failure
     handled = set(errors) - set(unhandled(errors))
     for node in getattr(trace, "nodes", None) or ():

@@ -368,5 +368,5 @@ class TestLLMOpThroughTheHub:
                 "max_tokens": 64,
             }
         )
-        assert result.get("error") is None, result.get("error")
+        assert "error" not in result
         assert isinstance(result["answer"], str) and result["answer"]

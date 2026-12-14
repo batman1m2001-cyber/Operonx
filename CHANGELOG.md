@@ -28,10 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameter named `failed` starts to receive this value.** The `"$errors"` entry and
   the op's trace node gain one key, `failed`, with the type; no other key changes.
   With no handler wired a run behaves as before.
-- **`LLMOp` with an error edge** raises its parse failure (`ParserError`) or
-  validator failure (`ValidatorError`) after `max_retries`, and the handler gets
-  `invalid`; `on_failure=` is then ignored, with a warning when the graph is built.
-  With no handler nothing changes (the fields are `None`, `error` is set).
+- **`LLMOp`** raises its parse failure (`ParserError`) or validator failure
+  (`ValidatorError`) after `max_retries`: a handler wired with `op.on_error` gets
+  `invalid`; with none, the run's `errors=` setting takes it, as any op's failure
+  (see Removed: `on_failure=` and the `error` output).
 - **The project as one tree: `@operon`, `ServiceOp`, `JobOp`** (operonx 2, step 3;
   `operonx.app`). An `@operon` function holds the project's entries: `ServiceOp(...)`
   takes what `Service()` takes (and `uses=[...]`, kept for the picture, never run),
@@ -245,11 +245,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The 1.57 resource categories** `embedding:`, `reranking:`, `decision:`,
   `vector_store:`, `doc_store:`, `keycloak:`, `oauth2:`: read through 2.x, one
   warning per name.
-- **`LLMOp(on_failure=...)` and its `error` output.** Wire a handler with
-  `op.on_error(handler)` and read `failed`. Both are removed in operonx 2.
-  `on_failure="error"` now warns (`DeprecationWarning`) when the block is built, and a
-  reply that does not parse, with no handler wired, warns when it is put in `error`.
-  The library's own judges are not warned about.
 - **`@X.reads` / `@X.writes` on a `Store` with no `resource=`**, the 1.x mark: it
   still returns the function unchanged, and `touched_by`, the IR's threads and lint C21
   read it as before. One `DeprecationWarning` for each such store. Kept through 2.x.
@@ -267,6 +262,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`LLMOp(on_failure=...)` and the llm's `error` output.** A hard failure, a reply
+  that does not parse and a validator rejection are failures of the op like any
+  other (typed `invalid`, `timeout`, ... by `operonx.core.policy`): the handler wired
+  with `llm.on_error(handler)` gets it (read `failed`), or with none the run's
+  `errors=` setting does, and the steps after the llm do not run. Passing
+  `on_failure=` raises a `TypeError` that says this. `llm["error"]` now reads the
+  op's own error cell, as on any op. The judges (`judge`, `llm_judge`, `pairwise`)
+  report such a failure from the run's `"$errors"` (`"grade: ValidatorError: ..."`);
+  their version changes, so cached verdicts are judged again.
 - **`Operon.serve()`**, the one-endpoint form. A service is declared: `ServiceOp` in
   an `@operon`, or `Service` in an `Application`.
 - **`Service(session=...)`**: it was only printed. A websocket is one run per

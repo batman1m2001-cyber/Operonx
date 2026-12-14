@@ -787,6 +787,8 @@ PROMPT = "Did the agent read a 16-digit card number?\n{transcript}\nAnswer <resu
 
 
 # The 1.57 way (src/cases/card_number/graph.py): seven ops, an exit constant, a `parsed` node.
+# Kept as written there. Since operonx 2 the llm has no `error` output (`verify["error"]` reads
+# the op's own error cell) and a reply that does not parse fails the llm before `parsed` runs.
 
 
 @op
@@ -997,14 +999,15 @@ async def test_qc_snatcher_card_number_with_checks_gives_the_same_verdict(
 
 
 async def test_qc_snatcher_card_number_a_reply_that_does_not_parse(card_hub):
-    """The parse-failure path. 1.57's ``parsed`` node raises, so with ``errors="raise"`` the run
-    fails; in v2 the llm's error edge takes it as ``invalid``: no verdict, the reason given, the
-    failure recorded as handled. The model is asked as often on both."""
+    """The parse-failure path. In the 1.57 graph the llm itself now fails (operonx 2; 1.57's
+    ``parsed`` node raised), so with ``errors="raise"`` the run fails; in v2 the llm's error edge
+    takes it as ``invalid``: no verdict, the reason given, the failure recorded as handled. The
+    model is asked as often on both."""
     from operonx.core.policy import OpFailed
 
     conversation = _conversation(AGENT_16)
     hub = card_hub("no tags here, just prose")
-    with pytest.raises(OpFailed, match="did not parse"):
+    with pytest.raises(OpFailed, match=r"verify_card_number_157\.verify failed"):
         await _run(verify_card_number_157, conversation=conversation)
     old_calls = len(hub.get("llm:card").calls)
     new = await _run(verify_card_number_v2, conversation=conversation)

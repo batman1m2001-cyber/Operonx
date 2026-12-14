@@ -423,8 +423,7 @@ class MemoryState:
           trace's ctx: the failed execution's trace ``op_id`` is
           ``f"{op}#{first_ctx}"``. ``None`` when the caller had no ctx.
         * ``handled`` — present (``True``) when the graph declared what
-          the failure does: an ``LLMOp(on_failure="error")`` hard failure,
-          or a failure an error edge (``op.on_error``) takes. It is still
+          the failure does: a failure an error edge (``op.on_error``) takes. It is still
           recorded, so it is seen; it does not fail the run
           (:func:`unhandled`). One unhandled failure of the op clears it.
         * ``http_status`` — present when the exception carries an

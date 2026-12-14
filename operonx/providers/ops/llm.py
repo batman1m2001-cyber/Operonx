@@ -9,8 +9,6 @@ streaming, load balancing, fallback chains, and OpenAI Batch API mode.
 import asyncio
 import random
 import re
-import sys
-import warnings
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 from operonx.core import LOGGER
@@ -21,8 +19,6 @@ from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, should_emit_for_channel, split_shorthand_kwargs
 from operonx.core.policy import _http_status, resource_retry, retry_call
 from operonx.core.registry.resource_hub import ResourceHub, invalidate_token, refresh_token
-from operonx.core.runtime import _current_ctx
-from operonx.core.states._scratch_var import _current_state_var
 from operonx.core.utils.common import Param
 from operonx.providers.llms.base import normalize_tool_call
 from operonx.providers.ops._runtime_resource import RESOURCE_PARAM, per_call, take_resource
@@ -60,15 +56,11 @@ _LLM_PARAM_KEYS = (
 RESERVED_KEYS = frozenset(_LLM_PARAM_KEYS)
 
 
-def _call_site() -> int:
-    """The ``stacklevel`` of the code that built this op, for a warning raised in
-    ``LLMOp.__init__``: the first frame outside the op machinery (``LLMOp.of``, ``@shorthand``)."""
-    frame, level = sys._getframe(1), 1
-    while frame is not None and frame.f_globals.get("__name__", "").startswith(
-        ("operonx.providers.ops", "operonx.core.ops")
-    ):
-        frame, level = frame.f_back, level + 1
-    return level
+_NO_ON_FAILURE = (
+    "LLMOp(on_failure=...) and the llm's `error` output were removed in operonx 2: a hard, "
+    "parse or validator failure is a failure of the op. Wire a handler with "
+    "llm.on_error(handler) and read its `failed`, or let the run's errors= setting take it."
+)
 
 
 def _mime_from_data_url(url: str) -> Optional[str]:
@@ -99,10 +91,8 @@ def _content_to_text(content: Any) -> str:
 
     The failure is worth describing because it looks like nothing. The
     model answers correctly, the call returns 200, and parsing dies on
-    `'list' object has no attribute 'strip'`. That error becomes the
-    op's `error` field while `result` goes None, so a graph downstream
-    sees a well-formed "nothing found" and carries on. A scanner that
-    flagged a violation reads as a clean call.
+    `'list' object has no attribute 'strip'`, so a correct answer fails
+    the op as a reply that does not parse.
 
     Blocks without text — reasoning signatures, refusals, tool
     payloads — are dropped rather than stringified: they are not the
@@ -301,7 +291,6 @@ class LLMOp(BaseOp):
         "validators",
         "max_retries",
         "retry_hint",
-        "on_failure",
         "_extract_fields",
         "_dynamic",
         "_bound",
@@ -314,7 +303,7 @@ class LLMOp(BaseOp):
     def static_ports(cls) -> Dict[str, Dict[str, Param]]:
         """The ports every LLMOp has: the sampling knobs in, the answer out.
         An instance adds its template variables, one output per ``fields=``
-        entry (and ``error`` with them), and ``resource`` when it is an input."""
+        entry, and ``resource`` when it is an input."""
         return {
             "in": {
                 "prompt": Param(type=(str, dict), default=None),
@@ -367,7 +356,6 @@ class LLMOp(BaseOp):
         validators: Optional["Validators"] = None,
         max_retries: int = 0,
         retry_hint: bool = True,
-        on_failure: str = "raise",
         inputs: Dict[str, Any] = None,
         outputs: Dict[str, Any] = None,
         **kwargs: Any,
@@ -411,27 +399,19 @@ class LLMOp(BaseOp):
                 cannot state. A callable that raises counts as a rejection,
                 not a crash.
             max_retries: Max **semantic** retries when the parser or validators
-                report an error. Default 0 (no retry — first parse failure
-                surfaces as ``error`` in the output). Transport failures are
+                report an error. Default 0 (no retry — the first parse failure
+                fails the op). Transport failures are
                 handled separately by ``_call_with_retry``, driven by the
                 resource's own ``max_retries``, and are NOT counted here.
             retry_hint: When True (default) and retrying, append the previous
                 LLM response and a "that failed — <error>, try again" user turn
                 so the model sees what went wrong.
-            on_failure: Deprecated, with the ``error`` output; both go in
-                operonx 2 (step 5): wire a handler with ``op.on_error(handler)``
-                and read its ``failed``. What a **hard** failure does once
-                retries and ``fallback`` are spent — a timeout, a transport
-                error, a refusal. ``"raise"`` (default) fails the op.
-                ``"error"`` returns what a parse failure returns: every field
-                ``None`` and ``error`` set — for a step whose output is
-                optional, so a downstream op can carry on without it.
-                Requires ``fields``. Ignored when the op has an error edge:
-                the failure raises and the handler gets it.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp.
         """
+        if "on_failure" in kwargs:
+            raise TypeError(_NO_ON_FAILURE)
         kwargs.setdefault("bound", "io")
         super().__init__(**kwargs)
 
@@ -490,22 +470,6 @@ class LLMOp(BaseOp):
                 f"to {resource[0]!r} and the rest of the list and ratios= would be "
                 f"ignored. Pass resource={resource[0]!r}, or one batch op per resource."
             )
-        if on_failure not in ("raise", "error"):
-            raise ValueError(f"on_failure is 'raise' or 'error', got {on_failure!r}")
-        if on_failure == "error" and not fields:
-            raise TypeError(
-                "LLMOp(on_failure='error') requires fields=[...] — the failure is "
-                "reported in the `error` output, which only structured mode has."
-            )
-        if on_failure == "error":
-            warnings.warn(
-                "LLMOp(on_failure='error') and its `error` output are deprecated and will be removed: "
-                "wire a handler with llm.on_error(handler) and read its `failed` "
-                "(type, message)",
-                DeprecationWarning,
-                stacklevel=_call_site(),
-            )
-        self.on_failure = on_failure
         self.fields = fields
         self.parser = parser
         self.validators = validators
@@ -540,19 +504,19 @@ class LLMOp(BaseOp):
 
         output_schema = ports["out"]
         # When fields=[...] is set, extend the output schema with one Param
-        # per extracted field and an ``error`` field (parse/validate error
-        # string, or None on success). Callers wire the individual fields
-        # through refs the same way they used to wire ParserOp outputs.
+        # per extracted field. Callers wire the individual fields through
+        # refs the same way they used to wire ParserOp outputs. A reply that
+        # does not parse fails the op (``ParserError`` / ``ValidatorError``).
         if self._extract_fields:
             # Each field is one output key. Two sharing a key, or one
             # shadowing the op's own outputs, would lose a value at merge
             # time with nothing reported — so it is refused here.
+            # ``error`` is every op's own cell (OP_META_VARS): a field may not take it.
             collision = check_output_keys(self._extract_fields, reserved=(*output_schema, "error"))
             if collision is not None:
                 raise ValueError(collision)
             for f in self._extract_fields:
                 output_schema[f.output_key] = Param(default=None)
-            output_schema["error"] = Param(type=str, default=None)
 
         # Checked on the *raw* mapping: _normalize_params wraps each value
         # in a Param, so a literal list is no longer a list by then.
@@ -1072,10 +1036,11 @@ class LLMOp(BaseOp):
         """LLM call → parse+validate → error-guided semantic retry on failure.
 
         Retries do NOT trigger fallback — parse/validator errors are semantic.
-        Uses the SAME LLM selection each attempt. On the final attempt, if
-        parsing still fails, returns the last LLM result with all extracted
-        fields set to ``None`` and ``error`` set to the last failure message —
-        downstream ops branch on ``error``.
+        Uses the SAME LLM selection each attempt. When the last attempt still
+        does not parse, the op fails like any other: ``ValidatorError`` when
+        the validators rejected it, else ``ParserError`` (both ``invalid``).
+        A handler wired with ``op.on_error(handler)`` takes it; with none,
+        the run's ``errors=`` setting does.
         """
         messages_base = list(llm_params.get("messages", []))
         last_error: Optional[str] = None
@@ -1098,15 +1063,7 @@ class LLMOp(BaseOp):
                 messages = messages_base
 
             attempt_params = dict(llm_params, messages=messages)
-            try:
-                last_result = await self._call_once(attempt_params)
-            except Exception as e:
-                if self.on_failure != "error" or self._error_routes:
-                    raise  # with an error edge, `on_failure=` is ignored
-                LOGGER.warning("LLMOp hard failure, reported as error: %s", e)
-                self._record_failure(e, handled=True)
-                field_nones = {f.output_key: None for f in self._extract_fields}
-                return {**field_nones, "error": f"{type(e).__name__}: {e}"}
+            last_result = await self._call_once(attempt_params)
 
             parsed = parse_and_extract(
                 text=last_result.get("content", ""),
@@ -1115,10 +1072,10 @@ class LLMOp(BaseOp):
                 validators=self.validators,
             )
 
-            if parsed.get("error") is None:
+            last_error = parsed.pop("error", None)
+            if last_error is None:
                 return {**last_result, **parsed}
 
-            last_error = parsed["error"]
             last_content = last_result.get("content")
             LOGGER.warning(
                 "LLMOp semantic failure on attempt %d/%d: %s",
@@ -1127,50 +1084,11 @@ class LLMOp(BaseOp):
                 last_error,
             )
 
-        if self._error_routes:
-            # An error edge takes it: a failure like any other, `invalid`.
-            # Without one the op does not raise, as in 1.57 (below).
-            if last_error.startswith("Validation failed"):  # apply_validators' text
-                raise ValidatorError(message=last_error, field="", value=None, allowed=[])
-            raise ParserError(
-                message=last_error, input_text=last_content or "", format_type=self.parser
-            )
-        self._record_failure(f"ParserError: {last_error}", failed="invalid")
-        if self.on_failure != "error":  # that one was warned of when the op was built
-            warnings.warn(
-                f"LLMOp {self.name!r}: a reply that does not parse is reported in the `error` "
-                "output, which is deprecated: it will be a failure (`invalid`) that "
-                "stops what depends on the llm. Wire a handler with llm.on_error(handler)",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        field_nones = {f.output_key: None for f in self._extract_fields}
-        return {**last_result, **field_nones, "error": last_error}
-
-    def _record_failure(
-        self,
-        error: Union[BaseException, str],
-        *,
-        handled: bool = False,
-        failed: Optional[str] = None,
-    ) -> None:
-        """Put a failure this op returns as ``error`` in the run's ``"$errors"``.
-
-        The op does not raise — a downstream op branches on ``error`` — so
-        ``BaseOp.run`` never sees a failure. Without this record the run
-        reported only what failed *because* of it: the next templated
-        step's ``PromptError`` on the ``None`` fields, with the parse
-        failure that caused it sitting unread in this op's ``error`` cell.
-
-        *handled*: an ``on_failure="error"`` hard failure — the author
-        declared the output optional, so it is seen but fails nothing. A
-        parse failure is not handled: unchecked, it reads as "no".
-        """
-        state = _current_state_var.get(None)
-        if state is not None:
-            state.record_op_error(
-                self.full_name, error, _current_ctx(), handled=handled, failed=failed
-            )
+        if last_error.startswith("Validation failed"):  # apply_validators' text
+            raise ValidatorError(message=last_error, field="", value=None, allowed=[])
+        raise ParserError(
+            message=last_error, input_text=last_content or "", format_type=self.parser
+        )
 
     # =========================================================================
     # Core: stream
@@ -1673,7 +1591,6 @@ class LLMOp(BaseOp):
         validators: Optional["Validators"] = None,
         max_retries=0,
         retry_hint=True,
-        on_failure="raise",
         **kwargs,
     ) -> "LLMOp":
         """Create an LLMOp with flat kwargs.
@@ -1698,6 +1615,8 @@ class LLMOp(BaseOp):
                 speech=PARENT["speech"],
             )
         """
+        if "on_failure" in kwargs:
+            raise TypeError(_NO_ON_FAILURE)
         input_mappings, init_kwargs = split_shorthand_kwargs(kwargs)
         if prompt is not None:
             input_mappings["prompt"] = prompt
@@ -1714,7 +1633,6 @@ class LLMOp(BaseOp):
             validators=validators,
             max_retries=max_retries,
             retry_hint=retry_hint,
-            on_failure=on_failure,
             inputs=input_mappings or None,
             **init_kwargs,
         )

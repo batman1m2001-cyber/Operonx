@@ -1008,6 +1008,7 @@ class Bridge:
     async def _persona_line(self, llm: str, persona: str, history: List[Tuple[str, str]]) -> str:
         from operonx.core import END, START, ExecOp
         from operonx.core.ops.graph.graph_op import GraphOp
+        from operonx.core.workflow_trace import unhandled
         from operonx.providers.ops import LLMOp
 
         system = (
@@ -1031,8 +1032,10 @@ class Bridge:
             )
             START >> node >> END
         out = await ExecOp(g).run(inputs={})
-        if out.get("error"):
-            raise RuntimeError(str(out["error"]))
+        failed = unhandled(out.get("$errors"))
+        if failed:  # the llm's failure, from the run's record
+            record = next(iter(failed.values()))
+            raise RuntimeError(str(record.get("message") or record.get("type")))
         return str(out.get("content") or "").strip()
 
     # -- one op, again -----------------------------------------------------

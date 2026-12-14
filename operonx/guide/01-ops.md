@@ -585,7 +585,7 @@ async def main():
     out = await Operon(classify, params={"message": None}).run(
         inputs={"message": "I want my money back"}
     )
-    assert out["intent"] == "refund" and out["error"] is None
+    assert out["intent"] == "refund"  # a reply that does not parse fails the op
 
 
 asyncio.run(main())

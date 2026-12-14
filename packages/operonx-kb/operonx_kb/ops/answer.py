@@ -93,7 +93,7 @@ def check_answer(
             is not called ``sources``, a reserved operonx op keyword).
 
     A reply that does not parse never reaches this op: ``LLMOp`` fails with a
-    ``ParserError`` (operonx's ``on_failure="raise"``), and that is the error a run reports.
+    ``ParserError``, and that is the error a run reports.
     """
     cat = catalog_of(catalog)
     versions = list(dict.fromkeys(s["version_id"] for s in passages))

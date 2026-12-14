@@ -289,8 +289,7 @@ asyncio.run(main())
   the last `retry=` attempt.
 - The failure stays in `"$errors"`, marked `"handled": true`. A handled
   failure does not end an `errors="raise"` run, fail a `Job`'s item or a
-  served request, or turn the trace's status to `error`; neither does an
-  `LLMOp(on_failure="error")` hard failure. A parse failure is not handled.
+  served request, or turn the trace's status to `error`.
 - On a per-item op the handler runs per failed item, in that item's
   context.
 
@@ -340,12 +339,11 @@ asyncio.run(main())
   `stream()` mode raise the same `OpFailed`.
 - For jobs, tests and batch scripts. A live session keeps the default,
   `errors="record"`: one failing op must not end a call.
-- It acts on an op that *raises*. A failure an op returns as data — an
-  `LLMOp(fields=..., on_failure="error")` answer that would not parse, in
-  its `error` output — is recorded in `"$errors"` and the run goes on, so
-  the op after it can branch on `error`. Both forms are deprecated and warn
-  (`DeprecationWarning`): wire `llm.on_error(handler)` and read `failed`; with a
-  handler, a reply that does not parse is `invalid`.
+- An `LLMOp(fields=...)` whose reply does not parse (or fails its
+  `validators=`) after `max_retries` raises like any op (`ParserError` /
+  `ValidatorError`, `failed` `invalid`), and so does a hard failure. There
+  is no `on_failure=` and no `error` output (both removed in operonx 2):
+  wire `llm.on_error(handler)` to carry on without the answer.
 
 ## `max_concurrency=` — one cap for the whole run
 

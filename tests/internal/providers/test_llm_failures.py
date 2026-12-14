@@ -1,11 +1,13 @@
-"""``LLMOp(on_failure=)`` and the llm's ``error`` output are deprecated (``V2_SYSTEM_PLAN.md``
-§8.2): kept, since the library, its tests and its judges still use them, and now warned of at
-run time. ``failed`` on the error edge does both.
+"""An llm's failures are failures of the op (operonx 2; ``V2_SYSTEM_PLAN.md`` §8.2).
 
-* ``on_failure="error"`` warns when the op is built, at the line that built it.
-* A reply that does not parse, reported in ``error`` (no handler wired), warns when it happens.
-* With a handler wired, or with the default ``on_failure="raise"``, nothing is warned of.
-* A judge's own graph, which still uses ``on_failure="error"``, warns no one.
+``LLMOp(on_failure=)`` and the llm's ``error`` output are gone. A reply that does not parse
+fails the op (``invalid``): a handler wired with ``op.on_error(handler)`` takes it; with none,
+the run's ``errors=`` setting does, as for any op.
+
+* ``on_failure=`` is refused when the op is built, with what to write instead.
+* A reply that does not parse, with no handler, is an unhandled failure in ``"$errors"``.
+* With a handler wired, the handler gets ``invalid``; nothing is warned of.
+* A judge's own graph warns no one.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import pytest
 
 from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.registry import ResourceHub
+from operonx.core.workflow_trace import unhandled
 from operonx.providers.ops import LLMOp
 
 pytestmark = pytest.mark.unit
@@ -41,21 +44,16 @@ def _deprecations(record):
     return [w for w in record if issubclass(w.category, DeprecationWarning)]
 
 
-def test_on_failure_error_warns_at_the_line_that_built_it():
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
-        LLMOp.of(resource="dep", prompt="p", fields=["a: str"], on_failure="error")
-    (w,) = _deprecations(record)
-    assert "on_failure='error'" in str(w.message) and "on_error" in str(w.message)
-    assert w.filename == __file__
+@pytest.mark.parametrize("build", [LLMOp.of, LLMOp])
+def test_on_failure_is_refused_with_what_to_write_instead(build):
+    with pytest.raises(TypeError, match="removed in operonx 2") as caught:
+        build(resource="dep", fields=["a: str"], on_failure="error")
+    assert "on_error" in str(caught.value)
 
 
-def test_the_default_on_failure_warns_nothing():
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
-        LLMOp.of(resource="dep", prompt="p", fields=["a: str"])
-        LLMOp.of(resource="dep", prompt="p", fields=["a: str"], on_failure="raise")
-    assert _deprecations(record) == []
+def test_a_structured_llm_has_no_error_output():
+    llm = LLMOp(name="x", resource="dep", fields=["a: str"])
+    assert "a" in llm.outputs and "error" not in llm.outputs
 
 
 def _parse_failure_graph(with_handler: bool):
@@ -66,7 +64,7 @@ def _parse_failure_graph(with_handler: bool):
     @graph
     def g():
         llm = LLMOp.of(resource="dep", prompt="p", fields=["answer: str"], parser="xml")
-        llm["error"] >> PARENT["error"]
+        llm["answer"] >> PARENT["answer"]
         if with_handler:
             h = told()
             llm.on_error(h)
@@ -76,13 +74,14 @@ def _parse_failure_graph(with_handler: bool):
     return g
 
 
-def test_a_parse_failure_in_the_error_output_warns_when_it_happens(fake_llm):
+def test_a_parse_failure_without_a_handler_fails_the_op(fake_llm):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         out = asyncio.run(ExecOp(_parse_failure_graph(False)).invoke({}))
-    assert out["error"]  # as in 1.57: the fields None, `error` set, the run goes on
-    (w,) = [w for w in _deprecations(record) if "does not parse" in str(w.message)]
-    assert "invalid" in str(w.message)
+    (entry,) = unhandled(out["$errors"]).values()
+    assert entry["type"] == "ParserError" and entry["failed"] == "invalid"
+    assert out.get("answer") is None and "error" not in out
+    assert [w for w in _deprecations(record) if "LLMOp" in str(w.message)] == []
 
 
 def test_a_parse_failure_on_the_error_edge_warns_nothing(fake_llm):
@@ -100,4 +99,4 @@ def test_a_judge_s_own_graph_warns_no_one():
         warnings.simplefilter("always")
         judge("llm:dep", "The reply answers what the user asked.", name="on_topic")
         pairwise("llm:dep", "The better answer.", name="better")
-    assert [w for w in _deprecations(record) if "on_failure" in str(w.message)] == []
+    assert [w for w in _deprecations(record) if "LLMOp" in str(w.message)] == []

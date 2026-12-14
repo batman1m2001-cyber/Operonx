@@ -76,6 +76,13 @@ def _wf(**llm_kwargs):
     return g
 
 
+def _failure(result):
+    """The run's one ``"$errors"`` record: a reply that does not parse fails the op."""
+    (entry,) = result["$errors"].values()
+    assert entry["failed"] == "invalid", entry
+    return entry
+
+
 # =============================================================================
 # Structured mode — no retry
 # =============================================================================
@@ -98,7 +105,7 @@ async def test_structured_basic():
 
     assert call_count["n"] == 1
     assert result["intent"] == "CONFIRM"
-    assert result["error"] is None
+    assert "$errors" not in result
 
 
 @pytest.mark.asyncio
@@ -120,7 +127,7 @@ async def test_validators_default_applies_on_mismatch():
 
     assert call_count["n"] == 1
     assert result["result"] == "FALLBACK"
-    assert result["error"] is None
+    assert "$errors" not in result
 
 
 @pytest.mark.asyncio
@@ -170,7 +177,7 @@ async def test_semantic_retry_parse_then_success():
 
     assert call_count["n"] == 2
     assert result["result"] == "CONFIRM"
-    assert result["error"] is None
+    assert "$errors" not in result
 
 
 @pytest.mark.asyncio
@@ -225,8 +232,8 @@ async def test_retry_hint_off_does_not_inject_messages():
 
 @pytest.mark.asyncio
 async def test_max_retries_zero_makes_single_attempt():
-    """max_retries=0 (default) → exactly one LLM call; parse failure surfaces
-    via the ``error`` output field."""
+    """max_retries=0 (default) → exactly one LLM call; the parse failure
+    fails the op."""
     mock_hub, call_count = make_mock_hub(["<unclosed>"])
     with patch("operonx.providers.ops._utils.ResourceHub") as mock_cls:
         mock_cls.instance.return_value = mock_hub
@@ -241,14 +248,14 @@ async def test_max_retries_zero_makes_single_attempt():
         result = await Operon(g).run(inputs={})
 
     assert call_count["n"] == 1
-    assert result["result"] is None
-    assert result["error"] is not None
+    assert result.get("result") is None
+    assert _failure(result)["type"] == "ParserError"
 
 
 @pytest.mark.asyncio
 async def test_max_retries_exhausted_surfaces_error():
-    """LLM never produces valid output → after max_retries+1 attempts,
-    return with ``error`` set and every field=None."""
+    """LLM never produces valid output → after max_retries+1 attempts the
+    op fails (``invalid``) and no field is written."""
     mock_hub, call_count = make_mock_hub(["<unclosed>"] * 5)
     with patch("operonx.providers.ops._utils.ResourceHub") as mock_cls:
         mock_cls.instance.return_value = mock_hub
@@ -264,9 +271,9 @@ async def test_max_retries_exhausted_surfaces_error():
         result = await Operon(g).run(inputs={})
 
     assert call_count["n"] == 3
-    assert result["result"] is None
-    assert result["error"] is not None
-    assert "Parse error" in result["error"] or "Validation" in result["error"]
+    assert result.get("result") is None
+    entry = _failure(result)
+    assert "Parse error" in entry["message"] or "Validation" in entry["message"]
 
 
 @pytest.mark.asyncio
@@ -313,7 +320,7 @@ async def test_retry_twice_then_success():
 
     assert call_count["n"] == 3
     assert result["result"] == "CONFIRM"
-    assert result["error"] is None
+    assert "$errors" not in result
 
 
 # =============================================================================
@@ -389,7 +396,7 @@ async def test_semantic_failure_does_not_trigger_fallback():
 
     assert call_count["n"] == 2  # primary retried once
     assert fallback_called["n"] == 0  # fallback never touched
-    assert result["error"] is not None
+    assert _failure(result)["type"] == "ParserError"
 
 
 if __name__ == "__main__":
@@ -397,7 +404,7 @@ if __name__ == "__main__":
 
 
 # =============================================================================
-# on_failure — a hard failure raised, or reported like a parse failure
+# A hard failure raises
 # =============================================================================
 
 
@@ -425,37 +432,7 @@ async def test_a_hard_failure_raises_by_default():
             text="x",
         )
         out = await Operon(g).run(inputs={})
-    assert out.get("reason") is None and "error" not in out or out.get("error") is None
+    assert out.get("reason") is None and "error" not in out
+    assert next(iter(out["$errors"].values()))["failed"] == "timeout"
     state = out["$state"]
     assert any(var == "error" and state[op, var] for op, var in state), "the op should have failed"
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-async def test_on_failure_error_reports_a_hard_failure_as_the_error_output():
-    """For an optional step: the graph carries on, and `error` says why."""
-    with patch("operonx.providers.ops._utils.ResourceHub") as mock_cls:
-        mock_cls.instance.return_value = _failing_hub(TimeoutError("exceeded 90s"))
-        g = _wf(
-            resource="mock",
-            prompt="Soften: {text}",
-            fields=["reason: str"],
-            parser="json",
-            on_failure="error",
-            text="x",
-        )
-        out = await Operon(g).run(inputs={})
-    assert out["reason"] is None
-    assert out["error"] == "TimeoutError: exceeded 90s"
-
-
-@pytest.mark.unit
-def test_on_failure_error_needs_fields():
-    with pytest.raises(TypeError, match="requires fields"):
-        LLMOp(resource="mock", on_failure="error")
-
-
-@pytest.mark.unit
-def test_on_failure_takes_two_values():
-    with pytest.raises(ValueError, match="'raise' or 'error'"):
-        LLMOp(resource="mock", fields=["a: str"], on_failure="ignore")

@@ -38,7 +38,6 @@ import asyncio
 import contextlib
 import inspect
 import json
-import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple, Union
@@ -302,9 +301,12 @@ async def run_judge(
     errors = unhandled(out.get("$errors"))
     if errors:
         # The first record, `{type, message, count, first_ctx}`, read the
-        # way a job reads an item's failure: the op and its message's last line.
+        # way a job reads an item's failure: the op and its message's last
+        # line — the exception's own line, not the indented context lines a
+        # ParserError / ValidatorError (a reply that did not parse) adds after it.
         where, record = next(iter(errors.items()))
         lines = str(record.get("message") or record.get("type") or "").strip().splitlines()
+        lines = [ln for ln in lines if not ln[:1].isspace()] or lines
         verdict: Dict[str, Any] = {
             "passed": False,
             "error": f"{str(where).rsplit('.', 1)[-1]}: {lines[-1] if lines else 'error'}",
@@ -382,16 +384,17 @@ def judge_prompt(
 
 
 @op(bound="sync")
-def decide(
-    verdict: Any = None, reason: Any = None, error: Any = None, pass_labels: list = None
-) -> dict:
-    """The model's label as a verdict: passed when it is a passing label."""
-    if error or verdict is None:
+def decide(verdict: Any = None, reason: Any = None, pass_labels: list = None) -> dict:
+    """The model's label as a verdict: passed when it is a passing label.
+
+    A reply that does not parse, or a call that fails, fails the ``grade``
+    op: the run's ``"$errors"`` holds it and :func:`run_judge` reads it."""
+    if verdict is None:
         return {
             "passed": False,
             "label": None,
             "reason": reason,
-            "error": f"the judge's answer did not parse: {error or 'no verdict'}",
+            "error": "the judge's answer did not parse: no verdict",
         }
     label = str(verdict).strip()
     return {"passed": label in (pass_labels or ()), "label": label, "reason": reason, "error": None}
@@ -479,15 +482,7 @@ class Judge(GraphEvaluator):
         self.include_trace = bool(include_trace)
         self.temperature = float(temperature)
         self.max_retries = int(max_retries)
-        with warnings.catch_warnings():
-            # The judge's own graph still uses the llm's deprecated `on_failure="error"`: its
-            # cached verdicts are keyed by the code of `_build`, so that code moves to the error
-            # edge with its next change, not before. Whoever uses a judge is not warned of it.
-            warnings.filterwarnings(
-                "ignore", message=r"LLMOp\(on_failure='error'\)", category=DeprecationWarning
-            )
-            built = self._build()
-        super().__init__(built, name=check_name or f"judge:{name}")
+        super().__init__(self._build(), name=check_name or f"judge:{name}")
 
     def _check_example(self, ex: Any, name: str, labels: Sequence[str]) -> None:
         if not isinstance(ex, Mapping) or str(ex.get("verdict")) not in labels:
@@ -521,14 +516,12 @@ class Judge(GraphEvaluator):
                 parser="json",
                 validators={"verdict": list(self.labels)},
                 max_retries=self.max_retries,
-                on_failure="error",
                 temperature=self.temperature,
                 name="grade",
             )
             verdict = decide(
                 verdict=llm["verdict"],
                 reason=llm["reason"],
-                error=llm["error"],
                 pass_labels=list(self.pass_labels),
                 name="decide",
             )
@@ -685,8 +678,6 @@ class _JsonJudge(Judge):
         return [json_judge_prompt]
 
     def verdict_from(self, out: Mapping[str, Any]) -> Dict[str, Any]:
-        if out.get("error"):
-            return {"passed": False, "error": str(out["error"])}
         return {
             "passed": bool(out.get("passed")),
             "score": out.get("score"),
@@ -775,20 +766,19 @@ def reconcile(
     ba: Any = None,
     ab_reason: Any = None,
     ba_reason: Any = None,
-    ab_error: Any = None,
-    ba_error: Any = None,
 ) -> dict:
     """Both orders as one verdict: the winner they agree on, else a tie
-    marked ``inconsistent`` (the preference followed the position)."""
+    marked ``inconsistent`` (the preference followed the position). An
+    order whose reply does not parse fails its ``grade`` op, and the run."""
     first, second = _winner(ab, False), _winner(ba, True)
-    if ab_error or ba_error or first is None or second is None:
+    if first is None or second is None:
         return {
             "winner": None,
             "inconsistent": None,
             "ab": first,
             "ba": second,
             "reason": None,
-            "error": f"the judge's answer did not parse: {ab_error or ba_error or 'no verdict'}",
+            "error": "the judge's answer did not parse: no verdict",
         }
     agree = first == second
     return {
@@ -866,7 +856,6 @@ class PairwiseJudge(Judge):
                 parser="json",
                 validators={"verdict": list(PAIR_LABELS)},
                 max_retries=self.max_retries,
-                on_failure="error",
                 temperature=self.temperature,
                 name=f"grade_{tag}",
             )
@@ -880,8 +869,6 @@ class PairwiseJudge(Judge):
                 ba=ba["verdict"],
                 ab_reason=ab["reason"],
                 ba_reason=ba["reason"],
-                ab_error=ab["error"],
-                ba_error=ba["error"],
                 name="reconcile",
             )
             START >> [p_ab, p_ba]  # the two orders are two branches: asked at once

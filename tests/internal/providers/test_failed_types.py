@@ -3,12 +3,12 @@
 On ``llm``, each type its Fails row lists (``invalid``, ``refused``,
 ``timeout``, ``transport``, ``limit``); on ``EmbeddingOp`` with a fake
 backend, ``timeout``, ``transport`` and ``limit`` read through the
-``EmbeddingError`` that wraps every error. With no handler an llm parse
-failure behaves as in 1.57: the fields are ``None``, ``error`` is set.
+``EmbeddingError`` that wraps every error. With no handler an llm's parse
+or hard failure is an unhandled failure of the op (operonx 2: no ``error``
+output, no ``on_failure=``).
 """
 
 import asyncio
-import logging
 from unittest.mock import Mock, patch
 
 import pytest
@@ -188,44 +188,37 @@ def test_llm_hard_failures(error, expected):
     assert out["$errors"][name]["failed"] == expected
 
 
-def test_llm_on_failure_error_is_ignored_with_a_handler(caplog):
-    with caplog.at_level(logging.WARNING, logger="operonx"):
-        out, name = _run(
-            {"primary": _LLM(error=_Status(429))},
-            fields=["urgency: int"],
-            parser="json",
-            on_failure="error",
-        )
+def test_llm_structured_hard_failure_goes_to_the_handler():
+    out, name = _run({"primary": _LLM(error=_Status(429))}, fields=["urgency: int"], parser="json")
     assert out["handled"] == "limit"
-    assert "on_failure= is ignored" in caplog.text
+    assert out["$errors"][name]["handled"] is True
 
 
-# ── llm with no handler: as in 1.57 ─────────────────────────────────────
+# ── llm with no handler: a failure of the op ────────────────────────────
 
 
-def test_llm_parse_failure_without_a_handler_does_not_raise():
+def test_llm_parse_failure_without_a_handler_fails_the_op():
     out, name = _run(
         {"primary": _LLM("not json")}, handler=False, fields=["urgency: int"], parser="json"
     )
-    assert out["urgency"] is None
-    assert out["error"].startswith("Parse error (json)")
+    assert "urgency" not in out and "error" not in out
     entry = out["$errors"][name]
     assert entry["type"] == "ParserError" and entry["failed"] == "invalid"
+    assert "Parse error (json)" in entry["message"]
     assert "handled" not in entry
 
 
-def test_llm_on_failure_error_without_a_handler_is_unchanged():
+def test_llm_structured_hard_failure_without_a_handler_fails_the_op():
     out, name = _run(
         {"primary": _LLM(error=ConnectionError("gateway down"))},
         handler=False,
         fields=["urgency: int"],
         parser="json",
-        on_failure="error",
     )
-    assert out["urgency"] is None
-    assert out["error"] == "ConnectionError: gateway down"
+    assert "urgency" not in out and "error" not in out
     entry = out["$errors"][name]
-    assert entry["handled"] is True and entry["failed"] == "transport"
+    assert entry["type"] == "ConnectionError" and entry["failed"] == "transport"
+    assert "handled" not in entry
 
 
 # ── one I/O block: EmbeddingOp, its errors wrapped in EmbeddingError ────

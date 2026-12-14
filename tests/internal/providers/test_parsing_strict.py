@@ -199,6 +199,6 @@ async def test_failed_coercion_triggers_semantic_retry():
 
     assert calls["n"] == 2
     assert result["urgency"] == 3
-    assert result["error"] is None
+    assert "$errors" not in result
     retry_prompt = str(calls["messages_history"][1])
     assert "declared int" in retry_prompt  # the hint tells the model what was wrong

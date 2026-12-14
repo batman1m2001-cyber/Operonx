@@ -3,7 +3,7 @@
 The batch path used to return straight after the coordinator answered,
 ahead of the ``fields=`` check, so ``fields``, ``parser``, ``validators``
 and ``max_retries`` did nothing. The declared outputs then resolved to
-their defaults — every field ``None``, ``error`` ``None`` — which reads as
+their defaults — every field ``None``, and no failure — which reads as
 a clean parse of an answer the parser never saw.
 
 Parsing and validating are pure work on the completion, so they apply to
@@ -19,6 +19,7 @@ import pytest
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 
+from operonx.core.exceptions import ValidatorError
 from operonx.providers.ops import LLMOp
 
 pytestmark = pytest.mark.unit
@@ -67,26 +68,25 @@ class TestStructuredLayerAppliesToBatch:
         op = _batch_op(_Coordinator("<intent>book</intent>"), fields=["intent: str"])
         out = await op._generate_core(prompt="Classify: hi")
         assert out["intent"] == "book"
-        assert out["error"] is None
+        assert "error" not in out
         assert out["content"] == "<intent>book</intent>"
 
     @pytest.mark.asyncio
-    async def test_a_rejected_answer_reports_an_error(self):
+    async def test_a_rejected_answer_fails_the_op(self):
         op = _batch_op(
             _Coordinator("<intent>cancel</intent>"),
             fields=["intent: str"],
             validators={"intent": ["book"]},
         )
-        out = await op._generate_core(prompt="Classify: hi")
-        assert out["intent"] is None
-        assert out["error"] and "cancel" in out["error"]
+        with pytest.raises(ValidatorError, match="cancel"):
+            await op._generate_core(prompt="Classify: hi")
 
     @pytest.mark.asyncio
     async def test_a_semantic_retry_is_another_batch_submission(self):
         coordinator = _Coordinator("<oops>", "<intent>book</intent>")
         op = _batch_op(coordinator, fields=["intent: str"], max_retries=1)
         out = await op._generate_core(prompt="Classify: hi")
-        assert out["intent"] == "book" and out["error"] is None
+        assert out["intent"] == "book" and "error" not in out
         assert len(coordinator.sent) == 2
         # The retry carries the failed answer and the hint, as a live retry does.
         retry = coordinator.sent[1]["messages"]
