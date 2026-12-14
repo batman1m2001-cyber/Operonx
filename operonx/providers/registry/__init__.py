@@ -1,13 +1,95 @@
-"""Resource registry plugins for operonx-providers.
+"""The resource categories of operonx's providers: one registration per category.
 
-This module provides plugins that extend operonx's ResourceHub
-to support LLM, embedding, reranking, decision, vector store, doc store,
-store, http, cache, blob, queue and auth resources.
+:data:`CATEGORIES` names, for each category the providers serve, its config class and the
+function that builds its backend; importing this package registers them all with the
+ResourceHub's :data:`~operonx.core.registry.REGISTRY`. A category is the name of its kind
+(``embed``, ``rerank``, ``decide``, ``vector``, ``doc``; the 1.57 names are still read,
+``operonx.core.registry.config_registry.RENAMED_CATEGORIES``). ``onnx`` is a backend, not a
+kind. ``keycloak`` and ``oauth2`` keep their names (``auth`` in operonx 2: two config classes).
 
-All plugins auto-register on import via module-level register() calls.
+The ``*_plugin`` modules of 1.x stay as import paths: each one's ``register()`` registers its
+categories from this table.
 """
 
-from . import (  # noqa: F401
+from importlib import import_module
+from typing import Callable, Dict, Tuple
+
+from operonx.core.registry import REGISTRY
+
+#: category -> (its config class, the function that builds its backend), as "module:name".
+CATEGORIES: Dict[str, Tuple[str, str]] = {
+    "llm": ("operonx.providers.llms.config:LLMConfig", "operonx.providers.llms.factory:create_llm"),
+    "embed": (
+        "operonx.providers.embeddings.config:EmbeddingConfig",
+        "operonx.providers.embeddings.factory:create_embedding",
+    ),
+    "rerank": (
+        "operonx.providers.rerankers.config:RerankingConfig",
+        "operonx.providers.rerankers.factory:create_reranking",
+    ),
+    "decide": (
+        "operonx.providers.decisions.config:DecisionConfig",
+        "operonx.providers.decisions.factory:create_decision",
+    ),
+    "onnx": (
+        "operonx.providers.onnx.config:OnnxInferenceConfig",
+        "operonx.providers.onnx.factory:create_onnx",
+    ),
+    "keycloak": (
+        "operonx.providers.auth.config:KeycloakTokenConfig",
+        "operonx.providers.auth.factory:create_auth",
+    ),
+    "oauth2": (
+        "operonx.providers.auth.config:OAuth2TokenConfig",
+        "operonx.providers.auth.factory:create_oauth2",
+    ),
+    "vector": (
+        "operonx.providers.vector_stores.config:VectorStoreConfig",
+        "operonx.providers.vector_stores.factory:create_vector_store",
+    ),
+    "doc": (
+        "operonx.providers.doc_stores.config:DocStoreConfig",
+        "operonx.providers.doc_stores.factory:create_doc_store",
+    ),
+    "store": (
+        "operonx.providers.stores.config:StoreConfig",
+        "operonx.providers.stores.factory:create_store",
+    ),
+    "http": ("operonx.providers.http:HttpConfig", "operonx.providers.http:create_http"),
+    "cache": ("operonx.providers.cache:CacheConfig", "operonx.providers.cache:create_cache"),
+    "blob": ("operonx.providers.blob:BlobConfig", "operonx.providers.blob:create_blob"),
+    "queue": ("operonx.providers.queue:QueueConfig", "operonx.providers.queue:create_queue"),
+}
+
+
+def _named(ref: str):
+    module, _, name = ref.partition(":")
+    return getattr(import_module(module), name)
+
+
+def register_categories(*categories: str) -> None:
+    """Register these categories (every one in :data:`CATEGORIES` when none is named).
+    Registering one twice is a no-op."""
+    for category in categories or tuple(CATEGORIES):
+        config, factory = CATEGORIES[category]
+        REGISTRY.register(_named(config), _named(factory))
+
+
+def plugin(*categories: str) -> Tuple[Callable[[], None], Callable[[], bool]]:
+    """``(register, is_registered)`` of a 1.x ``*_plugin`` module, for these categories."""
+    done = []
+
+    def register() -> None:
+        if not done:
+            register_categories(*categories)
+            done.append(True)
+
+    return register, lambda: bool(done)
+
+
+register_categories()
+
+from . import (  # noqa: E402,F401 — the 1.x import paths, after the table they read
     auth_plugin,
     blob_plugin,
     cache_plugin,
@@ -24,6 +106,9 @@ from . import (  # noqa: F401
 )
 
 __all__ = [
+    "CATEGORIES",
+    "plugin",
+    "register_categories",
     "llm_plugin",
     "embedding_plugin",
     "rerank_plugin",

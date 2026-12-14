@@ -1,29 +1,10 @@
-"""LLM resource plugin for ResourceHub.
+"""The ``llm:`` category: registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers LLM config classes and factory handlers with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.llms.config import LLMConfig
-from operonx.providers.llms.factory import create_llm
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register LLM config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(LLMConfig, create_llm)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("llm")
 register()
+_registered = True

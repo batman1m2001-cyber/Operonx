@@ -1,29 +1,10 @@
-"""Vector store resource plugin for ResourceHub.
+"""The ``vector:`` category (1.57: ``vector_store``): registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers vector store config classes and factory handlers with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.vector_stores.config import VectorStoreConfig
-from operonx.providers.vector_stores.factory import create_vector_store
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register vector store config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(VectorStoreConfig, create_vector_store)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("vector")
 register()
+_registered = True

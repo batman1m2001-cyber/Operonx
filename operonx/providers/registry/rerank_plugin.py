@@ -1,29 +1,10 @@
-"""Reranking resource plugin for ResourceHub.
+"""The ``rerank:`` category (1.57: ``reranking``): registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers reranking config classes and factory handlers with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.rerankers.config import RerankingConfig
-from operonx.providers.rerankers.factory import create_reranking
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register reranking config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(RerankingConfig, create_reranking)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("rerank")
 register()
+_registered = True

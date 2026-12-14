@@ -1,28 +1,10 @@
-"""HTTP resource plugin for ResourceHub: the ``http:`` category.
+"""The ``http:`` category: registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers the HTTP config class and factory handler with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.http import HttpConfig, create_http
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register the HTTP config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(HttpConfig, create_http)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("http")
 register()
+_registered = True

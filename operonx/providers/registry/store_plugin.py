@@ -1,29 +1,10 @@
-"""Store resource plugin for ResourceHub: the ``store:`` category.
+"""The ``store:`` category: registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers the store config class and factory handler with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.stores.config import StoreConfig
-from operonx.providers.stores.factory import create_store
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register the store config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(StoreConfig, create_store)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("store")
 register()
+_registered = True

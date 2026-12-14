@@ -1,29 +1,10 @@
-"""ONNX inference resource plugin for ResourceHub.
+"""The ``onnx:`` category: registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers ONNX inference config class and factory handler with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.onnx.config import OnnxInferenceConfig
-from operonx.providers.onnx.factory import create_onnx
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register ONNX inference config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(OnnxInferenceConfig, create_onnx)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("onnx")
 register()
+_registered = True

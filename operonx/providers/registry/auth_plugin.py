@@ -1,33 +1,10 @@
-"""Auth resource plugin for ResourceHub.
+"""The ``keycloak:`` and ``oauth2:`` categories: registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers the token-provider config classes and their factories:
-``keycloak:<name>`` and ``oauth2:<name>``. Both resolve to an object
-with ``get_token()``, which is what an ``api_key: <category>:<name>``
-reference on any other resource is resolved through.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.auth.config import KeycloakTokenConfig, OAuth2TokenConfig
-from operonx.providers.auth.factory import create_auth, create_oauth2
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register the Keycloak and OAuth2 config classes and factories."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(KeycloakTokenConfig, create_auth)
-    REGISTRY.register(OAuth2TokenConfig, create_oauth2)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("keycloak", "oauth2")
 register()
+_registered = True

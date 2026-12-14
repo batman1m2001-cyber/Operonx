@@ -1,29 +1,10 @@
-"""Embedding resource plugin for ResourceHub.
+"""The ``embed:`` category (1.57: ``embedding``): registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers embedding config classes and factory handlers with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.embeddings.config import EmbeddingConfig
-from operonx.providers.embeddings.factory import create_embedding
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register embedding config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(EmbeddingConfig, create_embedding)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("embed")
 register()
+_registered = True

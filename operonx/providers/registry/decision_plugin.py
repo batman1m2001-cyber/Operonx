@@ -1,29 +1,10 @@
-"""Decision resource plugin for ResourceHub.
+"""The ``decide:`` category (1.57: ``decision``): registered from :data:`operonx.providers.registry.CATEGORIES`.
 
-Auto-registers the decision config classes and factory handlers with operonx.
+A 1.x import path, kept: ``register()`` and ``is_registered()`` as before.
 """
 
-from operonx.core.registry import REGISTRY
-from operonx.providers.decisions.config import DecisionConfig
-from operonx.providers.decisions.factory import create_decision
+from operonx.providers.registry import plugin
 
-_registered = False
-
-
-def register():
-    """Register decision config class and factory handler."""
-    global _registered
-    if _registered:
-        return
-
-    REGISTRY.register(DecisionConfig, create_decision)
-    _registered = True
-
-
-def is_registered() -> bool:
-    """Check if plugin has been registered."""
-    return _registered
-
-
-# Auto-register on import
+register, is_registered = plugin("decide")
 register()
+_registered = True
