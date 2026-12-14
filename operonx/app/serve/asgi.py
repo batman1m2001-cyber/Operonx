@@ -20,14 +20,14 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
 from operonx.app.manifest import door_codec
 from operonx.core.loggings import LOGGER
 
-from .protocol import BoundedSession
+from .protocol import BoundedConnection, _renamed
 
 __all__ = [
     "AsgiTransport",
     "DoorDecodeError",
-    "HttpSession",
+    "HttpConnection",
     "HttpTransport",
-    "WebSocketSession",
+    "WebSocketConnection",
     "WebSocketTransport",
     "decode_payload",
 ]
@@ -82,7 +82,7 @@ class AsgiTransport:
         self._incoming: asyncio.Queue = asyncio.Queue()
         self._stopped = False
 
-    def offer(self, session: "BoundedSession") -> None:
+    def offer(self, session: "BoundedConnection") -> None:
         self._incoming.put_nowait(session)
 
     async def sessions(self) -> AsyncIterator[Any]:
@@ -98,7 +98,7 @@ class AsgiTransport:
             self._incoming.put_nowait(None)
 
 
-class HttpSession(BoundedSession):
+class HttpConnection(BoundedConnection):
     """One request in, whatever `egress` writes out.
 
     The degenerate case of a session: exactly one inbound item, available
@@ -145,7 +145,7 @@ class HttpSession(BoundedSession):
         already, then each as it is sent, until the run ends. Only for a
         session made with ``stream=True``; any number may follow at once."""
         if not self.stream:
-            raise RuntimeError("follow() needs an HttpSession made with stream=True")
+            raise RuntimeError("follow() needs an HttpConnection made with stream=True")
         self._readers += 1
         self.gone = False
         seen = max(int(after), 0)
@@ -197,9 +197,9 @@ class HttpTransport(AsgiTransport):
 
     def __init__(self, spec: Any = None):
         super().__init__(spec)
-        self._streams: List[HttpSession] = []
+        self._streams: List[HttpConnection] = []
 
-    def stream_of(self, run_id: str) -> Optional[HttpSession]:
+    def stream_of(self, run_id: str) -> Optional[HttpConnection]:
         """The streamed session of run *run_id*, while it is kept: in
         this process only — a reconnect must reach the same replica."""
         for session in self._streams:
@@ -207,7 +207,7 @@ class HttpTransport(AsgiTransport):
                 return session
         return None
 
-    def _keep(self, session: HttpSession) -> None:
+    def _keep(self, session: HttpConnection) -> None:
         now = time.monotonic()
         self._streams = [
             s for s in self._streams if s.ended_at is None or now - s.ended_at < STREAM_KEEP_S
@@ -217,22 +217,22 @@ class HttpTransport(AsgiTransport):
             self._streams.remove(old)
         self._streams.append(session)
 
-    async def handle(self, payload: Any, meta: Optional[Dict[str, Any]] = None) -> HttpSession:
-        session = HttpSession(payload, meta=meta)
+    async def handle(self, payload: Any, meta: Optional[Dict[str, Any]] = None) -> HttpConnection:
+        session = HttpConnection(payload, meta=meta)
         self.offer(session)
         await session.finished.wait()
         return session
 
-    def open_stream(self, payload: Any, meta: Optional[Dict[str, Any]] = None) -> HttpSession:
+    def open_stream(self, payload: Any, meta: Optional[Dict[str, Any]] = None) -> HttpConnection:
         """Start the run for one request whose caller reads it as a stream;
         read what it sends from ``session.frames()``."""
-        session = HttpSession(payload, meta=meta, stream=True)
+        session = HttpConnection(payload, meta=meta, stream=True)
         self._keep(session)
         self.offer(session)
         return session
 
 
-class WebSocketSession(BoundedSession):
+class WebSocketConnection(BoundedConnection):
     """One connection, for as long as it lives.
 
     `recv` ends when the peer disconnects, which ends `ingress`, which
@@ -342,11 +342,15 @@ class WebSocketTransport(AsgiTransport):
 
     async def handle(
         self, websocket: Any, meta: Optional[Dict[str, Any]] = None
-    ) -> WebSocketSession:
+    ) -> WebSocketConnection:
         codec = door_codec(self.spec) if self.spec is not None else "json"
-        session = WebSocketSession(
+        session = WebSocketConnection(
             websocket, meta=meta, max_inflight=self.max_inflight, codec=codec
         )
         self.offer(session)
         await session.pump_inbound()
         return session
+
+
+def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
+    return _renamed(__name__, globals(), name)

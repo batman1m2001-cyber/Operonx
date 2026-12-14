@@ -7,15 +7,15 @@ The transport is an extension point, not a wrapper around one web
 framework. See :mod:`operonx.app.serve.protocol`.
 """
 
-from .memory import MemorySession, MemoryTransport
+from .memory import MemoryConnection, MemoryTransport
 from .ops import egress, ingress
 from .protocol import (
-    SESSION_KEY,
-    BoundedSession,
+    CONNECTION_KEY,
+    BoundedConnection,
+    Connection,
     RunRequest,
-    Session,
     Transport,
-    current_session,
+    current_connection,
     json_object,
 )
 from .registry import (
@@ -24,28 +24,28 @@ from .registry import (
     resolve_transport,
     transport_names,
 )
-from .runner import RunTimeout, ServeRunner, serve_session
+from .runner import RunTimeout, ServeRunner, serve_connection
 
 __all__ = [
-    "BoundedSession",
+    "BoundedConnection",
     "build_app",
     "serve_manifest",
-    "MemorySession",
+    "MemoryConnection",
     "MemoryTransport",
     "RunRequest",
     "RunTimeout",
-    "SESSION_KEY",
+    "CONNECTION_KEY",
     "ServeRunner",
-    "Session",
+    "Connection",
     "Transport",
-    "current_session",
+    "current_connection",
     "egress",
     "ingress",
     "json_object",
     "load_object",
     "register_transport",
     "resolve_transport",
-    "serve_session",
+    "serve_connection",
     "transport_names",
 ]
 
@@ -61,7 +61,9 @@ def __getattr__(name):
         from . import app as _app
 
         return getattr(_app, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from .protocol import _renamed  # the 1.x names of the connection
+
+    return _renamed(__name__, globals(), name)
 
 
 # The built-ins register here rather than in their own module, so importing

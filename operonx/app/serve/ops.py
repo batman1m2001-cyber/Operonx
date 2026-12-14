@@ -8,7 +8,7 @@ month learning that with its Channels. The convenience form of
 becoming a second path with its own semantics.
 
 Neither op names a resource. The run was minted by a transport, so it
-already carries its session — :func:`current_session` finds it, and
+already carries its session — :func:`current_connection` finds it, and
 there is nothing to wire. When the session is absent the graph was
 started directly rather than served, which is what keeps an
 `ingress`-bearing graph testable with a plain ``engine.start()``.
@@ -22,7 +22,7 @@ from operonx.core.loggings import LOGGER
 from operonx.core.ops import op
 from operonx.core.workflow_trace import _current_trace
 
-from .protocol import current_session
+from .protocol import current_connection
 
 __all__ = ["ingress", "egress"]
 
@@ -49,7 +49,7 @@ async def ingress(items=None):
     `items` is an escape hatch for tests and for direct
     ``engine.start()``: an iterable there is used when no session exists.
     """
-    session = current_session()
+    session = current_connection()
     if session is None:
         for item in items or ():
             yield {"item": item}
@@ -79,14 +79,14 @@ async def egress(item=None) -> dict:
     replying to someone and is not would otherwise look identical to one
     that succeeded.
     """
-    session = current_session()
+    session = current_connection()
     if session is None:
         LOGGER.debug("[serve] egress with no session; item dropped")
         return {"sent": False}
     try:
         return {"sent": bool(await session.send(item))}
     except Exception as exc:  # noqa: BLE001
-        # `Session.send` is specified to report failure rather than raise,
+        # `Connection.send` is specified to report failure rather than raise,
         # and a transport that breaks that promise should lose its item,
         # not the run. A peer disappearing mid-reply is ordinary; the run
         # may still have a record to write.

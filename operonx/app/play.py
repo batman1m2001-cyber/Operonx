@@ -8,10 +8,10 @@ small process the studio starts there and talks to in JSON lines::
     python -m operonx.app.play [--root DIR]      # stdin: requests, stdout: events
 
 Nothing here is a second way to run a service. A playground session is a
-:class:`~operonx.app.serve.protocol.BoundedSession` driven through the
+:class:`~operonx.app.serve.protocol.BoundedConnection` driven through the
 same :class:`~operonx.app.serve.runner.ServeRunner` gate (the service's own
 ``on_session`` hook, its variants, its input contract), the same
-:func:`~operonx.app.serve.runner.serve_session`, the same door ops and the
+:func:`~operonx.app.serve.runner.serve_connection`, the same door ops and the
 same trace consumers as production — only the origin differs:
 ``origin=playground``, so the run is filed apart and kept 7 days.
 
@@ -105,7 +105,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from operonx.core.loggings import LOGGER
 
 from .origin import ORIGIN_PLAYGROUND, origin_metadata
-from .serve.protocol import BoundedSession, RunRequest
+from .serve.protocol import BoundedConnection, RunRequest, _renamed
 from .serve.registry import resolve_ref
 
 __all__ = [
@@ -408,7 +408,7 @@ def _remote_names(spec: Any) -> List[str]:
 # ── sessions ──────────────────────────────────────────────────────────────
 
 
-class PlaySession(BoundedSession):
+class PlayConnection(BoundedConnection):
     """A session whose peer is a toy: egress items become ``out`` events."""
 
     def __init__(
@@ -549,7 +549,7 @@ class Bridge:
         self.emit = emit
         self._runners: Dict[str, Any] = {}
         self._started_hooks: set = set()
-        self._sessions: Dict[str, PlaySession] = {}
+        self._sessions: Dict[str, PlayConnection] = {}
         self._tasks: set = set()
         self._flow_doors: Optional[Dict[str, Tuple[Any, Dict[str, Any]]]] = None
 
@@ -716,7 +716,7 @@ class Bridge:
 
     async def open(self, msg: Dict[str, Any]) -> None:
         from .doors import BindError
-        from .serve.runner import serve_session
+        from .serve.runner import serve_connection
 
         sid = str(msg.get("sid") or uuid.uuid4().hex[:12])
         service = str(msg.get("service") or "")
@@ -736,7 +736,7 @@ class Bridge:
             "client": "playground",
             "playground": True,
         }
-        session = PlaySession(sid, meta, self.emit, codec, spec.max_inflight)
+        session = PlayConnection(sid, meta, self.emit, codec, spec.max_inflight)
         request = runner._request_for(session)
         if request is None:
             why = getattr(session, "refusal_reason", None)
@@ -797,7 +797,7 @@ class Bridge:
         )
 
         # The run's ops as they finish, so a canvas can follow the session
-        # live: serve_session hands over the handle as the run starts, and
+        # live: serve_connection hands over the handle as the run starts, and
         # this watches its trace grow. Batches go out every ~120 ms; the
         # last one before "ended".
         follow: Dict[str, Any] = {"trace": None, "sent": 0, "done": False}
@@ -833,7 +833,7 @@ class Bridge:
             doorless = runner._doorless(engine)
             try:
                 bound = await runner._bind(engine, request, session) if doorless else request
-                handle = await serve_session(
+                handle = await serve_connection(
                     engine,
                     session,
                     bound,
@@ -1440,3 +1440,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
+    return _renamed(__name__, globals(), name)

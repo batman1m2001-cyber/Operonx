@@ -24,20 +24,61 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, Mapping, Optional, Protocol, runtime_checkable
 
 __all__ = [
-    "Session",
+    "Connection",
     "json_object",
     "Transport",
     "RunRequest",
-    "BoundedSession",
-    "current_session",
-    "SESSION_KEY",
+    "BoundedConnection",
+    "current_connection",
+    "CONNECTION_KEY",
 ]
 
+#: The 1.x names of the transport's "session", renamed "connection" in
+#: operonx 2 (``V2_SYSTEM_PLAN.md`` §9.9): ``session`` is a kind of block now.
+#: Only the names changed. Each old name still resolves, through 2.x, and
+#: warns once per process; ``operonx migrate`` rewrites it.
+_RENAMED = {
+    "Session": "Connection",
+    "BoundedSession": "BoundedConnection",
+    "HttpSession": "HttpConnection",
+    "WebSocketSession": "WebSocketConnection",
+    "MemorySession": "MemoryConnection",
+    "QueuedSession": "QueuedConnection",
+    "JobSession": "JobConnection",
+    "PlaySession": "PlayConnection",
+    "current_session": "current_connection",
+    "serve_session": "serve_connection",
+    "SESSION_KEY": "CONNECTION_KEY",
+}
+_WARNED: set = set()
+
+
+def _renamed(module: str, namespace: Mapping[str, Any], name: str) -> Any:
+    """A module's ``__getattr__``: an old name for what it now holds."""
+    new = _RENAMED.get(name)
+    if new is None or new not in namespace:
+        raise AttributeError(f"module {module!r} has no attribute {name!r}")
+    if name not in _WARNED:
+        _WARNED.add(name)
+        import warnings
+
+        warnings.warn(
+            f"`{name}` is `{new}` in operonx 2: the transport's session is a connection",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+    return namespace[new]
+
+
+def __getattr__(name: str) -> Any:
+    return _renamed(__name__, globals(), name)
+
+
 #: Where the serve layer parks the session on the run's scratch. Reserved
-#: and internal: ops reach it through :func:`current_session`, so the
+#: and internal: ops reach it through :func:`current_connection`, so the
 #: binding is typed and greppable instead of a string literal spread
 #: through project code.
-SESSION_KEY = "__operonx_session__"
+CONNECTION_KEY = "__operonx_session__"
 
 
 @dataclass
@@ -99,7 +140,7 @@ def json_object(
 
 
 @runtime_checkable
-class Session(Protocol):
+class Connection(Protocol):
     """One connection, for as long as it lives.
 
     ``recv`` ending is the **only** end-of-input signal, and a transport
@@ -127,13 +168,13 @@ class Transport(Protocol):
     connection, per request, or per file, depending on what it is.
     """
 
-    def sessions(self) -> AsyncIterator[Session]: ...
+    def sessions(self) -> AsyncIterator[Connection]: ...
 
     async def close(self) -> None: ...
 
 
-class BoundedSession:
-    """A `Session` whose inbound side has a ceiling.
+class BoundedConnection:
+    """A `Connection` whose inbound side has a ceiling.
 
     The bound lives here rather than in the ingress op, because this is
     where items enter. When the buffer is full the transport stops reading
@@ -155,7 +196,7 @@ class BoundedSession:
     #: (a websocket, an HTTP caller accepting ``text/event-stream``), or
     #: waits for one reply (a JSON HTTP caller, a job's sink: one row per
     #: item). A graph that can answer either way — every event of an agent
-    #: run, or only its result — reads it from :func:`current_session`.
+    #: run, or only its result — reads it from :func:`current_connection`.
     stream: bool = True
 
     def __init__(
@@ -279,7 +320,7 @@ class _Eof:
 _EOF = _Eof()
 
 
-def current_session() -> Optional[Session]:
+def current_connection() -> Optional[Connection]:
     """The session that minted the run this op is running inside.
 
     Reads the run's state through the same ContextVar `SCRATCH` uses, so
@@ -294,4 +335,4 @@ def current_session() -> Optional[Session]:
         state = _current_state_var.get()
     except LookupError:
         return None
-    return state._scratch.get(SESSION_KEY)
+    return state._scratch.get(CONNECTION_KEY)

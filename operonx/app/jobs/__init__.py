@@ -36,12 +36,12 @@ from .record import (
     runs_of,
 )
 from .runner import run_job, run_steps
-from .session import JobSession
+from .session import JobConnection
 
 __all__ = [
     "Job",
     "JobRun",
-    "JobSession",
+    "JobConnection",
     "ItemResult",
     "RunRecord",
     "ON_ERROR",
@@ -62,3 +62,9 @@ __all__ = [
     "load_results",
     "runs_of",
 ]
+
+
+def __getattr__(name: str):  # `JobSession`, the 1.x name (`serve.protocol._RENAMED`)
+    from operonx.app.serve.protocol import _renamed
+
+    return _renamed(__name__, globals(), name)

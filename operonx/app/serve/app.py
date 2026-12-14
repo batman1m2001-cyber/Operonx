@@ -838,7 +838,7 @@ def _webhook_endpoint(spec: ServeSpec, transport: Any, JSONResponse):
 
 
 def _ws_endpoint(spec: ServeSpec, transport: WebSocketTransport):
-    from .asgi import WebSocketSession
+    from .asgi import WebSocketConnection
 
     async def endpoint(websocket):
         meta = {
@@ -846,7 +846,7 @@ def _ws_endpoint(spec: ServeSpec, transport: WebSocketTransport):
             "headers": dict(websocket.headers),
             "path": str(websocket.url.path),
         }
-        session = WebSocketSession(
+        session = WebSocketConnection(
             websocket, meta=meta, max_inflight=spec.max_inflight, codec=door_codec(spec)
         )
 

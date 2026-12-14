@@ -103,7 +103,7 @@ def op(
             at the call site overrides. Unset, the viewer picks from the
             dataflow.
         door: ``"ingress"`` or ``"egress"`` — this op is where a served graph
-            meets its caller: it reads the session (``current_session()``)
+            meets its caller: it reads the session (``current_connection()``)
             or writes to it. ``@op(door="egress")`` on a project's own door
             op is all a service and the studio need to find it; the built-in
             ``ingress()`` / ``egress()`` declare it the same way.

@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from operonx.app.doors import plain as _plain
 from operonx.app.serve.protocol import RunRequest
-from operonx.app.serve.runner import RunTimeout, serve_session
+from operonx.app.serve.runner import RunTimeout, serve_connection
 from operonx.core.loggings import LOGGER
 from operonx.core.workflow_trace import STATUS_ERROR, unhandled
 
@@ -48,7 +48,7 @@ from .record import (
     last_run,
     load_results,
 )
-from .session import JobSession
+from .session import JobConnection
 
 if TYPE_CHECKING:
     from .job import Job
@@ -181,7 +181,7 @@ async def _attempt(
     """One run for one item. With a journal (``[durable]``) the run is
     ``journal_run``; ``resume`` continues that run instead
     (``engine.resume(journal_run, **resume)``)."""
-    session = JobSession(key, meta={"job": job.name, "job_run": run_id})
+    session = JobConnection(key, meta={"job": job.name, "job_run": run_id})
     doorless = not job.has_doors()
     item = job.item_of(raw)
     try:
@@ -196,7 +196,7 @@ async def _attempt(
 
     started = perf_counter()
     try:
-        handle = await serve_session(
+        handle = await serve_connection(
             engine,
             session,
             RunRequest(inputs=inputs, trace_id=journal_run),
@@ -308,9 +308,9 @@ async def _reduce(job: "Job", run_id: str, results: Dict[str, Any]) -> Any:
     engine = job.reducer()
     inputs = {k: v for k, v in job.inputs.items() if k in engine.graph.inputs}
     inputs["results"] = [results[k] for k in sorted(results)]
-    session = JobSession("reduce", meta={"job": job.name, "job_run": run_id})
+    session = JobConnection("reduce", meta={"job": job.name, "job_run": run_id})
     session.end_input()
-    handle = await serve_session(
+    handle = await serve_connection(
         engine, session, RunRequest(inputs=inputs), metadata=_trace_metadata(job, run_id, "reduce")
     )
     out = await handle.result()

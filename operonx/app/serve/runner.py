@@ -32,7 +32,7 @@ from operonx.core.loggings import LOGGER
 from operonx.core.ops.graph.task_scheduler import FINAL_TIMEOUT_S
 from operonx.core.workflow_trace import unhandled
 
-from .protocol import SESSION_KEY, RunRequest, Session
+from .protocol import CONNECTION_KEY, Connection, RunRequest, _renamed
 from .registry import resolve_ref, resolve_transport
 
 #: The outputs an http door's reply is shaped with, kept whatever the graph's
@@ -45,7 +45,7 @@ REPLY_KEYS = ("$status", "$body", "$file", "$type", "$name", "$headers")
 #: worker that served it was (and an uneven spread over workers shows).
 _in_flight = [0]
 
-__all__ = ["RunTimeout", "ServeRunner", "body_of", "serve_session"]
+__all__ = ["RunTimeout", "ServeRunner", "body_of", "serve_connection"]
 
 
 def body_of(spec: ServeSpec) -> Optional[Tuple[list, Dict[str, Any]]]:
@@ -77,9 +77,9 @@ async def _drain(handle: Any) -> None:
         pass
 
 
-async def serve_session(
+async def serve_connection(
     engine: Any,
-    session: Session,
+    session: Connection,
     request: Optional[RunRequest] = None,
     metadata: Optional[Dict[str, Any]] = None,
     timeout: Optional[float] = None,
@@ -132,7 +132,7 @@ async def serve_session(
     """
     request = request or RunRequest()
     scratch = dict(request.scratch)
-    scratch[SESSION_KEY] = session
+    scratch[CONNECTION_KEY] = session
 
     if resume is None:
         handle = engine.start(
@@ -200,9 +200,9 @@ async def serve_session(
     return handle
 
 
-def _note_trace_id(session: Session, handle: Any) -> None:
+def _note_trace_id(session: Connection, handle: Any) -> None:
     """Record the run's trace id on the session that minted it, where the
-    transport can hand it to its peer (`BoundedSession.trace_id`)."""
+    transport can hand it to its peer (`BoundedConnection.trace_id`)."""
     trace = getattr(handle, "trace", None)
     if trace is not None and hasattr(session, "trace_id"):
         session.trace_id = trace.trace_id
@@ -247,7 +247,7 @@ class ServeRunner:
         self._runs: set = set()
         self._body = body_of(spec)
 
-    def _request_for(self, session: Session) -> Optional[RunRequest]:
+    def _request_for(self, session: Connection) -> Optional[RunRequest]:
         # A transport that can refuse before completing its handshake asks
         # this early and stores the answer, so the decision is made exactly
         # once per connection however the transport is shaped.
@@ -289,7 +289,7 @@ class ServeRunner:
             return None
         return request
 
-    def _bound_request(self, session: Session) -> Optional[RunRequest]:
+    def _bound_request(self, session: Connection) -> Optional[RunRequest]:
         """No hook: the connection's query fills the graph's parameters.
 
         The rules for a query, on every door (callbot plan O1): a value of
@@ -334,7 +334,7 @@ class ServeRunner:
             self._declared_trace_id(request)
         return request
 
-    def _turn_away(self, session: Session, exc: BindError) -> None:
+    def _turn_away(self, session: Connection, exc: BindError) -> None:
         """Refuse a connection at the door, saying why where it can be read:
         the log, and ``session.refusal`` (the playground shows it)."""
         LOGGER.warning(f"[serve:{self.spec.name}] refused a connection: {exc}")
@@ -440,7 +440,7 @@ class ServeRunner:
             input=self.spec.options.get("input"),
         )
 
-    async def _resume_of(self, engine: Any, session: Session) -> Any:
+    async def _resume_of(self, engine: Any, session: Connection) -> Any:
         """``(run_id, {"answers": ...})`` from a resume's body, or the
         `BindError` that refuses it: ``400`` for a body that is not a resume,
         ``404`` for a run the journal does not hold, ``409`` for one that is
@@ -473,7 +473,7 @@ class ServeRunner:
             return busy
         return run_id, {"answers": dict(answers)}
 
-    async def _bind(self, engine: Any, request: RunRequest, session: Session) -> RunRequest:
+    async def _bind(self, engine: Any, request: RunRequest, session: Connection) -> RunRequest:
         """A doorless run's inputs: the hook's (or the query's), plus the
         session's one item — its body, or a schedule's tick."""
         item = None
@@ -515,7 +515,7 @@ class ServeRunner:
             return exc
         return None
 
-    async def _refuse(self, session: Session, exc: BindError, status: int = 400) -> None:
+    async def _refuse(self, session: Connection, exc: BindError, status: int = 400) -> None:
         """A doorless request that does not fit: no run. The session is told
         (an http door answers ``400``), and the hooks that opened something
         close it."""
@@ -527,7 +527,7 @@ class ServeRunner:
         await session.close()
         await self._close_one(session, None)
 
-    async def _run_one(self, session: Session) -> None:
+    async def _run_one(self, session: Connection) -> None:
         request = self._request_for(session)
         if request is None:
             why = getattr(session, "refusal_reason", None)
@@ -559,7 +559,7 @@ class ServeRunner:
         _in_flight[0] += 1
         metadata["worker"] = {"pid": os.getpid(), "active_runs": _in_flight[0]}
         try:
-            handle = await serve_session(
+            handle = await serve_connection(
                 engine,
                 served,
                 request,
@@ -587,7 +587,7 @@ class ServeRunner:
             await self._close_one(session, handle)
             await self._finish(session, failed)
 
-    def _said_to_caller(self, session: Session, handle: Any) -> None:
+    def _said_to_caller(self, session: Connection, handle: Any) -> None:
         """A run that failed on an exception with a 4xx ``http_status`` (a
         refusal the project raised: not signed in, not allowed, not found)
         answers that status and the exception's text, not the ``500`` of a
@@ -612,7 +612,7 @@ class ServeRunner:
             body["trace_id"] = trace_id
         refuse(said["http_status"], body)
 
-    async def _finish(self, session: Session, failed: bool) -> None:
+    async def _finish(self, session: Connection, failed: bool) -> None:
         """The run is over (its op after END included): a transport that
         holds a connection open closes it — a websocket with ``1000``, or
         ``1011`` when the run failed. Before, only the peer ever closed one,
@@ -625,7 +625,7 @@ class ServeRunner:
         except Exception as exc:  # noqa: BLE001
             LOGGER.error(f"[serve:{self.spec.name}] finish failed: {type(exc).__name__}: {exc}")
 
-    async def _report_failure(self, session: Session) -> None:
+    async def _report_failure(self, session: Connection) -> None:
         """Let the session tell its peer the run failed (`run_failed`).
 
         Optional on a project's own session; its failure is contained, like
@@ -638,7 +638,7 @@ class ServeRunner:
         except Exception as exc:  # noqa: BLE001
             LOGGER.error(f"[serve:{self.spec.name}] run_failed failed: {type(exc).__name__}: {exc}")
 
-    def _recorded(self, session: Session, metadata: Dict[str, Any]) -> Session:
+    def _recorded(self, session: Connection, metadata: Dict[str, Any]) -> Connection:
         """``Service(replay=True)``: what the client sends is written down
         on the run — a script of toy messages and the connection's query,
         the same shape a playground session keeps — so a real session can
@@ -667,7 +667,7 @@ class ServeRunner:
             variant=request.variant,
         )
 
-    async def _close_one(self, session: Session, handle: Any) -> None:
+    async def _close_one(self, session: Connection, handle: Any) -> None:
         """Whatever `on_session` opened, close — even on the failure path.
 
         Runs after the run has ended however it ended, which is the only
@@ -712,13 +712,13 @@ class _Recorded:
     Only the reading side is wrapped: the transport keeps feeding its own
     session object, and everything else is that session's."""
 
-    def __init__(self, inner: Session, codec: Any, script: list):
+    def __init__(self, inner: Connection, codec: Any, script: list):
         self._inner, self._codec, self._script = inner, codec, script
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
-    async def recv(self):  # noqa: ANN201 — an async iterator, as Session.recv
+    async def recv(self):  # noqa: ANN201 — an async iterator, as Connection.recv
         from operonx.app.play import SCRIPT_LIMIT, script_entry
 
         async for item in self._inner.recv():
@@ -735,3 +735,7 @@ class _Recorded:
 
     async def close(self) -> None:
         await self._inner.close()
+
+
+def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
+    return _renamed(__name__, globals(), name)
