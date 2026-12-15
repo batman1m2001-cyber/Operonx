@@ -58,6 +58,7 @@ RULES = {
     "B2": "a transform or a check does no I/O: no database, network, file, subprocess, clock, unseeded randomness, hub or session read (warnings)",
     "B3": "an I/O block names a declared resource of its kind's category; a store's one open read takes a typed query, never SQL text (warnings)",
     "B4": "a flow is not an action router (an if_ fan on one input over unrelated arms): one graph for each route (warnings)",
+    "B5": "no node only forwards a constant or a None (warnings)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)

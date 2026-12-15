@@ -631,9 +631,65 @@ def _b4(ix: _Index) -> Iterator[Finding]:
             break
 
 
+# ── B5: no node only forwards a constant or a None ─────────────────────────
+
+
+def _constant(node: Optional[ast.AST]) -> bool:
+    if node is None or isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, ast.Dict):
+        return all(k is not None and _constant(k) for k in node.keys) and all(
+            _constant(v) for v in node.values
+        )
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return all(_constant(e) for e in node.elts)
+    return False
+
+
+def _only_a_constant(fn: ast.AST) -> bool:
+    body = list(fn.body)  # type: ignore[attr-defined]
+    if body and isinstance(body[0], ast.Expr) and isinstance(_const(body[0].value), str):
+        body = body[1:]
+    if not body:
+        return True
+    if len(body) != 1:
+        return False
+    stmt = body[0]
+    if isinstance(stmt, ast.Pass) or (
+        isinstance(stmt, ast.Expr) and _const(stmt.value) is Ellipsis
+    ):
+        return True
+    return isinstance(stmt, ast.Return) and _constant(stmt.value)
+
+
+def _used_in_graphs(ix: _Index) -> Set[str]:
+    return {
+        n.func.id
+        for _path, fn in ix.graphs.values()
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    }
+
+
+def _b5(ix: _Index) -> Iterator[Finding]:
+    used = _used_in_graphs(ix)
+    for block in ix.blocks.values():
+        if block.kind != "transform" or block.name not in used or not _only_a_constant(block.fn):
+            continue
+        yield Finding(
+            "B5",
+            block.path,
+            block.line,
+            f"{block.name} only gives a constant or a None: glue belongs to the block. Pass "
+            "the value as the next block's parameter default, or let the block that needs it "
+            "say it",
+            severity="warning",
+        )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3, _b4)
+_RULES = (_b1, _b2, _b3, _b4, _b5)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:

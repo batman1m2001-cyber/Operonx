@@ -288,3 +288,43 @@ def test_b4_a_router_graph_is_flagged_and_a_branch_that_joins_is_not(tmp_path):
     assert [(f.file.name, f.line) for f in found] == [("graph.py", 13)]
     assert "keep_ledger_flow is an action router: a fan on action over 3" in found[0].message
     assert "its own ServiceOp" in found[0].message
+
+
+# ── B5 ──────────────────────────────────────────────────────────────────────
+
+B5_GRAPH = """
+from operonx.core import END, START, graph, op
+
+
+@op
+def blank() -> dict:
+    \"\"\"No reply yet.\"\"\"
+    return {"reply": None, "status": "none"}
+
+
+@op
+def stub(x=None) -> dict: ...
+
+
+@op
+def unused() -> dict:
+    return {"x": 1}
+
+
+@op
+def say(text: str = "") -> dict:
+    return {"reply": text.strip(), "status": "ok"}
+
+
+@graph
+def flow(text: str = ""):
+    a = blank()
+    b = stub(x=text)
+    c = say(text=text)
+    START >> a >> b >> c >> END
+"""
+
+
+def test_b5_a_node_that_only_gives_a_constant_or_none_is_flagged(tmp_path):
+    found = _found(tmp_path, {"src/flow.py": B5_GRAPH}, "B5")
+    assert [(f.line, f.message.split(" only")[0]) for f in found] == [(5, "blank"), (11, "stub")]

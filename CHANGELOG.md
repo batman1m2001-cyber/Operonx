@@ -238,6 +238,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **B4** a graph whose if_ fan compares one of its inputs with constants over three or
     more arms that never meet again: an action router. Each route is its own ServiceOp
     with its own graph (rule 3).
+  - **B5** a transform used in a graph whose body only returns a constant or a None (or
+    is empty).
 
 ### Changed
 
