@@ -71,7 +71,6 @@ def _ws(**options) -> ServeSpec:
         kind="websocket",
         graph="x:y",
         path="/ws",
-        session="per_connection",
         max_inflight=8,
         options=options,
     )

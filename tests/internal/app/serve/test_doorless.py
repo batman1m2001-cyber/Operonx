@@ -478,7 +478,6 @@ def test_serve_inputs_rules():
         "question": "q",
         "k": 1,
     }
-    assert serve_inputs([], {}, {"tick": 1, "at": "now"}, tick=True) == {}
     with pytest.raises(BindError, match="both"):
         serve_inputs(params, {"k": 1}, {"k": 2, "question": "q"})
     with pytest.raises(BindError, match="missing"):

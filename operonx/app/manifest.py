@@ -57,7 +57,6 @@ __all__ = [
     "ManifestError",
     "MANIFEST_FILENAME",
     "STREAM_KINDS",
-    "SESSION_MODES",
     "DOOR_CODECS",
     "door_codec",
 ]
@@ -68,10 +67,6 @@ MANIFEST_FILENAME = "operonx.toml"
 #: one request. These are the ones that need a bound: a producer that never
 #: stops needs somewhere to push back against.
 STREAM_KINDS = frozenset({"websocket", "file", "queue"})
-
-#: How many runs a connection mints, which decides nearly everything else —
-#: how failures map to a response, and when the run ends.
-SESSION_MODES = frozenset({"per_request", "per_connection", "per_message"})
 
 #: What a ``[[serve]]`` block (removed in operonx 2) is answered with.
 SERVE_REMOVED = (
@@ -154,11 +149,6 @@ class ServeSpec:
             path to a transport this project wrote itself. The built-ins
             hold no privileged position — they register the same way.
         graph: ``module:function`` entry point of the graph to run.
-        session: One of :data:`SESSION_MODES`. Decides run cardinality,
-            and with it what an unhandled op failure means: a
-            ``per_request`` run has exactly one caller waiting and maps a
-            failure to 5xx, where a ``per_connection`` run is a phone call
-            that must survive a bad turn.
         max_inflight: Bound on undelivered items. Required for
             :data:`STREAM_KINDS`, because an unbounded queue behind a
             network socket is how this project's Channels came to exist.
@@ -182,7 +172,6 @@ class ServeSpec:
     method: str = "POST"
     host: str = "0.0.0.0"
     port: int = 8000
-    session: str = "per_request"
     max_inflight: Optional[int] = None
     app: Any = None
     resume: Any = None
@@ -707,15 +696,6 @@ def _review_specs(blocks: List[Any], where: str) -> Tuple[Any, ...]:
             raise ManifestError(f"{where}: two [[review]] blocks named {spec.name!r}")
         out.append(spec)
     return tuple(out)
-
-
-def _default_session(kind: str) -> str:
-    """The session mode a transport means when it does not say.
-
-    A stream transport holds one connection open and mints one run for it;
-    everything else answers one caller at a time.
-    """
-    return "per_connection" if kind in STREAM_KINDS else "per_request"
 
 
 def _reject_duplicates(serves: Tuple[ServeSpec, ...], where: str) -> None:

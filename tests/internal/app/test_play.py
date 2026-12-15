@@ -185,7 +185,7 @@ def test_doors_are_described_with_their_toys(project):
     doors = {d["service"]: d for d in bridge.describe()["doors"]}
     assert doors["score"]["toys"] == ["form"] and doors["score"]["codec"] == "JsonPlayCodec"
     assert doors["chat"]["toys"] == ["chat", "form"] and doors["chat"]["inputs"] == ["prefix"]
-    assert doors["chat"]["session"] == "per_connection"
+    assert doors["chat"]["kind"] == "websocket" and "session" not in doors["chat"]
     assert doors["raw"]["toys"] == [] and doors["raw"]["codec"] is None  # no codec, no toy
     assert doors["custom"]["toys"] == ["chat"] and doors["custom"]["codec"] == "Upper"
 

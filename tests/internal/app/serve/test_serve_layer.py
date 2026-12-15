@@ -201,7 +201,7 @@ async def test_third_party_transport_drives_a_graph():
     Written before any network transport exists, so the interface cannot
     be quietly defined by its first implementation.
     """
-    spec = ServeSpec(name="third", kind="x:y", graph="m:g", session="per_connection")
+    spec = ServeSpec(name="third", kind="x:y", graph="m:g")
     transport = ThirdPartyTransport([["hello", "world"], ["again"]])
     await ServeRunner(ENGINE, spec, transport=transport).run()
 

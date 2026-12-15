@@ -34,7 +34,6 @@ from .manifest import (
     STREAM_KINDS,
     ManifestError,
     ServeSpec,
-    _default_session,
     check_codec,
     check_resume,
 )
@@ -174,13 +173,12 @@ def webhook(
 def schedule(
     every: Any = None, at: Optional[str] = None, port: int = 8000, host: str = "0.0.0.0"
 ) -> Listener:
-    """A clock that starts a run: ``every=`` (``30``, ``"5m"``, ``"1h"``) or
-    daily ``at="08:00"`` (local time).
+    """A job's clock (``JobOp(schedule=schedule(...))``): ``every=`` (``30``,
+    ``"5m"``, ``"1h"``) or daily ``at="08:00"`` (local time).
 
     It has no route of its own: it runs inside the server on ``port``,
-    beside that port's other services. A tick that lands while the last run
+    beside that port's services. A tick that lands while the last run
     is still going is skipped and counted; a failing run does not stop it.
-    The graph's ingress item is ``{"tick": n, "at": "<iso time>"}``.
     """
     from .serve.triggers import _parse_at, parse_every
 
@@ -283,7 +281,6 @@ def _service(
     elif app is not None:
         raise ManifestError(f"{label} takes a graph or an app, not both")
 
-    session = _default_session(kind)
     if kind in STREAM_KINDS and max_inflight is None:
         raise ManifestError(
             f"{label} is a {kind} listener and must set max_inflight= — "
@@ -341,7 +338,6 @@ def _service(
         method=listener.method,
         host=listener.host,
         port=int(listener.port),
-        session=session,
         max_inflight=max_inflight,
         app=app,
         resume=resume,
@@ -538,7 +534,6 @@ def describe_service(s: ServeSpec) -> Dict[str, Any]:
         "path": s.path,
         "host": s.host,
         "port": s.port,
-        "session": s.session,
         "graph": ref_name(s.graph) if s.graph else None,
         # a scheduled job's clock: the job its ticks run
         "job": s.options["job"].name if s.options.get("job") is not None else None,
@@ -606,7 +601,6 @@ def job_clock(job: Any) -> ServeSpec:
         method=listener.method,
         host=listener.host,
         port=int(listener.port),
-        session="per_request",
         description=job.description or f"runs job {job.name!r} on its schedule",
         options={**listener.options, "job": job},
         workers=listener.workers,

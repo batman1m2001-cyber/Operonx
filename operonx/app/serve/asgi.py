@@ -193,7 +193,7 @@ STREAM_KEEP_MAX = 1000
 
 
 class HttpTransport(AsgiTransport):
-    """`session = "per_request"`: one request, one run, one response."""
+    """One request, one run, one response."""
 
     def __init__(self, spec: Any = None):
         super().__init__(spec)
@@ -338,7 +338,7 @@ class WebSocketConnection(BoundedConnection):
 
 
 class WebSocketTransport(AsgiTransport):
-    """`session = "per_connection"`: one socket, one long-lived run."""
+    """One socket, one long-lived run."""
 
     async def handle(
         self, websocket: Any, meta: Optional[Dict[str, Any]] = None

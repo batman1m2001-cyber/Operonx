@@ -39,7 +39,7 @@ def echo_graph():
 
 
 def spec(**kw) -> ServeSpec:
-    base = dict(name="t", kind="memory", graph="x:y", session="per_connection", max_inflight=8)
+    base = dict(name="t", kind="memory", graph="x:y", max_inflight=8)
     base.update(kw)
     return ServeSpec(**base)
 

@@ -75,10 +75,8 @@ def main(argv=None) -> int:
                     print(f"    {s.name:14s} {s.kind:10s} {when:16s} -> job {d['job']}")
                     continue
                 target = d["app"] if s.kind == "asgi" else d["graph"]
-                bound = f" max_inflight={s.max_inflight}" if s.max_inflight else ""
-                print(
-                    f"    {s.name:14s} {s.kind:10s} {s.path:16s} -> {target}  [{s.session}{bound}]"
-                )
+                bound = f"  [max_inflight={s.max_inflight}]" if s.max_inflight else ""
+                print(f"    {s.name:14s} {s.kind:10s} {s.path:16s} -> {target}{bound}")
                 if s.kind != "asgi":
                     print(f"      {_sinks(d)}")
                 if d["on_startup"]:

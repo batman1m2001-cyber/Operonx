@@ -645,7 +645,6 @@ class Bridge:
                 {
                     "service": spec.name,
                     "kind": spec.kind,
-                    "session": spec.session,
                     "path": spec.path,
                     "inputs": params,
                     # what the connection form shows: each parameter, its

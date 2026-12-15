@@ -725,9 +725,6 @@ class ResourceHub:
         """Refresh the bearer token on a cached instance — :func:`refresh_token`."""
         refresh_token(instance)
 
-    #: Deprecated alias kept because the name was public in practice.
-    _refresh_keycloak = _refresh_token
-
     def _resolve_token_ref(self, config: YamlModel) -> Optional[YamlModel]:
         """Swap an ``api_key: "<provider>:<name>"`` for a live token.
 

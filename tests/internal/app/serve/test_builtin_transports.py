@@ -107,7 +107,7 @@ def test_an_op_that_raises_answers_500_without_its_error_text():
 
 
 def test_websocket_connection_is_one_long_lived_run():
-    spec = _spec(name="w", kind="websocket", path="/ws", session="per_connection", max_inflight=64)
+    spec = _spec(name="w", kind="websocket", path="/ws", max_inflight=64)
     app = build_app((spec,), engines={"w": ENGINE})
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:

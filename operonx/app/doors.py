@@ -201,7 +201,6 @@ def serve_inputs(
     item: Any,
     *,
     defaults: Optional[Mapping[str, Any]] = None,
-    tick: bool = False,
     reserved: Iterable[str] = (),
     input: Optional[str] = None,  # noqa: A002 — the parameter's name
 ) -> Dict[str, Any]:
@@ -209,9 +208,7 @@ def serve_inputs(
 
     ``given`` comes from the connection — its query string; names in
     ``reserved`` that are not
-    parameters are dropped from it. ``item`` is the request's body, or a
-    schedule's tick (``tick=True``: only its fields the graph takes as
-    parameters are kept, the rest dropped). A name in both ``given`` and
+    parameters are dropped from it. ``item`` is the request's body. A name in both ``given`` and
     the body is refused, and so is a parameter that neither sets and that
     has no default. Defaults fill what is left.
 
@@ -240,10 +237,6 @@ def serve_inputs(
                 field=input,
             )
         inputs = {**given, input: item}
-    elif tick:
-        fields = item if isinstance(item, Mapping) else {}
-        inputs = dict(given)
-        inputs.update({k: v for k, v in fields.items() if k in params and k not in given})
     elif item is None or (isinstance(item, Mapping) and not item):
         inputs = dict(given)
     else:

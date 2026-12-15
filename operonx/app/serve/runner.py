@@ -212,12 +212,9 @@ def _note_trace_id(session: Connection, handle: Any) -> None:
 class ServeRunner:
     """Drives one service: a transport, a graph, and its runs.
 
-    Each session becomes one run for ``per_connection``, which is the
-    shape a phone call needs. ``per_request`` and ``per_message`` differ
-    only in how many runs a session mints, and that difference is the only
-    thing the session mode decides at this level — what a *failure* means
-    is decided by the same field one layer up, where a transport can turn
-    it into a status code.
+    Each connection the transport accepts becomes one run: a request's for
+    ``http``, a whole call's for a ``websocket``. What a *failure* means is
+    the transport's to say, where it can turn it into a status code.
     """
 
     def __init__(
@@ -341,30 +338,27 @@ class ServeRunner:
         """What a caller may send: ``body=``'s names, else the graph's parameters."""
         return list(self._body[0]) if self._body else self._params(engine)
 
-    def _serve_inputs(
-        self, engine: Any, given: Mapping[str, Any], item: Any, tick: bool = False
-    ) -> Dict[str, Any]:
+    def _serve_inputs(self, engine: Any, given: Mapping[str, Any], item: Any) -> Dict[str, Any]:
         defaults = getattr(engine, "inputs_defaults", None)
         if self._body:
             # the route's contract decides what the caller sends; what it does not
             # take, the graph's own defaults fill (the build checked they exist)
             names, own = self._body
-            inputs = self._contract_inputs(names, own, given, item, tick)
+            inputs = self._contract_inputs(names, own, given, item)
             for name, value in (defaults or {}).items():
                 if name not in inputs:
                     inputs[name] = copy.deepcopy(value)
             return inputs
-        return self._contract_inputs(self._params(engine), defaults, given, item, tick)
+        return self._contract_inputs(self._params(engine), defaults, given, item)
 
     def _contract_inputs(
-        self, names: list, defaults: Any, given: Mapping[str, Any], item: Any, tick: bool
+        self, names: list, defaults: Any, given: Mapping[str, Any], item: Any
     ) -> Dict[str, Any]:
         return serve_inputs(
             names,
             given,
             item,
             defaults=defaults,
-            tick=tick,
             reserved=RESERVED_QUERY,  # the query's own keys, not parameters
             input=self.spec.options.get("input"),
         )
@@ -403,16 +397,12 @@ class ServeRunner:
         return run_id, {"answers": dict(answers)}
 
     async def _bind(self, engine: Any, request: RunRequest, session: Connection) -> RunRequest:
-        """A doorless run's inputs: the hook's (or the query's), plus the
-        session's one item — its body, or a schedule's tick."""
+        """A doorless run's inputs: the query's, plus the connection's one
+        item, its body."""
         item = None
         async for item in session.recv():
             break
-        meta = getattr(session, "meta", None) or {}
-        tick = meta.get("trigger") == "schedule"
-        return dataclasses.replace(
-            request, inputs=self._serve_inputs(engine, request.inputs, item, tick=tick)
-        )
+        return dataclasses.replace(request, inputs=self._serve_inputs(engine, request.inputs, item))
 
     def precheck(
         self, payload: Any, meta: Optional[Mapping[str, Any]] = None
@@ -595,10 +585,8 @@ class ServeRunner:
     async def run(self) -> None:
         """Accept sessions until the transport stops, then drain."""
         LOGGER.info(
-            f"[serve:{self.spec.name}] {self.spec.kind} -> {ref_name(self.spec.graph)} "
-            f"({self.spec.session}"
-            + (f", max_inflight={self.spec.max_inflight}" if self.spec.max_inflight else "")
-            + ")"
+            f"[serve:{self.spec.name}] {self.spec.kind} -> {ref_name(self.spec.graph)}"
+            + (f" (max_inflight={self.spec.max_inflight})" if self.spec.max_inflight else "")
         )
         loop_lag.start()
         try:

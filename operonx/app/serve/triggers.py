@@ -248,7 +248,7 @@ class _Claims:
 
 
 class WebhookTransport(AsgiTransport):
-    """``session = "per_request"``, answered before the run, not after it.
+    """One request, one run, answered before the run, not after it.
     With ``queue=``, the event is durable before the answer."""
 
     def __init__(self, spec: Any = None):

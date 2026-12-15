@@ -320,7 +320,6 @@
     "port": 8017,
     "replay": false,
     "resume": null,
-    "session": "per_request",
     "sinks": [
      "trace_local:default"
     ],
@@ -563,7 +562,6 @@
     "port": 8018,
     "replay": false,
     "resume": null,
-    "session": "per_request",
     "sinks": [],
     "sinks_from": "default",
     "variants": [
