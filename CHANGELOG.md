@@ -202,6 +202,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The IR shows a resource's bare `on:` key as `on` (YAML 1.1 reads it as `true`), so
     `memory:assistant` shows `on: store:main`.
 
+- **Routes without a router graph** (operonx 2, step 7). Each route of a REST
+  controller is its own `ServiceOp` with its own graph; six http routes on one port,
+  each with its graph, are served together and answer as the one-graph router did
+  (`tests/internal/app/serve/test_routes_without_a_router.py`, in the shape of
+  mr-finance's ledger). The library needed no change for it.
+
 ### Changed
 
 - **The evals review queue is a review list** (operonx 2, `V2_SYSTEM_PLAN.md` §6 row

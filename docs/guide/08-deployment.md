@@ -69,6 +69,11 @@ refuses, naming the file and line, `>>` / `START` / `END` in an `@operon`, a blo
 or `@graph` called there instead of given to an entry with `graph=`, an entry made
 inside a graph, and two entries with one name anywhere in the project.
 
+**One route, one graph.** A REST controller is not a flow: give each route its own
+`ServiceOp` and its own small graph, never one graph that branches on an `action`
+input. Several `ServiceOp`s on one port are served by one server, each at its own
+path. `operonx lint` flags a router graph (B4).
+
 - **The graph's signature is the door's contract.** The connection's
   query (and a one-shot door's body) fills the graph's parameters; a
   missing required one is refused at the door, before a websocket's
