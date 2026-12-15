@@ -109,6 +109,53 @@ from flows import flow
 APP = Application("legacy", jobs=[Job("double", graph=flow)])
 """
 
+API = """\
+from operonx.app.declare import Service, http
+from operonx.app.jobs import Job
+
+from flows import flow
+
+
+def entries():
+    return Service("api", http("POST", "/api", port=9102), graph=flow), Job("nightly", graph=flow)
+"""
+
+HOOKS = """\
+from operonx.app import Service, websocket
+from operonx.app.jobs import Job, JobRun
+
+from flows import flow
+
+
+def open_call(session): ...
+
+
+CALL = Service(
+    "call",
+    websocket("/ws", port=9101),
+    graph=flow,
+    max_inflight=4,
+    on_session=open_call,
+    on_close=print,
+)
+
+
+def is_job(x):
+    return isinstance(x, (Job, JobRun))
+"""
+
+#: The change ``application`` asks for, made by hand: the project is an @operon.
+MAIN_V2 = """\
+from operonx.app import JobOp, operon
+
+from flows import flow
+
+
+@operon("legacy")
+def legacy():
+    JobOp("double", graph=flow)
+"""
+
 LEGACY = '''\
 """Reported only: the code a person changes by hand (never imported here)."""
 
@@ -144,6 +191,8 @@ def project(tmp_path):
         "resources.yaml": RESOURCES,
         "src/flows.py": FLOWS,
         "src/legacy.py": LEGACY,
+        "src/api.py": API,
+        "src/doors.py": HOOKS,
         "app/__init__.py": "",
         "app/main.py": APP,
         "old/operonx.toml": OLD_TOML,
@@ -178,7 +227,9 @@ def test_the_report_lists_every_rewrite_and_every_change_by_hand_and_writes_noth
     changes = migrate(project)
     assert _hashes(project) == before
     rewrites = _kinds(changes, True)
-    assert set(rewrites) == {"exec-op", "door", "category", "connection", "review", "play-codec"}
+    assert set(rewrites) == {
+        "exec-op", "door", "category", "connection", "review", "play-codec", "entry",
+    }  # fmt: skip
     assert rewrites["door"] == 2
     by_hand = {(c.kind, c.file.name, c.line) for c in changes if not c.rewrite}
     assert by_hand >= {
@@ -190,7 +241,14 @@ def test_the_report_lists_every_rewrite_and_every_change_by_hand_and_writes_noth
         ("op-reads-writes", "legacy.py", 12),
         ("op-reads-writes", "legacy.py", 16),
         ("door", "legacy.py", 16),
+        ("service-hook", "doors.py", 15),
+        ("service-hook", "doors.py", 16),
+        ("entry", "doors.py", 21),
     }
+    # the 1.57 entries, with file and line: a rename where it is one
+    entry = {(c.file.name, c.line) for c in changes if c.kind == "entry" and c.rewrite}
+    assert entry >= {("main.py", 1), ("main.py", 5), ("api.py", 1), ("api.py", 2), ("api.py", 8)}
+    assert not {f for f, _ in entry} & {"doors.py"}
 
 
 def test_write_makes_the_renames_keeps_comments_and_line_endings(project):
@@ -219,11 +277,20 @@ def test_write_makes_the_renames_keeps_comments_and_line_endings(project):
     assert "embed:bge:\n  api_type: openai\n  model: bge-m3   # kept" in resources
     assert "auth:databricks:\n  api_type: oauth2\n  token_url:" in resources
     assert "  api_key: auth:databricks\n" in resources
+    main = (project / "app/main.py").read_text(encoding="utf-8")
+    assert "from operonx.app import Application, JobOp\n" in main
+    assert 'APP = Application("legacy", jobs=[JobOp("double", graph=flow)])' in main
+    api = (project / "src/api.py").read_text(encoding="utf-8")
+    assert "from operonx.app.declare import http\nfrom operonx.app import ServiceOp\n" in api
+    assert "from operonx.app import JobOp\n" in api
+    assert 'return ServiceOp("api", http(' in api and 'JobOp("nightly", graph=flow)' in api
     toml = (project / "operonx.toml").read_text(encoding="utf-8")
     assert '# the people who look at failed runs\n[[review]]\nname = "triage"' in toml
     # what is reported is left as it was
     assert (project / "src/legacy.py").read_text(encoding="utf-8") == LEGACY
     assert (project / "old/operonx.toml").read_text(encoding="utf-8") == OLD_TOML
+    # a Service with a hook, and Job used as a class: changed by hand first
+    assert (project / "src/doors.py").read_text(encoding="utf-8") == HOOKS
 
 
 def _env(root: Path) -> dict:
@@ -236,7 +303,15 @@ def _env(root: Path) -> dict:
 
 def test_the_rewritten_project_imports_and_lists_its_jobs(project):
     migrate(project, write=True)
-    code = "import warnings; warnings.simplefilter('error', DeprecationWarning); import flows, app.main"
+    # the change by hand it reports: the project is an @operon
+    (project / "app/main.py").write_text(MAIN_V2, encoding="utf-8")
+    toml = project / "operonx.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("main:APP", "main:legacy"), "utf-8")
+    code = (
+        "import warnings; warnings.simplefilter('error', DeprecationWarning); import flows, api; "
+        "from operonx.app import JobOp, ServeSpec; s, j = api.entries(); "
+        "assert isinstance(s, ServeSpec) and type(j) is JobOp"
+    )
     got = subprocess.run(
         [sys.executable, "-c", code],
         cwd=project,
@@ -264,7 +339,9 @@ def test_running_it_twice_changes_nothing_the_second_time(project):
     again = migrate(project, write=True)
     assert _hashes(project) == after
     assert [c for c in again if c.rewrite] == []
-    assert {c.kind for c in again} >= {"serve-block", "application", "store-no-resource"}
+    assert {c.kind for c in again} >= {
+        "serve-block", "application", "store-no-resource", "service-hook", "entry",
+    }  # fmt: skip
 
 
 def test_the_cli_reports_counts_by_kind_and_is_delegated(project, capsys):
@@ -285,3 +362,22 @@ def test_a_project_with_nothing_old_says_so(tmp_path, capsys):
     )
     assert cli.main(["migrate", str(tmp_path)]) == 0
     assert "nothing to change" in capsys.readouterr().out
+
+
+def test_an_entry_is_renamed_only_where_every_use_is_a_call(tmp_path):
+    files = {
+        "a.py": "from operonx.app import Service as S, http\nX = S('x', http('POST', '/x'), graph='m:g')\n",
+        "b.py": "from operonx import app\nX = app.Service('x', app.http('POST', '/x'), graph='m:g')\n"
+        "Y = app.Job('y', graph='m:g')\n",
+        "c.py": "from operonx.app import Job, JobOp\n\n\nclass Mine(Job):\n    pass\n\n\nZ = Job('z', graph='m:g')\n",
+        "d.py": "from operonx.app import Job, JobOp\nZ = [Job('z', graph='m:g'), JobOp('w', graph='m:g')]\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    changes = migrate(tmp_path, write=True, lint=False)
+    read = {n: (tmp_path / n).read_text(encoding="utf-8") for n in files}
+    assert read["a.py"].startswith("from operonx.app import ServiceOp as S, http\nX = S(")
+    assert "app.ServiceOp('x'" in read["b.py"] and "app.JobOp('y'" in read["b.py"]
+    assert read["c.py"] == files["c.py"]  # a base class: by hand, the file left as it is
+    assert ("c.py", 4) in {(c.file.name, c.line) for c in changes if not c.rewrite}
+    assert read["d.py"].startswith("from operonx.app import JobOp\nZ = [JobOp('z'")

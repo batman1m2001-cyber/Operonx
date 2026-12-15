@@ -14,10 +14,14 @@ formatting and comments survive:
   in ``resources.yaml`` and in a resource string in code;
 - the transport's session names are connection names (``operonx.app.serve.protocol._RENAMED``);
 - ``[[queue]]`` is ``[[review]]`` and the review list's names (``operonx.app.evals.reviews``);
-- the playground's ``Codec`` names are ``PlayCodec`` names.
+- the playground's ``Codec`` names are ``PlayCodec`` names;
+- ``Service(`` is ``ServiceOp(`` and ``Job(`` is ``JobOp(``, from ``operonx.app``, in a file
+  where every use is a call 2.0 takes as it is.
 
 Everything else is reported with what to write instead: ``[[serve]]`` blocks,
-``Application(services=, jobs=)``, ``LLMOp(on_failure=)`` and reads of an llm's ``error``,
+``Application(services=, jobs=)``, a ``Service``'s ``session=`` / ``on_session=`` /
+``on_close=``, ``Job`` used as a class (``isinstance``, a base),
+``LLMOp(on_failure=)`` and reads of an llm's ``error``,
 ``@<store>.reads`` / ``.writes`` on a ``Store`` with no ``resource=``, ops with ``reads=`` /
 ``writes=``, and every finding of the B lint rules (``operonx lint``). Running it twice
 changes nothing the second time.
@@ -309,6 +313,114 @@ def _doors(tree: ast.AST, src: _Source, out: List[Change]) -> None:
         line_end = src.span(stmt)[1]
         nl = src.newline.decode()
         src.edit(line_end, line_end, f"{nl}from operonx import {', '.join(needed)}")
+
+
+# ── the 1.x entries ─────────────────────────────────────────────────────────
+
+#: ``Service`` and ``Job``, as 1.57 exported them, and their 2.0 names (``operonx.app``).
+_ENTRIES = {"Service": "ServiceOp", "Job": "JobOp"}
+_ENTRY_MODULES = _is_module("operonx")
+#: A service's hooks, gone in 2.0, and what to write instead.
+_HOOKS = {
+    "on_session": "the graph's parameters are the connection's data (its query, bound and "
+    "refused by the door), and its first op opens what a run needs",
+    "on_close": "`END >> op` in the graph runs once however the run ended",
+    "session": "a websocket is one run per connection, an http door one per request",
+}
+
+
+def _entries(tree: ast.AST, src: _Source, out: List[Change]) -> None:
+    """``Service(`` is ``ServiceOp(`` and ``Job(`` is ``JobOp(``, imported from
+    ``operonx.app``: a rename when every use of the name in the file is a call
+    that 2.0 takes as it is. A ``Service`` with ``session=`` / ``on_session=`` /
+    ``on_close=``, or a use that is not a call (``isinstance``, a subclass), is
+    reported and the file's name is left as it is."""
+    imports: Dict[str, List[Tuple[ast.ImportFrom, ast.alias]]] = {}
+    modules: Set[str] = set()  # local names of ``operonx.app`` as a module: ``app.Service(``
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                if _ENTRY_MODULES(node.module) and a.name in _ENTRIES:
+                    imports.setdefault(a.name, []).append((node, a))
+                elif node.module == "operonx" and a.name == "app":
+                    modules.add(a.asname or a.name)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == "operonx.app" and a.asname:
+                    modules.add(a.asname)
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    for old, new in _ENTRIES.items():
+        bound = {a.asname or a.name: (stmt, a) for stmt, a in imports.get(old, [])}
+        named = [
+            n.func
+            for n in calls
+            if isinstance(n.func, ast.Attribute)
+            and n.func.attr == old
+            and _dotted(n.func.value) in modules
+        ]
+        if not bound and not named:
+            continue
+        safe, blocked = [], False
+        call_of = {id(n.func): n for n in calls}
+        uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in bound]
+        for use in uses + named:
+            call = call_of.get(id(use))
+            if call is None:
+                out.append(
+                    Change(
+                        "entry",
+                        src.path,
+                        use.lineno,
+                        f"{old} is not public in operonx 2: an entry is {new}(...) in the "
+                        f"project's @operon; the base class is operonx.app.jobs.job.Job"
+                        if old == "Job"
+                        else f"{old} is not public in operonx 2: an entry is {new}(...)",
+                        False,
+                    )
+                )
+                blocked = True
+                continue
+            hooks = [k for k in call.keywords if k.arg in _HOOKS]
+            for k in hooks:
+                out.append(
+                    Change(
+                        "service-hook",
+                        src.path,
+                        k.value.lineno,
+                        f"{old}({k.arg}=) is gone in operonx 2: {_HOOKS[k.arg]}",
+                        False,
+                    )
+                )
+            blocked = blocked or bool(hooks)
+            safe.append(use)
+        if blocked:
+            continue  # the file is changed by hand first; then the rename is safe
+        for use in safe:
+            if isinstance(use, ast.Name) and use.id != old:
+                continue  # ``Service as S``: the import is renamed, ``S(`` stays
+            start, end = src.span(use)
+            src.edit(end - len(old.encode()), end, new)
+            out.append(Change("entry", src.path, use.lineno, f"{old}( is {new}(", True))
+        nl = src.newline.decode()
+        for stmt, alias in imports.get(old, []):
+            here = {a.asname or a.name for a in stmt.names}
+            start, end = src.span(alias)
+            text = new + (f" as {alias.asname}" if alias.asname else "")
+            if stmt.module == "operonx.app":
+                if new in here and alias.asname is None:
+                    _remove_alias(src, stmt, alias)
+                else:
+                    src.edit(start, end, text)
+            elif len(stmt.names) == 1:
+                s_start, s_end = src.span(stmt)
+                src.edit(s_start, s_end, f"from operonx.app import {text}")
+            else:
+                _remove_alias(src, stmt, alias)
+                line_end = src.span(stmt)[1]
+                src.edit(line_end, line_end, f"{nl}from operonx.app import {text}")
+            out.append(
+                Change("entry", src.path, stmt.lineno, f"{old} is {new} (operonx.app)", True)
+            )
 
 
 # ── resource categories ─────────────────────────────────────────────────────
@@ -650,6 +762,7 @@ def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
         _review_module(tree, src, out)
         _rename_imported(tree, src, _is_module("operonx.app.evals"), _REVIEW_NAMES, "review", out)
         _rename_imported(tree, src, _is_module("operonx.app.play"), _PLAY_CODECS, "play-codec", out)
+        _entries(tree, src, out)
         _reports(tree, path, out)
         if src.edits:
             results[path] = (data, src.result())
