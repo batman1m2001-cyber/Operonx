@@ -162,14 +162,6 @@ class ServeSpec:
         max_inflight: Bound on undelivered items. Required for
             :data:`STREAM_KINDS`, because an unbounded queue behind a
             network socket is how this project's Channels came to exist.
-        on_session: ``module:function`` returning a ``RunRequest`` from a
-            connection. Where ``?call_id=&customer_info=`` becomes real
-            inputs — project logic no amount of TOML expresses.
-        on_close: ``module:function(session, handle)`` run after the run
-            ends, however it ended. The symmetric half of ``on_session``:
-            whatever was opened at the door gets closed here — a counter
-            decremented, a record written, a last message sent to a peer
-            that may already be gone.
         app: For ``kind = "asgi"``: the foreign app to mount. Health,
             CRUD and admin routes stay someone else's code.
         resume: For an ``http`` door whose runs can stop for a human (an
@@ -184,7 +176,7 @@ class ServeSpec:
     kind: str
     #: A ``module:attr`` string from the manifest, or the object itself
     #: when the application is declared in Python (`operonx.app.ServiceOp`).
-    #: Same for ``on_session``, ``on_close`` and ``app``.
+    #: Same for ``app``.
     graph: Any = ""
     path: str = "/"
     method: str = "POST"
@@ -192,8 +184,6 @@ class ServeSpec:
     port: int = 8000
     session: str = "per_request"
     max_inflight: Optional[int] = None
-    on_session: Any = None
-    on_close: Any = None
     app: Any = None
     resume: Any = None
     description: str = ""

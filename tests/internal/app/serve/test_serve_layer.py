@@ -155,19 +155,6 @@ async def test_ending_input_on_a_full_bound_does_not_raise():
     assert [item async for item in session.recv()] == []  # ended, for every reader
 
 
-@pytest.mark.asyncio
-async def test_on_session_hook_can_refuse_a_connection():
-    spec = ServeSpec(name="t", kind="memory", graph="x:y", max_inflight=8)
-    transport = MemoryTransport()
-    runner = ServeRunner(ENGINE, spec, transport=transport)
-    runner._on_session = lambda session: None  # refuse everything
-
-    session = transport.open()
-    transport.stop()
-    await runner.run()
-    assert session.closed and session.sent == []
-
-
 # -- the gate ------------------------------------------------------------
 
 

@@ -9,8 +9,8 @@ small process the studio starts there and talks to in JSON lines::
 
 Nothing here is a second way to run a service. A playground session is a
 :class:`~operonx.app.serve.protocol.BoundedConnection` driven through the
-same :class:`~operonx.app.serve.runner.ServeRunner` gate (the service's own
-``on_session`` hook, its variants, its input contract), the same
+same :class:`~operonx.app.serve.runner.ServeRunner` gate (the service's
+variants, its input contract), the same
 :func:`~operonx.app.serve.runner.serve_connection`, the same door ops and the
 same trace consumers as production — only the origin differs:
 ``origin=playground``, so the run is filed apart and kept 7 days.
@@ -23,8 +23,7 @@ them: :meth:`PlayCodec.to_door` turns a toy message into an ingress item,
 cover plain transports (http JSON, websocket text); a service whose
 protocol is its own declares ``ServiceOp(..., playground=MyCodec)`` (or
 ``ServiceOp(playground="module:attr")``). A door with no codec
-offers no toy. Session hooks can tell a playground session apart by
-``session.meta["playground"]``.
+offers no toy.
 
 **Audio.** A codec that sets ``audio = {"rate": 8000, …}`` offers the
 Voice toy: the browser sends ``{"kind": "audio", "b64": <pcm16 mono at that
@@ -654,7 +653,6 @@ class Bridge:
                     "defaults": defaults,
                     "required": [n for n in params if n not in defaults],
                     "variants": list(spec.variants),
-                    "custom_hook": bool(spec.on_session),
                     "toys": list(codec.toys) if codec else [],
                     "codec": type(codec).__name__ if codec else None,
                     "codec_error": codec_err,
@@ -748,7 +746,7 @@ class Bridge:
                 "sid": sid,
                 "reason": why["error"]
                 if why
-                else "the service's on_session refused the session (see the bridge log)",
+                else "the door refused the session (see the bridge log)",
             }
             if why and why.get("field"):
                 refused["field"] = why["field"]
@@ -849,7 +847,6 @@ class Bridge:
             except Exception as exc:  # noqa: BLE001 — reported as the session's end
                 error = f"{type(exc).__name__}: {exc}"
             finally:
-                await runner._close_one(session, handle)
                 self._sessions.pop(sid, None)
                 follow["done"] = True
                 try:

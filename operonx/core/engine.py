@@ -176,8 +176,7 @@ class ExecutionHandle:
         # The graph's name, which is the first half of every declared cell
         # key. Reading `handle.state[name, "agent"]` from outside the run
         # is the point of declaring a cell, and without this the caller has
-        # to already hold the engine to know the name — which a serve-layer
-        # `on_close(session, handle)` does not.
+        # to already hold the engine to know the name.
         self.graph_name = graph_name
         # V3 tracing: WorkflowTrace populated live by BaseOp.run wrappers.
         # `None` when V3 tracing is disabled at import time (rare — kept

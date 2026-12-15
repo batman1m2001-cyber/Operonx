@@ -44,59 +44,29 @@ def spec(**kw) -> ServeSpec:
     return ServeSpec(**base)
 
 
-# -- hooks that raise ----------------------------------------------------
+@graph
+def echo_for(who):
+    """A required parameter, filled from the connection's query."""
+    src = ingress()
+    mid = echo(item=src["item"])
+    out = egress(item=mid["out"])
+    START >> src >> mid >> out >> END
 
 
-@pytest.mark.asyncio
-async def test_a_raising_on_session_refuses_and_closes_the_socket():
-    """The silent one: unprotected, it leaked a socket and a counter.
-
-    `_request_for` used to run outside `_run_one`'s try block, so an
-    exception left the task with nobody retrieving it — `on_close` never
-    ran, the session was never closed, and nothing was logged. A project
-    counting active calls in `on_session` would inflate that counter for
-    the life of the process, and it is the number reported on every
-    performance log line.
-    """
-    transport = MemoryTransport()
-    runner = ServeRunner(Operon(echo_graph), spec(), transport=transport)
-
-    def boom(session):
-        raise RuntimeError("customer store timed out")
-
-    closed = []
-    runner._on_session = boom
-    runner._on_close = lambda s, h: closed.append(h)
-
-    session = transport.open()
-    await session.feed("x")
-    session.end_input()
-    transport.stop()
-    await runner.run()
-
-    assert session.closed, "a refused session must not be left open"
-    assert session.sent == []
+# -- a bad connection ----------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_one_bad_connection_does_not_stop_the_next():
     """A server that dies on one caller's bad data is not a server."""
     transport = MemoryTransport()
-    runner = ServeRunner(Operon(echo_graph), spec(), transport=transport)
+    from operonx.app.serve.app import compile_graph
 
-    seen = {"n": 0}
+    runner = ServeRunner(compile_graph(echo_for), spec(), transport=transport)
 
-    def every_other(session):
-        seen["n"] += 1
-        if seen["n"] == 1:
-            raise RuntimeError("first one explodes")
-        from operonx.app.serve import RunRequest
-
-        return RunRequest()
-
-    runner._on_session = every_other
-
-    first, second = transport.open(), transport.open()
+    # the first names no `who`: refused at the door; the second is served
+    first = transport.open(meta={"query": {}})
+    second = transport.open(meta={"query": {"who": "lan"}})
     for s, word in ((first, "a"), (second, "b")):
         await s.feed(word)
         s.end_input()
@@ -295,25 +265,6 @@ async def test_a_drained_session_never_blocks_a_second_reader():
     session.end_input()
     await serve_session(Operon(echo_graph), session)
     await asyncio.wait_for(serve_session(Operon(echo_graph), session), timeout=8)
-
-
-# -- hooks that return the wrong thing -----------------------------------
-
-
-@pytest.mark.parametrize("bad", [{"not": "a request"}, "a string", 42, 0.5])
-@pytest.mark.asyncio
-async def test_on_session_returning_a_non_runrequest_is_named_and_refused(bad):
-    """Otherwise it fails frames later as AttributeError on `.inputs`."""
-    transport = MemoryTransport()
-    runner = ServeRunner(Operon(echo_graph), spec(), transport=transport)
-    runner._on_session = lambda session: bad
-
-    session = transport.open()
-    await session.feed("x")
-    session.end_input()
-    transport.stop()
-    await asyncio.wait_for(runner.run(), timeout=8)
-    assert session.sent == []  # refused, not half-run
 
 
 # -- manifests that should be refused at parse ---------------------------

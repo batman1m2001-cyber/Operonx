@@ -11,7 +11,7 @@ those, and the work they start can take minutes. Two built-ins:
 - ``schedule`` — a clock: ``every=`` seconds or daily ``at="08:00"``.
 
 Both are ordinary transports (the same protocol as http and websocket), so
-the runner, tracing, ``on_session`` and the drain on shutdown are the ones
+the runner, tracing, the gate and the drain on shutdown are the ones
 every service already has.
 
 Three rules, each a way a trigger fails silently:

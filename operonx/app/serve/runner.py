@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
-import inspect
 import os
 from collections.abc import Mapping
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -229,21 +228,11 @@ class ServeRunner:
         variants: Optional[Dict[str, Any]] = None,
     ):
         # One engine, or one per variant — never both. A door with
-        # variants has no default: `on_session` names one every time.
+        # variants runs the one `?variant=` names, else the first.
         self.engine = engine
         self.variants: Dict[str, Any] = dict(variants or {})
         self.spec = spec
         self.transport = transport if transport is not None else resolve_transport(spec.kind)(spec)
-        self._on_session = (
-            resolve_ref(spec.on_session, field=f"service {spec.name!r} on_session")
-            if spec.on_session
-            else None
-        )
-        self._on_close = (
-            resolve_ref(spec.on_close, field=f"service {spec.name!r} on_close")
-            if spec.on_close
-            else None
-        )
         self._runs: set = set()
         self._body = body_of(spec)
 
@@ -254,43 +243,10 @@ class ServeRunner:
         decided = getattr(session, "run_request", None)
         if decided is not None:
             return decided
-        if self._on_session is None:
-            return self._bound_request(session)
-        try:
-            request = self._on_session(session)
-        except Exception as exc:  # noqa: BLE001
-            # A hook that raises is a refusal, not a crash. Unprotected,
-            # the exception left `_run_one` before its try block: the task
-            # died with nobody retrieving the error, `on_close` never ran
-            # and the socket was never closed — so a project counting
-            # active calls in `on_session` inflated that counter
-            # permanently, and the count it reports on every log line
-            # became fiction. Silence was the worst part.
-            LOGGER.error(
-                f"[serve:{self.spec.name}] on_session raised, refusing the "
-                f"connection: {type(exc).__name__}: {exc}"
-            )
-            return None
-        if request is None:
-            LOGGER.info(f"[serve:{self.spec.name}] on_session refused a connection")
-        elif not isinstance(request, RunRequest):
-            # Without this the wrong type failed several frames later, as
-            # an AttributeError on `.inputs` from inside the run — far from
-            # the hook that actually returned it.
-            LOGGER.error(
-                f"[serve:{self.spec.name}] on_session returned "
-                f"{type(request).__name__}, expected RunRequest or None; "
-                f"refusing the connection"
-            )
-            return None
-        elif self._engine_for(request) is None:
-            return None
-        elif not self._inputs_fit(request):
-            return None
-        return request
+        return self._bound_request(session)
 
     def _bound_request(self, session: Connection) -> Optional[RunRequest]:
-        """No hook: the connection's query fills the graph's parameters.
+        """The connection's query fills the graph's parameters.
 
         The rules for a query, on every door (callbot plan O1): a value of
         ``""`` is absent — the default applies, or a required parameter is
@@ -351,31 +307,6 @@ class ServeRunner:
         if field and request.inputs.get(field) not in (None, ""):
             request.trace_id = str(request.inputs[field])
 
-    def _inputs_fit(self, request: RunRequest) -> bool:
-        """The graph's runtime parameters are the door's contract: a
-        declared hook must build exactly them. A mismatch is refused here,
-        naming both sides, not a None deep in the first op that reads one.
-        The default hook (the query string as inputs) is not held to it."""
-        if self.spec.on_session is None:
-            return True
-        engine = self._engine_for(request)
-        expected = getattr(engine, "inputs_expected", None)
-        if expected is None or set(request.inputs) == set(expected):
-            return True
-        # Doorless: the body fills what the hook leaves; checked as it binds.
-        missing = [] if self._doorless(engine) else sorted(set(expected) - set(request.inputs))
-        extra = sorted(set(request.inputs) - set(expected))
-        if not missing and not extra:
-            return True
-        LOGGER.error(
-            f"[serve:{self.spec.name}] on_session built inputs {sorted(request.inputs)}; "
-            f"the graph takes {sorted(expected)}"
-            + (f" — missing {missing}" if missing else "")
-            + (f" — not a parameter {extra}" if extra else "")
-            + " — refusing the connection"
-        )
-        return False
-
     def _engine_for(self, request: RunRequest) -> Any:
         """The engine this request runs, or None (logged) when the variant
         it names is not one the door has. Decided at the gate, so a
@@ -384,7 +315,7 @@ class ServeRunner:
             return self.engine
         if request.variant is None:
             LOGGER.error(
-                f"[serve:{self.spec.name}] on_session returned no variant; the door "
+                f"[serve:{self.spec.name}] the request names no variant; the door "
                 f"declares {sorted(self.variants)} — refusing the connection"
             )
             return None
@@ -434,9 +365,7 @@ class ServeRunner:
             item,
             defaults=defaults,
             tick=tick,
-            # the default hook hands over the whole query; a project's hook
-            # builds exactly what it means
-            reserved=RESERVED_QUERY if self.spec.on_session is None else (),
+            reserved=RESERVED_QUERY,  # the query's own keys, not parameters
             input=self.spec.options.get("input"),
         )
 
@@ -492,14 +421,13 @@ class ServeRunner:
         answers (a webhook's ``202``) and before any run. ``None`` when it
         fits, or the graph has doors.
 
-        Without an ``on_session`` hook this is the check the run makes.
-        With one, the hook's inputs are not known yet, so only the body's
-        fields are checked against the graph's parameters."""
+        This is the check the run makes; with variants, whose parameters may
+        differ, only the body's fields are checked against them all."""
         engines = list(self.variants.values()) or [self.engine]
         if not all(self._doorless(e) for e in engines):
             return None
         try:
-            if self.spec.on_session is None and not self.variants:
+            if not self.variants:
                 query = dict((meta or {}).get("query") or {})
                 self._serve_inputs(self.engine, query, payload)
             elif isinstance(payload, Mapping) and not self.spec.options.get("input"):
@@ -517,15 +445,13 @@ class ServeRunner:
 
     async def _refuse(self, session: Connection, exc: BindError, status: int = 400) -> None:
         """A doorless request that does not fit: no run. The session is told
-        (an http door answers ``400``), and the hooks that opened something
-        close it."""
+        (an http door answers ``400``)."""
         LOGGER.info(f"[serve:{self.spec.name}] refused a request: {exc}")
         refuse = getattr(session, "refuse", None)
         if refuse is not None:
             refuse(status, {"error": str(exc), "endpoint": self.spec.name, "field": exc.field})
         await self._report_failure(session)
         await session.close()
-        await self._close_one(session, None)
 
     async def _run_one(self, session: Connection) -> None:
         request = self._request_for(session)
@@ -584,7 +510,6 @@ class ServeRunner:
             if failed:
                 self._said_to_caller(session, handle)
                 await self._report_failure(session)
-            await self._close_one(session, handle)
             await self._finish(session, failed)
 
     def _said_to_caller(self, session: Connection, handle: Any) -> None:
@@ -628,8 +553,8 @@ class ServeRunner:
     async def _report_failure(self, session: Connection) -> None:
         """Let the session tell its peer the run failed (`run_failed`).
 
-        Optional on a project's own session; its failure is contained, like
-        `on_close`'s, so the accounting after it still runs."""
+        Optional on a project's own session; its failure is contained, so
+        the accounting after it still runs."""
         hook = getattr(session, "run_failed", None)
         if hook is None:
             return
@@ -666,23 +591,6 @@ class ServeRunner:
             transport=self.spec.kind,
             variant=request.variant,
         )
-
-    async def _close_one(self, session: Connection, handle: Any) -> None:
-        """Whatever `on_session` opened, close — even on the failure path.
-
-        Runs after the run has ended however it ended, which is the only
-        place a counter gets decremented and a record gets written exactly
-        once. Its own failure is contained: a teardown hook that raises
-        must not take out the accounting that follows it.
-        """
-        if self._on_close is None:
-            return
-        try:
-            result = self._on_close(session, handle)
-            if inspect.isawaitable(result):
-                await result
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.error(f"[serve:{self.spec.name}] on_close failed: {type(exc).__name__}: {exc}")
 
     async def run(self) -> None:
         """Accept sessions until the transport stops, then drain."""

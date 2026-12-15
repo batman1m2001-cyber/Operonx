@@ -83,10 +83,6 @@ def main(argv=None) -> int:
                     print(f"      {_sinks(d)}")
                 if d["on_startup"]:
                     print(f"      on_startup={','.join(d['on_startup'])}")
-                if d["on_session"] or d["on_close"]:
-                    print(
-                        f"      on_session={d['on_session'] or '-'} on_close={d['on_close'] or '-'}"
-                    )
                 for v, bind in s.variants.items():
                     print(
                         f"      [{v}]" + "".join(f" {k}={ref_name(val)}" for k, val in bind.items())

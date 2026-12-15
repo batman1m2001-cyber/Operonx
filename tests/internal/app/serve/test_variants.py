@@ -3,10 +3,9 @@
 A door whose graph has parameters that differ per caller — a callbot
 with one turn graph per agent — declares the variants on its service
 (each binds some of the module-level `@graph`'s parameters), gets one
-engine per variant at boot, and `on_session` names
-one per session with `RunRequest.variant`. The gate refuses a session
-that names none or an unknown one, so a bad name is a refusal at the
-door and never a run that fails on its first item.
+engine per variant at boot, and a caller picks one with `?variant=` (the
+first when it names none). The gate refuses an unknown one, so a bad name
+is a refusal at the door and never a run that fails on its first item.
 """
 
 from __future__ import annotations
@@ -103,56 +102,6 @@ def test_binding_a_parameter_the_graph_does_not_have_says_so():
         compile_graph(f"{ME}:plain", bind={"style": f"{ME}:LOUD"})
 
 
-# -- the gate ------------------------------------------------------------
-
-
-def _runner(transport, on_session):
-    spec = ServeSpec(
-        name="call",
-        kind="memory",
-        graph="x:y",
-        max_inflight=8,
-        variants={"loud": {}, "quiet": {}},
-    )
-    runner = ServeRunner(
-        None,
-        spec,
-        transport=transport,
-        variants={
-            "loud": compile_graph(f"{ME}:styled", bind={"style": f"{ME}:LOUD", "suffix": "!"}),
-            "quiet": compile_graph(f"{ME}:styled", bind={"style": f"{ME}:QUIET", "suffix": "."}),
-        },
-    )
-    runner._on_session = on_session
-    return runner
-
-
-@pytest.mark.asyncio
-async def test_the_session_picks_the_variant():
-    transport = MemoryTransport()
-    runner = _runner(transport, lambda s: RunRequest(variant=s.meta["v"]))
-    a = transport.open(meta={"v": "loud"})
-    b = transport.open(meta={"v": "quiet"})
-    for s in (a, b):
-        await s.feed("Hi")
-        s.end_input()
-    transport.stop()
-    await runner.run()
-    assert a.sent == ["HI!"] and b.sent == ["hi."]
-
-
-@pytest.mark.asyncio
-async def test_no_variant_and_an_unknown_variant_are_refused_at_the_door():
-    transport = MemoryTransport()
-    runner = _runner(transport, lambda s: RunRequest(variant=s.meta.get("v")))
-    none = transport.open(meta={})
-    wrong = transport.open(meta={"v": "shouty"})
-    transport.stop()
-    await runner.run()
-    assert none.closed and none.sent == []
-    assert wrong.closed and wrong.sent == []
-
-
 # -- the application, end to end ----------------------------------------
 
 PROJECT = """
@@ -170,10 +119,6 @@ def pipeline(style, suffix):
     loud = shout(item=src["item"], style=style, suffix=suffix)
     out = egress(item=loud["reply"])
     START >> src >> loud >> out >> END
-
-def open_call(session):
-    from operonx.app.serve import RunRequest
-    return RunRequest(variant=session.meta["query"].get("v"))
 """
 
 STYLES = """

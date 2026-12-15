@@ -85,7 +85,7 @@ def resolve_ref(value: Any, field: str = "") -> Any:
 
 
 def load_object(path: str, field: str = "") -> Any:
-    """Import a ``module:attribute`` reference, for `graph`/`on_session`/`app`.
+    """Import a ``module:attribute`` reference, for `graph`/`app`.
 
     Every failure names the reference that caused it. A bare
     ``ModuleNotFoundError: No module named 'no'`` tells you nothing about

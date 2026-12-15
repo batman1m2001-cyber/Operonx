@@ -177,8 +177,6 @@ def test_describe_is_plain_data_and_imports_nothing(project):
         "host": "0.0.0.0",
         "workers": 1,
         "on_startup": [],
-        "on_session": None,
-        "on_close": None,
         "app": None,
         "resume": None,
         "description": "",

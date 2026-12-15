@@ -408,6 +408,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Service(session=...)`**: it was only printed. A websocket is one run per
   connection, an http door one per request; passing it raises. `on_session` and
   `on_close` stay deprecated.
+- **`Service()`, `Job()` and `Application(name, services=, jobs=)`, the 1.x
+  declaration** (step 8c, `V2_SYSTEM_PLAN.md` §10.2). A project is an `@operon`
+  whose `ServiceOp(...)` and `JobOp(...)` are its entries, named in `operonx.toml`
+  `[project] app`; an `Application` comes only from that (`Application.find`,
+  `load`), and `Application("name")` raises a `TypeError` that says so. `Service`
+  leaves `operonx.app`; `Job` leaves `operonx.app` and `operonx.app.jobs` (the base of
+  `JobOp` and `Eval` stays at `operonx.app.jobs.job.Job`). The services' deprecated
+  `on_session=` and `on_close=` hooks go with `Service`: `ServiceOp` refuses them,
+  naming what to write instead, and the serve layer no longer has them
+  (`ServeSpec.on_session` / `on_close`, their keys in `describe()`). `operonx init`
+  writes the root `@operon` in `app/main.py` and a zone per feature in
+  `app/<feature>.py`; `operonx add route|job` writes a `ServiceOp` / `JobOp` into
+  that zone. `operonx migrate` renames `Service(` to `ServiceOp(` and `Job(` to
+  `JobOp(` where that is all that changes, and reports, with file and line, a
+  `Service`'s `session=` / `on_session=` / `on_close=`, `Job` used as a class and
+  `Application(services=, jobs=)`.
 - **`operonx.telemetry.runs.alerts`** (`Alert`, `AlertState`, `evaluate`,
   `step`, `message`, `deliver`). Nothing in the library called it: it was
   the engine of the studio's Alerts page, which the desktop studio has

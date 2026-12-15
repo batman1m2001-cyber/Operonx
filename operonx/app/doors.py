@@ -207,8 +207,8 @@ def serve_inputs(
 ) -> Dict[str, Any]:
     """The run inputs a served doorless graph gets for one request.
 
-    ``given`` comes from the connection — its query string, or what an
-    ``on_session`` hook built; names in ``reserved`` that are not
+    ``given`` comes from the connection — its query string; names in
+    ``reserved`` that are not
     parameters are dropped from it. ``item`` is the request's body, or a
     schedule's tick (``tick=True``: only its fields the graph takes as
     parameters are kept, the rest dropped). A name in both ``given`` and

@@ -137,8 +137,7 @@ def compile_graph(
     engine = ExecOp(graph_fn, **kwargs)
     if concurrency:
         engine.graph.concurrency = int(concurrency)
-    # What a door's RunRequest must carry: the graph's signature is the
-    # contract, checked at the gate (`ServeRunner._inputs_fit`).
+    # What a door's run takes: the graph's signature is the door's contract.
     engine.inputs_expected = runtime
     # What a doorless door fills a parameter with when the caller leaves it
     # out: the @graph's own default (`operonx.app.doors.serve_inputs`).
@@ -310,24 +309,6 @@ def _meta_from_request(request: Any) -> Dict[str, Any]:
         "path": str(request.url.path),
         "client": getattr(request.client, "host", None),
     }
-
-
-def _default_on_session(spec: ServeSpec):
-    """The query string as a run's inputs, unchecked. No longer used by the
-    serve layer — with no hook, `ServeRunner._bound_request` binds the
-    query to the graph's parameters — and kept for callers that built a
-    runner by hand. Removed in 2.0 with ``on_session``.
-    """
-
-    def build(session: Any) -> RunRequest:
-        meta = dict(getattr(session, "meta", {}) or {})
-        query = dict(meta.get("query") or {})
-        # a webhook mints the run id it answered with (`meta["trace_id"]`)
-        return RunRequest(
-            inputs=query, scratch={}, trace_id=query.get("trace_id") or meta.get("trace_id")
-        )
-
-    return build
 
 
 def build_app(
@@ -850,7 +831,8 @@ def _ws_endpoint(spec: ServeSpec, transport: WebSocketTransport):
             websocket, meta=meta, max_inflight=spec.max_inflight, codec=door_codec(spec)
         )
 
-        # `on_session` decides before the handshake completes. Accepting and
+        # The gate (the query bound to the graph's parameters, or refused)
+        # decides before the handshake completes. Accepting and
         # then closing is not the same thing as refusing: the peer sees a
         # successful upgrade followed by silence, where a refusal is a 403
         # it can act on. Closing an un-accepted socket is how Starlette

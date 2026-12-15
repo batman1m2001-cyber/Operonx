@@ -548,8 +548,6 @@ def describe_service(s: ServeSpec) -> Dict[str, Any]:
         "variants": list(s.variants),
         "workers": s.workers,
         "on_startup": [ref_name(h) for h in s.on_startup],
-        "on_session": ref_name(s.on_session) if s.on_session else None,
-        "on_close": ref_name(s.on_close) if s.on_close else None,
         "app": ref_name(s.app) if s.app else None,
         "resume": ref_name(s.resume) if s.resume else None,
         "description": s.description,

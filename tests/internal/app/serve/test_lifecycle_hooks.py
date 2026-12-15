@@ -1,14 +1,10 @@
-"""`on_startup` and `on_close` — the hooks the callbot migration demanded.
+"""`on_startup`, the hook the callbot migration demanded, and what a session
+promises its runner.
 
-Neither was in the plan. Both turned up the moment the serve layer had to
-carry a real system instead of a graph written to suit it:
-
-* `on_session` had no symmetric half, so nothing could decrement a CCU
-  counter or write a CRM record exactly once on every path — including the
-  paths where the run failed.
-* Once `operonx serve` owns the process, it owns process startup. Warming
-  an LLM connection after the first caller has arrived is the same as not
-  warming it: measured at 0.6-1.2 s that the first caller of the day hears.
+Once `operonx serve` owns the process, it owns process startup. Warming an
+LLM connection after the first caller has arrived is the same as not warming
+it: measured at 0.6-1.2 s that the first caller of the day hears. (Closing
+what a run opened, on every path, is the graph's `END >> op`.)
 """
 
 import pytest
@@ -18,12 +14,11 @@ from operonx.app.serve import MemoryTransport, ServeRunner, egress, ingress
 from operonx.core import END, START, Operon, graph
 from operonx.core.ops import op
 
-CALLS = {"opened": 0, "closed": 0, "started": 0, "handles": []}
+CALLS = {"started": 0}
 
 
 def reset():
-    CALLS.update(opened=0, closed=0, started=0)
-    CALLS["handles"].clear()
+    CALLS["started"] = 0
 
 
 @op(bound="sync")
@@ -39,89 +34,8 @@ def tiny():
     START >> src >> mid >> out >> END
 
 
-@op(bound="sync")
-def explode(item=None) -> dict:
-    raise RuntimeError("this turn is lost")
-
-
-@graph
-def broken():
-    src = ingress()
-    boom = explode(item=src["item"])
-    START >> src >> boom >> END
-
-
 def note_startup():
     CALLS["started"] += 1
-
-
-def note_close(session, handle):
-    CALLS["closed"] += 1
-    CALLS["handles"].append(handle)
-
-
-def raising_close(session, handle):
-    raise RuntimeError("teardown blew up")
-
-
-def _spec(**kw) -> ServeSpec:
-    base = dict(name="t", kind="memory", graph="x:y", session="per_connection", max_inflight=16)
-    base.update(kw)
-    return ServeSpec(**base)
-
-
-@pytest.mark.asyncio
-async def test_on_close_runs_once_per_session_with_the_handle():
-    reset()
-    transport = MemoryTransport()
-    runner = ServeRunner(Operon(tiny), _spec(), transport=transport)
-    runner._on_close = note_close
-
-    for word in ("a", "b"):
-        s = transport.open()
-        await s.feed(word)
-        s.end_input()
-    transport.stop()
-    await runner.run()
-
-    assert CALLS["closed"] == 2
-    assert all(h is not None for h in CALLS["handles"])
-    # The handle carries the graph's name, which is the first half of every
-    # declared cell key — without it a teardown hook cannot read what the
-    # run decided, and the callbot filed ARId=UNKNOWN for exactly that.
-    assert all(h.graph_name for h in CALLS["handles"])
-
-
-@pytest.mark.asyncio
-async def test_on_close_still_runs_when_the_run_fails():
-    """The path that matters: a record written on the bad calls too."""
-    reset()
-    transport = MemoryTransport()
-    runner = ServeRunner(Operon(broken), _spec(), transport=transport)
-    runner._on_close = note_close
-
-    s = transport.open()
-    await s.feed("x")
-    s.end_input()
-    transport.stop()
-    await runner.run()
-
-    assert CALLS["closed"] == 1
-
-
-@pytest.mark.asyncio
-async def test_a_raising_on_close_does_not_take_out_the_server():
-    reset()
-    transport = MemoryTransport()
-    runner = ServeRunner(Operon(tiny), _spec(), transport=transport)
-    runner._on_close = raising_close
-
-    s = transport.open()
-    await s.feed("x")
-    s.end_input()
-    transport.stop()
-    await runner.run()  # must not raise
-    assert s.sent == ["x"]
 
 
 def test_on_startup_runs_before_any_endpoint_accepts():
@@ -183,43 +97,6 @@ def test_json_object_passes_a_real_object_through():
     assert json_object({"already": "a dict"}) == {"already": "a dict"}
 
 
-def test_a_refused_connection_never_completes_the_handshake():
-    """Refusing is not accepting-then-closing.
-
-    A callbot's endpoint declared call_id, phone_number and customer_id as
-    required query params, so a bare connect was refused with 403. Moving
-    to the serve layer accepted every socket and only then asked
-    `on_session` — so a call with no identity at all got a successful
-    upgrade followed by silence. The peer cannot tell that from a server
-    that died.
-    """
-    pytest.importorskip("starlette")
-    import websockets.exceptions
-    from starlette.testclient import TestClient
-    from starlette.websockets import WebSocketDisconnect
-
-    from operonx.app.serve.app import build_app
-
-    spec = ServeSpec(
-        name="w",
-        kind="websocket",
-        path="/ws",
-        session="per_connection",
-        max_inflight=8,
-        graph="tests.internal.app.serve.test_lifecycle_hooks:tiny",
-    )
-    app = build_app((spec,), engines={"w": Operon(tiny)})
-    app.state.operonx_runners[0]._on_session = lambda session: None
-
-    with TestClient(app) as client:
-        with pytest.raises((WebSocketDisconnect, Exception)) as exc:
-            with client.websocket_connect("/ws"):
-                pass
-    # Starlette answers an un-accepted close with an HTTP rejection rather
-    # than a websocket close frame.
-    assert exc.value is not None
-
-
 def test_send_reports_whether_the_item_reached_the_peer():
     """`Session.send` returns a bool so a pacing caller can audit itself.
 
@@ -230,8 +107,6 @@ def test_send_reports_whether_the_item_reached_the_peer():
     interface exists to remove.
     """
     import asyncio
-
-    from operonx.app.serve import MemoryTransport
 
     class DeadPeer(MemoryTransport().open().__class__):
         async def _send(self, item):

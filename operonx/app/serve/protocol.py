@@ -85,14 +85,8 @@ CONNECTION_KEY = "__operonx_session__"
 class RunRequest:
     """A connection, turned into the arguments for one run.
 
-    Returned by a project's ``on_session`` hook. Turning
-    ``?call_id=&customer_info=`` into real inputs, refusing an unknown
-    agent, hitting a customer store — that is project logic, and no amount
-    of TOML will express it. One declared hook is the honest answer;
-    frameworks that pretended config was enough grew a plugin system
-    instead.
-
-    Returning ``None`` from the hook refuses the connection.
+    Built by the door's gate (``ServeRunner._request_for``): the query bound
+    to the graph's parameters, or ``None`` when the connection is refused.
 
     ``variant`` names one of the door's variants (``ServiceOp(variants=...)``) — the compiled
     graph this session runs. Required when the door declares variants,
@@ -291,7 +285,7 @@ class BoundedConnection:
     async def run_failed(self) -> None:
         """The run this session minted ended with an error.
 
-        Called by the serve runner after the run, before ``on_close``. A
+        Called by the serve runner after the run. A
         transport whose peer would otherwise wait in silence tells it
         here; the default does nothing, because a transport such as HTTP
         answers from its own endpoint (a ``500``). Never pass the error

@@ -2,8 +2,8 @@
 
 Gates: a door is described with the toys its codec speaks (built-in for
 http and websocket, declared for anything else, none otherwise); a toy's
-messages go through the service's real gate (`on_session`, which can tell
-a playground session apart), its real door ops and its trace consumers;
+messages go through the service's real gate (its query bound to the graph's
+parameters), its real door ops and its trace consumers;
 replies come back as toy messages in order; the run is filed as
 ``origin=playground`` with what the toy sent, so it can be replayed; a
 failing run and a refused session say why; one op re-runs with recorded
