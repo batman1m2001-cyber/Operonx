@@ -160,10 +160,7 @@ async def test_a_check_fails_only_invalid():
 def test_the_check_kind_in_blocks():
     kind = _kind("check")
     assert kind["status"] == "built"
-    assert [c["name"] for c in kind["classes"]] == [
-        FUNC,
-        "operonx.core.ops.transform.check._GraphEnd",
-    ]
+    assert [c["name"] for c in kind["classes"]] == [FUNC]  # its end is hidden
 
 
 # ─── trigger and reply: the doors ───────────────────────────────────────

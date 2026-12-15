@@ -86,6 +86,7 @@ def blocks() -> Dict[str, Any]:
                 "ports": ports_of(resolve_class(c.name), kind.class_verbs(c)),
             }
             for c in kind.classes
+            if not c.hidden  # a part the library adds to another block
         ]
         kinds.append(
             {

@@ -44,11 +44,15 @@ REMOVED_OP_TYPES = ("data", "lambda", "prompt", "doc-processor", "default", "too
 @dataclass(frozen=True)
 class KindClass:
     """An op class of a kind. ``verbs`` is ``None`` when it covers all the kind's;
-    ``category`` is ``None`` when its resource is of the kind's category."""
+    ``category`` is ``None`` when its resource is of the kind's category. A ``hidden``
+    class is a part of another block that the library adds (a branch's join, a check's
+    end): it has the kind, a user never writes it, and ``operonx blocks`` and
+    ``operonx know`` leave it out."""
 
     name: str
     verbs: Optional[Tuple[str, ...]] = None
     category: Optional[str] = None
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -279,8 +283,8 @@ KINDS: Tuple[Kind, ...] = (
         "Chooses the path.",
         classes=(
             KindClass(f"{_CORE}.flow.branch_op.BranchOp"),
-            # hidden: the join of a branch (`BranchOp.join`), part of it on the picture
-            KindClass(f"{_CORE}.flow.branch_op._BranchJoin"),
+            # the join of a branch (`BranchOp.join`), part of it on the picture
+            KindClass(f"{_CORE}.flow.branch_op._BranchJoin", hidden=True),
         ),
     ),
     Kind(
@@ -312,8 +316,8 @@ KINDS: Tuple[Kind, ...] = (
         "A rule on the data: yes or no, and why.",
         classes=(
             KindClass(_FUNC),
-            # hidden: where a check declared `-> Verdict` ends its graph
-            KindClass(f"{_CORE}.transform.check._GraphEnd"),
+            # where a check declared `-> Verdict` ends its graph
+            KindClass(f"{_CORE}.transform.check._GraphEnd", hidden=True),
         ),
     ),
     Kind(

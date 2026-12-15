@@ -103,8 +103,7 @@ def _class_lines(kind: object) -> List[str]:
     missing: List[str] = []  # shown only when no class of the kind is installed
     per_block: List[str] = []
     for kc in kind.classes:
-        short = kc.name.rpartition(".")[2]
-        if short.startswith("_") or short == "FuncOp":
+        if kc.hidden or kc.name.rpartition(".")[2] == "FuncOp":
             continue  # hidden parts of a block, and the decorator-made ones
         try:
             cls = resolve_class(kc.name)

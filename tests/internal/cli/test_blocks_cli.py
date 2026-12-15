@@ -50,7 +50,9 @@ def _instance(cls, verb):
         from operonx import Session
         from operonx.providers.speech import VadState
 
-        return cls(resource="r", verb=verb, session=Session("s", "A stream.", fields={"v": VadState}))
+        return cls(
+            resource="r", verb=verb, session=Session("s", "A stream.", fields={"v": VadState})
+        )
     return cls(resource="r", verb=verb) if verb else cls(resource="r")
 
 
@@ -110,9 +112,7 @@ def test_ports_are_set_per_instance_only_where_a_block_sets_them(data):
         "operonx.core.ops.flow.emit_op.EmitOp",
         "operonx.core.ops.graph.graph_op.GraphOp",
         "operonx.core.ops.flow.branch_op.BranchOp",
-        "operonx.core.ops.flow.branch_op._BranchJoin",
         "operonx.core.ops.flow.map_op.MapOp",
-        "operonx.core.ops.transform.check._GraphEnd",
         # an operation's inputs are its own parameters
         "operonx.providers.ops.store.StoreOp",
         "operonx.sessions.SessionOp",
@@ -141,6 +141,20 @@ def test_an_llm_lists_its_fixed_ports(data):
     prompt = llm["ports"]["in"][0]
     assert prompt == {"name": "prompt", "type": "str | dict", "required": False, "description": ""}
     assert "error" not in [p["name"] for p in llm["ports"]["out"]]
+
+
+def test_a_hidden_part_has_its_kind_in_the_registry_and_is_not_listed(data):
+    from operonx.core.ops.flow.branch_op import _BranchJoin
+    from operonx.core.ops.transform.check import _GraphEnd
+
+    hidden = {c.name: k.name for k in KINDS for c in k.classes if c.hidden}
+    assert hidden == {
+        "operonx.core.ops.flow.branch_op._BranchJoin": "branch",
+        "operonx.core.ops.transform.check._GraphEnd": "check",
+    }
+    assert (_BranchJoin.kind_default, _GraphEnd.kind_default) == ("branch", "check")
+    listed = {c["name"] for k in data["kinds"] for c in k["classes"]}
+    assert not listed & set(hidden)
 
 
 def test_the_command_prints_the_json(capsys, data):

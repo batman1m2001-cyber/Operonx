@@ -275,6 +275,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Ports from one method** (step 8b, `V2_SYSTEM_PLAN.md` §10.3): `BaseOp.static_ports(verb=None)`.
+  A class whose ports are its verb's (`BlobOp`, `CacheOp`, `QueueOp`, `SpeechOp`,
+  `MemoryOp`) answers for the verb given; the module-level `_ports(verb)` are gone into
+  it. `InterruptOp`, `AgentOp`, `AgentDoorOp` and `LLMStepOp` give their fixed ports.
+  `operonx blocks --json` gives `ports: {verb: {in, out}}` for the first five, and
+  `null` now means only "set per instance" (a function, a graph, a store or session
+  operation, whose inputs are its own parameters). `operonx know` reads the same method.
+- **The hidden parts of a block** (step 8b, §10.1): a branch's join (`_BranchJoin`) and a
+  check's end (`_GraphEnd`) are `KindClass(..., hidden=True)` in the registry; they keep
+  their kind, and `operonx blocks` and `operonx know` leave them out.
 - **`AGENTS.md` sends a model to `operonx know`** (operonx 2, step 8). The template
   `operonx init` writes loses its recipes and its order to read the guide; its marked
   block (`<!-- operonx:guide -->`, kept by `operonx guide`) now holds the map, under
