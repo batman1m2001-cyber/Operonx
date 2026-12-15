@@ -282,6 +282,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `operonx blocks --json` gives `ports: {verb: {in, out}}` for the first five, and
   `null` now means only "set per instance" (a function, a graph, a store or session
   operation, whose inputs are its own parameters). `operonx know` reads the same method.
+- **An `@operon` is built into an `Application`, not a subclass** (step 8b, §10.2, the
+  library half). The tree is the public `Application.tree` (`None` for an application
+  declared without one); an entry named by its address (`reports/weekly`) is looked up
+  by `Application.job`, `.serve(only=)` and `.asgi(only=)`; `operonx extract` reads the
+  system zoom from `app.tree`. The project's options are listed once
+  (`operonx.app.declare._OPTIONS`): `@operon(...)` and `Application(...)` take them as
+  keywords and refuse any other with a `TypeError` that lists them. A zone that sets any
+  option but `description` is refused, even one set to its default.
 - **The hidden parts of a block** (step 8b, §10.1): a branch's join (`_BranchJoin`) and a
   check's end (`_GraphEnd`) are `KindClass(..., hidden=True)` in the registry; they keep
   their kind, and `operonx blocks` and `operonx know` leave them out.

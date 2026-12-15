@@ -145,7 +145,7 @@ def test_a_zone_is_an_operon_called_inside_and_an_address_names_its_entries(load
             JobOp("main", steps=["reports/weekly", "qc_eval"])
         """
     )
-    tree = app._tree
+    tree = app.tree
     assert [z.path for z in tree.root.zones] == ["proj/evals", "proj/reports"]
     assert [e.path for e in tree.entries] == [
         "proj/evals/qc_eval",
@@ -192,6 +192,28 @@ def test_a_service_op_has_no_session_hooks():
         ServiceOp("s", http("POST", "/s"), graph=lambda: None, session="per_request")
     with pytest.raises(ManifestError, match="on_close= is gone"):
         ServiceOp("s", http("POST", "/s"), graph=lambda: None, on_close=print)
+
+
+def test_the_project_options_are_one_list_and_the_tree_is_on_the_application(load):
+    from operonx.app.declare import _OPTIONS
+
+    with pytest.raises(TypeError, match="not an option of the project"):
+        operon(on_start=[print])
+    with pytest.raises(TypeError, match="not an option of the project"):
+        Application("x", tracing=[])
+    app, _ = load(
+        """
+        @operon("proj", description="One project.")
+        def root():
+            JobOp("a", graph=flow, items=[{"x": 1}])
+        """,
+        root="root",
+    )
+    assert type(app) is Application and app.tree.root.path == "proj"
+    assert app.manifest.project["description"] == "One project."
+    assert set(_OPTIONS) == {
+        "on_startup", "middleware", "root", "src", "resources", "description", "trace",
+    }  # fmt: skip
 
 
 def test_a_clock_is_a_job_not_a_service():

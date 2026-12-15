@@ -1475,7 +1475,7 @@ def extract_system(app: Any) -> Dict[str, Any]:
     from operonx.app.declare import ref_name
     from operonx.app.manifest import ServeSpec
 
-    tree = getattr(app, "_tree", None)
+    tree = app.tree
     if tree is not None:
         root = tree.root
         listed = [(e.obj, e.zone.path, e.path) for e in tree.entries]

@@ -35,6 +35,7 @@ from .declare import (
     graph_refs,
     load_declared,
     manifest_from,
+    options_of,
     project_root,
     ref_name,
     settle_jobs,
@@ -69,7 +70,7 @@ class GraphRef:
 
 
 class Application:
-    """See the module docstring."""
+    """See the module docstring. Its options are ``declare._OPTIONS``."""
 
     def __init__(
         self,
@@ -77,34 +78,26 @@ class Application:
         *,
         services: Sequence[ServeSpec] = (),
         jobs: Sequence[Any] = (),
-        on_startup: Sequence[Any] = (),
-        middleware: Sequence[Any] = (),  # ASGI, around each listener, outermost first
-        root: Union[str, Path, None] = None,
-        src: Sequence[str] = ("src", "."),
-        resources: Optional[str] = "resources.yaml",
-        description: str = "",
-        trace: Optional[Sequence[Any]] = None,
+        **options: Any,
     ):
+        self.tree: Any = None  # the @operon tree it was built from: zones, addresses
         if isinstance(manifest, Manifest):
             self.manifest = manifest
             self._jobs: Dict[str, Any] = {}
         else:
+            opts = options_of(options, f"Application({manifest!r})")
             here = Path(inspect.stack()[1].filename).resolve().parent
+            root = opts.pop("root")
             base = Path(root).resolve() if root else project_root(here)
-            self.manifest = manifest_from(
-                manifest,
-                services=services,
-                jobs=jobs,
-                on_startup=on_startup,
-                middleware=middleware,
-                root=base,
-                src=src,
-                resources=resources,
-                description=description,
-                trace=trace,
-            )
+            self.manifest = manifest_from(manifest, services=services, jobs=jobs, root=base, **opts)
             self._jobs = {j.name: j for j in jobs}
         self._bootstrapped = False
+
+    def _named(self, name: str) -> str:
+        """An entry's address in the tree (``reports/weekly``, §2.4) as its name."""
+        if "/" not in name or self.tree is None:
+            return name
+        return self.tree.find(name, "operonx", "the name").name
 
     # -- loading -----------------------------------------------------------
 
@@ -179,6 +172,7 @@ class Application:
         return list(self._jobs.values())
 
     def job(self, name: str) -> Any:
+        name = self._named(name)
         for j in self.jobs:
             if j.name == name:
                 return j
@@ -194,7 +188,8 @@ class Application:
 
         self.bootstrap()
         self.jobs  # settled (tracing, record folder) before a clock runs one
-        serve_manifest(self.manifest, only=list(only) if only else None, **bind)
+        only = [self._named(n) for n in only] if only else None
+        serve_manifest(self.manifest, only=only, **bind)
 
     def asgi(
         self,
@@ -211,6 +206,7 @@ class Application:
 
         self.bootstrap()
         self.jobs  # settled (tracing, record folder) before a clock runs one
+        only = [self._named(n) for n in only] if only else None
         specs = [s for s in self.services if s.kind != "asgi" or s.app]
         specs = [s for s in specs if (not only or s.name in only) and port in (None, s.port)]
         listeners = {s.listener for s in specs}

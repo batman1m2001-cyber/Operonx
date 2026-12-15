@@ -132,9 +132,7 @@ class _Build:
         parent = self.stack[-1] if self.stack else None
         fn = op.__wrapped__
         if parent is not None:
-            extra = sorted(
-                k for k, v in op._options.items() if k != "description" and v != _DEFAULTS[k]
-            )
+            extra = sorted(k for k in op._options if k != "description")
             if extra:
                 raise _Refused(
                     f"{_defined_at(fn)}: the zone {op._name!r} sets {', '.join(extra)}; "
@@ -145,7 +143,7 @@ class _Build:
             name=op._name,
             path=f"{parent.path}/{op._name}" if parent else op._name,
             source=_source(fn),
-            description=op._options["description"] or "",
+            description=op._options.get("description") or "",
             parent=parent,
         )
         if parent is None:
@@ -294,18 +292,6 @@ def register(obj: Any) -> None:
 
 # ── @operon ───────────────────────────────────────────────────────────────
 
-#: What ``@operon(...)`` takes: what ``Application`` takes, except
-#: ``services=`` and ``jobs=`` (the entries register themselves).
-_DEFAULTS: Dict[str, Any] = {
-    "on_startup": (),
-    "middleware": (),
-    "root": None,
-    "src": ("src", "."),
-    "resources": "resources.yaml",
-    "description": "",
-    "trace": None,
-}
-
 
 class _Operon:
     """What ``@operon`` returns: the function, recorded. Not a public name."""
@@ -337,36 +323,10 @@ class _Operon:
         return f"<@operon {self._name!r} {_source(self.__wrapped__)}>"
 
 
-class _Built(Application):
-    """The ``Application`` a tree is built into. The same object, except that
-    a job or a service may also be named by its address (§2.4):
-    ``operonx run reports/weekly``, ``operonx serve --only shop/web``."""
-
-    _tree: _Build
-
-    def _named(self, name: str) -> str:
-        if "/" not in name:
-            return name
-        return self._tree.find(name, "operonx", "the name").name
-
-    def job(self, name: str) -> Any:
-        return super().job(self._named(name))
-
-    def serve(self, only: Optional[Sequence[str]] = None, **bind: Any) -> None:
-        super().serve([self._named(n) for n in only] if only else None, **bind)
-
-    def asgi(
-        self,
-        *,
-        port: Optional[int] = None,
-        only: Optional[Sequence[str]] = None,
-        startup: bool = True,
-    ) -> Any:
-        named = [self._named(n) for n in only] if only else None
-        return super().asgi(port=port, only=named, startup=startup)
-
-
 def _build(op: _Operon) -> Any:
+    """The ``Application`` the tree is: its entries, the root's options, and the tree
+    itself (``Application.tree``), where a job or a service may also be named by its
+    address (§2.4): ``operonx run reports/weekly``, ``operonx serve --only shop/web``."""
     from .declare import project_root
 
     build = _Build()
@@ -376,52 +336,31 @@ def _build(op: _Operon) -> Any:
     finally:
         _current_operon.reset(token)
     build.settle()
-    opts = op._options
-    root = opts["root"]
-    if root is None:
-        root = project_root(Path(op.__wrapped__.__code__.co_filename).resolve().parent)
-    app = _Built(
+    opts = dict(op._options)
+    if opts.get("root") is None:
+        opts["root"] = project_root(Path(op.__wrapped__.__code__.co_filename).resolve().parent)
+    app = Application(
         op._name,
         services=[e.obj for e in build.entries if isinstance(e.obj, ServeSpec)],
         jobs=[e.obj for e in build.entries if isinstance(e.obj, Job)],
-        on_startup=opts["on_startup"],
-        middleware=opts["middleware"],
-        root=root,
-        src=opts["src"],
-        resources=opts["resources"],
-        description=opts["description"],
-        trace=opts["trace"],
+        **opts,
     )
-    app._tree = build
+    app.tree = build
     return app
 
 
-def operon(
-    name: Any = None,
-    *,
-    on_startup: Sequence[Any] = (),
-    middleware: Sequence[Any] = (),
-    root: Any = None,
-    src: Sequence[str] = ("src", "."),
-    resources: Optional[str] = "resources.yaml",
-    description: str = "",
-    trace: Optional[Sequence[Any]] = None,
-) -> Any:
+def operon(name: Any = None, **options: Any) -> Any:
     """The project, or a zone of it: ``@operon`` or ``@operon("name", ...)``.
 
-    Takes what ``Application`` takes, except ``services=`` and ``jobs=``:
-    the entries made in the function register themselves. The name is the
-    function's unless given. Only the root's options apply; a zone takes
-    its name and description."""
-    options = {
-        "on_startup": tuple(on_startup),
-        "middleware": tuple(middleware),
-        "root": root,
-        "src": tuple(src),
-        "resources": resources,
-        "description": description,
-        "trace": trace,
-    }
+    Takes the project's options (``operonx.app.declare._OPTIONS``:
+    ``on_startup``, ``middleware``, ``root``, ``src``, ``resources``,
+    ``description``, ``trace``); the entries made in the function register
+    themselves. The name is the function's unless given. Only the root's
+    options apply; a zone takes its name and description."""
+    from .declare import options_of
+
+    label = f"@operon({name!r})" if isinstance(name, str) else "@operon"
+    options_of(options, label)  # an option that is not one is refused here
     if callable(name) and not isinstance(name, str):
         return _Operon(name, None, options)
     if name is not None and not (isinstance(name, str) and name):

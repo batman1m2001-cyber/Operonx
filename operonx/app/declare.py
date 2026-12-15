@@ -447,6 +447,37 @@ def ref_name(value: Union[str, Any]) -> str:
 
 # ── what `Application(...)` delegates to ────────────────────────────────
 
+#: What a project sets beside its entries, and its default: the options of an
+#: ``Application`` and of the root ``@operon``, listed here only.
+#:
+#: - ``on_startup``: hooks run in every worker process before it accepts;
+#: - ``middleware``: ASGI middleware around each listener, outermost first;
+#: - ``root``: the project folder (the nearest ``operonx.toml`` when absent);
+#: - ``src``: the folders put on ``sys.path``;
+#: - ``resources``: the resources overlay, under the root;
+#: - ``description``: one sentence;
+#: - ``trace``: the consumers a run traces to (``[]``: none).
+_OPTIONS: Dict[str, Any] = {
+    "on_startup": (),
+    "middleware": (),
+    "root": None,
+    "src": ("src", "."),
+    "resources": "resources.yaml",
+    "description": "",
+    "trace": None,
+}
+
+
+def options_of(given: Dict[str, Any], label: str) -> Dict[str, Any]:
+    """*given* checked against :data:`_OPTIONS`, with the defaults of the rest."""
+    unknown = sorted(set(given) - set(_OPTIONS))
+    if unknown:
+        raise TypeError(
+            f"{label}: {', '.join(unknown)} is not an option of the project; the options are "
+            f"{', '.join(_OPTIONS)}"
+        )
+    return {**_OPTIONS, **given}
+
 
 def project_root(start: Path) -> Path:
     """The nearest directory at or above *start* holding ``operonx.toml``,
@@ -462,11 +493,11 @@ def manifest_from(
     name: str,
     *,
     services: Sequence[ServeSpec],
-    on_startup: Sequence[Any],
     root: Path,
-    src: Sequence[str],
-    resources: Optional[str],
-    description: str,
+    on_startup: Sequence[Any] = (),
+    src: Sequence[str] = ("src", "."),
+    resources: Optional[str] = "resources.yaml",
+    description: str = "",
     trace: Optional[Sequence[Any]] = None,
     jobs: Sequence[Any] = (),
     middleware: Sequence[Any] = (),
