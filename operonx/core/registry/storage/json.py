@@ -21,7 +21,7 @@ class JsonConfigStorage(ConfigStorage):
                 "model": "gpt-4",
                 "api_key": "sk-xxx"
             },
-            "embedding:bge-m3": {
+            "embed:bge-m3": {
                 "api_type": "vllm",
                 "base_url": "http://localhost:8000/v1"
             }

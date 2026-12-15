@@ -41,7 +41,7 @@ def embedding_name(key: str) -> str:
     raise KBError(
         f"the query side embeds with operonx's EmbeddingOp, which reaches embedding: resources "
         f"only, and {key!r} is in {category!r}. Alias it, e.g. "
-        f"ResourceHub.instance().alias('embedding:{name}', '{key}'), and name the embedder "
+        f"ResourceHub.instance().alias('embed:{name}', '{key}'), and name the embedder "
         f"{name!r} in the collection's DenseIndexSpec."
     )
 

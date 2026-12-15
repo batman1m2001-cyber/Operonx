@@ -999,7 +999,7 @@ class LLMOp(BaseOp):
         """One request with the token provider's current token.
 
         The op keeps its LLM instances for its whole life, and a renewed
-        ``oauth2:`` / ``keycloak:`` token reached a kept instance only through
+        ``auth:`` token reached a kept instance only through
         a later ``hub.get()`` that never came — an hour in, every request went
         out with an expired token. A 401 gets one more try with a token
         fetched now (operonx retries 429 / 5xx only); a literal key, or a

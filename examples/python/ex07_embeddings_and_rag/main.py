@@ -1,7 +1,7 @@
 """07 Embeddings & RAG — embed, cosine search, optional rerank.
 
 Requires ``OPENAI_API_KEY`` in ``.env`` and ``resources.yaml`` with:
-- ``embedding:openai``    (used for basic-embed and simple-rag)
+- ``embed:openai``    (used for basic-embed and simple-rag)
 - ``llm:gpt-4o-mini``     (used for the RAG answer step)
 - ``reranker:bge-m3``     (only the rerank scenario; skip if absent)
 
@@ -169,7 +169,7 @@ def unpack(item=None) -> dict:
 @graph
 def main_flow():
     # rag_with_rerank stays out of the main flow: it names the
-    # `reranking:bge-m3` resource, and an engine cannot even be built
+    # `rerank:bge-m3` resource, and an engine cannot even be built
     # where that resource does not exist. Run it directly when it does.
     request = ingress()
     fields = unpack(item=request["item"])

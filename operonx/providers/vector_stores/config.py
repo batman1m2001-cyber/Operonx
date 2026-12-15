@@ -55,7 +55,7 @@ class VectorStoreConfig(YamlModel):
         api_key: Qdrant only — auth token.
     """
 
-    _category: ClassVar[str] = "vector"  # 1.57: "vector_store", still read
+    _category: ClassVar[str] = "vector"
 
     api_type: VectorStoreType = VectorStoreType.FAISS
     metric: VectorStoreMetric = VectorStoreMetric.IP

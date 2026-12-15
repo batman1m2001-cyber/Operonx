@@ -1,66 +1,10 @@
 """Unified config registry for all resource types."""
 
-import threading
-import warnings
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Tuple, Type
 
-from operonx.core.kinds import KINDS
 from operonx.core.loggings import LOGGER
 from operonx.core.utils.yaml_model import YamlModel
-
-#: The 1.57 resource categories that took the name of their kind in operonx 2
-#: (``docs/V2_BLOCK_CONTRACTS.md`` §1.5): ``embedding`` is ``embed``. The old names are read
-#: through 2.x, in ``resources.yaml``, in ``Block.of(resource="embedding:bge")`` and in code,
-#: with one deprecation warning per name, and removed in 3. ``keycloak`` and ``oauth2`` are both
-#: ``auth``: an ``auth:`` resource names one of them as its ``api_type``, and each keeps its own
-#: config class under its old name, so an old entry is read without one.
-RENAMED_CATEGORIES: Dict[str, str] = {
-    old: k.resource_category for k in KINDS for old in k.category_1x if old != k.resource_category
-}
-_OLD_NAMES: Dict[str, Tuple[str, ...]] = {}
-for _old, _new in RENAMED_CATEGORIES.items():
-    _OLD_NAMES[_new] = _OLD_NAMES.get(_new, ()) + (_old,)
-_WARNED: set = set()
-_WARNED_LOCK = threading.Lock()
-
-
-def current_category(category: str) -> str:
-    """The name *category* has in operonx 2: itself, or for a 1.57 name the kind's
-    (``embedding`` → ``embed``). An old name is warned of once per process, as a
-    ``DeprecationWarning`` and in the log (Python hides the first outside ``__main__``)."""
-    new = RENAMED_CATEGORIES.get(category)
-    if new is None:
-        return category
-    with _WARNED_LOCK:
-        first = category not in _WARNED
-        _WARNED.add(category)
-    if first:
-        message = (
-            f"the resource category {category!r} is {new!r} in operonx 2: write "
-            f"'{new}:<name>' in resources.yaml and in resource=. The old name is read through "
-            "2.x and removed in 3"
-        )
-        warnings.warn(message, DeprecationWarning, stacklevel=3)
-        LOGGER.warning(f"[resources] {message}")
-    return new
-
-
-def other_names(key: str) -> Tuple[str, ...]:
-    """*key* under each other name of its category (``embedding:bge`` ↔ ``embed:bge``;
-    ``auth:x`` → ``keycloak:x``, ``oauth2:x``); empty when its category was not renamed."""
-    category, sep, name = key.partition(":")
-    if not sep:
-        return ()
-    new = RENAMED_CATEGORIES.get(category)
-    others = (new,) if new else _OLD_NAMES.get(category, ())
-    return tuple(f"{other}:{name}" for other in others)
-
-
-def other_name(key: str) -> Optional[str]:
-    """The first of :func:`other_names`, or None when its category was not renamed."""
-    found = other_names(key)
-    return found[0] if found else None
 
 
 @dataclass
@@ -139,16 +83,10 @@ class ConfigRegistry:
         self,
         category: str,
     ) -> Optional[ConfigEntry]:
-        """Lookup ConfigEntry by category; a 1.57 name (``embedding``) finds its kind's
-        (``embed``), with a deprecation warning."""
+        """Lookup ConfigEntry by category."""
         entry = self._entries.get(category)
         if entry:
             return entry
-        if category in RENAMED_CATEGORIES:
-            entry = self._entries.get(RENAMED_CATEGORIES[category])
-            if entry:
-                current_category(category)
-                return entry
 
         # Fallback to class name
         return self._class_entries.get(category)

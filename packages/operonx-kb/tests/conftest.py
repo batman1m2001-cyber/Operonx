@@ -30,11 +30,11 @@ kb_blob:main:
   root: {root}/blobs
 kb_lexical:main:
   path: {root}/lexical.db
-vector_store:kb:
+vector:kb:
   api_type: faiss
   metric: cosine
   dim: 32
-vector_store:kb2:
+vector:kb2:
   api_type: faiss
   metric: cosine
   dim: 32
@@ -75,24 +75,24 @@ def kb(hub):
         "docs",
         CollectionSpec(
             chunker=ChunkerSpec(max_tokens=120, min_tokens=16),
-            dense=DenseIndexSpec(embedder="fake_embedding:hash", store="vector_store:kb"),
+            dense=DenseIndexSpec(embedder="fake_embedding:hash", store="vector:kb"),
         ),
     )
     kb.embedder = hub.get("fake_embedding:hash")
-    kb.store = hub.get("vector_store:kb")
+    kb.store = hub.get("vector:kb")
     return kb
 
 
 @pytest.fixture
 def kbx(hub):
     """A KnowledgeBase with a 'docs' collection that has a dense and a lexical index and a
-    declared filterable field. The embedder is reached as ``embedding:hash``, an alias of
+    declared filterable field. The embedder is reached as ``embed:hash``, an alias of
     the fake, because operonx's EmbeddingOp (the query side) resolves ``embedding:`` keys only."""
     from operonx_kb import ChunkerSpec, CollectionSpec, DenseIndexSpec, KnowledgeBase
     from operonx_kb.model.collection import LexicalIndexSpec
     from operonx_kb.testing import RecordingConsumer
 
-    hub.alias("embedding:hash", "fake_embedding:hash")
+    hub.alias("embed:hash", "fake_embedding:hash")
     recorder = RecordingConsumer()
     kb = KnowledgeBase(trace=recorder)
     kb.recorder = recorder
@@ -100,12 +100,12 @@ def kbx(hub):
         "docs",
         CollectionSpec(
             chunker=ChunkerSpec(max_tokens=120, min_tokens=16),
-            dense=DenseIndexSpec(embedder="hash", store="vector_store:kb"),
+            dense=DenseIndexSpec(embedder="hash", store="vector:kb"),
             lexical=LexicalIndexSpec(),
             filterable={"dept": "keyword"},
         ),
     )
     kb.embedder = hub.get("fake_embedding:hash")
-    kb.store = hub.get("vector_store:kb")
+    kb.store = hub.get("vector:kb")
     kb.lexical = hub.get("kb_lexical:main")
     return kb

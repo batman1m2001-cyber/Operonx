@@ -55,13 +55,9 @@ def add_guard(prefix: str, fn: Guard) -> Callable[[], None]:
 
 
 def guards_for(key: str) -> List[Guard]:
-    """The guards on *key*, in the order they were added. A key of a renamed category is
-    guarded under either name (a guard on ``"embed:"`` holds for ``embedding:bge``)."""
-    from .config_registry import other_names
-
-    keys = (key, *other_names(key))
+    """The guards on *key*, in the order they were added."""
     with _LOCK:
-        return [fn for prefix, fn in _GUARDS if any(k.startswith(prefix) for k in keys)]
+        return [fn for prefix, fn in _GUARDS if key.startswith(prefix)]
 
 
 async def _check(key: str, method: str, args: tuple, kwargs: dict) -> None:

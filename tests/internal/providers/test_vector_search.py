@@ -303,11 +303,11 @@ class TestVectorSearchOp:
     def test_explicit_key_passes_through(self, store):
         from operonx.providers.ops import VectorSearchOp
 
-        op = VectorSearchOp(name="search", resource="vector_store:docs")
+        op = VectorSearchOp(name="search", resource="vector:docs")
         patcher, hub = _patched_hub(store)
         with patcher:
             op._ensure_initialized()
-        hub.get.assert_called_once_with("vector_store:docs")
+        hub.get.assert_called_once_with("vector:docs")
 
     def test_adopts_backend_bound(self, store):
         from operonx.providers.ops import VectorSearchOp
@@ -396,10 +396,10 @@ class TestExports:
         assert p.VectorStoreConfig is not None
         assert p.create_vector_store is not None
 
-    def test_plugin_registered(self):
-        from operonx.providers.registry import vector_store_plugin
+    def test_the_category_is_registered(self):
+        from operonx.core.registry import REGISTRY
 
-        assert vector_store_plugin.is_registered()
+        assert REGISTRY.get_class("vector") is not None
 
     def test_package_imports_without_faiss(self):
         # The pure symbols must not drag in faiss; only the backend class does.

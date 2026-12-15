@@ -90,8 +90,7 @@ class DocFetchOp(BaseOp):
         Args:
             resource: Resource key for the document store. A bare name is
                 looked up as ``doc:{resource}``; a key that already
-                contains ``:`` is used verbatim (the 1.57 name ``doc_store:``
-                is still read).
+                contains ``:`` is used verbatim.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp.

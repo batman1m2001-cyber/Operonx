@@ -224,7 +224,7 @@ class TestEmbeddingSanity:
     reachable backend so a failure over VPN can be attributed."""
 
     async def test_vectors_are_normalised_and_ordered(self, require_key):
-        emb = require_key("embedding:openai")
+        emb = require_key("embed:openai")
         a, b = "the customer complained", "the agent said hello"
         both = (await emb.run([a, b]))["embeddings"]
         first = (await emb.run([a]))["embeddings"][0]
@@ -232,7 +232,7 @@ class TestEmbeddingSanity:
         assert np.allclose(both[0], first, atol=1e-4)
 
     async def test_semantics_are_sane(self, require_key):
-        emb = require_key("embedding:openai")
+        emb = require_key("embed:openai")
         vecs = (
             await emb.run(["please pay the bill", "kindly settle the payment", "it is raining"])
         )["embeddings"]

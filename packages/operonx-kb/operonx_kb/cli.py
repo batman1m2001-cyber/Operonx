@@ -1,7 +1,7 @@
 """``operonx-kb`` — the command line.
 
     operonx-kb collections
-    operonx-kb create handbook --embedder bge-m3 --store vector_store:kb
+    operonx-kb create handbook --embedder bge-m3 --store vector:kb
     operonx-kb create manuals --embedder bge-m3 --lexical kb_lexical:main --tree-llm gpt-4o-mini
     operonx-kb create wiki --embedder bge-m3 --lexical kb_lexical:main --graph
     operonx-kb add handbook raw/ --recursive
@@ -247,7 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("collection")
     p.add_argument("--embedder", help="embedding resource (a bare name means embedding:<name>)")
     p.add_argument(
-        "--store", default="vector_store:kb", help="vector_store resource key of the dense index"
+        "--store", default="vector:kb", help="vector_store resource key of the dense index"
     )
     p.add_argument(
         "--store-collection", help="collection inside the vector store (default: the resource's)"

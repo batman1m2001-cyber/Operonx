@@ -67,14 +67,14 @@ Swap the two resource entries in `resources.yaml` — the graph doesn't
 change:
 
 ```yaml
-vector_store:docs-faiss:
+vector:docs-faiss:
   api_type: pgvector
   metric: cosine
   dsn: ${PG_DSN}
   table: docs_vec
   metadata_columns: [tenant]
 
-doc_store:corpus:
+doc:corpus:
   api_type: postgres
   dsn: ${PG_DSN}
   collection: docs

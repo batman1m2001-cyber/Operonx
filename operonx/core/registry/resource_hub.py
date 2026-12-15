@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional, Tuple
 from operonx.core.loggings import LOGGER
 from operonx.core.utils.yaml_model import YamlModel
 
-from .config_registry import REGISTRY, current_category, other_names
+from .config_registry import REGISTRY
 from .errors import (
     EnvVarUnsetError,
     ResourceCategoryError,
@@ -45,9 +45,8 @@ class CacheEntry:
 #: Resource categories whose instances expose ``get_token()``. An
 #: ``api_key: "<category>:<name>"`` on any other resource is resolved by
 #: fetching a bearer token from the named provider. Adding a category here
-#: plus a ``REGISTRY.register`` is all a new auth scheme needs. ``auth`` is the category's
-#: operonx 2 name; ``keycloak`` and ``oauth2`` its 1.57 ones.
-TOKEN_REF_PREFIXES = ("auth", "keycloak", "oauth2")
+#: plus a ``REGISTRY.register`` is all a new auth scheme needs.
+TOKEN_REF_PREFIXES = ("auth",)
 
 
 #: The modules that register operonx's own categories when imported:
@@ -158,7 +157,7 @@ def _dist_name(ep: metadata.EntryPoint) -> str:
 
 
 def _split_token_ref(api_key: Any) -> Optional[Tuple[str, str]]:
-    """``"oauth2:databricks"`` -> ``("oauth2", "databricks")``, else None.
+    """``"auth:databricks"`` -> ``("auth", "databricks")``, else None.
 
     Returns None for a static key, a non-string, or a prefix that is not a
     registered token provider — so ``"sk-proj:abc"`` stays a literal key
@@ -185,7 +184,7 @@ class ResourceHub:
     Example:
         hub = ResourceHub.from_yaml("configs/resources.yaml")
         llm = hub.get("llm:gpt-4o")
-        index = hub.get("vector_store:docs")
+        index = hub.get("vector:docs")
 
         # Or use global hub
         from operonx.core.registry import ResourceHub
@@ -330,8 +329,7 @@ class ResourceHub:
         hub = cls._instance
         if hub is not None:
             for key, entry in hub._cache.items():
-                names = (key, *other_names(key))  # a renamed category is guarded by either name
-                if entry.instance is not None and any(k.startswith(prefix) for k in names):
+                if entry.instance is not None and key.startswith(prefix):
                     guard_instance(entry.instance, key=key)
         return remove
 
@@ -352,7 +350,7 @@ class ResourceHub:
                 (or the ``type:`` it names).
             KeyError: The config does not parse as its class.
         """
-        key = self._declared(key)
+        key = self._resolve_alias(key)
         if key in self._cache:
             return self._cache[key].config
 
@@ -518,24 +516,6 @@ class ResourceHub:
         """One hop, or the key unchanged."""
         return self._aliases.get(key, key)
 
-    def _declared(self, key: str) -> str:
-        """*key* as it is declared: after its alias, and under the other name of its category
-        when only that one is declared (``embed:bge`` finds ``embedding:bge`` in
-        ``resources.yaml``, and the other way round), so both names give one instance. A 1.57
-        category name, asked or declared, is warned of once (:func:`current_category`)."""
-        key = self._resolve_alias(key)
-        others = other_names(key)
-        if not others:
-            return key
-        current_category(key.partition(":")[0])
-        if key in self._cache or self._storage.load_one(key) is not None:
-            return key
-        for other in others:
-            if other in self._cache or self._storage.load_one(other) is not None:
-                current_category(other.partition(":")[0])
-                return other
-        return key
-
     def keys(self) -> List[str]:
         """Every declared key: those in storage, then any registered in
         memory only. Parses nothing — :meth:`get` reports a key that does
@@ -550,7 +530,7 @@ class ResourceHub:
         made before a project has imported the module that registers a
         custom category must not leave that key cached as a raw dict that
         :meth:`get` then refuses."""
-        key = self._declared(key)
+        key = self._resolve_alias(key)
         return key in self._cache or self._storage.load_one(key) is not None
 
     def has(self, key: str) -> bool:
@@ -581,7 +561,7 @@ class ResourceHub:
         """
         key = self._resolve_alias(key)
         if key not in self._cache or self._cache[key].instance is None:
-            key = self._declared(key)
+            key = self._resolve_alias(key)
 
         # Return cached instance if available
         if key in self._cache and self._cache[key].instance is not None:
@@ -598,7 +578,7 @@ class ResourceHub:
             raise KeyError(self._not_found_message(key))
 
         # Resolve a token reference if configured
-        # (api_key: "keycloak:xxx" or "oauth2:xxx")
+        # (api_key: "auth:xxx")
         resolved_config = self._resolve_token_ref(config)
         create_config = resolved_config or config
 
@@ -617,9 +597,6 @@ class ResourceHub:
         if resolved_config is not None and ref is not None:
             provider = self.get(f"{ref[0]}:{ref[1]}")
             instance._token_provider = provider
-            # Back-compat alias: this attribute predates oauth2 and is
-            # asserted on by name, so both point at the same object.
-            instance._keycloak_provider = provider
             instance._original_config = config
 
         limit = self._cache[key].rate_limit
@@ -716,7 +693,7 @@ class ResourceHub:
         """
         if not self.declares(key):
             return False
-        key = self._declared(key)
+        key = self._resolve_alias(key)
 
         if key in self._cache:
             del self._cache[key]
@@ -772,20 +749,6 @@ class ResourceHub:
         config_dict["api_key"] = resolved_token
         return type(config).model_validate(config_dict)
 
-    #: Deprecated alias — the method was keycloak-only before oauth2.
-    _resolve_keycloak = _resolve_token_ref
-
-    def keycloak(self, key: str) -> "KeycloakTokenProvider":
-        """Get KeycloakTokenProvider by key.
-
-        Args:
-            key: Keycloak config identifier (e.g., 'myapp')
-
-        Returns:
-            KeycloakTokenProvider instance with get_token() method
-        """
-        return self.get(f"keycloak:{key}")
-
     # ========================================================================
     # API Key Resolution (for keycloak references)
     # ========================================================================
@@ -809,10 +772,10 @@ class ResourceHub:
             _resolve_api_key("sk-xxx") -> "sk-xxx"
 
             # Keycloak reference - fetches token
-            _resolve_api_key("keycloak:myapp") -> "eyJ..." (actual token)
+            _resolve_api_key("auth:myapp") -> "eyJ..." (actual token)
 
             # OAuth2 client_credentials reference - fetches token
-            _resolve_api_key("oauth2:databricks") -> "eyJ..." (actual token)
+            _resolve_api_key("auth:databricks") -> "eyJ..." (actual token)
         """
         ref = _split_token_ref(api_key)
         if ref is None:
@@ -820,17 +783,6 @@ class ResourceHub:
         category, name = ref
         provider = self.get(f"{category}:{name}")
         return provider.get_token()
-
-    def oauth2(self, key: str) -> "OAuth2TokenProvider":  # noqa: F821
-        """Get an OAuth2TokenProvider by key.
-
-        Args:
-            key: OAuth2 config identifier (e.g. ``'databricks'``).
-
-        Returns:
-            OAuth2TokenProvider instance with a ``get_token()`` method.
-        """
-        return self.get(f"oauth2:{key}")
 
     # ========================================================================
     # Warmup
@@ -958,7 +910,7 @@ class ResourceHub:
         No arguments checks every configured resource::
 
             hub.require_reachable()                       # all of them
-            hub.require_reachable("llm:scorer", "embedding:corpus")
+            hub.require_reachable("llm:scorer", "embed:corpus")
 
         Every failure is collected before raising, so one run names
         everything that is missing rather than the first thing.
@@ -978,16 +930,13 @@ class ResourceHub:
 
 
 def _token_provider(instance) -> Any:
-    provider = getattr(instance, "_token_provider", None)
-    # Pre-oauth2 instances (and anything built by hand) may carry only the
-    # old attribute.
-    return provider if provider is not None else getattr(instance, "_keycloak_provider", None)
+    return getattr(instance, "_token_provider", None)
 
 
 def refresh_token(instance) -> None:
     """Put the token provider's current token on *instance*, if it has one.
 
-    A resource whose ``api_key`` is ``"oauth2:<name>"`` or ``"keycloak:<name>"``
+    A resource whose ``api_key`` is ``"auth:<name>"``
     gets the token minted when it was built. The provider renews in the
     background, but the renewed token reaches the instance only through this
     — so anything that keeps an instance across requests (``LLMOp`` does, for

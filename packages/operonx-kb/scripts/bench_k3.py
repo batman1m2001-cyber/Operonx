@@ -120,10 +120,10 @@ kb_blob:main:
   root: {kb}/blobs
 kb_lexical:main:
   path: {kb}/lexical.db
-embedding:e5:
+embed:e5:
   api_type: hf
   model: {embedder}
-vector_store:vi_public:
+vector:vi_public:
   api_type: faiss
   metric: cosine
 {faiss}
@@ -151,7 +151,7 @@ async def ingest(project: Path, corpus: Path, llm_block: str) -> Dict[str, Any]:
         COLLECTION,
         CollectionSpec(
             chunker=ChunkerSpec(),
-            dense=DenseIndexSpec(embedder="e5", store="vector_store:vi_public", batch_size=32,
+            dense=DenseIndexSpec(embedder="e5", store="vector:vi_public", batch_size=32,
                                  passage_template="passage: {text}", query_template="query: {text}"),
             lexical=LexicalIndexSpec(analyzer=AnalyzerSpec(kind="vi", fold_diacritics=True)),
             language="vi",
@@ -164,9 +164,7 @@ async def ingest(project: Path, corpus: Path, llm_block: str) -> Dict[str, Any]:
         log(f"  ingested {i + 1}/{len(files)} {f.name}")
     report = kb.verify(COLLECTION)
     assert report.ok, report.problems[:3]
-    ResourceHub.instance().get("vector_store:vi_public").save(
-        str(project / "kb" / "vi_public.faiss")
-    )
+    ResourceHub.instance().get("vector:vi_public").save(str(project / "kb" / "vi_public.faiss"))
     return {"documents": len(files), "chunks": report.chunks,
             "seconds": round(time.perf_counter() - started, 1)}  # fmt: skip
 

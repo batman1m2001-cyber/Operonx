@@ -18,7 +18,6 @@ from operonx.providers.auth import (
     KeycloakTokenProvider,
     create_auth,
 )
-from operonx.providers.registry import auth_plugin
 
 # =============================================================================
 # KeycloakTokenConfig Tests
@@ -272,28 +271,6 @@ class TestAuthFactory:
 
 
 # =============================================================================
-# AuthPlugin Tests
-# =============================================================================
-
-
-class TestAuthPlugin:
-    """Tests for AuthPlugin."""
-
-    def test_plugin_is_registered(self):
-        """Test that plugin auto-registers on import."""
-        assert auth_plugin._registered is True
-        print("✓ Plugin is auto-registered")
-
-    def test_plugin_register_idempotent(self):
-        """Test that register() is idempotent."""
-        auth_plugin.register()
-        auth_plugin.register()
-        auth_plugin.register()
-        assert auth_plugin._registered is True
-        print("✓ Plugin register is idempotent")
-
-
-# =============================================================================
 # ResourceHub Integration Tests
 # =============================================================================
 
@@ -305,7 +282,8 @@ class TestResourceHubIntegration:
     def temp_config_file(self, tmp_path):
         """Create a temporary config file."""
         config_content = """
-keycloak:test:
+auth:test:
+  api_type: keycloak
   url: https://identity.example.com/connect
   name: test_app
   secret: test_secret
@@ -314,7 +292,7 @@ keycloak:test:
 
 llm:test-llm:
   api_type: openai
-  api_key: keycloak:test
+  api_key: auth:test
   base_url: https://api.example.com/v1
   model: test-model
 
@@ -333,7 +311,7 @@ llm:static-llm:
         from operonx.core.registry import ResourceHub
 
         hub = ResourceHub.from_yaml(temp_config_file)
-        config = hub.get_config("keycloak:test")
+        config = hub.get_config("auth:test")
 
         assert isinstance(config, KeycloakTokenConfig)
         assert config.url == "https://identity.example.com/connect"
@@ -342,7 +320,7 @@ llm:static-llm:
         print("✓ Keycloak config loads from YAML")
 
     def test_keycloak_accessor(self, temp_config_file):
-        """Test hub.keycloak() accessor."""
+        """An auth: resource is its token provider."""
         from operonx.core.registry import ResourceHub
 
         hub = ResourceHub.from_yaml(temp_config_file)
@@ -358,22 +336,22 @@ llm:static-llm:
             mock_client.post.return_value = mock_response
             mock_client_class.return_value = mock_client
 
-            provider = hub.keycloak("test")
+            provider = hub.get("auth:test")
             assert isinstance(provider, KeycloakTokenProvider)
 
             token = provider.get_token()
             assert token == "test_token"
-        print("✓ hub.keycloak() accessor works")
+        print("✓ hub.get('auth:test') works")
 
     def test_llm_with_keycloak_reference(self, temp_config_file):
-        """Test that LLM with keycloak:xxx api_key resolves token."""
+        """Test that LLM with auth:xxx api_key resolves token."""
         from operonx.core.registry import ResourceHub
 
         hub = ResourceHub.from_yaml(temp_config_file)
 
         # Check config has keycloak reference
         llm_config = hub.get_config("llm:test-llm")
-        assert llm_config.api_key == "keycloak:test"
+        assert llm_config.api_key == "auth:test"
         print("✓ LLM config has keycloak reference")
 
     def test_llm_with_static_key(self, temp_config_file):
@@ -411,7 +389,7 @@ llm:static-llm:
             mock_client.post.return_value = mock_response
             mock_client_class.return_value = mock_client
 
-            result = hub._resolve_api_key("keycloak:test")
+            result = hub._resolve_api_key("auth:test")
             assert result == "resolved_token"
         print("✓ _resolve_api_key resolves keycloak reference")
 
@@ -438,10 +416,10 @@ def _can_reach_keycloak():
     not _can_reach_keycloak(), reason="Cannot reach keycloak server (keycloak server not reachable)"
 )
 class TestRealKeycloakIntegration:
-    """Integration tests using real keycloak:myapp config from resources.yaml.
+    """Integration tests using real auth:myapp config from resources.yaml.
 
     These tests require:
-    - resources.yaml at project root with keycloak:myapp entry
+    - resources.yaml at project root with auth:myapp entry
     - Valid keycloak credentials in .env
     - Network access to keycloak server
     """
@@ -454,8 +432,8 @@ class TestRealKeycloakIntegration:
         return hub
 
     def test_keycloak_config_loads_from_real_yaml(self, real_hub):
-        """Test keycloak:myapp config loads from real resources.yaml."""
-        config = real_hub.get_config("keycloak:myapp")
+        """Test auth:myapp config loads from real resources.yaml."""
+        config = real_hub.get_config("auth:myapp")
 
         assert isinstance(config, KeycloakTokenConfig)
         assert "identity" in config.url  # identity server
@@ -466,7 +444,7 @@ class TestRealKeycloakIntegration:
 
     def test_keycloak_provider_fetches_real_token(self, real_hub):
         """Test that keycloak provider can fetch a real token."""
-        provider = real_hub.keycloak("myapp")
+        provider = real_hub.get("auth:myapp")
 
         assert isinstance(provider, KeycloakTokenProvider)
 
@@ -485,7 +463,7 @@ class TestRealKeycloakIntegration:
 
     def test_keycloak_token_is_cached(self, real_hub):
         """Test that subsequent calls return cached token."""
-        provider = real_hub.keycloak("myapp")
+        provider = real_hub.get("auth:myapp")
 
         # First call - fetches from server
         token1 = provider.get_token()
@@ -503,7 +481,7 @@ class TestRealKeycloakIntegration:
 
     def test_keycloak_invalidate_forces_refetch(self, real_hub):
         """Test that invalidate() forces a new token fetch."""
-        provider = real_hub.keycloak("myapp")
+        provider = real_hub.get("auth:myapp")
 
         # First fetch
         provider.get_token()
@@ -526,7 +504,7 @@ class TestRealKeycloakIntegration:
         """Test that LLM config with keycloak reference is loaded correctly."""
         llm_config = real_hub.get_config("llm:claude-4-sonnet")
 
-        assert llm_config.api_key == "keycloak:myapp"
+        assert llm_config.api_key == "auth:myapp"
         assert "myapp" in llm_config.base_url
         print("✓ LLM config loaded with keycloak reference")
         print(f"  api_key: {llm_config.api_key}")
@@ -534,11 +512,11 @@ class TestRealKeycloakIntegration:
 
     def test_resolve_api_key_with_real_keycloak(self, real_hub):
         """Test _resolve_api_key with real keycloak reference."""
-        resolved_token = real_hub._resolve_api_key("keycloak:myapp")
+        resolved_token = real_hub._resolve_api_key("auth:myapp")
 
         assert resolved_token is not None
         assert len(resolved_token) > 0
-        assert not resolved_token.startswith("keycloak:")  # Should be actual token
+        assert not resolved_token.startswith("auth:")  # Should be actual token
         print(f"✓ API key resolved: {resolved_token[:20]}...")
 
     @pytest.mark.asyncio
@@ -556,14 +534,14 @@ class TestRealKeycloakIntegration:
         llm = real_hub.llm("claude-4-sonnet")
 
         assert isinstance(llm, BaseLLM)
-        assert hasattr(llm, "_keycloak_provider")  # Should have keycloak reference
+        assert hasattr(llm, "_token_provider")  # Should have keycloak reference
         assert hasattr(llm, "_original_config")
         print("✓ LLM created with keycloak auth")
         print(f"  model: {llm.config.model}")
         print(f"  base_url: {llm.config.base_url}")
 
         # Verify the api_key is resolved (not the keycloak: reference)
-        assert not llm.config.api_key.startswith("keycloak:")
+        assert not llm.config.api_key.startswith("auth:")
         print(f"  api_key resolved: {llm.config.api_key[:20]}...")
 
         # Make actual LLM request (async)
@@ -596,8 +574,8 @@ class TestRealKeycloakIntegration:
         print(f"  token: {initial_token[:20]}...")
 
         # Verify LLM has keycloak provider
-        assert hasattr(llm1, "_keycloak_provider")
-        provider = llm1._keycloak_provider
+        assert hasattr(llm1, "_token_provider")
+        provider = llm1._token_provider
 
         # Invalidate the token (simulates expiry)
         provider.invalidate()
@@ -616,7 +594,7 @@ class TestRealKeycloakIntegration:
         assert refreshed_token is not None
         assert len(refreshed_token) > 0
         # Token might be same if fetched quickly, but should be valid
-        assert not refreshed_token.startswith("keycloak:")
+        assert not refreshed_token.startswith("auth:")
         print("✓ Token refreshed on cached LLM")
         print(f"  token: {refreshed_token[:20]}...")
 
@@ -626,7 +604,7 @@ class TestRealKeycloakIntegration:
 
     def test_background_thread_starts(self, real_hub):
         """Test that background refresh thread starts correctly."""
-        provider = real_hub.keycloak("myapp")
+        provider = real_hub.get("auth:myapp")
 
         # Trigger background thread by getting token
         provider.get_token()
@@ -641,7 +619,7 @@ class TestRealKeycloakIntegration:
 
     def test_background_thread_stops_on_shutdown(self, real_hub):
         """Test that background thread stops cleanly on shutdown."""
-        provider = real_hub.keycloak("myapp")
+        provider = real_hub.get("auth:myapp")
         provider.get_token()
 
         assert provider._refresh_thread.is_alive()
@@ -773,12 +751,6 @@ if __name__ == "__main__":
     print("\n--- AuthFactory Tests ---")
     factory_tests = TestAuthFactory()
     factory_tests.test_factory_creates_provider()
-
-    # Run plugin tests
-    print("\n--- AuthPlugin Tests ---")
-    plugin_tests = TestAuthPlugin()
-    plugin_tests.test_plugin_is_registered()
-    plugin_tests.test_plugin_register_idempotent()
 
     print("\n" + "=" * 60)
     print(" Basic tests passed! ".center(60, "="))

@@ -1,6 +1,6 @@
 """``api_type: fake`` — scripted decisions for tests, templates and demos.
 
-    decision:jev:
+    decide:jev:
       api_type: fake
       script:
         - {refund: {noul: 0.91}, tone: {choice: angry}}   # the first call

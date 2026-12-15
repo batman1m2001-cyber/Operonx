@@ -95,21 +95,22 @@ def gateway(tmp_path, request):
     gw = _Gateway()
     client_id = f"token-refresh-{request.node.name}"
     (tmp_path / "resources.yaml").write_text(
-        f"oauth2:srv:\n"
+        f"auth:srv:\n"
+        f"  api_type: oauth2\n"
         f"  token_url: http://127.0.0.1:{gw.port}/token\n"
         f"  client_id: {client_id}\n"
         f"  client_secret: s\n"
         f"  scope: all-apis\n"
         f"llm:gw:\n"
         f"  api_type: openai\n"
-        f"  api_key: oauth2:srv\n"
+        f"  api_key: auth:srv\n"
         f"  base_url: http://127.0.0.1:{gw.port}/v1\n"
         f"  model: m\n",
         encoding="utf-8",
     )
     hub = ResourceHub.from_yaml(tmp_path / "resources.yaml")
     ResourceHub.set_instance(hub)
-    gw.provider = hub.get("oauth2:srv")
+    gw.provider = hub.get("auth:srv")
     yield gw
     gw.provider.shutdown()
     gw.server.shutdown()

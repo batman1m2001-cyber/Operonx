@@ -2,8 +2,7 @@
 
 One category, ``auth`` (operonx 2, ``docs/V2_BLOCK_CONTRACTS.md``, ``auth``), whose
 ``api_type`` names the backend: ``keycloak`` (:class:`KeycloakTokenConfig`) or ``oauth2``
-(:class:`OAuth2TokenConfig`). The 1.57 categories ``keycloak:`` and ``oauth2:`` are read
-through 2.x, each with one deprecation warning, and removed in 3.
+(:class:`OAuth2TokenConfig`).
 """
 
 from enum import Enum
@@ -42,8 +41,7 @@ class AuthConfig(YamlModel):
 
     @classmethod
     def create_config(cls, config_data: Dict[str, Any]) -> "AuthConfig":
-        """The backend's config, by ``api_type``. Read under a 1.57 category (``keycloak:``,
-        ``oauth2:``), the class is that category's and ``api_type`` may be left out."""
+        """The backend's config, by ``api_type``; called on a backend's class, that class."""
         if cls is not AuthConfig:
             return cls.model_validate(config_data)
         api_type = config_data.get("api_type")
@@ -79,8 +77,6 @@ class KeycloakTokenConfig(AuthConfig):
           expires_in_path: expiresIn
           refresh_interval: 3600
     """
-
-    _category: ClassVar[str] = "keycloak"
 
     api_type: AuthType = AuthType.KEYCLOAK
     url: str
@@ -127,8 +123,6 @@ class OAuth2TokenConfig(AuthConfig):
           scope: all-apis
           refresh_interval: 1800
     """
-
-    _category: ClassVar[str] = "oauth2"
 
     api_type: AuthType = AuthType.OAUTH2
     token_url: str

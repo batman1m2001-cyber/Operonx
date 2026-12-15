@@ -52,7 +52,7 @@ class RerankingConfig(YamlModel):
         an error will be raised with instructions on how to properly set it in the configuration file.
     """
 
-    _category: ClassVar[str] = "rerank"  # 1.57: "reranking", still read
+    _category: ClassVar[str] = "rerank"
 
     api_type: RerankingType = RerankingType.VLLM
     api_key: Optional[str] = None

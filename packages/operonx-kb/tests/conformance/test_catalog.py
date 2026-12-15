@@ -164,15 +164,13 @@ def test_embedding_cache_round_trips_float32(cat):
 
 
 def test_index_ledger_records_forgets_and_refuses_key_collisions(cat):
-    cat.record_index_entries(
-        "vector_store:kb", "", "col", [("ch_a", 1, "doc_1"), ("ch_b", 2, "doc_1")]
-    )
-    cat.record_index_entries("vector_store:kb", "", "col", [("ch_a", 1, "doc_1")])  # idempotent
-    assert cat.index_entries("vector_store:kb", "", document_id="doc_1") == {"ch_a": 1, "ch_b": 2}
+    cat.record_index_entries("vector:kb", "", "col", [("ch_a", 1, "doc_1"), ("ch_b", 2, "doc_1")])
+    cat.record_index_entries("vector:kb", "", "col", [("ch_a", 1, "doc_1")])  # idempotent
+    assert cat.index_entries("vector:kb", "", document_id="doc_1") == {"ch_a": 1, "ch_b": 2}
     with pytest.raises(CatalogError, match="same vector key"):
-        cat.record_index_entries("vector_store:kb", "", "col", [("ch_c", 2, "doc_1")])
-    assert cat.forget_index_entries("vector_store:kb", "", ["ch_a", "ch_zz"]) == 1
-    assert cat.index_entries("vector_store:kb", "", collection_id="col") == {"ch_b": 2}
+        cat.record_index_entries("vector:kb", "", "col", [("ch_c", 2, "doc_1")])
+    assert cat.forget_index_entries("vector:kb", "", ["ch_a", "ch_zz"]) == 1
+    assert cat.index_entries("vector:kb", "", collection_id="col") == {"ch_b": 2}
 
 
 def test_ingest_log(cat):
@@ -191,14 +189,12 @@ def test_document_acl_round_trips(cat):
 
 
 def test_keys_resolve_to_chunks_of_one_store_and_collection_only(cat):
-    cat.record_index_entries(
-        "vector_store:kb", "", "col", [("ch_a", 1, "doc_1"), ("ch_b", 2, "doc_1")]
-    )
-    cat.record_index_entries("vector_store:kb", "", "other", [("ch_c", 3, "doc_9")])
+    cat.record_index_entries("vector:kb", "", "col", [("ch_a", 1, "doc_1"), ("ch_b", 2, "doc_1")])
+    cat.record_index_entries("vector:kb", "", "other", [("ch_c", 3, "doc_9")])
     cat.record_index_entries("kb_lexical:main", "", "col", [("ch_a", 1, "doc_1")])
-    assert cat.chunks_for_keys("vector_store:kb", "", "col", [1, 2, 3, 4]) == {1: "ch_a", 2: "ch_b"}
+    assert cat.chunks_for_keys("vector:kb", "", "col", [1, 2, 3, 4]) == {1: "ch_a", 2: "ch_b"}
     assert cat.chunks_for_keys("kb_lexical:main", "", "col", [1, 2]) == {1: "ch_a"}
-    assert cat.chunks_for_keys("vector_store:kb", "", "col", []) == {}
+    assert cat.chunks_for_keys("vector:kb", "", "col", []) == {}
 
 
 def test_active_chunks_is_the_hydration_gate(cat):

@@ -25,7 +25,7 @@ __all__ = ["VectorSearchOp", "VectorStoreOpBase"]
 
 
 class VectorStoreOpBase(BaseOp):
-    """What every op over a ``vector:`` resource (1.57: ``vector_store:``) shares.
+    """What every op over a ``vector:`` resource shares.
 
     Resolving the backend lazily from ResourceHub, adopting its ``bound``
     (a local FAISS index is CPU-bound, a networked store I/O-bound, and
@@ -48,8 +48,7 @@ class VectorStoreOpBase(BaseOp):
         Args:
             resource: Resource key for the vector store. A bare name is
                 looked up as ``vector:{resource}``; a key that
-                already contains ``:`` is used verbatim (the 1.57 name
-                ``vector_store:`` is still read).
+                already contains ``:`` is used verbatim.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp.

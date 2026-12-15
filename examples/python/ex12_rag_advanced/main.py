@@ -1,7 +1,7 @@
 """12 RAG Advanced — keyword RRF (no API key) + hybrid (vector + keyword) RAG.
 
 The `keyword_rrf` scenario is tier 1 (pure compute). The `hybrid` scenario
-requires ``OPENAI_API_KEY`` and `embedding:openai` + `llm:gpt-4o-mini`
+requires ``OPENAI_API_KEY`` and `embed:openai` + `llm:gpt-4o-mini`
 in ``resources.yaml``.
 
 Run from this directory:

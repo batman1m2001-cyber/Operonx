@@ -76,7 +76,7 @@ def test_repeats_gate_and_a_paired_comparison(loaded):
 
 
 def test_reranked_search_is_evaluated_too(loaded, hub):
-    hub.alias("reranking:overlap", "fake_reranking:overlap")
+    hub.alias("rerank:overlap", "fake_reranking:overlap")
     report = run(evaluate_search(loaded, "docs", loaded.dataset, mode="hybrid", reranker="overlap"))
     assert report["errors"] == [] and report["reranker"] == "overlap"
 

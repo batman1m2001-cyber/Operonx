@@ -137,17 +137,17 @@ async def seed() -> None:
     hub = ResourceHub.instance()
 
     # 1. Embed every document once.
-    embedder = hub.get("embedding:openai")
+    embedder = hub.get("embed:openai")
     texts = [f"{d['title']}. {d['content']}" for d in DOCUMENTS]
     result = await embedder.run(texts)
     vectors = result["embeddings"]
 
     # 2. Vector index gets ids + vectors. No content.
-    store = hub.get("vector_store:docs-faiss")
+    store = hub.get("vector:docs-faiss")
     await store.upsert(ids=[d["id"] for d in DOCUMENTS], vectors=vectors)
 
     # 3. Document store gets the content — the source of truth.
-    docs = hub.get("doc_store:corpus")
+    docs = hub.get("doc:corpus")
     docs.put(DOCUMENTS, collection="docs")
 
 

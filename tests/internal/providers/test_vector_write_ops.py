@@ -41,11 +41,11 @@ def _hub_for(backend):
 
 @pytest.fixture
 def faiss_hub(tmp_path, monkeypatch):
-    """A real hub with ``vector_store:docs`` (an empty FAISS index), for graphs."""
+    """A real hub with ``vector:docs`` (an empty FAISS index), for graphs."""
     path = tmp_path / "resources.yaml"
     path.write_text(
         textwrap.dedent("""\
-            vector_store:docs:
+            vector:docs:
               api_type: faiss
               metric: ip
               dim: 4

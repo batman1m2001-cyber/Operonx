@@ -77,15 +77,13 @@ async def ingest_time(data: bytes, name: str, repeat: int) -> float:
         root = Path(tempfile.mkdtemp())
         (root / "r.yaml").write_text(
             f"kb_catalog:main:\n  path: {root}/c.db\nkb_blob:main:\n  root: {root}/b\n"
-            "vector_store:kb:\n  api_type: faiss\n  metric: cosine\n  dim: 64\nfake_embedding:hash:\n  dim: 64\n"
+            "vector:kb:\n  api_type: faiss\n  metric: cosine\n  dim: 64\nfake_embedding:hash:\n  dim: 64\n"
         )
         ResourceHub.set_instance(ResourceHub.from_yaml(root / "r.yaml"))
         kb = KnowledgeBase()
         kb.create_collection(
             "bench",
-            CollectionSpec(
-                dense=DenseIndexSpec(embedder="fake_embedding:hash", store="vector_store:kb")
-            ),
+            CollectionSpec(dense=DenseIndexSpec(embedder="fake_embedding:hash", store="vector:kb")),
         )
         (root / name).write_bytes(data)
         (root / "warmup.txt").write_text("Builds the engine and opens the stores before timing.")

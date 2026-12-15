@@ -1,18 +1,18 @@
 """``decision:`` resources: a typed classifier spoken over the System One API.
 
-    decision:jev:
+    decide:jev:
       api_type: openrouter          # typesafe | openrouter | run | fake
       api_key: ${OPENROUTER_API_KEY}
       model: typesafe/jev-1.14      # required: answers differ between versions
 
 A Jev model served on your own network takes the same questions:
 
-    decision:glide:
+    decide:glide:
       api_type: run                 # the self-hosted endpoint's envelope
       base_url: https://jev.internal/api/run
       model: glide-2b
 
-    decision:sl:
+    decide:sl:
       api_type: typesafe            # the System One body, at another URL
       base_url: http://10.0.0.7/v1
       path: /decisions
@@ -98,7 +98,7 @@ class DecisionConfig(YamlModel):
             ``{status: 429}``.
     """
 
-    _category: ClassVar[str] = "decide"  # 1.57: "decision", still read
+    _category: ClassVar[str] = "decide"
 
     api_type: DecisionType = DecisionType.OPENROUTER
     api_key: Optional[str] = None

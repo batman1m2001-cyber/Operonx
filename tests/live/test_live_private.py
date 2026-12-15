@@ -44,38 +44,36 @@ class TestKeycloakProvider:
     a regression here means the refactor broke the original."""
 
     async def test_fetches_a_token(self, require_key):
-        provider = require_key("keycloak:aihub")
+        provider = require_key("auth:aihub")
         token = provider.get_token()
         assert isinstance(token, str) and len(token) > 20
 
     async def test_caches_until_expiry(self, require_key):
-        provider = require_key("keycloak:aihub")
+        provider = require_key("auth:aihub")
         assert provider.get_token() == provider.get_token()
 
     async def test_reference_is_resolved_on_the_llm(self, require_key):
-        """``api_key: keycloak:aihub`` must reach the client as a bearer
+        """``api_key: auth:aihub`` must reach the client as a bearer
         token, not as the literal string."""
         llm = require_key("llm:aihub-claude")
-        assert not llm.config.api_key.startswith("keycloak:")
+        assert not llm.config.api_key.startswith("auth:")
         assert len(llm.config.api_key) > 20
         assert hasattr(llm, "_token_provider")
-        # Back-compat alias, same object.
-        assert llm._keycloak_provider is llm._token_provider
 
 
 class TestOAuth2Provider:
     async def test_fetches_a_token(self, require_env, require_key):
         require_env("DATABRICKS_HOST", "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET")
-        provider = require_key("oauth2:databricks")
+        provider = require_key("auth:databricks")
         token = provider.get_token()
         assert isinstance(token, str) and len(token) > 20
 
     async def test_caches_until_expiry(self, require_key):
-        provider = require_key("oauth2:databricks")
+        provider = require_key("auth:databricks")
         assert provider.get_token() == provider.get_token()
 
     async def test_invalidate_forces_a_refetch(self, require_key):
-        provider = require_key("oauth2:databricks")
+        provider = require_key("auth:databricks")
         first = provider.get_token()
         provider.invalidate()
         assert isinstance(provider.get_token(), str)
@@ -274,7 +272,7 @@ class TestTritonEmbedding:
     async def test_embeds_text(self, require_key):
         from operonx.providers.embeddings.triton import TritonEmbedding
 
-        emb = require_key("embedding:triton-bge-m3")
+        emb = require_key("embed:triton-bge-m3")
         assert isinstance(emb, TritonEmbedding)
         out = await emb.run(["xin chào anh"])
         assert len(out["embeddings"]) == 1
@@ -283,13 +281,13 @@ class TestTritonEmbedding:
     async def test_which_input_contract_is_live(self, require_key):
         """Reports the mode rather than asserting one — both are valid,
         and which runs is the env file's choice."""
-        emb = require_key("embedding:triton-bge-m3")
+        emb = require_key("embed:triton-bge-m3")
         mode = "server-side (BYTES)" if emb._input_name else "client-side (token ids)"
         print(f"\n[live] Triton input contract: {mode}")
         assert (emb._input_name is not None) or (emb.tokenizer is not None)
 
     async def test_vectors_are_l2_normalised(self, require_key):
-        emb = require_key("embedding:triton-bge-m3")
+        emb = require_key("embed:triton-bge-m3")
         out = await emb.run(["anh nói chuyện lịch sự"])
         norm = float(np.linalg.norm(np.array(out["embeddings"][0])))
         assert abs(norm - 1.0) < 1e-4
@@ -297,7 +295,7 @@ class TestTritonEmbedding:
     async def test_batch_matches_single(self, require_key):
         """Batching must not move a vector — an index built one row at a
         time has to stay queryable by a batched call."""
-        emb = require_key("embedding:triton-bge-m3")
+        emb = require_key("embed:triton-bge-m3")
         texts = ["câu thứ nhất", "câu thứ hai", "câu thứ ba"]
         batched = (await emb.run(texts))["embeddings"]
         singles = [(await emb.run([t]))["embeddings"][0] for t in texts]
@@ -307,7 +305,7 @@ class TestTritonEmbedding:
         assert drift < 1e-5, f"batch-vs-single drift {drift:.2e}"
 
     async def test_order_is_preserved(self, require_key):
-        emb = require_key("embedding:triton-bge-m3")
+        emb = require_key("embed:triton-bge-m3")
         a, b = "khách hàng phàn nàn", "nhân viên chào hỏi"
         both = (await emb.run([a, b]))["embeddings"]
         first = (await emb.run([a]))["embeddings"][0]
@@ -316,7 +314,7 @@ class TestTritonEmbedding:
     async def test_semantics_are_sane(self, require_key):
         """Near pair scores above far pair — a smoke test that the served
         model is the one expected, not merely *a* model."""
-        emb = require_key("embedding:triton-bge-m3")
+        emb = require_key("embed:triton-bge-m3")
         vecs = (
             await emb.run(["anh vui lòng thanh toán", "anh vui lòng trả tiền", "hôm nay trời mưa"])
         )["embeddings"]
@@ -325,7 +323,7 @@ class TestTritonEmbedding:
         assert near > far, f"near={near:.4f} not above far={far:.4f}"
 
     async def test_empty_input_makes_no_request(self, require_key):
-        emb = require_key("embedding:triton-bge-m3")
+        emb = require_key("embed:triton-bge-m3")
         assert await emb.run([]) == {"embeddings": []}
 
 

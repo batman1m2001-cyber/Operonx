@@ -21,7 +21,7 @@ so a test points one of those at a fake with ``ResourceHub.alias``::
     fake_llm:scripted:
       responses: ['{"answer": "…", "citations": []}']
 
-    hub.alias("reranking:overlap", "fake_reranking:overlap")
+    hub.alias("rerank:overlap", "fake_reranking:overlap")
     hub.alias("llm:answerer", "fake_llm:scripted")
 """
 

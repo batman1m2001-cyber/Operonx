@@ -128,9 +128,9 @@ class TestProbe:
 class TestResourceUnreachable:
     def test_it_names_every_failure_not_just_the_first(self):
         """One run should tell you everything that is missing."""
-        err = ResourceUnreachable({"llm:a": "no answer", "embedding:b": "refused"})
+        err = ResourceUnreachable({"llm:a": "no answer", "embed:b": "refused"})
         text = str(err)
-        assert "llm:a" in text and "embedding:b" in text
+        assert "llm:a" in text and "embed:b" in text
         assert "2 resource(s) unreachable" in text
 
     def test_it_says_what_to_do(self):

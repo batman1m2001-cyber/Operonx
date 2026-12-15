@@ -69,7 +69,7 @@ class EmbeddingConfig(YamlModel):
             ``host:port``.
     """
 
-    _category: ClassVar[str] = "embed"  # 1.57: "embedding", still read
+    _category: ClassVar[str] = "embed"
 
     api_type: EmbeddingType = EmbeddingType.VLLM
     api_key: Optional[str] = None

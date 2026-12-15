@@ -83,7 +83,7 @@ To approximate filtering, pre-partition into separate indices and select
 one per call:
 
 ```yaml
-vector_store:docs:
+vector:docs:
   api_type: faiss
   collections:
     acme:  ./data/acme.faiss

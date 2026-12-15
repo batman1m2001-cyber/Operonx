@@ -17,7 +17,7 @@ from operonx_kb.model.collection import LexicalIndexSpec
 operonx.bootstrap(resources="resources.yaml")  # kb_catalog:, kb_blob:, kb_lexical:, embedding:, vector_store:, llm:
 kb = KnowledgeBase()
 kb.create_collection("handbook", CollectionSpec(
-    dense=DenseIndexSpec(embedder="e5", store="vector_store:kb",
+    dense=DenseIndexSpec(embedder="e5", store="vector:kb",
                          passage_template="passage: {text}", query_template="query: {text}"),
     lexical=LexicalIndexSpec(),  # SQLite FTS5 or Postgres FTS
     filterable={"dept": "keyword"},

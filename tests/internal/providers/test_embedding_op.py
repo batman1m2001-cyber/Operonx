@@ -79,8 +79,8 @@ class TestEmbeddingOpIntegration:
         from operonx.providers.ops import EmbeddingOp
 
         # Check if bge-m3 is available
-        if not hub.has("embedding:bge-m3"):
-            pytest.skip("embedding:bge-m3 not configured in resources.yaml")
+        if not hub.has("embed:bge-m3"):
+            pytest.skip("embed:bge-m3 not configured in resources.yaml")
 
         node = EmbeddingOp(name="embed", resource="bge-m3")
 

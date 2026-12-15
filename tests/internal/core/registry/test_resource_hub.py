@@ -169,7 +169,7 @@ class TestConfigRegistry:
             value: str = "a"
 
         class ConfigB(YamlModel):
-            _category: ClassVar[str] = "embedding"
+            _category: ClassVar[str] = "embed"
             value: str = "b"
 
         registry.register(ConfigA, lambda c: c)
@@ -177,7 +177,7 @@ class TestConfigRegistry:
 
         # Should resolve to different classes based on category
         assert registry.get_class("llm") == ConfigA
-        assert registry.get_class("embedding") == ConfigB
+        assert registry.get_class("embed") == ConfigB
 
     def test_categories_list(self, registry):
         """Test listing all categories."""
@@ -450,7 +450,7 @@ class MockLLMConfig(YamlModel):
 class MockEmbeddingConfig(YamlModel):
     """Mock embedding config for testing."""
 
-    _category: ClassVar[str] = "embedding"
+    _category: ClassVar[str] = "embed"
 
     name: str = "default"
     dimensions: int = 1024
@@ -552,7 +552,7 @@ llm:my-llm:
   name: llm-test
   model: gpt-4
 
-embedding:my-embedding:
+embed:my-embedding:
   name: embed-test
   dimensions: 768
 """)
@@ -565,7 +565,7 @@ embedding:my-embedding:
         assert llm_service.model == "gpt-4"
 
         # Embedding should use MockEmbeddingConfig
-        embed_service = hub.get("embedding:my-embedding")
+        embed_service = hub.get("embed:my-embedding")
         assert isinstance(embed_service, MockEmbeddingService)
         assert embed_service.dimensions == 768
 
@@ -704,15 +704,15 @@ class TestGracefulErrorHandling:
         hub.close()
 
     def test_llm_keycloak_network_failure_raises_keyerror(self, tmp_path):
-        """llm() should raise KeyError when keycloak token resolution fails."""
+        """llm() should raise KeyError when the auth token resolution fails."""
         registry = self._fresh_registry()
         registry.register(MockLLMWithKeyConfig, lambda c: c)
 
         config_file = tmp_path / "resources.yaml"
-        config_file.write_text("llm:my-model:\n  model: gpt-4\n  api_key: keycloak:nonexistent\n")
+        config_file.write_text("llm:my-model:\n  model: gpt-4\n  api_key: auth:nonexistent\n")
         hub = ResourceHub.from_yaml(config_file)
 
-        with pytest.raises(KeyError, match="keycloak.*failed"):
+        with pytest.raises(KeyError, match="auth.*failed"):
             hub.get("llm:my-model")
 
         hub.close()
@@ -726,7 +726,7 @@ class TestGracefulErrorHandling:
         config_file.write_text(
             "llm:keycloak-model:\n"
             "  model: gpt-4\n"
-            "  api_key: keycloak:nonexistent\n"
+            "  api_key: auth:nonexistent\n"
             "\n"
             "llm:static-model:\n"
             "  model: gpt-4o\n"
@@ -735,7 +735,7 @@ class TestGracefulErrorHandling:
         hub = ResourceHub.from_yaml(config_file)
 
         # Keycloak model fails
-        with pytest.raises(KeyError, match="keycloak.*failed"):
+        with pytest.raises(KeyError, match="auth.*failed"):
             hub.get("llm:keycloak-model")
 
         # Static model still works
@@ -973,7 +973,7 @@ def test_bootstrap_then_get_resolves_a_builtin_category_in_a_fresh_process(tmp_p
 
     (tmp_path / "resources.yaml").write_text(
         textwrap.dedent("""\
-            embedding:bge:
+            embed:bge:
               api_type: vllm
               base_url: http://127.0.0.1:1/v1/embeddings
               model: BAAI/bge-m3
@@ -988,7 +988,7 @@ def test_bootstrap_then_get_resolves_a_builtin_category_in_a_fresh_process(tmp_p
         import operonx
         assert "operonx.providers" not in sys.modules
         hub = operonx.bootstrap(resources="resources.yaml", env=False)
-        print(type(hub.get("embedding:bge")).__name__)
+        print(type(hub.get("embed:bge")).__name__)
         try:
             hub.get("widget:thing")
         except KeyError as e:

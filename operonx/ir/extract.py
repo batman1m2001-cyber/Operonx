@@ -1265,7 +1265,7 @@ def _parse_resources(text: str) -> Tuple[List[str], str]:
 
     Parsed as YAML rather than scanned line by line. A commented-out block
     looks exactly like a declaration to a scanner — ex16 has both a live
-    ``doc_store:corpus`` and a commented one — and it would equally report
+    ``doc:corpus`` and a commented one — and it would equally report
     the ``${PG_DSN}`` inside that dead block as a required variable. Telling
     someone to set a variable nothing reads is the same class of lie as the
     install hints in S12.

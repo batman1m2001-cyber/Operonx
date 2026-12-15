@@ -79,7 +79,8 @@ llm:claude-haiku:
 # the endpoint speaks, not on what it is.
 
 # Keycloak — a token endpoint returning {accessToken, expiresIn}.
-keycloak:aihub:
+auth:aihub:
+  api_type: keycloak
   url: ${KEYCLOAK_AIHUB_URL}
   name: ${KEYCLOAK_AIHUB_NAME}
   secret: ${KEYCLOAK_AIHUB_SECRET}
@@ -97,7 +98,8 @@ keycloak:aihub:
 # `${VAR}` with no default would make listing resources raise for anyone
 # who does not have a Databricks tenant. The live tests check the env
 # directly instead — see `tests/live/conftest.py::require_env`.
-oauth2:databricks:
+auth:databricks:
+  api_type: oauth2
   token_url: ${DATABRICKS_HOST:}/oidc/v1/token
   client_id: ${DATABRICKS_CLIENT_ID:}
   client_secret: ${DATABRICKS_CLIENT_SECRET:}
@@ -117,7 +119,7 @@ oauth2:databricks:
 # a 429 wants backoff rather than a re-prompt.
 llm:aihub-claude:
   api_type: openai
-  api_key: keycloak:aihub
+  api_key: auth:aihub
   base_url: ${AIHUB_BASE_URL}
   model: ${AIHUB_CLAUDE_MODEL}
   cost_per_input_token: 0.000003
@@ -131,7 +133,7 @@ llm:aihub-claude:
 # parts and cache_control intact so prompt caching works.
 llm:db-claude-4-sonnet:
   api_type: db-anthropic
-  api_key: oauth2:databricks
+  api_key: auth:databricks
   base_url: ${DATABRICKS_HOST:}/ai-gateway/mlflow/v1
   model: system.ai.claude-sonnet-4
   cost_per_input_token: 0.000003
@@ -147,7 +149,7 @@ llm:db-claude-4-sonnet:
 # temperature+top_p together opts out.
 llm:db-gemini-3-flash:
   api_type: db-gemini
-  api_key: oauth2:databricks
+  api_key: auth:databricks
   base_url: ${DATABRICKS_HOST:}/ai-gateway/mlflow/v1
   model: system.ai.gemini-3-flash
   cost_per_input_token: 0.000000075
@@ -165,7 +167,7 @@ llm:db-gemini-3-flash:
 # =============================================================================
 
 # DeepInfra BGE-M3
-embedding:bge-m3:
+embed:bge-m3:
   api_type: vllm
   api_key: ${DEEPINFRA_API_KEY}
   base_url: https://api.deepinfra.com/v1/openai/embeddings
@@ -173,7 +175,7 @@ embedding:bge-m3:
   dimensions: 1024
 
 # OpenAI Embeddings — base_url is the API root, as for llm:*; the client adds /embeddings
-embedding:openai:
+embed:openai:
   api_type: openai
   api_key: ${OPENAI_API_KEY}
   base_url: https://api.openai.com/v1
@@ -181,7 +183,7 @@ embedding:openai:
   dimensions: 1536
 
 # Local ONNX Embedding
-embedding:bge-m3-onnx:
+embed:bge-m3-onnx:
   api_type: onnx
   model: ${BGE_M3_EMBEDDING_PATH}
   dimensions: 1024
@@ -200,7 +202,7 @@ embedding:bge-m3-onnx:
 # cannot be queried with the other.
 #
 # `base_url` is host:port with no scheme — TLS is `ssl`, not https://.
-embedding:triton-bge-m3:
+embed:triton-bge-m3:
   api_type: triton
   base_url: ${TRITON_EMBEDDING_URL:}
   ssl: ${TRITON_EMBEDDING_SSL:false}
@@ -216,7 +218,7 @@ embedding:triton-bge-m3:
 # =============================================================================
 
 # Pinecone Reranker
-reranking:bge-m3:
+rerank:bge-m3:
   api_type: pinecone
   api_key: ${PINECONE_API_KEY}
   api_version: "2025-04"
@@ -224,7 +226,7 @@ reranking:bge-m3:
   base_url: https://api.pinecone.io/rerank
 
 # Local ONNX Reranker
-reranking:bge-m3-onnx:
+rerank:bge-m3-onnx:
   api_type: onnx
   model: ${BGE_M3_RERANKER_PATH}
   dimensions: 1024
@@ -241,14 +243,14 @@ reranking:bge-m3-onnx:
 # Local FAISS index — no server. Vector-only, so it supports no metadata
 # filtering; pre-partition into several indices and pick with collection=
 # if you need that.
-vector_store:docs-faiss:
+vector:docs-faiss:
   api_type: faiss
   metric: ip
   dim: 1024
   path: ${FAISS_INDEX_PATH:./data/docs.faiss}
 
 # Empty in-memory FAISS index — handy for tests and local development.
-vector_store:scratch:
+vector:scratch:
   api_type: faiss
   metric: cosine
   dim: 1024
@@ -265,7 +267,7 @@ vector_store:scratch:
 #       doc_type  text
 #   );
 #   CREATE INDEX ON docs_vec USING hnsw (embedding vector_ip_ops);
-vector_store:docs-pg:
+vector:docs-pg:
   api_type: pgvector
   metric: ip
   dsn: ${PGVECTOR_DSN:postgresql://postgres@localhost:5432/postgres}
@@ -281,7 +283,7 @@ vector_store:docs-pg:
 # the filterable fields, and anything else stays in the store of record.
 # The distance function is fixed on the collection, so `metric` is
 # informational here.
-# vector_store:docs-qdrant:
+# vector:docs-qdrant:
 #   api_type: qdrant
 #   url: ${QDRANT_URL:http://localhost:6333}
 #   api_key: ${QDRANT_API_KEY:}
@@ -291,9 +293,9 @@ vector_store:docs-pg:
 #     - doc_type
 
 # Store of record — the source of truth DocFetchOp hydrates from. Same
-# database as vector_store:docs-pg above, so there is no dual-write risk
+# database as vector:docs-pg above, so there is no dual-write risk
 # and the connection pool is shared.
-doc_store:main:
+doc:main:
   api_type: postgres
   dsn: ${PGVECTOR_DSN:postgresql://postgres@localhost:5432/postgres}
   collection: docs

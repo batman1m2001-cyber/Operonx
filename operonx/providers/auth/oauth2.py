@@ -7,7 +7,7 @@ Keycloak's response format.
 
 Both providers expose ``get_token()``, which is the whole interface
 :class:`~operonx.core.registry.ResourceHub` needs to resolve an
-``api_key: oauth2:<name>`` reference.
+``api_key: auth:<name>`` reference.
 """
 
 import atexit

@@ -11,9 +11,8 @@ An op class says its own kind too (``BaseOp.kind_default``; a ``FuncOp`` sets
 ``operonx blocks --json`` prints this table with each class's ports.
 
 The ``OpType`` literal and each op's ``type`` stay as they are in 1.x. A
-resource category is the name of its kind (``embed``); the 1.57 names in
-``category_1x`` are read through 2.x with a deprecation warning
-(``operonx.core.registry.config_registry.RENAMED_CATEGORIES``).
+resource category is the name of its kind (``embed``). ``category_1x`` records the 1.57
+names, which operonx 2 does not read: ``operonx migrate`` rewrites them.
 """
 
 from __future__ import annotations

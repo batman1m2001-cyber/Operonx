@@ -334,12 +334,12 @@ class TestDocFetchOp:
     def test_explicit_key_passes_through(self):
         from operonx.providers.ops import DocFetchOp
 
-        op = DocFetchOp(name="fetch", resource="doc_store:main")
+        op = DocFetchOp(name="fetch", resource="doc:main")
         backend = _StubStore([])
         patcher, hub = _patched_hub(backend)
         with patcher:
             op._ensure_initialized()
-        hub.get.assert_called_once_with("doc_store:main")
+        hub.get.assert_called_once_with("doc:main")
 
     @pytest.mark.asyncio
     async def test_returns_rows_in_id_order_and_missing(self):
@@ -407,10 +407,10 @@ class TestExports:
         assert p.reorder_by_ids is not None
         assert p.partition_by_ids is not None
 
-    def test_plugin_registered(self):
-        from operonx.providers.registry import doc_store_plugin
+    def test_the_category_is_registered(self):
+        from operonx.core.registry import REGISTRY
 
-        assert doc_store_plugin.is_registered()
+        assert REGISTRY.get_class("doc") is not None
 
 
 # =============================================================================

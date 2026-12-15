@@ -304,15 +304,15 @@ class TestVerdict:
 # ---------------------------------------------------------------- the op
 
 RESOURCES = """
-decision:jev:
+decide:jev:
   api_type: fake
   script:
     - {refund: {noul: 0.95}, tone: {choice: angry, probabilities: {calm: 0.1, angry: 0.9}}}
-decision:other:
+decide:other:
   api_type: fake
   script:
     - {refund: {noul: 0.02}}
-decision:live:
+decide:live:
   api_type: openrouter
   api_key: sk-test
   model: typesafe/jev-1.14
@@ -356,7 +356,7 @@ class TestOp:
         assert out["answers"]["refund"]["noul"] == 0.95
         assert verdict(out["answers"]["tone"]) == "angry"
         assert out["cost_usd"] == 0.0 and out["model_used"] == "fake"
-        assert hub.get("decision:jev").calls[0]["state"] == "refund now"
+        assert hub.get("decide:jev").calls[0]["state"] == "refund now"
 
     def test_resource_at_run_time(self, hub):
         engine = Operon(triage_on, params={"model": None, "message": None})
@@ -495,7 +495,7 @@ class TestPath:
 
 
 RUN_RESOURCES = """
-decision:glide:
+decide:glide:
   api_type: run
   base_url: https://jev.internal/api/run
   model: glide-2b-v2

@@ -112,7 +112,7 @@ def kb(request, tmp_path):
             for k, n in zip(("kb", "kb2"), names)
         }
     yaml = catalog + f"kb_blob:main:\n  root: {tmp_path}/b\nfake_embedding:hash:\n  dim: {DIM}\n"
-    yaml += "".join(f"vector_store:{k}:\n{v}" for k, v in stores.items())
+    yaml += "".join(f"vector:{k}:\n{v}" for k, v in stores.items())
     (tmp_path / "r.yaml").write_text(yaml, encoding="utf-8")
     hub = ResourceHub.from_yaml(tmp_path / "r.yaml")
     ResourceHub.set_instance(hub)
@@ -121,7 +121,7 @@ def kb(request, tmp_path):
         "docs",
         CollectionSpec(
             chunker=ChunkerSpec(max_tokens=120, min_tokens=16),
-            dense=DenseIndexSpec(embedder="fake_embedding:hash", store="vector_store:kb"),
+            dense=DenseIndexSpec(embedder="fake_embedding:hash", store="vector:kb"),
         ),
     )
     kb.hub, kb.backend = hub, backend
@@ -135,7 +135,7 @@ def kb(request, tmp_path):
     ResourceHub.reset_instance()
 
 
-def held(kb, key="vector_store:kb"):
+def held(kb, key="vector:kb"):
     """Every id a store holds (a nearest-neighbour search with a large k returns all)."""
     store = kb.hub.get(key)
     ids, _, _ = run(store.search([1.0] + [0.0] * (DIM - 1), top_k=10_000))
@@ -172,9 +172,7 @@ def test_ingest_reingest_edit_purge_gc(kb, tmp_path):
 
     target = str(DOCS / "handbook.docx")
     gone = set(
-        kb.catalog.index_entries(
-            "vector_store:kb", "", document_id=document_id("docs", target)
-        ).values()
+        kb.catalog.index_entries("vector:kb", "", document_id=document_id("docs", target)).values()
     )
     report = run(kb.delete("docs", target, purge=True))
     assert report["purged"] and held(kb) & gone == set() and held(kb) == active(kb)
@@ -191,7 +189,7 @@ def test_rebuild_into_a_second_table_or_collection(kb):
         run(kb.add("docs", str(p)))
     expected = held(kb)
     calls = kb.hub.get("fake_embedding:hash").calls
-    report = run(kb.rebuild("docs", store="vector_store:kb2", drop_previous=True))
+    report = run(kb.rebuild("docs", store="vector:kb2", drop_previous=True))
     assert report["upserted"] == len(expected) and kb.hub.get("fake_embedding:hash").calls == calls
-    assert held(kb, "vector_store:kb2") == expected and held(kb) == set()
+    assert held(kb, "vector:kb2") == expected and held(kb) == set()
     assert kb.verify("docs").ok

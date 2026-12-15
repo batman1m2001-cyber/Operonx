@@ -127,7 +127,7 @@ def test_collections_sharing_an_index_never_see_each_other(loaded, tmp_path):
 
     loaded.create_collection(
         "other",
-        CollectionSpec(dense=DenseIndexSpec(embedder="hash", store="vector_store:kb"),
+        CollectionSpec(dense=DenseIndexSpec(embedder="hash", store="vector:kb"),
                        lexical=LexicalIndexSpec()),
     )  # fmt: skip
     (tmp_path / "secret.md").write_text(
@@ -158,7 +158,7 @@ def test_a_revoked_acl_is_enforced_at_once_though_the_index_payload_is_stale(loa
 
 
 def test_rerank_reorders_with_the_reranker(loaded, hub):
-    hub.alias("reranking:overlap", "fake_reranking:overlap")
+    hub.alias("rerank:overlap", "fake_reranking:overlap")
     reranker = hub.get("fake_reranking:overlap")
     out = run(loaded.search("docs", "receipt", mode="dense", k=2, reranker="overlap"))
     assert reranker.calls == 1
@@ -201,6 +201,6 @@ def test_the_default_mode_is_hybrid_when_both_indexes_exist(loaded):
     assert loaded.recorder.runs("fused") == 1
     loaded.create_collection(
         "dense_only",
-        CollectionSpec(dense=DenseIndexSpec(embedder="hash", store="vector_store:kb2")),
+        CollectionSpec(dense=DenseIndexSpec(embedder="hash", store="vector:kb2")),
     )
     assert loaded.default_mode("dense_only") == "dense"

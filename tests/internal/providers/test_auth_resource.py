@@ -2,8 +2,8 @@
 the token to call out with, named by a model's ``api_key`` or an ``http:`` resource's ``auth``.
 
 One category whose ``api_type`` is the backend (``keycloak``, ``oauth2``), as ``llm:`` has
-several. The 1.57 categories ``keycloak:`` and ``oauth2:`` are read on, each with one
-deprecation warning, and a key declared by one name is found by the other as one instance.
+several. The 1.57 categories ``keycloak:`` and ``oauth2:`` are not read (``operonx migrate``
+rewrites them).
 
 The contract gives ``auth`` no node ("it is rarely a node"): the kind stays ``planned`` in
 ``operonx blocks --json``. Who may call (a ``trigger`` naming an ``auth:``) is not built.
@@ -27,7 +27,6 @@ import pytest
 from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.cli.blocks import blocks
 from operonx.core.registry import REGISTRY, ResourceHub
-from operonx.core.registry import config_registry as cr
 from operonx.providers.auth import (
     AuthConfig,
     AuthType,
@@ -92,11 +91,6 @@ def server():
         OAuth2TokenProvider.shutdown_all()
 
 
-@pytest.fixture(autouse=True)
-def fresh_warnings(monkeypatch):
-    monkeypatch.setattr(cr, "_WARNED", set())
-
-
 @pytest.fixture
 def installed():
     before = ResourceHub._instance
@@ -122,7 +116,7 @@ def _renames(record) -> list:
 # ─── the contract ───────────────────────────────────────────────────────
 
 
-def test_the_auth_kind_has_one_category_and_reads_its_two_old_names():
+def test_the_auth_kind_has_one_category():
     (kind,) = [k for k in blocks()["kinds"] if k["name"] == "auth"]
     assert (kind["tier"], kind["resource_category"], kind["built_on"]) == (
         "composite", "auth", ["http"],
@@ -130,14 +124,7 @@ def test_the_auth_kind_has_one_category_and_reads_its_two_old_names():
     assert kind["category_1x"] == ["keycloak", "oauth2"]
     assert (kind["status"], kind["classes"]) == ("planned", [])  # no node: rarely one
     assert REGISTRY.get_class("auth") is AuthConfig
-    assert REGISTRY.get_class("keycloak") is KeycloakTokenConfig
-    assert REGISTRY.get_class("oauth2") is OAuth2TokenConfig
-    assert {k: v for k, v in cr.RENAMED_CATEGORIES.items() if v == "auth"} == {
-        "keycloak": "auth",
-        "oauth2": "auth",
-    }
-    assert cr.other_names("auth:x") == ("keycloak:x", "oauth2:x")
-    assert cr.other_names("oauth2:x") == ("auth:x",)
+    assert REGISTRY.get_class("keycloak") is None and REGISTRY.get_class("oauth2") is None
 
 
 def test_an_auth_resource_names_its_backend_by_api_type():
@@ -158,34 +145,10 @@ def test_an_auth_resource_names_its_backend_by_api_type():
 
 def test_an_http_resource_names_an_auth_resource_only():
     assert HttpConfig(base_url="https://x", auth="auth:databricks").auth == "auth:databricks"
-    assert HttpConfig(base_url="https://x", auth="oauth2:databricks").auth == "oauth2:databricks"
+    with pytest.raises(ValueError, match="auth:<name>"):
+        HttpConfig(base_url="https://x", auth="oauth2:databricks")
     with pytest.raises(ValueError, match="auth:<name>"):
         HttpConfig(base_url="https://x", auth="Bearer abc")
-
-
-def test_each_old_name_warns_once_and_finds_the_same_instance(installed, tmp_path, server):
-    hub = installed(
-        tmp_path,
-        f"""
-        oauth2:databricks:
-          token_url: {server}/oidc/v1/token
-          client_id: qc
-          client_secret: s
-        keycloak:identity:
-          url: {server}/connect
-          name: app
-          secret: s
-        """,
-    )
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
-        old = hub.get("oauth2:databricks")
-        assert hub.get("auth:databricks") is old
-        assert hub.get("oauth2:databricks") is old
-        assert type(hub.get_config("auth:identity")) is KeycloakTokenConfig
-    messages = _renames(record)
-    assert len(messages) == 2
-    assert "'oauth2' is 'auth'" in messages[0] and "'keycloak' is 'auth'" in messages[1]
 
 
 # ─── the use: qc-snatcher's Databricks token, as auth:databricks ────────

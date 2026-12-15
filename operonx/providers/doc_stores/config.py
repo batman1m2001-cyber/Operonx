@@ -34,7 +34,7 @@ class DocStoreConfig(YamlModel):
             with at construction time.
     """
 
-    _category: ClassVar[str] = "doc"  # 1.57: "doc_store", still read
+    _category: ClassVar[str] = "doc"
 
     api_type: DocStoreType = DocStoreType.POSTGRES
     collection: Optional[str] = None
