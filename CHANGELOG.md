@@ -240,6 +240,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with its own graph (rule 3).
   - **B5** a transform used in a graph whose body only returns a constant or a None (or
     is empty).
+  - **B6** a Python if, conditional expression or loop in a graph's body whose test
+    reads config (a name imported from a config or settings module, or derived from one)
+    or the environment. A parameter of the graph, which its ExecOp passes as a build
+    parameter, is not flagged (V2_SYSTEM_PLAN.md §9.2).
 
 ### Changed
 

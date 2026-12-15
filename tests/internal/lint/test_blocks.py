@@ -328,3 +328,51 @@ def flow(text: str = ""):
 def test_b5_a_node_that_only_gives_a_constant_or_none_is_flagged(tmp_path):
     found = _found(tmp_path, {"src/flow.py": B5_GRAPH}, "B5")
     assert [(f.line, f.message.split(" only")[0]) for f in found] == [(5, "blank"), (11, "stub")]
+
+
+# ── B6 ──────────────────────────────────────────────────────────────────────
+
+B6_GRAPH = """
+import os
+
+from operonx.core import END, START, graph, op
+
+from core import config
+
+DEBUG = os.getenv("DEBUG") == "1"
+
+
+@op
+def prefilter(text: str = "") -> dict:
+    return {"text": text}
+
+
+@op
+def check_bot(text: str = "") -> dict:
+    return {"bot": bool(text)}
+
+
+@graph
+def gated(text: str = "", prefilter_on: bool = True):
+    first = prefilter(text=text) if prefilter_on else check_bot(text=text)
+    START >> first >> END
+
+
+@graph
+def layer(text: str = ""):
+    on = bool(config.PREFILTER)
+    if on:
+        first = prefilter(text=text)
+    else:
+        first = check_bot(text=text)
+    last = check_bot(text=text) if DEBUG else first
+    START >> first >> last >> END
+"""
+
+
+def test_b6_a_shape_on_a_build_parameter_passes_and_one_on_config_is_flagged(tmp_path):
+    found = _found(tmp_path, {"src/flows.py": B6_GRAPH}, "B6")
+    assert [(f.line, f.message.split(",")[0]) for f in found] == [
+        (30, "the shape of layer depends on on"),
+        (34, "the shape of layer depends on DEBUG"),
+    ]

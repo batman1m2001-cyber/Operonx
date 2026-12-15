@@ -687,9 +687,86 @@ def _b5(ix: _Index) -> Iterator[Finding]:
         )
 
 
+# ── B6: a graph's shape does not depend on config read in its body ─────────
+
+_CONFIG = re.compile(r"config|settings", re.I)
+
+
+def _reads_env(node: ast.AST) -> bool:
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call):
+            f = n.func
+            name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+            if name in ("getenv", "env"):
+                return True
+        if isinstance(n, ast.Attribute) and n.attr == "environ":
+            return True
+    return False
+
+
+def _names(node: ast.AST) -> Set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _config_names(tree: ast.Module) -> Set[str]:
+    """The module's names that hold config or the environment."""
+    out: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if _CONFIG.search(a.name) or _CONFIG.search(node.module or ""):
+                    out.add(a.asname or a.name)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if _CONFIG.search(a.name):
+                    out.add((a.asname or a.name).split(".")[0])
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and (_reads_env(stmt.value) or _names(stmt.value) & out):
+            out |= {t.id for t in stmt.targets if isinstance(t, ast.Name)}
+    return out
+
+
+def _b6(ix: _Index) -> Iterator[Finding]:
+    trees = {path: tree for path, _rel, _source, tree in ix.files}
+    for name, (path, fn) in ix.graphs.items():
+        a = fn.args  # type: ignore[attr-defined]
+        params = {x.arg for x in a.args + a.kwonlyargs}
+        tainted = _config_names(trees[path]) - params
+        assigns = sorted(
+            (n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AnnAssign))),
+            key=lambda n: (n.lineno, n.col_offset),
+        )
+        for n in assigns:
+            if n.value is not None and (_reads_env(n.value) or _names(n.value) & tainted):
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                tainted |= {x for t in targets for x in _names(t)} - params
+        seen: Set[int] = set()
+        for n in ast.walk(fn):
+            if isinstance(n, (ast.If, ast.IfExp, ast.While)):
+                test = n.test
+            elif isinstance(n, (ast.For, ast.AsyncFor)):
+                test = n.iter
+            elif isinstance(n, ast.comprehension) and n.ifs:
+                test = n.ifs[0]
+            else:
+                continue
+            if (_reads_env(test) or _names(test) & tainted) and test.lineno not in seen:
+                seen.add(test.lineno)
+                read = sorted(_names(test) & tainted) or ["the environment"]
+                yield Finding(
+                    "B6",
+                    path,
+                    test.lineno,
+                    f"the shape of {name} depends on {', '.join(read)}, read from config or the "
+                    "environment in its body: make it a parameter of the graph, passed as a build "
+                    "parameter by its ExecOp (ExecOp(graph, params={...}))",
+                    severity="warning",
+                )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3, _b4, _b5)
+_RULES = (_b1, _b2, _b3, _b4, _b5, _b6)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:
