@@ -454,3 +454,61 @@ def test_b8_an_agent_tool_is_a_block_and_a_composite_names_what_it_stands_on(tmp
     ]
     assert "memory:loose names no on" in found[2].message
     assert "notify:ops stands on store:main: a notify is built on http, queue" in found[3].message
+
+
+# ── B9 ──────────────────────────────────────────────────────────────────────
+
+B9_FLOWS = """
+from operonx.app.serve import egress, ingress
+from operonx.core import END, START, graph, op
+from operonx.providers.ops import LLMOp
+
+
+@op
+def shout(item: str = "") -> dict:
+    return {"item": item.upper()}
+
+
+@graph
+def one_shot(text: str = ""):
+    s = shout(item=text)
+    START >> s >> END
+
+
+@graph
+def one_shot_with_a_door(text: str = ""):
+    s = shout(item=text)
+    out = egress(item=s["item"])
+    START >> s >> out >> END
+
+
+@graph
+def chat(text: str = ""):
+    said = LLMOp.of(resource="llm:main", stream=True)
+    out = egress(item=said["content"])
+    START >> said >> out >> END
+
+
+@graph
+def call():
+    src = ingress()
+    s = shout(item=src["item"])
+    out = egress(item=s["item"])
+    START >> src >> s >> out >> END
+
+
+@graph
+def deaf_call():
+    src = ingress()
+    s = shout(item=src["item"])
+    START >> src >> s >> END
+"""
+
+
+def test_b9_a_one_shot_flow_has_no_door_and_a_stream_flow_replies(tmp_path):
+    found = _found(tmp_path, {"src/flows.py": B9_FLOWS}, "B9")
+    assert [(f.line, f.message.split(" ")[0]) for f in found] == [
+        (21, "one_shot_with_a_door"),
+        (41, "deaf_call"),
+    ]
+    assert "no reply" in found[1].message

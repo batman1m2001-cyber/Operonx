@@ -898,9 +898,79 @@ def _b8(ix: _Index) -> Iterator[Finding]:
             )
 
 
+# ── B9: doors (V2_BLOCK_CONTRACTS.md §2.0) ──────────────────────────────────
+
+_LIBRARY_DOORS = {"ingress": "trigger", "egress": "reply", "EmitOp": "reply"}
+
+
+def _streams(fn: ast.AST) -> bool:
+    return any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
+
+
+def _doors_of(ix: _Index, name: str, seen: Set[str]) -> Tuple[List[Tuple[str, Path, int]], bool]:
+    """A graph's door nodes at any depth, (kind, file, line), and whether anything in it streams."""
+    path, fn = ix.graphs[name]
+    doors: List[Tuple[str, Path, int]] = []
+    streams = False
+    for n in ast.walk(fn):
+        if not isinstance(n, ast.Call):
+            continue
+        callee = _call_name(n)
+        if any(k.arg == "stream" and _const(k.value) is True for k in n.keywords):
+            streams = True
+        if callee in _LIBRARY_DOORS:
+            doors.append((_LIBRARY_DOORS[callee], path, n.lineno))
+            streams = streams or callee == "EmitOp"
+        elif callee in ix.blocks:
+            block = ix.blocks[callee]
+            if block.kind in ("trigger", "reply"):
+                doors.append((block.kind, path, n.lineno))
+            if _const(block.options.get("transient")) is True or _streams(block.fn):
+                streams = True
+        elif callee in ix.graphs and callee not in seen:
+            seen.add(callee)
+            more, s = _doors_of(ix, callee, seen)
+            doors += more
+            streams = streams or s
+    return doors, streams
+
+
+def _b9(ix: _Index) -> Iterator[Finding]:
+    called = {
+        n.func.id
+        for _path, fn in ix.graphs.values()
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    }
+    for name, (path, fn) in ix.graphs.items():
+        if name in called:
+            continue  # a part of a flow: judged with the flow
+        doors, streams = _doors_of(ix, name, {name})
+        kinds = {d[0] for d in doors}
+        if "trigger" in kinds and "reply" not in kinds:
+            yield Finding(
+                "B9",
+                path,
+                fn.lineno,  # type: ignore[attr-defined]
+                f"{name} takes items in through a trigger and has no reply: a stream flow "
+                "has one reply for each kind of answer",
+                severity="warning",
+            )
+        elif kinds == {"reply"} and not streams:
+            for _kind, where, line in doors:
+                yield Finding(
+                    "B9",
+                    where,
+                    line,
+                    f"{name} is one-shot (one input, one answer) and has a reply door: a "
+                    "one-shot flow has no door node; its outputs are the answer",
+                    severity="warning",
+                )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7, _b8)
+_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7, _b8, _b9)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:
