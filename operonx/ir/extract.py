@@ -264,11 +264,12 @@ def _source_of(
 ) -> Optional[Dict[str, Any]]:
     """Where this node came from — two different questions, both useful.
 
-    ``defined_at`` is where the op's body lives, available only for a
-    ``FuncOp`` via ``code_fn.__code__``. ``wired_at`` is where it was
-    constructed inside the graph, recovered from the AST — the only anchor a
-    class-based op such as ``InterruptOp`` or ``LLMOp`` has, since its class
-    lives in operonx rather than the project.
+    ``defined_at`` is where the op's body lives: a ``FuncOp``'s function, via
+    ``code_fn.__code__``, or the class of a class-based op the project wrote
+    itself. ``wired_at`` is where it was constructed inside the graph,
+    recovered from the AST — the only anchor a class-based op such as
+    ``InterruptOp`` or ``LLMOp`` has, since its class lives in operonx rather
+    than the project.
     """
     out: Dict[str, Any] = {}
     code_fn = _slot(op, "code_fn")
@@ -279,6 +280,14 @@ def _source_of(
         except ValueError:
             rel = code.co_filename
         out["defined_at"] = {"file": rel, "line": code.co_firstlineno}
+    else:
+        try:  # the file first: only a class under the project is parsed for its line
+            file = inspect.getsourcefile(type(op))
+            if file:
+                rel = str(Path(file).resolve().relative_to(root))
+                out["defined_at"] = {"file": rel, "line": inspect.getsourcelines(type(op))[1]}
+        except (TypeError, OSError, ValueError):
+            pass
     if anchor_line is not None:
         out["wired_at"] = {"file": module.replace(".", "/") + ".py", "line": anchor_line}
     return out or None
@@ -804,9 +813,19 @@ def _resource_candidates(g: Any, op: Any, choices: Dict[str, List[Any]]) -> Opti
 def _held(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str, Any]:
     """A graph held by a node: its inline copy, and ``source``, the
     ``module:qualname`` of the ``@graph`` that built it (none for a graph the
-    library made, such as a loop, or one written ``with GraphOp(...)``)."""
-    out = _subgraph(g, root, anchors, module)
+    library made, such as a loop, or one written ``with GraphOp(...)``).
+    The nodes of a graph a ``@graph`` built are bound in that function's body,
+    so their ``wired_at`` is read there, not in the body that holds them."""
     fn = _slot(g, "_built_by")
+    if fn is not None:
+        module, anchors = fn.__module__, {}
+        try:
+            file = inspect.getsourcefile(fn)
+            if file:
+                anchors = _anchors_for_module(Path(file)).get(fn.__name__, {})
+        except TypeError:
+            pass
+    out = _subgraph(g, root, anchors, module)
     if fn is not None:
         out["source"] = f"{fn.__module__}:{fn.__qualname__}"
     return out

@@ -68,7 +68,9 @@ the job's `schedule`, not an entry of its own.
 
 A node: `id`, `name`, `kind`, `op_type`, `block_kind`, `inputs` (each `name`, `type`, `required`,
 `optional`, `default`, `binding`), `outputs`, `source` (`defined_at` and `wired_at`,
-each `{file, line}`, the file relative to the project when it is inside it),
+each `{file, line}`, the file relative to the project when it is inside it;
+`defined_at` is a function block's function or the class of an op class the project
+wrote; a held `@graph`'s nodes are `wired_at` in that `@graph`'s own body),
 `resource`, `routes` (each `{condition, target}`), `graph` (a nested graph's own
 `nodes`, `edges`, `entries`, `exits`, `finals`, `exports`, and from IR 2 `source`: the
 `module:qualname` of the `@graph` that built it, absent for a graph written `with
