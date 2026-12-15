@@ -107,6 +107,7 @@ def _class_lines(kind: object) -> List[str]:
 
     lines: List[str] = []
     missing: List[str] = []  # shown only when no class of the kind is installed
+    per_block: List[str] = []
     for kc in kind.classes:
         short = kc.name.rpartition(".")[2]
         if short.startswith("_") or short == "FuncOp":
@@ -127,7 +128,9 @@ def _class_lines(kind: object) -> List[str]:
             lines.append(f"- `{kc.name}`, by verb:")
             lines += [f"  - {v}: {_ports_text(p)}" for v, p in per_verb]
         else:
-            lines.append(f"- `{kc.name}`: ports set per block (see the example)")
+            per_block.append(f"`{kc.name}`")
+    if per_block and not lines:  # shown only when no class of the kind has fixed ports
+        lines.append(f"- {', '.join(per_block)}: ports set per block (see the example)")
     return lines or missing
 
 
