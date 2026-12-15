@@ -423,6 +423,8 @@ earlier, because the projects' code did not fit it):
 
 1. **`Operon(graph)`** stays through 2.x as a deprecated form that returns an `ExecOp` and warns once
    (§2.1). The project is made only by `@operon`.
+   *(Changed by the owner on 2026-12-15: `Operon(graph)` is removed, with the other old names, once
+   the three projects have moved, §10.8. `operonx migrate` rewrites it.)*
 2. **Rule B6, a graph's shape.** A graph's shape may depend on **build parameters its `ExecOp` passes**
    (`ExecOp(graph, params={…})`, as `Operon(graph, params=)` today), which are in the IR and on the
    picture. It may not depend on config or environment read inside the graph's body. Why: sentiment_agent
