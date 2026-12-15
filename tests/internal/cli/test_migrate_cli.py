@@ -381,3 +381,83 @@ def test_an_entry_is_renamed_only_where_every_use_is_a_call(tmp_path):
     assert read["c.py"] == files["c.py"]  # a base class: by hand, the file left as it is
     assert ("c.py", 4) in {(c.file.name, c.line) for c in changes if not c.rewrite}
     assert read["d.py"].startswith("from operonx.app import JobOp\nZ = [JobOp('z'")
+
+
+BOOT = """\
+from operonx.core.manifest import Manifest
+from operonx.core.serve import current_session
+from operonx.core.serve.protocol import RunRequest
+from operonx.providers.registry import embedding_plugin
+from operonx.app import ServiceOp, schedule
+from operonx.telemetry.consumers.langfuse import LangfuseConsumerConfig
+
+SWEEP = ServiceOp("sweep", schedule(every="1h"), graph="m:g")
+CFG = LangfuseConsumerConfig(client_resource="langfuse:x", parent_strategy="root_only")
+
+
+def token(hub):
+    return hub.keycloak("myapp"), hub.oauth2("db"), hub.get("llm:x")._keycloak_provider
+
+
+USED = (Manifest, current_session, RunRequest, embedding_plugin)
+"""
+
+DEPLOY_RESOURCES = """\
+embedding:openai:
+  api_type: openai
+  base_url: https://api.openai.com/v1/embeddings
+trace_langfuse:main:
+  client_resource: langfuse:x
+  parent_strategy: root_only
+"""
+
+
+def test_the_removed_1x_leftovers_are_rewritten_or_listed(tmp_path):
+    files = {
+        "boot.py": BOOT,
+        "resources.yaml": DEPLOY_RESOURCES,
+        "Dockerfile": 'FROM python:3.12\nCMD ["operonx-serve", "--port", "8080"]\n',
+        "scripts/start.sh": "#!/bin/sh\n/app/.venv/bin/operonx-run nightly\noperonx-play\n",
+        "docker-compose.yml": "services:\n  api:\n    command:\n      - operonx-serve\n",
+    }
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    changes = migrate(tmp_path, write=True, lint=False)
+    found = {(c.kind, c.file.name, c.line, c.rewrite) for c in changes}
+    assert found >= {
+        ("moved-module", "boot.py", 1, True),
+        ("moved-module", "boot.py", 2, True),
+        ("moved-module", "boot.py", 3, True),
+        ("connection", "boot.py", 2, True),
+        ("provider-plugin", "boot.py", 4, False),
+        ("service-schedule", "boot.py", 8, False),
+        ("langfuse-parent-strategy", "boot.py", 9, False),
+        ("auth-accessor", "boot.py", 13, False),
+        ("category", "resources.yaml", 1, True),
+        ("embed-endpoint", "resources.yaml", 3, False),
+        ("langfuse-parent-strategy", "resources.yaml", 6, False),
+        ("script", "Dockerfile", 2, True),
+        ("script", "start.sh", 2, True),
+        ("script", "start.sh", 3, True),
+        ("script", "docker-compose.yml", 4, False),
+    }
+    assert len([c for c in changes if c.kind == "auth-accessor"]) == 3
+    boot = (tmp_path / "boot.py").read_text(encoding="utf-8")
+    assert boot.startswith(
+        "from operonx.app.manifest import Manifest\n"
+        "from operonx.app.serve import current_connection\n"
+        "from operonx.app.serve.protocol import RunRequest\n"
+    )
+    assert "USED = (Manifest, current_connection, RunRequest, embedding_plugin)" in boot
+    docker = (tmp_path / "Dockerfile").read_text(encoding="utf-8")
+    assert 'CMD ["operonx", "serve", "--port", "8080"]' in docker
+    start = (tmp_path / "scripts/start.sh").read_text(encoding="utf-8")
+    assert start == "#!/bin/sh\n/app/.venv/bin/operonx run nightly\noperonx play\n"
+    assert (tmp_path / "docker-compose.yml").read_text(encoding="utf-8") == files[
+        "docker-compose.yml"
+    ]  # a list item is two items: by hand
+    resources = (tmp_path / "resources.yaml").read_text(encoding="utf-8")
+    assert resources.startswith("embed:openai:\n") and "parent_strategy" in resources
+    again = migrate(tmp_path, write=True, lint=False)
+    assert [c for c in again if c.rewrite] == []

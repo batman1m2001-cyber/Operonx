@@ -16,15 +16,21 @@ formatting and comments survive:
 - ``[[queue]]`` is ``[[review]]`` and the review list's names (``operonx.app.evals.reviews``);
 - the playground's ``Codec`` names are ``PlayCodec`` names;
 - ``Service(`` is ``ServiceOp(`` and ``Job(`` is ``JobOp(``, from ``operonx.app``, in a file
-  where every use is a call 2.0 takes as it is.
+  where every use is a call 2.0 takes as it is;
+- the 1.7.1 import paths ``operonx.core.manifest`` / ``operonx.core.serve`` are
+  ``operonx.app.manifest`` / ``operonx.app.serve``;
+- the ``operonx-run`` / ``-serve`` / ``-play`` scripts are ``operonx run`` / ``serve`` /
+  ``play``, in a Dockerfile, a compose file, a shell script, a Procfile or a Makefile.
 
 Everything else is reported with what to write instead: ``[[serve]]`` blocks,
 ``Application(services=, jobs=)``, a ``Service``'s ``session=`` / ``on_session=`` /
 ``on_close=``, ``Job`` used as a class (``isinstance``, a base),
 ``LLMOp(on_failure=)`` and reads of an llm's ``error``,
 ``@<store>.reads`` / ``.writes`` on a ``Store`` with no ``resource=``, ops with ``reads=`` /
-``writes=``, and every finding of the B lint rules (``operonx lint``). Running it twice
-changes nothing the second time.
+``writes=``, a service on a ``schedule(...)``, ``hub.keycloak()`` / ``hub.oauth2()`` and
+``_keycloak_provider``, the providers' ``*_plugin`` modules, langfuse's ``parent_strategy``,
+an embedding ``base_url`` that names the endpoint, and every finding of the B lint rules
+(``operonx lint``). Running it twice changes nothing the second time.
 """
 
 from __future__ import annotations
@@ -81,6 +87,23 @@ _CONNECTION_NAMES = {
     "serve_session": "serve_connection",
     "SESSION_KEY": "CONNECTION_KEY",
 }
+#: The application layer's 1.7.1 import paths (``operonx.core.*``), gone in operonx 2.
+_MOVED_MODULES = {
+    "operonx.core.manifest": "operonx.app.manifest",
+    "operonx.core.serve": "operonx.app.serve",
+}
+#: Where a deployment starts the server: the ``operonx-<command>`` scripts are gone in 2.
+_SCRIPT_FILES = (
+    "Dockerfile*",
+    "*.dockerfile",
+    "docker-compose*.yml",
+    "docker-compose*.yaml",
+    "compose*.yml",
+    "compose*.yaml",
+    "*.sh",
+    "Procfile",
+    "Makefile",
+)
 _DOORS = {"ingress": "trigger", "egress": "reply"}
 
 
@@ -246,6 +269,40 @@ def _review_module(tree: ast.AST, src: _Source, out: List[Change]) -> None:
                         "operonx.app.evals.queues is .reviews",
                         True,
                     )
+                )
+
+
+def _moved_modules(tree: ast.AST, src: _Source, out: List[Change]) -> None:
+    """``from operonx.core.serve... import`` reads from ``operonx.app.serve...``."""
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.ImportFrom, ast.Import)):
+            continue
+        names = (
+            [node.module or ""]
+            if isinstance(node, ast.ImportFrom)
+            else [a.name for a in node.names]
+        )
+        for module in names:
+            old = next((o for o in _MOVED_MODULES if _is_module(o)(module)), None)
+            if old is None:
+                continue
+            new = _MOVED_MODULES[old] + module[len(old) :]
+            if isinstance(node, ast.Import) or node.level:
+                out.append(
+                    Change("moved-module", src.path, node.lineno, f"{module} is {new}", False)
+                )
+                continue
+            start, end = src.span(node)
+            pattern = (
+                rb"from\s+("
+                + rb"\s*\.\s*".join(re.escape(p.encode()) for p in module.split("."))
+                + rb")\b"
+            )
+            m = re.match(pattern, src.data[start:end])
+            if m:
+                src.edit(start + m.start(1), start + m.end(1), new)
+                out.append(
+                    Change("moved-module", src.path, node.lineno, f"{module} is {new}", True)
                 )
 
 
@@ -612,6 +669,69 @@ def _toml(path: Path, out: List[Change]) -> Tuple[bytes, bytes]:
     return data, "".join(result).encode("utf-8")
 
 
+def _scripts(path: Path, out: List[Change]) -> Tuple[bytes, bytes]:
+    """``operonx-serve`` is ``operonx serve``: in an exec form (``["operonx-serve", ...]``)
+    it is two words, ``"operonx", "serve"``; an item of a YAML list is reported."""
+    data = path.read_bytes()
+    try:
+        lines = data.decode("utf-8").splitlines(keepends=True)
+    except UnicodeDecodeError:
+        return data, data
+    result = []
+    for i, line in enumerate(lines, 1):
+        if re.match(r"^\s*-\s+['\"]?operonx-(run|serve|play)\b", line):
+            out.append(
+                Change(
+                    "script",
+                    path,
+                    i,
+                    "operonx-<command> is gone: two items, operonx and the command",
+                    False,
+                )
+            )
+            result.append(line)
+            continue
+        new = re.sub(r"([\"'])operonx-(run|serve|play)\1", r"\1operonx\1, \1\2\1", line)
+        new = re.sub(r"(?<![\w.-])operonx-(run|serve|play)\b(?!-)", r"operonx \1", new)
+        if new != line:
+            for m in re.finditer(r"operonx-(run|serve|play)\b", line):
+                out.append(Change("script", path, i, f"{m.group(0)} is operonx {m.group(1)}", True))
+        result.append(new)
+    return data, "".join(result).encode("utf-8")
+
+
+def _yaml_reports(path: Path, out: List[Change]) -> None:
+    """What a ``resources.yaml`` must change by hand: an embedding ``base_url`` that names
+    the endpoint (operonx 2 refuses it), langfuse's ``parent_strategy`` (gone)."""
+    current = ""
+    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        top = re.match(r"^([A-Za-z_][\w-]*)(:[^\s:#][^\s#]*?)?\s*:", line)
+        if top:
+            current = top.group(1)
+            continue
+        if re.match(r"^\s+parent_strategy\s*:", line):
+            out.append(
+                Change(
+                    "langfuse-parent-strategy",
+                    path,
+                    i,
+                    "parent_strategy is gone (it was ignored): remove it",
+                    False,
+                )
+            )
+        m = re.match(r"^\s+base_url\s*:\s*['\"]?(\S+?)/embeddings/?['\"]?\s*(#.*)?$", line)
+        if m and current in ("embedding", "embed"):
+            out.append(
+                Change(
+                    "embed-endpoint",
+                    path,
+                    i,
+                    f"base_url names the endpoint: give the API root {m.group(1)!r} (the client adds /embeddings; a vllm entry keeps its exact URL)",
+                    False,
+                )
+            )
+
+
 # ── reports ─────────────────────────────────────────────────────────────────
 
 
@@ -632,6 +752,42 @@ def _reports(tree: ast.AST, path: Path, out: List[Change]) -> None:
                         False,
                     )
                 )
+            if name in ("Service", "ServiceOp") and any(
+                isinstance(a, ast.Call) and _call_name(a) == "schedule"
+                for a in [*node.args, *(k.value for k in node.keywords)]
+            ):
+                out.append(
+                    Change(
+                        "service-schedule",
+                        path,
+                        node.lineno,
+                        "a service has no schedule in operonx 2: a clock runs a job, "
+                        "JobOp(name, graph=..., schedule=schedule(...))",
+                        False,
+                    )
+                )
+            if "parent_strategy" in kws:
+                out.append(
+                    Change(
+                        "langfuse-parent-strategy",
+                        path,
+                        node.lineno,
+                        "parent_strategy= is gone (it was ignored): remove it",
+                        False,
+                    )
+                )
+            f = node.func
+            if isinstance(f, ast.Attribute) and f.attr in ("keycloak", "oauth2") and node.args:
+                out.append(
+                    Change(
+                        "auth-accessor",
+                        path,
+                        node.lineno,
+                        f'hub.{f.attr}(name) is gone: hub.get("auth:<name>") '
+                        f"(the entry is auth:<name> with api_type: {f.attr})",
+                        False,
+                    )
+                )
             if name == "LLMOp" and "on_failure" in kws:
                 out.append(
                     Change(
@@ -640,6 +796,31 @@ def _reports(tree: ast.AST, path: Path, out: List[Change]) -> None:
                         node.lineno,
                         "LLMOp(on_failure=) is gone: wire llm.on_error(handler) and read its "
                         "`failed`, or let the run's errors= setting take it",
+                        False,
+                    )
+                )
+        if isinstance(node, ast.Attribute) and node.attr == "_keycloak_provider":
+            out.append(
+                Change(
+                    "auth-accessor",
+                    path,
+                    node.lineno,
+                    "_keycloak_provider is _token_provider",
+                    False,
+                )
+            )
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+            "operonx.providers.registry"
+        ):
+            plugins = [a.name for a in node.names if a.name.endswith("_plugin")]
+            if plugins or (node.module or "").endswith("_plugin"):
+                out.append(
+                    Change(
+                        "provider-plugin",
+                        path,
+                        node.lineno,
+                        "the *_plugin modules are gone: importing operonx.providers registers "
+                        "every category (operonx.providers.registry.register_categories)",
                         False,
                     )
                 )
@@ -756,8 +937,13 @@ def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
         for path in _files(root, pattern):
             declared |= {k for k in _yaml_keys(path.read_text(encoding="utf-8"))[0]}
             results[path] = _yaml(path, renamed, out)
+            _yaml_reports(path, out)
     for path in _files(root, "operonx.toml"):
         results[path] = _toml(path, out)
+    for pattern in _SCRIPT_FILES:
+        for path in _files(root, pattern):
+            if path.is_file() and path not in results:
+                results[path] = _scripts(path, out)
     trees: Dict[Path, ast.AST] = {}
     for path in _files(root, "*.py"):
         data = path.read_bytes()
@@ -772,10 +958,13 @@ def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
         )
         _doors(tree, src, out)
         _code_categories(tree, src, declared, renamed, out)
+        _moved_modules(tree, src, out)
         _rename_imported(
             tree,
             src,
-            _is_module("operonx.app.serve", "operonx.app.jobs", "operonx.app.play"),
+            _is_module(
+                "operonx.app.serve", "operonx.app.jobs", "operonx.app.play", "operonx.core.serve"
+            ),
             _CONNECTION_NAMES,
             "connection",
             out,
