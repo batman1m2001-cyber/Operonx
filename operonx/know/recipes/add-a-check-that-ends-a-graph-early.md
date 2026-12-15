@@ -1,0 +1,13 @@
+# add a check that ends a graph early
+
+A rule that stops the graph with an answer when it says no. The card: `operonx know check`.
+
+1. [easy] Write `@check def name(...) -> Verdict:` with a one-line docstring. It reads its
+   inputs only: no I/O (lint B2).
+2. [easy] Return `Verdict(True)` to go on.
+3. [easy] Return `Verdict(False, "why", result={...})` to end the graph: its answer is
+   `{"result": {...}}`. `Verdict(False, "why")` with no `result` only says no.
+4. [easy] Wire it first: `START >> gate >> the_rest`. The blocks after it run only on yes.
+5. [hard] Make the `result` the same shape the graph gives when it runs to the end, so
+   callers read one shape.
+6. [easy] Test both: one input that passes, one that ends early.
