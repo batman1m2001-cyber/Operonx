@@ -343,7 +343,7 @@ def _b2(ix: _Index) -> Iterator[Finding]:
         if got is None:
             continue
         path, line, what, chain = got
-        through = f" through {' → '.join(f'{c}()' for c in chain)}" if chain else ""
+        through = f" through {', then '.join(f'{c}()' for c in chain)}" if chain else ""
         yield Finding(
             "B2",
             block.path,

@@ -684,6 +684,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not root.is_dir():
         print(f"operonx migrate: {root} is not a directory", file=sys.stderr)
         return 2
+    try:  # a project's names may not fit the console's code page
+        sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]
+    except (AttributeError, ValueError):
+        pass
     changes = migrate(root, write=args.write)
     rewrites = [c for c in changes if c.rewrite]
     reports = [c for c in changes if not c.rewrite]
