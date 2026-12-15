@@ -7,14 +7,16 @@
 
 ``route``, ``job`` and ``llm`` write an op and the graph that wires it into
 the feature's file, ``src/F.py`` (created when missing); a feature split into
-a ``src/F/`` folder gets them in ``ops.py`` and ``graph.py``. ``route`` also
-adds a ``Service`` to the feature's ``SERVICES``, and ``job`` a ``Job`` to its
-``JOBS``, in ``app/F.py`` (``src/`` computes, ``app/`` exposes:
-APP_LAYOUT_PLAN), or in ``routes.py`` / ``jobs.py`` of an ``app/F/`` folder.
-A list is grown where it already is, so an older project's ``SERVICES`` in
-``src/F.py`` stays there. The feature's list is wired into ``APP``, ahead of
-a mount at ``/``. With ``--llm`` a model call on ``llm:assistant`` comes before the op,
-and the op gets its ``answer``. ``llm`` is that model call on its own, as a
+a ``src/F/`` folder gets them in ``ops.py`` and ``graph.py``. ``route`` then
+adds a ``ServiceOp(...)``, and ``job`` a ``JobOp(...)``, at the end of the
+feature's zone: the ``@operon`` function ``F`` of ``app/F.py`` (``src/``
+computes, ``app/`` exposes), or of ``app/F/__init__.py`` for a folder;
+``app/F.py`` is made, with the zone, when missing. The zone is wired into the
+root ``@operon`` (where ``operonx.toml``'s ``[project] app`` points): ``from
+app.F import F`` and a call ``F()`` in its body, ahead of a ``ServiceOp``
+mounted at ``asgi("/")`` (a mount at / answers every path), else last; a zone
+already called is left as it is. With ``--llm`` a model call on
+``llm:assistant`` comes before the op, and the op gets its ``answer``. ``llm`` is that model call on its own, as a
 graph to run from a job, a route or ``invoke``. Whatever calls a model turns
 the resource on: ``resources.yaml``, the ``.env.example`` names, and the
 ``openai`` extra.
@@ -27,7 +29,8 @@ the resource on: ``resources.yaml``, the ``.env.example`` names, and the
 Every generated body runs as written: the op answers its inputs, so
 ``operonx check --call`` passes before anything is filled in. The command
 then prints the ``TODO`` lines to fill in, and nothing else. It refuses a
-name that is already taken and never rewrites code it did not write.
+name that is already taken, and a project with no ``@operon`` function where
+``operonx.toml`` points, and never rewrites code it did not write.
 """
 
 from __future__ import annotations
@@ -124,10 +127,11 @@ def _at(src: str, lineno: int, col: int) -> int:
     return start + len(line.encode()[:col].decode())
 
 
-def _splice(src: str, edits: List[Tuple[int, str]]) -> str:
-    for at, text in sorted(edits, key=lambda e: e[0], reverse=True):
-        src = src[:at] + text + src[at:]
-    return src
+def _member(name: str) -> tuple:
+    """The order ruff gives the names of one import: constants, classes, the rest."""
+    bound = name.split(" as ")[0]
+    kind = 0 if len(bound) > 1 and bound.isupper() else 1 if bound[:1].isupper() else 2
+    return kind, bound.lower()
 
 
 def _add_imports(src: str, imports: Sequence[Tuple[str, str]]) -> str:
@@ -153,7 +157,7 @@ def _add_imports(src: str, imports: Sequence[Tuple[str, str]]) -> str:
         )  # fmt: skip
         if same is not None:
             old = [a.name + (f" as {a.asname}" if a.asname else "") for a in same.names]
-            line = f"from {module} import {', '.join(sorted(set(old + names), key=str.lower))}"
+            line = f"from {module} import {', '.join(sorted(set(old + names), key=_member))}"
             edits.append((same, line))
         else:
             new.append(f"from {module} import {', '.join(names)}")
@@ -182,38 +186,11 @@ def _add_imports(src: str, imports: Sequence[Tuple[str, str]]) -> str:
     return src
 
 
-def _list_value(tree: ast.Module, name: str) -> Optional[ast.List]:
-    for node in tree.body:
-        if (
-            isinstance(node, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)
-            and isinstance(node.value, ast.List)
-        ):
-            return node.value
-    return None
-
-
-def _append_to_list(src: str, node: ast.List, item: str, before: Optional[ast.AST] = None) -> str:
-    """*item* into the list literal *node*: before the element *before*, else
-    last. A list over several lines gets the item on its own lines."""
-    if before is not None:
-        return _splice(src, [(_at(src, before.lineno, before.col_offset), f"{item}, ")])
-    close = _at(src, node.end_lineno, node.end_col_offset) - 1  # the "]"
-    if not node.elts:
-        return src[:close] + item + src[close:]
-    last = node.elts[-1]
-    end = _at(src, last.end_lineno, last.end_col_offset)
-    if node.end_lineno == last.end_lineno:  # one line: [a, b] → [a, b, item]
-        return src[:end] + f", {item}" + src[end:]
-    indent = " " * last.col_offset
-    body = "\n".join(indent + line if line else line for line in item.splitlines())
-    comma = "" if "," in src[end:close] else ","
-    line_start = src.rfind("\n", 0, close) + 1
-    return src[:end] + comma + src[end:line_start] + body + ",\n" + src[line_start:]
-
-
 def _write(path: Path, src: str, wrote: Dict[Path, str]) -> None:
-    ast.parse(src)  # never leave a file that does not parse
+    try:
+        ast.parse(src)  # never leave a file that does not parse
+    except SyntaxError as exc:
+        raise AddError(f"{path}: the edit would not parse ({exc.msg}); nothing written there")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(src, encoding="utf-8")
     wrote[path] = src
@@ -223,19 +200,96 @@ def _module(path: Path, doc: str) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else f'"""{doc}"""\n'
 
 
-def _above_lists(src: str, code: str) -> str:
-    """*code* (op and graph defs) above the module's ``JOBS``/``SERVICES``, which
-    name the graphs and so must come after them; at the end when it has none."""
-    tree = ast.parse(src)
-    lists = [
-        n for n in tree.body
-        if isinstance(n, ast.Assign)
-        and any(isinstance(t, ast.Name) and t.id in ("JOBS", "SERVICES") for t in n.targets)
-    ]  # fmt: skip
-    if not lists:
-        return src.rstrip("\n") + "\n" + code
-    at = _offsets(src)[lists[0].lineno - 1]
-    return src[:at].rstrip("\n") + "\n" + code + "\n\n" + src[at:]
+def _append(src: str, code: str) -> str:
+    """*code* (op and graph defs) at the end of the module."""
+    return src.rstrip("\n") + "\n" + code
+
+
+def _is_operon(node: ast.AST) -> bool:
+    """A function under ``@operon`` or ``@operon(...)`` (``@x.operon`` too)."""
+    if not isinstance(node, ast.FunctionDef):
+        return False
+    for d in node.decorator_list:
+        d = d.func if isinstance(d, ast.Call) else d
+        if getattr(d, "id", None) == "operon" or getattr(d, "attr", None) == "operon":
+            return True
+    return False
+
+
+def _operon_fn(tree: ast.Module, name: Optional[str] = None) -> Optional[ast.FunctionDef]:
+    """The top-level ``@operon`` function *name*; without a name, the one there is."""
+    fns = [n for n in tree.body if _is_operon(n)]
+    if name is not None:
+        return next((n for n in fns if n.name == name), None)
+    return fns[0] if len(fns) == 1 else None
+
+
+def _line_end(src: str, lineno: int) -> int:
+    """The offset where line *lineno* ends, before its newline."""
+    starts = _offsets(src)
+    end = starts[lineno] if lineno < len(starts) else len(src)
+    return end - 1 if src[:end].endswith("\n") else end
+
+
+def _indented(code: str, indent: str) -> str:
+    return "\n".join(indent + line if line else line for line in code.splitlines())
+
+
+def _last_in(src: str, fn: ast.FunctionDef, code: str) -> str:
+    """*code* as the last statement of *fn*'s body."""
+    at = _line_end(src, fn.body[-1].end_lineno)
+    return src[:at] + "\n" + _indented(code, " " * fn.body[0].col_offset) + src[at:]
+
+
+def _mounts_root(stmt: ast.stmt) -> bool:
+    """``ServiceOp(..., asgi("/" ...), ...)``, alone or assigned."""
+    call = getattr(stmt, "value", None)
+    if not isinstance(call, ast.Call):
+        return False
+    for arg in [*call.args, *(k.value for k in call.keywords)]:
+        func = getattr(arg, "func", None)
+        if (
+            isinstance(arg, ast.Call)
+            and (getattr(func, "id", None) or getattr(func, "attr", None)) == "asgi"
+            and arg.args
+            and isinstance(arg.args[0], ast.Constant)
+            and arg.args[0].value == "/"
+        ):
+            return True
+    return False
+
+
+def _before(src: str, fn: ast.FunctionDef, stmt: ast.stmt, code: str) -> str:
+    """*code* as a statement of *fn* right before *stmt*, above the comment lines
+    that sit on top of it."""
+    lines = src.split("\n")
+    line = stmt.lineno
+    while line - 1 > fn.lineno and lines[line - 2].strip().startswith("#"):
+        line -= 1
+    at = _offsets(src)[line - 1]
+    return src[:at] + _indented(code, " " * stmt.col_offset) + "\n" + src[at:]
+
+
+def _entries(root: Path) -> Dict[str, Path]:
+    """Every entry ``app/`` names in a ``ServiceOp("name", ...)`` or ``JobOp("name", ...)``."""
+    out: Dict[str, Path] = {}
+    for path in sorted((root / "app").rglob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for n in ast.walk(tree):
+            func = getattr(n, "func", None)
+            if (
+                isinstance(n, ast.Call)
+                and (getattr(func, "id", None) or getattr(func, "attr", None))
+                in ("ServiceOp", "JobOp")
+                and n.args
+                and isinstance(n.args[0], ast.Constant)
+                and isinstance(n.args[0].value, str)
+            ):
+                out.setdefault(n.args[0].value, path)
+    return out
 
 
 # --------------------------------------------------------------------------- the project
@@ -249,7 +303,8 @@ def _root(start: Path) -> Path:
 
 
 def _app_file(root: Path) -> Tuple[Path, str]:
-    """The module ``operonx.toml``'s ``app = "pkg.mod:APP"`` names, and APP's name."""
+    """The module ``operonx.toml``'s ``app = "app.main:fn"`` names, and the
+    root ``@operon`` function's name."""
     try:
         import tomllib  # type: ignore[import-not-found]
     except ModuleNotFoundError:  # pragma: no cover — Python 3.10
@@ -261,9 +316,24 @@ def _app_file(root: Path) -> Tuple[Path, str]:
     )
     module, _, attr = spec.partition(":")
     path = root.joinpath(*module.split(".")).with_suffix(".py")
-    if not module or not path.is_file():
-        raise AddError(f"operonx.toml names app = {spec!r}; no such file {path}")
-    return path, attr or "APP"
+    if module and not path.is_file() and (path.with_suffix("") / "__init__.py").is_file():
+        path = path.with_suffix("") / "__init__.py"
+    if not module or not attr or not path.is_file():
+        raise AddError(
+            f'operonx.toml names app = {spec!r}; want "module:fn", an @operon function in a file'
+        )
+    return path, attr
+
+
+def _root_fn(root: Path) -> Tuple[Path, str]:
+    """Where the zone is wired: the root @operon. Refused when there is none."""
+    path, attr = _app_file(root)
+    if _operon_fn(ast.parse(path.read_text(encoding="utf-8")), attr) is None:
+        raise AddError(
+            f"{path.relative_to(root).as_posix()} has no @operon function {attr}(), where "
+            "operonx.toml's [project] app points: nothing to wire into"
+        )
+    return path, attr
 
 
 def _toolchain(root: Path) -> str:
@@ -276,115 +346,73 @@ def _toolchain(root: Path) -> str:
 def _feature_files(root: Path, feature: str) -> Dict[str, Path]:
     """Where each part of a feature lives. Its ops and graphs: ``src/F.py``
     (COST_PLAN K4), or ``ops.py`` and ``graph.py`` once the project split it
-    into a ``src/F/`` folder. Its routes and jobs: :func:`_list_home`."""
+    into a ``src/F/`` folder. Its zone (the routes and jobs it makes):
+    ``app/F.py``, or ``app/F/__init__.py`` of a folder."""
     if feature == "main":
-        raise AddError("a feature cannot be named main: app/main.py is the application")
+        raise AddError("a feature cannot be named main: app/main.py is the project's @operon")
     pkg = root / "src" / feature
     files = (
         {"init": pkg / "__init__.py", "ops": pkg / "ops.py", "graph": pkg / "graph.py"}
         if pkg.is_dir()
         else dict.fromkeys(("ops", "graph"), pkg.with_suffix(".py"))
     )
-    files["routes"] = _list_home(root, feature, "routes", "SERVICES")
-    files["jobs"] = _list_home(root, feature, "jobs", "JOBS")
+    app = root / "app" / feature
+    files["zone"] = app / "__init__.py" if app.is_dir() else app.with_suffix(".py")
     return files
 
 
-def _list_home(root: Path, feature: str, part: str, list_name: str) -> Path:
-    """The file that holds the feature's *list_name*, where it already is:
-    ``app/F.py`` (or ``app/F/<part>.py`` of a folder), or, in a project older
-    than APP_LAYOUT_PLAN, ``src/F.py`` (or ``src/F/<part>.py``). A new list
-    goes in the ``app/`` one. Code it did not write is never moved."""
-    app, src = root / "app" / feature, root / "src" / feature
-    homes = [
-        app / f"{part}.py" if app.is_dir() else app.with_suffix(".py"),
-        src / f"{part}.py" if src.is_dir() else src.with_suffix(".py"),
-    ]
-    for path in homes:
-        if (
-            path.is_file()
-            and _list_value(ast.parse(path.read_text(encoding="utf-8")), list_name) is not None
-        ):
-            return path
-    return homes[0]
+def _zone_fn(root: Path, feature: str) -> Optional[str]:
+    """The name of the feature's zone function (``None``: no zone file yet).
+    Refused when the file is there with no ``@operon`` function to add to."""
+    path = _feature_files(root, feature)["zone"]
+    if not path.is_file():
+        return None
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    fn = _operon_fn(tree, feature) or _operon_fn(tree)
+    if fn is None:
+        raise AddError(
+            f"{path.relative_to(root).as_posix()} has no @operon function {feature}(): "
+            "the feature's zone, where its routes and jobs are made"
+        )
+    return fn.name
 
 
 def _module_of(root: Path, path: Path) -> str:
     """``src/billing.py`` → ``billing``; ``src/billing/graph.py`` → ``billing.graph``;
-    ``app/billing.py`` → ``app.billing`` (``src`` and the root are both on the path)."""
+    ``app/billing.py`` (or ``app/billing/__init__.py``) → ``app.billing`` (``src``
+    and the root are both on the path)."""
     base = root / "src" if path.is_relative_to(root / "src") else root
-    return ".".join(path.relative_to(base).with_suffix("").parts)
+    parts = path.relative_to(base).with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
-def _wire(root: Path, feature: str, kind: str, wrote: Dict[Path, str]) -> None:
-    """``from <feature>.<kind> import <LIST>`` in the app module and the list in
-    ``APP``'s ``services=`` / ``jobs=``. Already there: nothing to do."""
-    path, attr = _app_file(root)
+def _wire(root: Path, feature: str, zone: str, wrote: Dict[Path, str]) -> None:
+    """``from app.F import F`` in the root @operon's module, and ``F()`` in its
+    body: before a ``ServiceOp`` mounted at ``asgi("/")``, which answers every
+    path, else last. Already called: nothing to do."""
+    path, attr = _root_fn(root)
     src = path.read_text(encoding="utf-8")
-    module = _module_of(root, _feature_files(root, feature)[kind])
-    list_name = {"routes": "SERVICES", "jobs": "JOBS"}[kind]
-    keyword = {"routes": "services", "jobs": "jobs"}[kind]
+    module = _module_of(root, _feature_files(root, feature)["zone"])
     tree = ast.parse(src)
-    for node in tree.body:
-        if (
-            isinstance(node, ast.ImportFrom)
-            and node.module in (module, feature)  # a split feature may re-export it
-            and any(a.name == list_name for a in node.names)
-        ):
-            return  # the feature's list is wired already; new entries ride along
-    alias = list_name if list_name not in _imported(tree) else f"{feature.upper()}_{list_name}"
-    src = _add_imports(
-        src, [(module, list_name if alias == list_name else f"{list_name} as {alias}")]
-    )
-    tree = ast.parse(src)
-    call = next(
-        (n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
-         and any(isinstance(t, ast.Name) and t.id == attr for t in n.targets)),
+    bound = next(
+        (a.asname or a.name for n in tree.body if isinstance(n, ast.ImportFrom)
+         and n.module == module and n.level == 0 for a in n.names if a.name == zone),
         None,
     )  # fmt: skip
-    if call is None:
-        raise AddError(f"{path.relative_to(root)} has no `{attr} = Application(...)` to wire into")
-    kw = next((k for k in call.keywords if k.arg == keyword), None)
-    if kw is None:  # APP(...) gets the keyword, before its closing paren
-        close = _at(src, call.end_lineno, call.end_col_offset) - 1
-        last = (call.keywords or call.args)[-1]
-        end = _at(src, last.end_lineno, last.end_col_offset)
-        if call.end_lineno > last.end_lineno:
-            comma = "" if "," in src[end:close] else ","
-            line_start = src.rfind("\n", 0, close) + 1
-            add = f"{' ' * last.col_offset}{keyword}=[*{alias}],\n"
-            src = src[:end] + comma + src[end:line_start] + add + src[line_start:]
-        else:
-            src = src[:close] + f", {keyword}=[*{alias}]" + src[close:]
-    elif isinstance(kw.value, ast.List):
-        root_mount = _root_mounts(tree)
-        before = next(
-            (e for e in kw.value.elts if isinstance(e, ast.Name) and e.id in root_mount), None
-        )
-        src = _append_to_list(src, kw.value, f"*{alias}", before)
-    else:  # jobs=JOBS → jobs=[*JOBS, *ALIAS]
-        a = _at(src, kw.value.lineno, kw.value.col_offset)
-        b = _at(src, kw.value.end_lineno, kw.value.end_col_offset)
-        src = src[:a] + f"[*{src[a:b]}, *{alias}]" + src[b:]
+    fn = _operon_fn(tree, attr)
+    if bound is not None and any(
+        isinstance(n, ast.Call) and getattr(n.func, "id", None) == bound for n in ast.walk(fn)
+    ):
+        return  # the zone is called already; what it makes rides along
+    if bound is None:
+        bound = zone if zone not in _imported(tree) else f"{zone}_zone"
+        src = _add_imports(src, [(module, zone if bound == zone else f"{zone} as {bound}")])
+        tree = ast.parse(src)
+        fn = _operon_fn(tree, attr)
+    mount = next((s for s in fn.body if _mounts_root(s)), None)
+    call = f"{bound}()"
+    src = _before(src, fn, mount, call) if mount is not None else _last_in(src, fn, call)
     _write(path, src, wrote)
-
-
-def _root_mounts(tree: ast.Module) -> set:
-    """Names bound to ``Service(..., asgi("/" ...))``: a mount at / answers every
-    path, so whatever is wired goes in front of it."""
-    out = set()
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-            for arg in node.value.args:
-                if (
-                    isinstance(arg, ast.Call)
-                    and getattr(arg.func, "id", "") == "asgi"
-                    and arg.args
-                    and isinstance(arg.args[0], ast.Constant)
-                    and arg.args[0].value == "/"
-                ):
-                    out |= {t.id for t in node.targets if isinstance(t, ast.Name)}
-    return out
 
 
 def _turn_on_llm(root: Path, wrote: Dict[Path, str]) -> List[str]:
@@ -489,18 +517,24 @@ def _add_step(root: Path, feature: str, name: str, inputs: List[str], llm: bool,
             ast.parse(files[part].read_text(encoding="utf-8"))
         ):
             raise AddError(f"{name} is already in {files[part].relative_to(root)}")
+    taken = _entries(root).get(name)
+    if taken is not None:
+        raise AddError(
+            f"an entry is already named {name}, in {taken.relative_to(root).as_posix()}: "
+            "a name is one for the whole project"
+        )
     _start(root, feature, files, wrote)
     op_src, graph_src, graph_imports = _step_code(name, inputs, llm, route)
     src = _module(files["ops"], f"The {feature} feature's logic. Every op returns a dict literal.")
     src = _add_imports(src, [("operonx", "op")])
-    _write(files["ops"], _above_lists(src, op_src), wrote)
+    _write(files["ops"], _append(src, op_src), wrote)
     src = _module(
         files["graph"], f"The {feature} feature's wiring: no logic here, only ops and edges."
     )
     ops = [name, *([f"{name}_input"] if llm and not inputs else [])]
     ops_module = _module_of(root, files["ops"])
     src = _add_imports(src, [*graph_imports, *((ops_module, o) for o in ops)])
-    _write(files["graph"], _above_lists(src, graph_src), wrote)
+    _write(files["graph"], _append(src, graph_src), wrote)
     return f"{name}_flow"
 
 
@@ -532,25 +566,44 @@ def _add_llm_graph(
     )
     src = _add_imports(src, [("operonx", "END"), ("operonx", "START"), ("operonx", "graph"),
                              ("operonx.providers.ops", "LLMOp")])  # fmt: skip
-    _write(files["graph"], _above_lists(src, "\n".join(lines) + "\n"), wrote)
+    _write(files["graph"], _append(src, "\n".join(lines) + "\n"), wrote)
 
 
 def _exposed(feature: str) -> str:
     """The docstring of a new ``app/F.py``."""
-    return f"How the {feature} feature is exposed: its routes and jobs. The logic is src/{feature}."
+    return (
+        f"How the {feature} feature is exposed: its zone, the routes and jobs it makes.\n\n"
+        f"The logic is src/{feature}; app/main.py calls `{feature}()` in the project's @operon."
+    )
 
 
-def _add_to_list(root: Path, feature: str, part: str, list_name: str, doc: str, imports, item: str,
-                 wrote: Dict[Path, str]) -> None:  # fmt: skip
-    path = _feature_files(root, feature)[part]
-    src = _add_imports(_module(path, doc), imports)
-    node = _list_value(ast.parse(src), list_name)
-    if node is None:
-        body = "\n".join("    " + x for x in item.splitlines())
-        src = src.rstrip("\n") + f"\n\n{list_name} = [\n{body},\n]\n"
+def _new_zone(feature: str, imports: Sequence[Tuple[str, str]], entry: str) -> str:
+    """A new ``app/F.py``: its imports (operonx's, then the project's) and the
+    zone ``F`` making *entry*."""
+    names: Dict[str, List[str]] = {}
+    for module, name in [("operonx.app", "operon"), *imports]:
+        if name not in names.setdefault(module, []):
+            names[module].append(name)
+    ours = sorted((m for m in names if m.split(".")[0] != "operonx"), key=str.lower)
+    lines = [f'"""{_exposed(feature)}"""', ""]
+    for group in (sorted(m for m in names if m not in ours), ours):
+        lines += [f"from {m} import {', '.join(sorted(names[m], key=_member))}" for m in group]
+        lines += [""] if group else []
+    return "\n".join(lines) + f"\n\n@operon\ndef {feature}():\n{_indented(entry, '    ')}\n"
+
+
+def _add_entry(root: Path, feature: str, imports, entry: str, wrote: Dict[Path, str]) -> None:
+    """*entry* (a ``ServiceOp(...)`` or ``JobOp(...)``) last in the feature's zone,
+    the zone made when missing; then the zone wired into the root @operon."""
+    path = _feature_files(root, feature)["zone"]
+    zone = _zone_fn(root, feature)
+    if zone is None:
+        zone, src = feature, _new_zone(feature, imports, entry)
     else:
-        src = _append_to_list(src, node, item)
+        src = _add_imports(path.read_text(encoding="utf-8"), imports)
+        src = _last_in(src, _operon_fn(ast.parse(src), zone), entry)
     _write(path, src, wrote)
+    _wire(root, feature, zone, wrote)
 
 
 def add_route(root, name, method, path, inputs, llm, feature) -> Dict[Path, str]:
@@ -567,27 +620,31 @@ def add_route(root, name, method, path, inputs, llm, feature) -> Dict[Path, str]
     if not feature:
         raise AddError(f"{path} names no feature: pass --feature")
     feature = feature.replace("-", "_")
+    _root_fn(root)  # refused before anything is written: no root @operon,
+    _zone_fn(root, feature)  # or an app/F.py with no zone in it
     wrote: Dict[Path, str] = {}
     flow = _add_step(
         root, feature, name, params + [i for i in inputs if i not in params], llm, True, wrote
     )
-    item = (
-        f'Service(\n    "{name}",\n    http("{method}", "{path}", port=PORT),\n    graph={flow},\n'
+    entry = (
+        f'ServiceOp(\n    "{name}",\n    http("{method}", "{path}", port=PORT),\n    graph={flow},\n'
         f'    description="TODO {name}: what a caller sends and gets back.",\n)'
     )
-    _add_to_list(root, feature, "routes", "SERVICES", _exposed(feature),
-                 [("operonx.app", "Service"), ("operonx.app", "http"), ("_shared.config", "PORT"),
-                  (_module_of(root, _feature_files(root, feature)["graph"]), flow)], item, wrote)  # fmt: skip
-    _wire(root, feature, "routes", wrote)
+    _add_entry(root, feature, [("operonx.app", "ServiceOp"), ("operonx.app", "http"),
+                               ("_shared.config", "PORT"),
+                               (_module_of(root, _feature_files(root, feature)["graph"]), flow)],
+               entry, wrote)  # fmt: skip
     return wrote
 
 
 def add_job(root, name, inputs, llm, feature, every=None, at=None) -> Dict[Path, str]:
     feature = (feature or name).replace("-", "_")
+    _root_fn(root)  # refused before anything is written: no root @operon,
+    _zone_fn(root, feature)  # or an app/F.py with no zone in it
     wrote: Dict[Path, str] = {}
     flow = _add_step(root, feature, name, inputs, llm, False, wrote)
     imports = [
-        ("operonx.app.jobs", "Job"),
+        ("operonx.app", "JobOp"),
         (_module_of(root, _feature_files(root, feature)["graph"]), flow),
     ]
     if inputs:
@@ -598,7 +655,7 @@ def add_job(root, name, inputs, llm, feature, every=None, at=None) -> Dict[Path,
     clock = ""
     if every or at:
         # on the routes' port: a clock on its own port is a second listener
-        # (a second server for `operonx serve`, and `APP.asgi()` refuses two)
+        # (a second server for `operonx serve`, and `Application.asgi()` refuses two)
         config = root / "src" / "_shared" / "config.py"
         served = config.is_file() and re.search(
             r"^PORT\b", config.read_text(encoding="utf-8"), re.M
@@ -608,13 +665,11 @@ def add_job(root, name, inputs, llm, feature, every=None, at=None) -> Dict[Path,
         imports.append(("operonx.app", "schedule"))
         if served:
             imports.append(("_shared.config", "PORT"))
-    item = (
-        f'Job(\n    "{name}",\n    graph={flow},\n    {items}{clock}'
+    entry = (
+        f'JobOp(\n    "{name}",\n    graph={flow},\n    {items}{clock}'
         f'    description="TODO {name}: what one run does.",\n)'
     )
-    _add_to_list(root, feature, "jobs", "JOBS", _exposed(feature),
-                 imports, item, wrote)  # fmt: skip
-    _wire(root, feature, "jobs", wrote)
+    _add_entry(root, feature, imports, entry, wrote)
     return wrote
 
 
@@ -729,11 +784,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--dir", default=".", help="the project (default: here)")
     sub = p.add_subparsers(dest="what", metavar="WHAT", required=True)
-    r = sub.add_parser("route", help="an op and its graph behind HTTP (a Service in APP)")
+    r = sub.add_parser(
+        "route", help="an op and its graph behind HTTP (a ServiceOp in the feature's zone)"
+    )
     r.add_argument("name")
     r.add_argument("method")
     r.add_argument("path", help="/tickets or /tickets/{id}: a {param} is an input")
-    j = sub.add_parser("job", help="an op and its graph, run per item (a Job in APP)")
+    j = sub.add_parser(
+        "job", help="an op and its graph, run per item (a JobOp in the feature's zone)"
+    )
     j.add_argument("name")
     clock = j.add_mutually_exclusive_group()
     clock.add_argument("--every", help="run it on a clock inside `operonx serve`: 5m, 1h")
@@ -743,7 +802,8 @@ def _parser() -> argparse.ArgumentParser:
     for s in (r, j, m):
         s.add_argument("--in", dest="inputs", help="the inputs, comma-separated: text,priority")
         s.add_argument(
-            "--feature", help="the src/ package (route: the path's first part; job/llm: NAME)"
+            "--feature",
+            help="src/F.py and its zone app/F.py (route: the path's first part; job/llm: NAME)",
         )
     for s in (r, j):
         s.add_argument(

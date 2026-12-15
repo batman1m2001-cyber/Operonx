@@ -1,6 +1,6 @@
 import asyncio
 
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 
 from chat import chat_flow, clean, reply
 
@@ -15,7 +15,7 @@ def test_reply_reports_a_failed_model_call():
 
 
 def test_the_flow_answers_with_the_model(fake_model, tmp_path):
-    job = Job(
+    job = JobOp(  # made outside an @operon: a job to run here
         "t",
         graph=chat_flow,
         items=[{"question": "Hello?"}],  # each item fills the graph's parameters

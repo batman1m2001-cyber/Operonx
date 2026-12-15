@@ -1,14 +1,18 @@
 {{#http}}
+from pathlib import Path
+
 from operonx.agents.testing import ScriptedLLM, says, scripted
+from operonx.app import Application
 from operonx.app.serve.app import build_app
 from starlette.testclient import TestClient
 
-from app.main import APP
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_the_route_answers_over_http():
+    app = Application.find(ROOT)  # loads operonx.toml, then the @operon it names
     with scripted(assistant=ScriptedLLM(says("Hello!"))):
-        with TestClient(build_app(APP.services)) as client:
+        with TestClient(build_app(app.services)) as client:
             reply = client.post("/api/ask", json={"input": "hi"}).json()
 {{#web}}
             page = client.get("/")  # web/static/index.html

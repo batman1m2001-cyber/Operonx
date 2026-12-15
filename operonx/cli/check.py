@@ -50,7 +50,7 @@ PREFIX_HINT = (
     "asgi(path) mounts a prefix: it answers /x/, not /x. Make the route a Service with "
     "http(...) (operonx know open an http endpoint)"
 )
-ROOT_HINT = "a mount at / answers every path: list it last in APP"
+ROOT_HINT = "a mount at / answers every path: list it last in the root @operon"
 
 
 def _hint(leaf: Any) -> str:

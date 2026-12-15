@@ -23,11 +23,12 @@ read it first.
   import changes; `operonx add` writes into either shape. Shared code is `src/_shared/`; `src/_shared/config.py`
   is the only file that reads the environment (`ROOT`, `DATA`, `OUT`{{#http}}, `PORT`{{/http}});
   a new setting is one more line there: `LIMIT = env("LIMIT", 10)`.
-- `app/<feature>.py`: the feature's `JOBS`{{#http}}, `SERVICES` and their request bodies{{/http}}.
-  Nothing in `src/` declares a `Service` or a `Job` (lint C20): `src/`
+- `app/<feature>.py`: the feature's zone, an `@operon` function named after it whose
+  body makes its `JobOp`s{{#http}} and `ServiceOp`s (their request bodies){{/http}}.
+  Nothing in `src/` declares a `ServiceOp` or a `JobOp` (lint C20): `src/`
   computes, `app/` exposes.
-- `app/main.py`: `APP = Application(...)` collects every job{{#http}} and service{{/http}} from
-  `app/<feature>.py`{{#web}}, plus the `web/static/` mount{{/web}}.
+- `app/main.py`: the project's root `@operon`; its body calls every feature's
+  zone{{#web}}, then the `web/static/` mount, last{{/web}}. `operonx.toml` points at it.
 - Models and stores by key in `resources.yaml`; secrets in `.env` as
   `${VAR}`, every name also in `.env.example`. Never build a client in code.
 - `data/` is kept, `out/` is throwaway. Tests: `tests/<feature>/`.{{#web}}

@@ -1,12 +1,16 @@
 {{#http}}
+from pathlib import Path
+
+from operonx.app import Application
 from operonx.app.serve.app import build_app
 from starlette.testclient import TestClient
 
-from app.main import APP
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_the_route_answers_with_the_model(fake_model):
-    with TestClient(build_app(APP.services)) as client:
+    app = Application.find(ROOT)  # loads operonx.toml, then the @operon it names
+    with TestClient(build_app(app.services)) as client:
         reply = client.post("/api/chat", json={"question": "Hello?"})
 {{#web}}
         page = client.get("/")  # web/static/index.html

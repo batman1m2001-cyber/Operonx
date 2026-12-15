@@ -28,6 +28,7 @@ operonx package, so an assistant reads them beside the code (what
 
 from __future__ import annotations
 
+import keyword
 import os
 import re
 import shutil
@@ -60,7 +61,8 @@ PARTS = ("http", "web", "deploy")
 class Template:
     name: str
     summary: str
-    #: The one feature: ``src/<feature>.py`` (logic) and ``app/<feature>.py`` (its job, its route).
+    #: The one feature: ``src/<feature>.py`` (logic) and ``app/<feature>.py``, its zone
+    #: (an ``@operon`` named after it that makes its job and its route).
     feature: str
     #: Its job, and what the job does (README's comment).
     job: str
@@ -288,6 +290,15 @@ def _sources(root: Path, editable: Optional[Path]) -> str:
     )
 
 
+def operon_name(name: str, feature: str) -> str:
+    """The root ``@operon``'s function in ``app/main.py``: the project's name as
+    a python name (``My-App`` → ``my_app``), with ``_app`` added when that is a
+    keyword or a name the file already binds (the feature's zone, ``operon``)."""
+    py = name.replace("-", "_").lower()
+    taken = keyword.iskeyword(py) or py in {feature, "operon", "asgi"}
+    return f"{py}_app" if taken else py
+
+
 def plan(
     template: str,
     name: str,
@@ -320,6 +331,7 @@ def plan(
         **TOOLCHAINS[toolchain],
         "name": name,
         "dist": name.replace("_", "-").lower(),
+        "operon": operon_name(name, t.feature),
         "version": __version__,
         "operonx": f"operonx[{','.join(extras)}]" if extras else "operonx",
         "summary": t.summary,

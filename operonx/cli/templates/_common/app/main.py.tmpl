@@ -1,21 +1,22 @@
-"""{{name}}: every job{{#http}} and service{{/http}} of the project, collected from app/{{feature}}.py.
+"""{{name}}: the project's @operon. Its body calls each feature's zone, app/{{feature}}.py
+(its job{{#http}} and its route{{/http}}){{#web}}, then mounts web/static/ at /{{/web}}.
 
 `operonx run {{job}}` runs the job{{#http}}; `operonx serve` serves POST {{route_path}}{{#web}}
 and the pages in web/static/{{/web}}{{/http}}.
-operonx.toml only points the CLIs at `APP`.
+operonx.toml only points the CLIs at `{{operon}}`.
 """
 
 {{#web}}
-from operonx.app import Application, Service, asgi
+from operonx.app import ServiceOp, asgi, operon
 from starlette.staticfiles import StaticFiles
 
 from _shared.config import PORT, ROOT
 {{/web}}
 {{^web}}
-from operonx.app import Application
+from operonx.app import operon
 
 {{/web}}
-from app.{{feature}} import JOBS{{#http}}, SERVICES{{/http}}
+from app.{{feature}} import {{feature}}
 {{#web}}
 
 
@@ -27,22 +28,22 @@ class Pages(StaticFiles):
         response = super().file_response(*args, **kwargs)
         response.headers["Cache-Control"] = "no-cache"
         return response
-
-
-# web/static/index.html at /, beside the routes on the same port
-WEB = Service(
-    "web",
-    asgi("/", port=PORT),
-    app=Pages(directory=ROOT / "web" / "static", html=True),
-    description="The pages in web/static/.",
-)
 {{/web}}
 
-APP = Application(
+
+@operon(
     "{{name}}",
     description="{{summary}}",
-    jobs=JOBS,
-{{#http}}
-    services=[*SERVICES{{#web}}, WEB{{/web}}],
-{{/http}}
 )
+def {{operon}}():
+    {{feature}}()  # what app/{{feature}}.py makes is the project's
+{{#web}}
+    # web/static/index.html at /, beside the routes on the same port. A mount at / answers
+    # every path, so it stays last
+    ServiceOp(
+        "web",
+        asgi("/", port=PORT),
+        app=Pages(directory=ROOT / "web" / "static", html=True),
+        description="The pages in web/static/.",
+    )
+{{/web}}

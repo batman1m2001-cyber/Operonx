@@ -116,7 +116,7 @@ def _parser() -> argparse.ArgumentParser:
         + "; ".join(f"{t.name}: {t.summary}" for t in TEMPLATES.values()),
     )
     for part, says in (
-        ("http", "serve the feature: SERVICES in app/<feature>.py, `operonx serve`"),
+        ("http", "serve the feature: a ServiceOp in app/<feature>.py, `operonx serve`"),
         ("web", "pages in web/static/, served at / (turns on --http)"),
         ("deploy", "deploy/Dockerfile and compose.yml"),
     ):

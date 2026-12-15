@@ -139,10 +139,20 @@ def test_the_agent_template_is_built_on_operonx_agents(tmp_path):
         assert b"operonx-agents" not in plan(other, "x", parts=PARTS)["pyproject.toml"]
 
 
+def test_the_root_operon_is_named_after_the_project_as_a_python_name():
+    files = plan("hello", "My-Shop")
+    assert b"\ndef my_shop():\n" in files["app/main.py"]
+    assert b'app  = "app.main:my_shop"' in files["operonx.toml"]
+    # a name app/main.py binds already (the feature's zone) gets _app
+    files = plan("hello", "greeting")
+    assert b"\ndef greeting_app():\n    greeting()" in files["app/main.py"]
+    assert b'app  = "app.main:greeting_app"' in files["operonx.toml"]
+
+
 def test_the_parts_decide_the_files_and_the_dependency():
     files = {flags: plan("hello", "x", parts=flags) for flags in ((), ("web",), ("deploy",))}
     assert (
-        b"SERVICES = [" not in files[()]["app/greeting.py"]
+        b"ServiceOp(" not in files[()]["app/greeting.py"]
         and "web/static/index.html" not in files[()]
     )
     web = {
@@ -152,7 +162,7 @@ def test_the_parts_decide_the_files_and_the_dependency():
         "web/static/lib/api.js",
     }
     assert web <= set(files[("web",)])
-    assert b"SERVICES = [" in files[("web",)]["app/greeting.py"]  # web brings http
+    assert b"ServiceOp(" in files[("web",)]["app/greeting.py"]  # web brings http
     # D8: one BASE in web/static/lib/api.js, every route under /api/
     api = files[("web",)]["web/static/lib/api.js"].decode()
     assert 'export const BASE = "";' in api and "fetch(BASE + path" in api
@@ -217,7 +227,7 @@ class TestTheGeneratedProject:
                 sys.executable,
                 "-c",
                 "from starlette.testclient import TestClient; from operonx.app import Application; "
-                "Application.find('.'); from app.main import WEB; c = TestClient(WEB.app); "
+                "c = TestClient(Application.find('.').service('web').app); "
                 "print([(c.get(p).status_code, c.get(p).headers.get('cache-control')) "
                 "for p in ('/', '/lib/api.js')])",
             ],
@@ -228,26 +238,28 @@ class TestTheGeneratedProject:
     def test_it_follows_the_layout(self, project):
         template, root = project
         manifest = (root / "operonx.toml").read_text()
-        assert 'app  = "app.main:APP"' in manifest
+        assert 'app  = "app.main:myapp"' in manifest
         assert 'src  = ["src", "."]' in manifest
         assert 'overlay = "resources.yaml"' in manifest
         assert "[tracing]" in manifest and 'sinks = ["local"]' in manifest
         assert "[[serve]]" not in manifest and "[[job]]" not in manifest
-        assert "APP = Application(" in (root / "app" / "main.py").read_text()
+        main_py = (root / "app" / "main.py").read_text()
+        assert '@operon(\n    "myapp",' in main_py and "\ndef myapp():\n" in main_py
         feature = TEMPLATES[template].feature
-        # src/<feature>.py computes (ops, graph); app/<feature>.py exposes it (JOBS,
-        # SERVICES), and app/main.py collects them (APP_LAYOUT_PLAN)
+        # src/<feature>.py computes (ops, graph); app/<feature>.py exposes it, a zone (an
+        # @operon making its JobOp and ServiceOp), and app/main.py's @operon calls the zone
         src = sorted(p.name for p in (root / "src").iterdir() if p.name != "__pycache__")
         assert src == ["_shared", f"{feature}.py"]
         code = (root / "src" / f"{feature}.py").read_text()
-        assert "@graph" in code and "JOBS" not in code and "SERVICES" not in code
+        assert "@graph" in code and "JobOp" not in code and "ServiceOp" not in code
         exposed = (root / "app" / f"{feature}.py").read_text()
-        assert (
-            "JOBS = [" in exposed
-            and f"from app.{feature} import JOBS" in (root / "app" / "main.py").read_text()
-        )
+        assert f"@operon\ndef {feature}():\n    JobOp(\n" in exposed
+        assert f"from app.{feature} import {feature}\n" in main_py
+        assert f"\n    {feature}()" in main_py
         http = '"http"' in _parts(root)
-        assert ("SERVICES = [" in exposed) == http
+        assert ("ServiceOp(" in exposed or "agent_service(" in exposed) == http
+        if '"web"' in _parts(root):  # a mount at / answers every path: after the zone
+            assert main_py.index(f"{feature}()") < main_py.index('ServiceOp(\n        "web"')
         assert (root / "web" / "static" / "index.html").is_file() == ('"web"' in _parts(root))
         assert (root / "deploy" / "Dockerfile").is_file() == ('"deploy"' in _parts(root))
         assert list((root / "tests" / feature).glob("test_*.py"))
@@ -408,13 +420,14 @@ class TestInit:
     def test_an_edited_file_is_kept_and_the_lines_to_add_printed(self, tmp_path, capsys):
         root = tmp_path / "p"
         _init(capsys, root)
-        mine = (root / "app" / "main.py").read_text() + "# mine\n"
-        (root / "app" / "main.py").write_text(mine)
+        mine = (root / "app" / "greeting.py").read_text() + "# mine\n"
+        (root / "app" / "greeting.py").write_text(mine)
         code, out = _init(capsys, root, "--http")
         assert code == 0
-        assert (root / "app" / "main.py").read_text() == mine
-        assert "! app/main.py" in out.out and "from app.greeting import JOBS, SERVICES" in out.out
-        assert "SERVICES = [" in (root / "app" / "greeting.py").read_text()
+        assert (root / "app" / "greeting.py").read_text() == mine
+        assert "! app/greeting.py" in out.out
+        assert 'http("POST", "/api/greet", port=PORT),' in out.out  # a line to add by hand
+        assert "`operonx serve` serves POST /api/greet" in (root / "app" / "main.py").read_text()
         assert 'parts = ["hello", "http"]' in (root / "operonx.toml").read_text()
 
     def test_the_template_is_chosen_once(self, tmp_path, capsys):
@@ -428,7 +441,7 @@ class TestInit:
         _init(capsys, root)
         (root / "app" / "main.py").write_text("# mine\n")
         assert _init(capsys, root, "--force")[0] == 0
-        assert "APP = Application(" in (root / "app" / "main.py").read_text()
+        assert "\ndef app1():\n    greeting()" in (root / "app" / "main.py").read_text()
 
     def test_a_file_where_the_directory_should_be_is_refused(self, tmp_path, capsys):
         (tmp_path / "f").write_text("x")

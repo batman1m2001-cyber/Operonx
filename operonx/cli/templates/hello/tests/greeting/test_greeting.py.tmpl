@@ -1,6 +1,6 @@
 import asyncio
 
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 
 from greeting import greet, greet_flow
 
@@ -11,7 +11,7 @@ def test_greet_titles_the_name():
 
 
 def test_the_flow_greets_every_person(tmp_path):
-    job = Job(
+    job = JobOp(  # made outside an @operon: a job to run here
         "t",
         graph=greet_flow,
         items=[{"id": "a", "full_name": "ada"}, {"id": "b", "full_name": ""}],

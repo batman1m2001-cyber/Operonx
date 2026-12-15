@@ -41,15 +41,19 @@ def test_a_route_with_a_model_call_is_wired_ahead_of_the_web_mount_and_checks_cl
     assert said.rstrip().endswith("operonx check --call")
 
     main_py = (root / "app" / "main.py").read_text()
-    assert "from app.tickets import SERVICES as TICKETS_SERVICES" in main_py
-    assert "services=[*SERVICES, *TICKETS_SERVICES, WEB]" in main_py
+    assert "from app.greeting import greeting\nfrom app.tickets import tickets\n" in main_py
+    # the zone is called in the root @operon, ahead of the mount at / and its comment
+    body = "    greeting()  # what app/greeting.py makes is the project's\n    tickets()\n"
+    assert body + "    # web/static/index.html at /" in main_py
     feature = (root / "src" / "tickets.py").read_text()  # src/ computes: op and graph
     assert "START >> ask >> step >> END" in feature and 'answer=ask["content"]' in feature
     assert "import create_ticket" not in feature  # the module does not import itself
     assert "Service" not in feature
-    exposed = (root / "app" / "tickets.py").read_text()  # app/ exposes: the route
+    exposed = (root / "app" / "tickets.py").read_text()  # app/ exposes: the zone, its route
+    assert "@operon\ndef tickets():\n    ServiceOp(\n" in exposed
     assert 'http("POST", "/tickets", port=PORT)' in exposed
     assert "from tickets import create_ticket_flow" in exposed
+    assert "from operonx.app import ServiceOp, http, operon\n" in exposed
     # the model is turned on: resource, env names, extra, and a fake one for the tests
     assert "\nllm:assistant:\n  api_type: openai" in (root / "resources.yaml").read_text()
     assert "\nLLM_API_KEY=" in (root / ".env.example").read_text()
@@ -67,16 +71,17 @@ def test_a_route_with_a_model_call_is_wired_ahead_of_the_web_mount_and_checks_cl
     assert "tests" in got.stdout and "passed" in got.stdout  # the old tests run on the fake model
 
 
-def test_a_second_route_of_the_feature_joins_its_list_and_the_path_fills_the_op(tmp_path):
+def test_a_second_route_of_the_feature_joins_its_zone_and_the_path_fills_the_op(tmp_path):
     root = _project(tmp_path, "--http")
     assert _add(root, "route", "create_ticket", "POST", "/tickets", "--in", "text") == 0
     assert _add(root, "route", "find_ticket", "GET", "/tickets/{id}") == 0
     main_py = (root / "app" / "main.py").read_text()
-    assert main_py.count("from app.tickets import") == 1
+    assert main_py.count("from app.tickets import") == 1 and main_py.count("tickets()") == 1
     feature = (root / "src" / "tickets.py").read_text()
     assert "def find_ticket(id: str) -> dict:" in feature and '"$status"' in feature
     exposed = (root / "app" / "tickets.py").read_text()
-    assert exposed.count("Service(\n") == 2 and exposed.count("SERVICES = [") == 1
+    assert exposed.count("ServiceOp(\n") == 2 and exposed.count("\n@operon\n") == 1
+    assert exposed.index('"create_ticket",') < exposed.index('"find_ticket",')
 
 
 def _check_call(root: Path) -> subprocess.CompletedProcess:
@@ -88,62 +93,20 @@ def _check_call(root: Path) -> subprocess.CompletedProcess:
     )  # fmt: skip
 
 
-def test_a_route_of_the_template_feature_joins_its_list_in_app(tmp_path):
+def test_a_route_of_the_template_feature_joins_its_zone_in_app(tmp_path):
     root = _project(tmp_path, "--http")
     before = (root / "app" / "main.py").read_text()
     assert (
         _add(root, "route", "farewell", "POST", "/bye", "--in", "id", "--feature", "greeting") == 0
     )
-    assert (root / "app" / "main.py").read_text() == before  # SERVICES is wired already
+    assert (root / "app" / "main.py").read_text() == before  # the zone is called already
     feature = (root / "src" / "greeting.py").read_text()
-    assert "def farewell_flow" in feature and "SERVICES" not in feature
+    assert "def farewell_flow" in feature and "ServiceOp" not in feature
     exposed = (root / "app" / "greeting.py").read_text()
-    assert exposed.count("SERVICES = [") == 1 and exposed.index('"greet",') < exposed.index(
+    assert exposed.count("\n@operon\n") == 1 and exposed.index('"greet",') < exposed.index(
         '"farewell",'
     )
     assert "from greeting import farewell_flow, greet_flow" in exposed
-    got = _check_call(root)
-    assert got.returncode == 0 and "POST /bye" in got.stdout, got.stdout + got.stderr
-
-
-def test_an_older_project_keeps_its_list_in_src_and_it_grows_there(tmp_path):
-    """APP_LAYOUT_PLAN D6: a project from before the plan declares SERVICES
-    in src/F.py. `add` grows that list and writes no second one."""
-    root = _project(tmp_path, "--http")
-    exposed = (root / "app" / "greeting.py").read_text()
-    head, _, services = exposed.partition("\nSERVICES = [")
-    (root / "app" / "greeting.py").write_text(head.replace(", PORT", "").replace(
-        "from operonx.app import Service, http\n", ""))  # fmt: skip
-    src = root / "src" / "greeting.py"
-    src.write_text(
-        src.read_text().replace(
-            "from operonx import END, START, graph, op\n",
-            (
-                "from operonx import END, START, graph, op\nfrom operonx.app import Service, http\n\n"
-                "from _shared.config import PORT\n"
-            ),
-        )  # fmt: skip
-        + "\n\nSERVICES = ["
-        + services
-    )
-    main_py = root / "app" / "main.py"
-    main_py.write_text(main_py.read_text().replace(
-        "from app.greeting import JOBS, SERVICES",
-        "from app.greeting import JOBS\nfrom greeting import SERVICES"))  # fmt: skip
-    first = _check_call(root)  # lint C20: src/ declares no Service; an older project...
-    assert first.returncode == 1 and "[C20] imports Service, http" in first.stdout
-    assert main(["lint", str(root), "--baseline"]) == 0  # ...records its baseline
-    assert "C20 = 1" in (root / "operonx.toml").read_text()
-    assert _check_call(root).returncode == 0  # and the older layout serves as it is
-
-    assert (
-        _add(root, "route", "farewell", "POST", "/bye", "--in", "id", "--feature", "greeting") == 0
-    )
-    feature = src.read_text()
-    assert feature.count("SERVICES = [") == 1 and feature.count("Service(\n") == 2
-    assert feature.index("def farewell_flow") < feature.index("SERVICES = [")
-    assert "SERVICES" not in (root / "app" / "greeting.py").read_text()
-    assert main_py.read_text().count("SERVICES") == 2  # its import and APP's use: no second list
     got = _check_call(root)
     assert got.returncode == 0 and "POST /bye" in got.stdout, got.stdout + got.stderr
 
@@ -161,29 +124,31 @@ def test_a_feature_split_into_a_folder_gets_the_layered_files(tmp_path):
     assert "from billing.ops import charge" in (pkg / "graph.py").read_text()
     assert not (pkg / "routes.py").exists()  # src/ declares no Service
     assert "from billing.graph import charge_flow" in (root / "app" / "billing.py").read_text()
-    assert (
-        "from app.billing import SERVICES as BILLING_SERVICES"
-        in (root / "app" / "main.py").read_text()
-    )
+    main_py = (root / "app" / "main.py").read_text()
+    assert "from app.billing import billing\n" in main_py and "\n    billing()\n" in main_py
     got = _check_call(root)
     assert got.returncode == 0 and "POST /charge" in got.stdout, got.stdout + got.stderr
 
 
 def test_a_job_with_a_model_call_and_no_inputs_reads_what_an_op_gathers(tmp_path):
-    root = _project(tmp_path)  # no --http: APP has jobs=JOBS only
+    root = _project(tmp_path)  # no --http: the root @operon calls one zone, nothing after it
     assert _add(root, "job", "daily_summary", "--llm", "--at", "07:00") == 0
     main_py = (root / "app" / "main.py").read_text()
-    assert "jobs=[*JOBS, *DAILY_SUMMARY_JOBS]" in main_py
-    assert "from app.daily_summary import JOBS as DAILY_SUMMARY_JOBS" in main_py
+    assert main_py.endswith("    greeting()  # what app/greeting.py makes is the project's\n"
+                            "    daily_summary()\n")  # fmt: skip
+    assert "from app.daily_summary import daily_summary" in main_py
     feature = (root / "src" / "daily_summary.py").read_text()
     assert "START >> given >> ask >> step >> END" in feature and 'text=given["text"]' in feature
     exposed = (root / "app" / "daily_summary.py").read_text()
     assert 'schedule=schedule(at="07:00")' in exposed and "items=[{}]" in exposed
+    assert (
+        "    JobOp(\n" in exposed and "from operonx.app import JobOp, operon, schedule" in exposed
+    )
 
 
 def test_a_clock_in_a_served_project_rides_on_the_routes_port(tmp_path):
     # gate 1: `schedule(at=...)` alone listened on 8000; with $PORT set the app
-    # had two listeners and `APP.asgi()` (every route test) refused to build
+    # had two listeners and `Application.asgi()` (every route test) refused to build
     root = _project(tmp_path, "--http")
     assert _add(root, "job", "nightly", "--at", "02:00") == 0
     assert 'schedule=schedule(at="02:00", port=PORT)' in (root / "app" / "nightly.py").read_text()
@@ -228,6 +193,10 @@ def test_a_taken_name_or_a_project_with_no_port_writes_nothing(tmp_path, capsys)
     root = _project(tmp_path, "--http")
     assert _add(root, "route", "greet", "POST", "/hi", "--feature", "greeting") == 2
     assert "greet is already in src/greeting.py" in capsys.readouterr().err
+    # an entry's name is one for the project: the template's job, from another feature
+    assert _add(root, "job", "greet_people", "--feature", "people") == 2
+    assert "already named greet_people, in app/greeting.py" in capsys.readouterr().err
+    assert not (root / "src" / "people.py").exists()
     plain = tmp_path / "q"
     assert main(["init", str(plain)]) == 0
     before = (plain / "app" / "main.py").read_text()
@@ -235,3 +204,20 @@ def test_a_taken_name_or_a_project_with_no_port_writes_nothing(tmp_path, capsys)
     assert "operonx init . --http" in capsys.readouterr().err
     assert (plain / "app" / "main.py").read_text() == before
     assert not (plain / "src" / "tickets.py").exists()
+
+
+def test_no_operon_where_the_toml_points_is_refused_and_nothing_written(tmp_path, capsys):
+    root = _project(tmp_path)
+    main_py = root / "app" / "main.py"
+    main_py.write_text('"""Mine."""\n\nfrom app.greeting import greeting\n')
+    assert _add(root, "job", "nightly") == 2
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "app/main.py has no @operon function p()" in err
+    assert not (root / "src" / "nightly.py").exists() and not (root / "app" / "nightly.py").exists()
+    # an app/F.py that holds no zone is refused the same way, before anything is written
+    assert main(["init", str(root), "--force"]) == 0  # app/main.py as init writes it
+    (root / "app" / "billing.py").write_text('"""Mine."""\n\nRATE = 3\n')
+    assert _add(root, "job", "charge", "--feature", "billing") == 2
+    assert "app/billing.py has no @operon function billing()" in capsys.readouterr().err
+    assert not (root / "src" / "billing.py").exists()
+    assert (root / "app" / "billing.py").read_text() == '"""Mine."""\n\nRATE = 3\n'

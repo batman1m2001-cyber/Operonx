@@ -1,10 +1,10 @@
-# Points the CLIs at `APP` in app/main.py; resources.yaml holds the models
-# and stores, by key.
+# Points the CLIs at the project's @operon, `{{operon}}` in app/main.py;
+# resources.yaml holds the models and stores, by key.
 
 [project]
 name = "{{name}}"
 src  = ["src", "."]     # import roots: the features and `app` import from here
-app  = "app.main:APP"
+app  = "app.main:{{operon}}"
 parts = {{parts}}   # what `operonx init` wrote; `operonx init . --web` adds a part
 
 [resources]
