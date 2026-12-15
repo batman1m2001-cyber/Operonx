@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 JOINS: list = []
 
@@ -77,7 +77,7 @@ def behind_a_parallel_per_item_op(text):
 
 async def _run(g, text="a b c"):
     JOINS.clear()
-    return await Operon(g, params={"text": None}).run(inputs={"text": text})
+    return await ExecOp(g, params={"text": None}).run(inputs={"text": text})
 
 
 async def test_straight_from_the_generator_is_unchanged():
@@ -154,7 +154,7 @@ async def test_a_generator_that_yields_nothing_has_no_stream_to_collect():
 
 async def test_an_empty_list_per_inner_stream_whose_items_all_failed():
     JOINS.clear()
-    await Operon(nested_failing, params={"n": None}).run(inputs={"n": 3})
+    await ExecOp(nested_failing, params={"n": None}).run(inputs={"n": 3})
     assert sorted(JOINS) == [[], ["G0A!", "G0B!"], ["G2A!", "G2B!"]]
 
 
@@ -209,13 +209,13 @@ def nested_failing(n):
 
 async def test_nested_streams_collect_per_inner_stream():
     JOINS.clear()
-    await Operon(nested_direct, params={"n": None}).run(inputs={"n": 2})
+    await ExecOp(nested_direct, params={"n": None}).run(inputs={"n": 2})
     assert sorted(JOINS) == [["g0a", "g0b", "g0c"], ["g1a", "g1b", "g1c"]]
 
 
 async def test_nested_streams_behind_a_per_item_op_collect_per_inner_stream():
     JOINS.clear()
-    await Operon(nested_behind_per_item, params={"n": None}).run(inputs={"n": 2})
+    await ExecOp(nested_behind_per_item, params={"n": None}).run(inputs={"n": 2})
     assert sorted(JOINS) == [["G0A", "G0B", "G0C"], ["G1A", "G1B", "G1C"]]
 
 
@@ -250,5 +250,5 @@ def collect_beside_a_slow_op(text):
 
 async def test_collect_fires_when_its_stream_ends_not_when_the_run_ends():
     EVENTS.clear()
-    await Operon(collect_beside_a_slow_op, params={"text": None}).run(inputs={"text": "a b"})
+    await ExecOp(collect_beside_a_slow_op, params={"text": None}).run(inputs={"text": "a b"})
     assert EVENTS == ["join", "unrelated done"]

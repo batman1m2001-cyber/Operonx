@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.telemetry.consumers.langfuse import build_tree
 from pydantic import BaseModel
 
@@ -410,7 +410,7 @@ def traced_agent(hub):
 
 async def test_the_trace_reads_as_the_conversation(traced_agent):
     """agent op → turn[n] → model, tool: one root, a row per step."""
-    engine = Operon(chat, params={"agent": None, "question": None})
+    engine = ExecOp(chat, params={"agent": None, "question": None})
     handle = engine.start({"agent": traced_agent, "question": "hi"})
     assert (await handle.result())["answer"] == "done"
     tree = build_tree(handle.trace)

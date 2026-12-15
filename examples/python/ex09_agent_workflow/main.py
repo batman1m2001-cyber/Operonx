@@ -21,7 +21,7 @@ import asyncio
 import json
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.providers import LLMOp
 
@@ -177,7 +177,7 @@ async def main() -> None:
     for label, query in queries:
         try:
             g = agent(query=PARENT["query"])
-            result = await Operon(g).run(inputs={"query": query})
+            result = await ExecOp(g).run(inputs={"query": query})
             print(f"[{label}] {result.get('answer', result)}")
         except Exception as e:
             print(f"[{label}] error: {e!r}")

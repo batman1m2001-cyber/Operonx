@@ -12,7 +12,7 @@ import asyncio
 from unittest.mock import patch
 
 from operonx import END, START, graph, op
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.core.ops import if_
 from operonx.providers.ops import LLMOp
 from tests.internal.providers.test_extract_retry import make_mock_hub
@@ -111,7 +111,7 @@ def _run(g):
         patch.object(LLMOp, "_call_once", _timeout),
     ):
         m.instance.return_value = hub
-        return asyncio.run(Operon(g, params={"item": None}).run({"item": {"v": 1}}))
+        return asyncio.run(ExecOp(g, params={"item": None}).run({"item": {"v": 1}}))
 
 
 def test_a_handled_failure_two_levels_down_keeps_the_output():

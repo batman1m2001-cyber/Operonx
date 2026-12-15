@@ -5,7 +5,7 @@ One example climbs every rung:
 | Rung | What it adds | Reach for it when |
 |---|---|---|
 | **op** | one step of logic | always: it is where the code lives |
-| **operon** — a `@graph` run by `Operon` | ops wired in order, run as one unit | a script, a test, or the thing the rungs above run |
+| **operon** — a `@graph` run by `ExecOp` | ops wired in order, run as one unit | a script, a test, or the thing the rungs above run |
 | **JobOp** | runs the graph once per item, keeps every result in a record; `reduce` and `steps` | batches, backfills, nightly work |
 | **ServiceOp** | puts the graph behind HTTP or a websocket | a client calls it |
 | **`@operon`** | the project: a function in which every service and job of a product is made, with its resources and tracing | the product itself |
@@ -16,7 +16,7 @@ One example climbs every rung:
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -38,7 +38,7 @@ def score_one(call):
 
 
 async def main():
-    engine = Operon(score_one, params={"call": None})
+    engine = ExecOp(score_one, params={"call": None})
     out = await engine.run(inputs={"call": {"id": "c1", "text": "yes I can talk now"}})
     assert out["result"] == {"id": "c1", "words": 5, "verdict": "engaged"}
 
@@ -55,7 +55,7 @@ graph per call), `await invoke(target, **inputs)`:
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, invoke, op
+from operonx import END, START, ExecOp, graph, invoke, op
 
 
 @op
@@ -76,7 +76,7 @@ def support(order_id):
 
 
 async def main():
-    handle = Operon(support, params={"order_id": None}).start({"order_id": "A1"})
+    handle = ExecOp(support, params={"order_id": None}).start({"order_id": "A1"})
     assert (await handle.result())["text"] == "Order A1: shipped"
     names = [n.op_full_name for n in handle.trace.nodes]
     # the run invoke started is a step of this one, recorded under the op that started it
@@ -88,7 +88,7 @@ asyncio.run(main())
 
 - The target runs as a run of its own graph (a bare `@op` gets a graph of one node), built once and
   reused. Its records join the caller's trace under the calling op, or under the `child()` step it
-  ran in, so the studio opens that step onto the graph. A plain `Operon(g).run()` inside an op body
+  ran in, so the studio opens that step onto the graph. A plain `ExecOp(g).run()` inside an op body
   nests the same way.
 - A failure inside it raises `OpFailed` in the caller. It fails the caller's run only if the
   caller lets it through.
@@ -128,7 +128,7 @@ def report_flow(results):  # a job's `reduce`, run once over every result
     START >> t >> END
 ```
 
-The result of a run is what `Operon(g).run(...)` returns, without the `$`
+The result of a run is what `ExecOp(g).run(...)` returns, without the `$`
 keys. A graph that should answer with a flat object has its last op return
 those fields at the top level, as `score` does.
 
@@ -549,8 +549,8 @@ Most specific wins: `[tracing.<services|jobs>.<name>]`, then the service's or
 job's own `trace=`, then `OPERONX_TRACE` (`.env`: `local`, a resource key,
 a comma list or `none`), then `[tracing] sinks`, then `@operon(trace=...)`,
 then the default (a job records locally; a service is not traced). A
-script's `Operon(flow, trace="project")` uses the same `[tracing]` sinks
-(local when none are set); `Operon()` without `trace=` records nothing. Every
+script's `ExecOp(flow, trace="project")` uses the same `[tracing]` sinks
+(local when none are set); `ExecOp()` without `trace=` records nothing. Every
 sink of one run gets the same trace id, including a caller's `?trace_id=`.
 A project loaded with `Application.find` reads its file's `[tracing]` when built,
 so it traces where `operonx serve` does. A typo in `[tracing]` fails at load; a sink missing from `resources.yaml`

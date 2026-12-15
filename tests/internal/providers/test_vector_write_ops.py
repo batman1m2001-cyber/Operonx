@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops import VectorDeleteOp, VectorSearchOp, VectorUpsertOp
 from operonx.providers.vector_stores import (
@@ -157,7 +157,7 @@ async def test_a_graph_keeps_the_index_in_step_with_deletes(faiss_hub):
     """Write, delete, search — the GC step of an ingest pipeline."""
 
     params = {"ids": None, "vectors": None, "gone": None, "query": None}
-    out = await Operon(sync, params=params).run(
+    out = await ExecOp(sync, params=params).run(
         inputs={
             "ids": [1, 2, 3],
             "vectors": [[1, 0, 0, 0], [0.9, 0.1, 0, 0], [0, 1, 0, 0]],
@@ -219,6 +219,6 @@ def ask(query):
 
 
 async def test_an_empty_index_is_flagged_in_a_graph_run(faiss_hub):
-    out = await Operon(ask, params={"query": None}).run(inputs={"query": [1, 0, 0, 0]})
+    out = await ExecOp(ask, params={"query": None}).run(inputs={"query": [1, 0, 0, 0]})
     assert "$errors" not in out
     assert out["ids"] == [] and out["empty_index"] is True

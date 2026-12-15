@@ -456,7 +456,7 @@ class LocalConsumer(Consumer):
 #     from operonx.core.registry import ResourceHub
 #     consumer = ResourceHub.instance().get("trace_local:default")
 #
-# Or hand the key to ``Operon(pipeline, trace="trace_local:default")``.
+# Or hand the key to ``ExecOp(pipeline, trace="trace_local:default")``.
 
 
 class LocalConsumerConfig(YamlModel):

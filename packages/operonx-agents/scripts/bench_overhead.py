@@ -42,7 +42,7 @@ from typing import Any, Callable, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from operonx import END, START, Operon, graph, op  # noqa: E402
+from operonx import END, START, ExecOp, graph, op  # noqa: E402
 from operonx.core.registry.resource_hub import ResourceHub  # noqa: E402
 
 from operonx_agents import Agent, Model, Runner, UsageLimits, tool  # noqa: E402
@@ -140,15 +140,15 @@ def chat_streamed(question=None):
 def runner(variant: str, agent: Agent) -> Callable[[], Any]:
     CURRENT["agent"] = agent
     if variant == "engine":
-        engine = Operon(engine_floor, params={"question": None})
+        engine = ExecOp(engine_floor, params={"question": None})
         return lambda: engine.run({"question": USER})
     if variant == "direct":
         return lambda: Runner.run(agent, USER)
     if variant == "runner":
-        engine = Operon(chat, params={"question": None})
+        engine = ExecOp(chat, params={"question": None})
         return lambda: engine.run({"question": USER})
     if variant == "stream":
-        engine = Operon(chat_streamed, params={"question": None})
+        engine = ExecOp(chat_streamed, params={"question": None})
         return lambda: engine.run({"question": USER})
     raise ValueError(f"unknown variant {variant!r}; one of engine, direct, runner, stream")
 
@@ -170,7 +170,7 @@ def checker(variant: str, turns: int, calls: int) -> Callable[[Any], None]:
 
 async def trace_check(agent: Agent, turns: int, calls: int) -> int:
     CURRENT["agent"] = agent
-    handle = Operon(chat, params={"question": None}).start({"question": USER})
+    handle = ExecOp(chat, params={"question": None}).start({"question": USER})
     await handle.result()
     names = [n.op_name for n in handle.trace.nodes]
     expected = 1 + 2 * turns + (turns - 1) * calls

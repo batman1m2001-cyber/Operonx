@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 from operonx_agents import (
     InMemoryStateStore,
@@ -221,7 +221,7 @@ def chatted(agent, question):
 
 def start(agent, question, trace=None, **kwargs):
     """One run of ``chatted`` for ``agent``: the handle."""
-    engine = Operon(chatted, params={"agent": None, "question": None}, trace=trace)
+    engine = ExecOp(chatted, params={"agent": None, "question": None}, trace=trace)
     return engine.start({"agent": agent, "question": question}, **kwargs)
 
 

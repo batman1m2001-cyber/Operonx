@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.workflow_trace import STATUS_ERROR, OpExecution, WorkflowTrace
 from operonx.telemetry.consumers.langfuse import LangfuseConsumer, build_tree
 
@@ -42,7 +42,7 @@ def _get(tree, suffix: str):
     return hits[0]
 
 
-def _run(engine: Operon, trace_id: str) -> WorkflowTrace:
+def _run(engine: ExecOp, trace_id: str) -> WorkflowTrace:
     async def go():
         handle = engine.start(inputs={}, trace_id=trace_id)
         await handle.result()
@@ -93,7 +93,7 @@ def nested(n):
 class TestNestedGenerators:
     @pytest.fixture(scope="class")
     def tree(self):
-        return build_tree(_run(Operon(nested, params={"n": 2}), "nest"))
+        return build_tree(_run(ExecOp(nested, params={"n": 2}), "nest"))
 
     def test_level_one_yields_are_top_level_and_named_with_their_index(self, tree):
         tops = sorted(n["name"] for n in tree.values() if n["parent"] is None)
@@ -142,7 +142,7 @@ def transient_flow(n):
 
 class TestTransientStream:
     def test_unrecorded_yields_get_one_stand_in_each(self):
-        tree = build_tree(_run(Operon(transient_flow, params={"n": 3}), "tr"))
+        tree = build_tree(_run(ExecOp(transient_flow, params={"n": 3}), "tr"))
         standins = {n["name"]: n for n in tree.values() if n["kind"] == "stand-in"}
         assert sorted(standins) == ["s [0]", "s [1]", "s [2]"]
         handled = [n for n in tree.values() if n["kind"] == "record" and n["name"] == "h"]
@@ -191,7 +191,7 @@ def call_shape(n):
 class TestTwoStreamsMeeting:
     @pytest.fixture(scope="class")
     def tree(self):
-        return build_tree(_run(Operon(call_shape, params={"n": 2}), "call"))
+        return build_tree(_run(ExecOp(call_shape, params={"n": 2}), "call"))
 
     def test_the_recorded_stream_is_top_level_under_its_own_name(self, tree):
         tops = sorted(
@@ -244,7 +244,7 @@ def with_subgraph(n):
 
 class TestGraphContainer:
     def test_members_nest_under_one_container_per_graph_and_ctx(self):
-        tree = build_tree(_run(Operon(with_subgraph, params={"n": 1}), "sg"))
+        tree = build_tree(_run(ExecOp(with_subgraph, params={"n": 1}), "sg"))
         containers = [n for n in tree.values() if n["kind"] == "container"]
         assert len(containers) == 1 and containers[0]["name"] == "s"
         cid = containers[0]["id"]
@@ -308,7 +308,7 @@ class TestBatch:
         assert span["endTime"].endswith("00.500Z")
 
     def test_parent_ids_are_scoped_too(self, client):
-        run = _run(Operon(nested, params={"n": 1}), "nest-ids")
+        run = _run(ExecOp(nested, params={"n": 1}), "nest-ids")
         LangfuseConsumer(config={"client": client}).consume(run)
         bodies = {
             e["body"]["id"]: e["body"] for e in client.calls[0] if e["type"] != "trace-create"
@@ -381,7 +381,7 @@ class TestBatch:
         )
 
     def test_parent_strategy_is_accepted_and_ignored(self, client):
-        run = _run(Operon(nested, params={"n": 1}), "ps")
+        run = _run(ExecOp(nested, params={"n": 1}), "ps")
         LangfuseConsumer(config={"client": client, "parent_strategy": "root_only"}).consume(run)
         bodies = {
             e["body"]["id"]: e["body"] for e in client.calls[0] if e["type"] != "trace-create"

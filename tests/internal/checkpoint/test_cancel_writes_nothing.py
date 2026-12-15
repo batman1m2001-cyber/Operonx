@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from operonx import PARENT, Operon, Retry
+from operonx import PARENT, ExecOp, Retry
 from operonx.checkpoint import InMemoryCheckpointer
 from operonx.core.ops.graph.graph_op import END, START, GraphOp
 from operonx.core.ops.transform.func_op import op
@@ -49,7 +49,7 @@ def _log_values(cp):
 
 async def _cancel_while_pending(g, started: asyncio.Event, settle: float = 0.3):
     cp = _Recording()
-    handle = Operon(g).start(inputs={}, checkpointer=cp)
+    handle = ExecOp(g).start(inputs={}, checkpointer=cp)
     await asyncio.wait_for(started.wait(), 5)
     handle.cancel()
     try:
@@ -155,5 +155,5 @@ async def test_control_an_uncancelled_op_merges():
         return {"line": ["late"]}
 
     cp = _Recording()
-    await Operon(_reducer_graph(slow)).run(inputs={}, checkpointer=cp)
+    await ExecOp(_reducer_graph(slow)).run(inputs={}, checkpointer=cp)
     assert _log_values(cp) == [["early"], ["early", "late"]]

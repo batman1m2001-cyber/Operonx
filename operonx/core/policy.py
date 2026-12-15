@@ -2,19 +2,19 @@
 
 Declared, never coded into an op body::
 
-    from operonx import Operon, Retry, Timeout, op
+    from operonx import ExecOp, Retry, Timeout, op
 
     @op(retry=Retry(max_attempts=4), timeout=Timeout(run=30))
     async def call_crm(order_id: str) -> dict: ...
 
-    Operon(g, errors="raise", max_concurrency=32)
+    ExecOp(g, errors="raise", max_concurrency=32)
 
 * :class:`Retry` — attempts, backoff and which errors are worth another try.
 * :class:`Timeout` — a deadline per attempt (``run``) and, for a generator,
   between yields (``idle``).
 * :data:`TRANSIENT` — the default ``Retry(on=...)``: timeouts, connection
   errors, HTTP 429 and 5xx.
-* :class:`OpFailed` — what ``Operon(g, errors="raise")`` raises.
+* :class:`OpFailed` — what ``ExecOp(g, errors="raise")`` raises.
 
 Failures the op does not retry are recorded as they always were (``"$errors"``,
 the op's ``error`` cell, a failed trace node) unless the run asked to fail fast.
@@ -732,7 +732,7 @@ def op_policy(retry: Any, timeout: Any) -> Optional[OpPolicy]:
 
 
 class OpFailed(Exception):
-    """An op failed in a run started with ``Operon(g, errors="raise")``.
+    """An op failed in a run started with ``ExecOp(g, errors="raise")``.
 
     ``op`` is the op's full name (its key in ``"$errors"``) and ``error``
     the message recorded for it there (``"$errors"[op]["message"]``); the
@@ -776,7 +776,7 @@ def fail_fast(state: Any, op: str, cause: Optional[BaseException]) -> _FailFast:
 class RunPolicy:
     """What a run does on failure and how many ops it runs at once.
 
-    Created by ``Operon.start`` for each run and kept on its
+    Created by ``ExecOp.start`` for each run and kept on its
     ``MemoryState``; ``None`` there (an op called directly) means the
     defaults: record and carry on, no shared limit.
     """
@@ -784,7 +784,7 @@ class RunPolicy:
     errors: str = "record"
     limiter: Optional[asyncio.Semaphore] = None
     #: The default ``Retry`` of every op without one of its own
-    #: (``Operon(retry=)``, ``[retry]`` in ``operonx.toml``).
+    #: (``ExecOp(retry=)``, ``[retry]`` in ``operonx.toml``).
     retry: Optional["Retry"] = None
 
     @property

@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.providers.parsing import ExtractField, convert_type, parse_and_extract
 
 from .test_extract_retry import _wf, make_mock_hub
@@ -195,7 +195,7 @@ async def test_failed_coercion_triggers_semantic_retry():
             max_retries=1,
             text="server down",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert calls["n"] == 2
     assert result["urgency"] == 3

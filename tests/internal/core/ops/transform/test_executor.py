@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 # ============================================================
 # Sync ops with different bounds
@@ -36,7 +36,7 @@ class TestDefaultBound:
             step = default_sync(x=PARENT["x"])
             START >> step >> END
 
-        result = await Operon(graph).run(inputs={"x": 7})
+        result = await ExecOp(graph).run(inputs={"x": 7})
         assert result["result"] == 14
 
     async def test_sync_same_thread_as_event_loop(self):
@@ -46,7 +46,7 @@ class TestDefaultBound:
             step = default_sync(x=PARENT["x"])
             START >> step >> END
 
-        result = await Operon(graph).run(inputs={"x": 1})
+        result = await ExecOp(graph).run(inputs={"x": 1})
         assert result["tid"] == main_tid
 
 
@@ -58,7 +58,7 @@ class TestCPUBound:
             step = cpu_sync(x=PARENT["x"])
             START >> step >> END
 
-        result = await Operon(graph).run(inputs={"x": 7})
+        result = await ExecOp(graph).run(inputs={"x": 7})
         assert result["result"] == 21
 
     async def test_cpu_different_thread(self):
@@ -68,7 +68,7 @@ class TestCPUBound:
             step = cpu_sync(x=PARENT["x"])
             START >> step >> END
 
-        result = await Operon(graph).run(inputs={"x": 1})
+        result = await ExecOp(graph).run(inputs={"x": 1})
         assert result["tid"] != main_tid
 
 
@@ -84,7 +84,7 @@ class TestAsyncOpIgnoresCPUBound:
             step = async_double(x=PARENT["x"])
             START >> step >> END
 
-        result = await Operon(graph).run(inputs={"x": 5})
+        result = await ExecOp(graph).run(inputs={"x": 5})
         assert result["result"] == 10
 
 
@@ -99,7 +99,7 @@ class TestCallTimeBoundOverride:
             step = default_sync(x=PARENT["x"], bound="cpu")
             START >> step >> END
 
-        result = await Operon(graph).run(inputs={"x": 3})
+        result = await ExecOp(graph).run(inputs={"x": 3})
         assert result["result"] == 6
         assert result["tid"] != main_tid
 
@@ -145,5 +145,5 @@ class TestParallelCPUOps:
             c = combine(a=a["result"], b=b["result"])
             START >> [a, b] >> c >> END
 
-        result = await Operon(graph).run(inputs={"x": 10})
+        result = await ExecOp(graph).run(inputs={"x": 10})
         assert result["result"] == 23  # (10+1) + (10+2)

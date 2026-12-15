@@ -85,7 +85,7 @@ run_store:
 ```
 
 ```python
-engine = Operon(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default"])
+engine = ExecOp(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default"])
 ```
 
 **A run never waits on ClickHouse.** The consumer's `consume` puts the

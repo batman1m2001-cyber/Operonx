@@ -345,7 +345,7 @@ def test_a_served_request_runs_no_evaluator(runs, scores, tmp_path):
     pytest.importorskip("starlette")
     from starlette.testclient import TestClient
 
-    from operonx import Operon
+    from operonx import ExecOp
     from operonx.app.manifest import ServeSpec
     from operonx.app.serve.app import build_app
 
@@ -364,7 +364,7 @@ def test_a_served_request_runs_no_evaluator(runs, scores, tmp_path):
         record_dir=tmp_path / "online",
     )
     spec = ServeSpec(name="chat", kind="http", graph="x:y", path="/chat", method="POST")
-    app = build_app((spec,), engines={"chat": Operon(door, trace=[runs])})
+    app = build_app((spec,), engines={"chat": ExecOp(door, trace=[runs])})
     with TestClient(app) as client:
         assert client.post("/chat", json="hello").status_code == 200
 

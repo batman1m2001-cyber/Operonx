@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 
 
 @op
@@ -77,7 +77,7 @@ async def main() -> None:
         ("async_counter", async_pipeline(n=5), {}),
     ]
     for label, g, inputs in runs:
-        result = await Operon(g).run(inputs=inputs)
+        result = await ExecOp(g).run(inputs=inputs)
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[{label}] {content}")
 

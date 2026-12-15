@@ -35,7 +35,7 @@ _ENGINES: Dict[Any, Any] = {}
 async def invoke(target: Callable[..., Any], /, **inputs: Any) -> Dict[str, Any]:
     """Run ``target`` — an ``@op`` function or a ``@graph`` — on ``inputs``
     and return its outputs (``{"status": ...}``; a key with one value is the
-    value, as ``Operon.run`` returns it).
+    value, as ``ExecOp.run`` returns it).
 
     Inside an op body the run is a step of the caller's run, recorded under
     it. Outside one it is a run of its own.

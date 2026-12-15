@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 
 @op
@@ -39,7 +39,7 @@ async def test_n_to_m_streaming():
         proc = process(value=gen["value"].parallel(), source=gen["source"].parallel())
         START >> gen >> proc >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
 
     wall_start = time.monotonic()
     result = {}

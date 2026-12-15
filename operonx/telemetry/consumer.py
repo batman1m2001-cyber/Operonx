@@ -75,7 +75,7 @@ class Consumer(ABC):
     def on_start(self, trace: WorkflowTrace) -> None:
         """A run began; ``trace`` is its live trace (no nodes yet). Optional.
 
-        Called on the event loop, inside ``Operon.start``: queue the work
+        Called on the event loop, inside ``ExecOp.start``: queue the work
         and return — a database call here would stall every run in the
         process. An exception is logged and never reaches the run.
         """

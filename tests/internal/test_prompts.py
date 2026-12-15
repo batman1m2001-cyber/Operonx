@@ -6,7 +6,7 @@ import pickle
 
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.prompts import (
     PromptFormatError,
     PromptNotFound,
@@ -145,7 +145,7 @@ async def test_the_run_row_names_the_pinned_version(project, monkeypatch):
         START >> s >> END
 
     with fake_model("fine") as model:
-        handle = Operon(flow, params={"customer": None, "question": None}).start(
+        handle = ExecOp(flow, params={"customer": None, "question": None}).start(
             {"customer": "Lan", "question": "why?"}
         )
         await handle.result()
@@ -188,7 +188,7 @@ async def test_an_llm_op_formats_it_and_the_run_row_names_it(project):
         START >> s >> END
 
     with fake_model("fine") as model:
-        handle = Operon(flow, params={"customer": None, "question": None}).start(
+        handle = ExecOp(flow, params={"customer": None, "question": None}).start(
             {"customer": "Lan", "question": "why?"}
         )
         out = await handle.result()
@@ -214,7 +214,7 @@ async def test_an_op_with_an_inline_prompt_records_nothing_new(project):
         START >> s >> END
 
     with fake_model("ok"):
-        handle = Operon(flow, params={"q": None}).start({"q": "x"})
+        handle = ExecOp(flow, params={"q": None}).start({"q": "x"})
         await handle.result()
     assert "prompts" not in next(n for n in handle.trace.nodes if n.op_name == "s").attrs
 
@@ -240,7 +240,7 @@ async def test_a_prompt_rendered_upstream_is_named_on_the_llm_ops_row(project):
         START >> c >> s >> END
 
     with fake_model("fine") as model:
-        handle = Operon(flow, params={"customer": None}).start({"customer": "Lan"})
+        handle = ExecOp(flow, params={"customer": None}).start({"customer": "Lan"})
         await handle.result()
     sent = model.calls[0]
     sent = sent.get("messages", sent) if isinstance(sent, dict) else sent

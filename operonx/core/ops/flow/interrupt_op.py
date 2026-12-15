@@ -63,7 +63,7 @@ class InterruptOp(BaseOp):
         - Returns ``{"response": <value>}`` — downstream refs like
           ``approve["response"]`` read the answer.
         - Also exposes ``timed_out`` (bool) and ``interrupt_id`` (str) outputs.
-        - With ``Operon(journal=…)`` the run **parks** instead: the question
+        - With ``ExecOp(journal=…)`` the run **parks** instead: the question
           is journalled, the ops in flight finish, nothing new starts, and
           the run stops with status ``interrupted`` — its result holds
           ``"$interrupted": [{interrupt_id, op, ctx, payload}]``.

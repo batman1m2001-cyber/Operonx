@@ -15,7 +15,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 #: How often each op finished; reset by ``_seen()``.
 SEEN = {"slow_done": 0, "after": 0}
@@ -42,7 +42,7 @@ def flow(x):
 
 
 def _slow_graph():
-    return Operon(flow, params={"x": None})
+    return ExecOp(flow, params={"x": None})
 
 
 def _seen() -> dict:
@@ -106,7 +106,7 @@ class TestCancelWakesWaiters:
             await asyncio.wait_for(iterate(), timeout=1)
 
     async def test_cancel_after_the_run_finished_keeps_its_result(self):
-        handle = Operon(quick, params={"x": None}).start({"x": 2})
+        handle = ExecOp(quick, params={"x": None}).start({"x": 2})
         assert (await handle.result())["y"] == 4
         handle.cancel()
         assert (await handle.result())["y"] == 4

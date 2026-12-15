@@ -13,7 +13,7 @@ import asyncio
 import time
 
 import pytest
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 from operonx_agents import (
     ModelRetry,
@@ -264,7 +264,7 @@ def odd_name():
 
 class TestTracing:
     async def test_each_call_is_a_child_execution(self):
-        handle = Operon(two_calls, params={"order_id": None}).start({"order_id": "A1"})
+        handle = ExecOp(two_calls, params={"order_id": None}).start({"order_id": "A1"})
         out = await handle.result()
         assert len(out["messages"]) == 2
         # Recorded as each finishes; the two ran together.
@@ -282,7 +282,7 @@ class TestTracing:
         assert tools[0].op_full_name.endswith(".t.lookup")
 
     async def test_a_name_no_trace_segment_can_hold(self):
-        handle = Operon(odd_name).start({})
+        handle = ExecOp(odd_name).start({})
         out = await handle.result()
         assert "no tool named 'a.b[0]'" in out["m"][0]["content"]
 
@@ -388,7 +388,7 @@ class TestVerify:
             tool(lambda: 1, name="x", description="X.", verify="yes")
 
     async def test_the_verdict_is_in_the_trace(self):
-        handle = Operon(verified_graph).start({})
+        handle = ExecOp(verified_graph).start({})
         await handle.result()
         rec = next(n for n in handle.trace.nodes if n.op_type == "tool")
         assert rec.attrs["operonx.tool.verified"] is False

@@ -534,7 +534,7 @@ class DurableSpec:
 
     ``journal`` is ``"sqlite:<path>"`` (relative to the project) or
     ``"memory"`` (one process, for tests); ``durability`` is when steps are
-    written (``Operon(durability=)``).
+    written (``ExecOp(durability=)``).
     """
 
     journal: str

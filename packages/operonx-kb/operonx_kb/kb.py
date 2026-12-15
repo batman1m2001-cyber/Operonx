@@ -17,7 +17,7 @@ import inspect
 import re
 from typing import Any, Dict, List, Optional, Sequence
 
-from operonx import Operon
+from operonx import ExecOp
 
 from operonx_kb.errors import CatalogError, IngestError, KBError, QueryError  # noqa: F401
 from operonx_kb.graphs.answer import answer as answer_graph
@@ -78,7 +78,7 @@ class KnowledgeBase:
     Args:
         catalog: ``kb_catalog`` resource key.
         blobs: ``kb_blob`` resource key.
-        trace: Passed to ``Operon(trace=...)`` for every run.
+        trace: Passed to ``ExecOp(trace=...)`` for every run.
     """
 
     def __init__(
@@ -89,7 +89,7 @@ class KnowledgeBase:
         self.trace = trace
         self.catalog = catalog_of(catalog)
         self.blobs = blobs_of(blobs)
-        self._engines: Dict[str, Operon] = {}  # graph name -> engine, shared by every collection
+        self._engines: Dict[str, ExecOp] = {}  # graph name -> engine, shared by every collection
 
     # collections -----------------------------------------------------------------
 
@@ -125,13 +125,13 @@ class KnowledgeBase:
                 f"collection {collection_id!r} has no index; set CollectionSpec(dense=...) or lexical=..."
             )
 
-    def _engine(self, graph_: Any) -> Operon:
+    def _engine(self, graph_: Any) -> ExecOp:
         """One engine per module-level graph, shared by every collection: what differs
         per collection arrives as the run's inputs."""
         name = graph_.__name__
         if name not in self._engines:
             params = {name: None for name in inspect.signature(graph_).parameters}
-            self._engines[name] = Operon(graph_, params={**params, "name": name},
+            self._engines[name] = ExecOp(graph_, params={**params, "name": name},
                                                 trace=self.trace)  # fmt: skip
         return self._engines[name]
 

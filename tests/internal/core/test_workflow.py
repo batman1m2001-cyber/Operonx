@@ -2,7 +2,7 @@
 
 import pytest
 
-from operonx.core import END, PARENT, START, FuncOp, GraphOp, Operon
+from operonx.core import END, PARENT, START, ExecOp, FuncOp, GraphOp
 
 
 class TestOperonBasic:
@@ -14,7 +14,7 @@ class TestOperonBasic:
             node = FuncOp(name="dummy", code_fn=lambda: {"x": 1})
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         assert engine.name == "test-workflow"
         assert engine.schema is not None
 
@@ -24,9 +24,9 @@ class TestOperonBasic:
             node = FuncOp(name="dummy", code_fn=lambda: {"x": 1})
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         assert "test" in repr(engine)
-        assert "engine" in repr(engine)
+        assert "ExecOp" in repr(engine)
 
 
 class TestOperonSchema:
@@ -38,7 +38,7 @@ class TestOperonSchema:
             node = FuncOp(name="node", code_fn=lambda: {"out": 1})
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
 
         assert engine.schema is not None
         assert engine.schema.name == "test"
@@ -56,7 +56,7 @@ class TestOperonRun:
             )
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={})
 
         assert result["result"] == 42
@@ -69,7 +69,7 @@ class TestOperonRun:
             passthrough = FuncOp(name="passthrough", code_fn=lambda: {})
             START >> passthrough >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
 
         # Should not raise
         result = await engine.run(inputs={})
@@ -82,7 +82,7 @@ class TestOperonRun:
             passthrough = FuncOp(name="passthrough", code_fn=lambda: {})
             START >> passthrough >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
 
         result = await engine.run(
             inputs={}, user_id="user-123", session_id="session-456", request_id="request-789"
@@ -101,7 +101,7 @@ class TestOperonRun:
             step2 = FuncOp(name="step2", code_fn=lambda: {"final": 20}, outputs={"final": PARENT})
             START >> step1 >> step2 >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={})
 
         assert result["final"] == 20
@@ -118,7 +118,7 @@ class TestOperonRun:
             )
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={"x": 21})
 
         assert result["result"] == 42
@@ -135,7 +135,7 @@ class TestOperonRun:
             )
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine({"a": 10, "b": 5})
 
         assert result["sum"] == 15
@@ -150,7 +150,7 @@ class TestOperonNoTracing:
             node = FuncOp(name="node", code_fn=lambda: {"ok": True})
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={})
 
         assert "$state" in result
@@ -165,11 +165,11 @@ class TestOperonShow:
             node = FuncOp(name="node", code_fn=lambda: {})
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         engine.show()
 
         captured = capsys.readouterr()
-        assert "Operon Engine: test" in captured.out
+        assert "ExecOp: test" in captured.out
 
 
 class TestOperonStateAccess:
@@ -182,7 +182,7 @@ class TestOperonStateAccess:
             node = FuncOp(name="node", code_fn=lambda: {})
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={}, user_id="uid", session_id="sid", request_id="rid")
 
         state = result["$state"]
@@ -206,7 +206,7 @@ class TestOperonMultipleRuns:
             )
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
 
         result1 = await engine.run(inputs={"n": 1})
         result2 = await engine.run(inputs={"n": 2})

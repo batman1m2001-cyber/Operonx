@@ -77,7 +77,7 @@ def test_a_mistake_fails_at_load_naming_the_key(table, match):
 
 MODULE = """
 from operonx.app import JobOp, ServiceOp, http, operon, websocket
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.core.policy import Retry
 
 
@@ -93,7 +93,7 @@ def flow():
 
 
 member = JobOp("member", graph=flow)  # a step only: not an entry of the project
-own_engine = Operon(flow(name="flow"), retry=Retry(max_attempts=9))
+own_engine = ExecOp(flow(name="flow"), retry=Retry(max_attempts=9))
 
 
 @operon("demo", resources=None, src=["."])

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from operonx.core import END, PARENT, SCRATCH, START, GraphOp, Operon, graph, op
+from operonx.core import END, PARENT, SCRATCH, START, ExecOp, GraphOp, graph, op
 from operonx.ir.extract import (
     IR_VERSION,
     ExtractError,
@@ -351,7 +351,7 @@ def test_extracted_graph_still_runs(tmp_path):
     built = build_entry(m.graphs[0], m.root)
 
     async def go():
-        return await Operon(built).run(inputs={"x": 4})
+        return await ExecOp(built).run(inputs={"x": 4})
 
     import asyncio
 

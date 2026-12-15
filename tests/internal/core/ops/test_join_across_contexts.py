@@ -14,7 +14,7 @@ before a slow sibling finished, without its value.
 
 import asyncio
 
-from operonx import END, START, Operon, graph, op, run_context
+from operonx import END, START, ExecOp, graph, op, run_context
 
 
 @op
@@ -90,7 +90,7 @@ def per_item_join(n, delay):
 
 
 async def _run(g, delay):
-    return await Operon(g, params={"n": None, "delay": None}).run(inputs={"n": 3, "delay": delay})
+    return await ExecOp(g, params={"n": None, "delay": None}).run(inputs={"n": 3, "delay": delay})
 
 
 async def test_an_op_joining_a_collected_stream_and_a_sibling_runs_once():
@@ -162,7 +162,7 @@ def call_frames():
 
 def test_two_streams_merge_into_one_op_item_by_item():
     MERGED.clear()
-    asyncio.run(asyncio.wait_for(Operon(call_frames()).run(inputs={}), 10))
+    asyncio.run(asyncio.wait_for(ExecOp(call_frames()).run(inputs={}), 10))
     assert MERGED[0] == "greeting"  # the prompt stream's item, without waiting for speech
     assert [m for m in MERGED if m.startswith("speech")] == ["speech9", "speech19", "speech29"]
 
@@ -236,7 +236,7 @@ def one_stream(n):
 
 def _fired(g):
     FIRED.clear()
-    asyncio.run(asyncio.wait_for(Operon(g(n=None)).run(inputs={"n": 0}), 10))
+    asyncio.run(asyncio.wait_for(ExecOp(g(n=None)).run(inputs={"n": 0}), 10))
     return sorted(a or b for a, b in FIRED)
 
 

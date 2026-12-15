@@ -10,7 +10,7 @@ about PARENT. Only ops, graphs and the PARENT marker are references.
 import asyncio
 from dataclasses import dataclass
 
-from operonx.core import END, PARENT, START, Operon, graph
+from operonx.core import END, PARENT, START, ExecOp, graph
 from operonx.core.ops import op
 from operonx.core.ops._params import is_op_like
 
@@ -44,7 +44,7 @@ def outer(x):
 
 
 def test_a_named_record_bound_into_a_nested_graph_is_a_literal():
-    engine = Operon(outer, params={"x": None})
+    engine = ExecOp(outer, params={"x": None})
     assert asyncio.run(engine.run(inputs={"x": 7}))["out"] == "educa/hello:7"
 
 

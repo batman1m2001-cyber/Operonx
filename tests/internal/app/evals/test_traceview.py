@@ -15,7 +15,7 @@ import json
 import pytest
 
 from operonx.app.evals import ToolCall, TraceView
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.telemetry.runs.files import FilesRunStore
 from operonx.telemetry.runs.sqlite import SqliteRunStore
 from tests.internal.app.evals._fake_llm import PRICE_IN, PRICE_OUT, USAGE
@@ -29,7 +29,7 @@ def _store(backend, tmp_path):
 
 
 async def _run(store, text="lookup order 42"):
-    engine = Operon(flow, params={"text": None}, trace=[store] if store is not None else [])
+    engine = ExecOp(flow, params={"text": None}, trace=[store] if store is not None else [])
     handle = engine.start(inputs={"text": text})
     await handle.result()
     await handle.collect()  # consumers have run
@@ -275,7 +275,7 @@ def retried_agent(text: str = ""):
 async def test_trajectory_reads_skip_a_retried_attempt_and_what_ran_under_it(tmp_path, backend):
     _TRIES["n"] = 0
     store = None if backend == "live" else _store("files", tmp_path)
-    handle = Operon(retried_agent, params={"text": None}, trace=[store] if store else []).start(
+    handle = ExecOp(retried_agent, params={"text": None}, trace=[store] if store else []).start(
         {"text": "x"}
     )
     await handle.collect()
@@ -325,7 +325,7 @@ def test_a_runs_input_is_its_first_ops_inputs_and_its_output_its_last_ops_output
     import asyncio
 
     async def go():
-        engine = Operon(g, params={"text": None}, trace=[store])
+        engine = ExecOp(g, params={"text": None}, trace=[store])
         handle = engine.start(inputs={"text": "hi"})
         await handle.result()
         await handle.collect()

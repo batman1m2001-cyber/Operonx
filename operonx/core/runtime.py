@@ -18,7 +18,7 @@ end per op invocation and per child execution: :class:`TaskStarted`,
 
 Engine-internal: ``_Frame`` (one per op invocation and per child execution;
 the ``_current_frame`` ContextVar points at the innermost) and ``_RunInfo``
-(the run-level facts ``Operon.start`` puts on the state).
+(the run-level facts ``ExecOp.start`` puts on the state).
 """
 
 from __future__ import annotations
@@ -400,7 +400,7 @@ class _ChildScope:
 
 
 class _RunInfo:
-    """The run-level facts ``Operon.start`` puts on the state (``_run_info``)."""
+    """The run-level facts ``ExecOp.start`` puts on the state (``_run_info``)."""
 
     __slots__ = ("run_id", "thread_id", "context")
 

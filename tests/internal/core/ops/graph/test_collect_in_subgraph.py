@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 
 pytestmark = pytest.mark.unit
@@ -92,7 +92,7 @@ def into_a_cell(n, sub):
 )
 async def test_written_into_a_reducer_cell_once(sub, expected):
     built = into_a_cell(n=None, sub=sub)
-    out = await Operon(built).run(inputs={"n": 3})
+    out = await ExecOp(built).run(inputs={"n": 3})
     assert "$errors" not in out
     assert out["$state"][built.full_name, "log"] == expected
 
@@ -133,6 +133,6 @@ def looping(n):
 
 async def test_inside_a_loop_each_iteration_writes_once():
     built = looping(n=None)
-    out = await Operon(built).run(inputs={"n": 0})
+    out = await ExecOp(built).run(inputs={"n": 0})
     assert "$errors" not in out
     assert out["$state"][built.full_name, "log"] == [0, 2, 4, 0, 2, 4]

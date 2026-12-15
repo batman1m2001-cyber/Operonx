@@ -12,7 +12,7 @@ import asyncio
 import json
 from unittest.mock import patch
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 from operonx.core.workflow_trace import STATUS_ERROR, format_ctx
 from operonx.telemetry.consumers.local import LocalConsumer
 
@@ -47,7 +47,7 @@ ORDERS = [{"id": i, "amount": 10} for i in range(3)] + [
 class TestStructuredEntry:
     async def test_two_failing_items_are_counted_not_merged(self):
         """`probe_errors.py`: orders 100 and 200 both raise."""
-        engine = Operon(_pipeline())
+        engine = ExecOp(_pipeline())
         handle = engine.start(inputs={"orders": ORDERS})
         out = await handle.result()
 
@@ -65,7 +65,7 @@ class TestStructuredEntry:
         assert f"{engine.name}.en#{entry['first_ctx']}" == failed[0].op_id
 
     async def test_message_keeps_user_frames_and_trace_keeps_the_rest(self):
-        engine = Operon(_pipeline())
+        engine = ExecOp(_pipeline())
         handle = engine.start(inputs={"orders": ORDERS})
         out = await handle.result()
 
@@ -85,7 +85,7 @@ class TestStructuredEntry:
             # A missing required input fails in operonx's own code.
             e = enrich(order=PARENT["order"])
             START >> e >> END
-        out = await Operon(g).run(inputs={"order": None})
+        out = await ExecOp(g).run(inputs={"order": None})
         entry = out["$errors"]["g.e"]
         assert entry["type"] == "TypeError"
         assert entry["message"].startswith("TypeError: ")
@@ -97,7 +97,7 @@ class TestStructuredEntry:
                 p = enrich(order=PARENT["order"])
                 START >> p >> END
             START >> sub >> END
-        out = await Operon(g).run(inputs={"order": {"id": 1, "amount": -1}})
+        out = await ExecOp(g).run(inputs={"order": {"id": 1, "amount": -1}})
         entry = out["$errors"]["outer.inner"]
         assert entry["type"] == "SubgraphError"
         assert "'outer.inner.p' raised" in entry["message"]
@@ -109,7 +109,7 @@ class TestStructuredEntry:
         with GraphOp(name="g") as g:
             p = enrich(order=PARENT["order"])
             START >> p >> END
-        out = await Operon(g).run(inputs={"order": {"id": 1, "amount": -1}})
+        out = await ExecOp(g).run(inputs={"order": {"id": 1, "amount": -1}})
         cell = out["$state"]["g.p", "error"]
         assert isinstance(cell, str) and "/operonx/core/ops/base.py" in cell
         assert out["$errors"]["g.p"]["type"] == "ValueError"
@@ -143,7 +143,7 @@ class TestStructuredLLMFailure:
                     summary=ex["summary"],
                 )
                 START >> ex >> dr >> END
-            return asyncio.run(Operon(g).run(inputs={"text": "ticket"}))
+            return asyncio.run(ExecOp(g).run(inputs={"text": "ticket"}))
 
     @staticmethod
     def _entry(out):
@@ -179,7 +179,7 @@ class TestStructuredLLMFailure:
 
 class TestMetaJson:
     async def _meta(self, tmp_path, inputs):
-        engine = Operon(_pipeline(), trace=LocalConsumer(config={"root": str(tmp_path)}))
+        engine = ExecOp(_pipeline(), trace=LocalConsumer(config={"root": str(tmp_path)}))
         await engine.run(inputs=inputs)
         (meta_path,) = tmp_path.rglob("meta.json")
         return json.loads(meta_path.read_text())

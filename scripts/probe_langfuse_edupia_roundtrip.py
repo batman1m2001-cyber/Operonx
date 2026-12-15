@@ -47,7 +47,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(ROOT / ".env")
 
 import operonx  # noqa: E402
-from operonx.core import END, PARENT, START, GraphOp, Media, Operon, op  # noqa: E402
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, Media, op  # noqa: E402
 from operonx.core.tracing.pipeline import TracePipeline  # noqa: E402
 from operonx.telemetry import LangfuseTracer  # noqa: E402
 from operonx.telemetry.exporters import LangfuseTreeExporter  # noqa: E402
@@ -117,15 +117,16 @@ async def run_legacy_path() -> tuple[str, "object"]:
     one educa uses today, so we keep this probe arm as a regression check
     on backwards compatibility.
     """
-    tracer = LangfuseTracer(resource="langfuse:edupia",
-                            tags=["probe", "roundtrip", "legacy"])
-    engine = Operon(build_graph(), tracer=tracer)
+    tracer = LangfuseTracer(resource="langfuse:edupia", tags=["probe", "roundtrip", "legacy"])
+    engine = ExecOp(build_graph(), tracer=tracer)
     request_id = f"probe-legacy-{uuid.uuid4().hex[:10]}"
     print(f"  request_id: {request_id}")
 
     result = await engine.run(
-        inputs={"x": 5}, request_id=request_id,
-        user_id="probe-user", session_id="probe-session",
+        inputs={"x": 5},
+        request_id=request_id,
+        user_id="probe-user",
+        session_id="probe-session",
     )
     if result.get("product") != 18:
         _fail(f"workflow returned wrong result: {result}")
@@ -142,13 +143,15 @@ async def run_new_path() -> tuple[str, "object"]:
         workflow_name="probe",
     )
     pipeline = TracePipeline(exporters=[exporter])
-    engine = Operon(build_graph(), tracer=pipeline)
+    engine = ExecOp(build_graph(), tracer=pipeline)
     request_id = f"probe-new-{uuid.uuid4().hex[:10]}"
     print(f"  request_id: {request_id}")
 
     result = await engine.run(
-        inputs={"x": 5}, request_id=request_id,
-        user_id="probe-user", session_id="probe-session",
+        inputs={"x": 5},
+        request_id=request_id,
+        user_id="probe-user",
+        session_id="probe-session",
     )
     if result.get("product") != 18:
         _fail(f"workflow returned wrong result: {result}")
@@ -187,13 +190,15 @@ async def run_media_path() -> tuple[str, "object"]:
         workflow_name="probe_media",
     )
     pipeline = TracePipeline(exporters=[exporter])
-    engine = Operon(build_media_graph(), tracer=pipeline)
+    engine = ExecOp(build_media_graph(), tracer=pipeline)
     request_id = f"probe-media-{uuid.uuid4().hex[:10]}"
     print(f"  request_id: {request_id}")
 
     result = await engine.run(
-        inputs={}, request_id=request_id,
-        user_id="probe-user", session_id="probe-session",
+        inputs={},
+        request_id=request_id,
+        user_id="probe-user",
+        session_id="probe-session",
     )
     # PARENT output bindings preserve the raw state value — Media wrapper
     # included. Auto-unwrap only happens for consumer-op input binding.
@@ -227,13 +232,15 @@ async def run_shim_path() -> tuple[str, "object"]:
         tags=["probe", "roundtrip", "shim"],
         trace_filter=tf,
     )
-    engine = Operon(build_graph(), tracer=pipeline)
+    engine = ExecOp(build_graph(), tracer=pipeline)
     request_id = f"probe-shim-{uuid.uuid4().hex[:10]}"
     print(f"  request_id: {request_id}")
 
     result = await engine.run(
-        inputs={"x": 5}, request_id=request_id,
-        user_id="probe-user", session_id="probe-session",
+        inputs={"x": 5},
+        request_id=request_id,
+        user_id="probe-user",
+        session_id="probe-session",
     )
     if result.get("product") != 18:
         _fail(f"workflow returned wrong result: {result}")
@@ -247,9 +254,9 @@ async def run_shim_path() -> tuple[str, "object"]:
 # =============================================================================
 
 
-def fetch_with_retries(client, trace_id: str,
-                        max_seconds: float = 30.0,
-                        interval_s: float = 1.0) -> dict | None:
+def fetch_with_retries(
+    client, trace_id: str, max_seconds: float = 30.0, interval_s: float = 1.0
+) -> dict | None:
     """Poll until the trace appears (Langfuse ingestion is async server-side)."""
     deadline = time.time() + max_seconds
     while time.time() < deadline:
@@ -336,16 +343,15 @@ def check_media_structure(trace: dict, request_id: str) -> None:
 
     # The single op observation should have an output dict whose `audio` key
     # is a Langfuse media token, not raw bytes / a placeholder.
-    matches = [
-        o for o in observations
-        if (o.get("output") or {}).get("audio") is not None
-    ]
+    matches = [o for o in observations if (o.get("output") or {}).get("audio") is not None]
     if not matches:
         _fail("[media] no observation with output.audio")
     audio_val = matches[0]["output"]["audio"]
-    if not (isinstance(audio_val, str)
-            and audio_val.startswith("@@@langfuseMedia:")
-            and audio_val.endswith("@@@")):
+    if not (
+        isinstance(audio_val, str)
+        and audio_val.startswith("@@@langfuseMedia:")
+        and audio_val.endswith("@@@")
+    ):
         _fail(f"[media] output.audio is not a Langfuse media token: {audio_val!r}")
     _pass(f"[media] output.audio is a Langfuse media token: {audio_val[:60]}...")
 
@@ -370,7 +376,9 @@ def verify_media_path(request_id: str, client) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--path", choices=["legacy", "new", "shim", "media", "all"], default="all",
+        "--path",
+        choices=["legacy", "new", "shim", "media", "all"],
+        default="all",
         help="Which trace path to probe (default: all)",
     )
     args = parser.parse_args()

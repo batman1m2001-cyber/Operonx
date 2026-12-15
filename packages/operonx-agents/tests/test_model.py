@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from openai.types.chat import ChatCompletion
-from operonx import END, START, Operon, child, graph, op
+from operonx import END, START, ExecOp, child, graph, op
 
 from operonx_agents import Model, ModelError, ModelRefused, ModelSettings, ModelTimeout, Usage
 from tests.fakes import ScriptedLLM, StatusError, chunk, completion
@@ -266,7 +266,7 @@ class TestRequest:
 
     async def test_each_resource_tried_is_a_child_execution(self, hub):
         hub(a=ScriptedLLM(StatusError(503)), b=ScriptedLLM(completion("ok")))
-        handle = Operon(asked, params={"q": None}).start({"q": "hi"})
+        handle = ExecOp(asked, params={"q": None}).start({"q": "hi"})
         assert (await handle.result())["text"] == "ok"
         calls = [n for n in handle.trace.nodes if n.op_type == "llm"]
         assert [(n.op_name, n.status) for n in calls] == [("model", "error"), ("model", "ok")]
@@ -281,7 +281,7 @@ class TestRequest:
             a=ScriptedLLM(stream_script=[ConnectionError("refused")]),
             b=ScriptedLLM(completion("Monday then Tuesday.")),
         )
-        handle = Operon(streamed, params={"q": None}).start({"q": "hi"})
+        handle = ExecOp(streamed, params={"q": None}).start({"q": "hi"})
         assert (await handle.result())["text"] == "Monday then Tuesday."
         nodes = handle.trace.nodes
         calls = [n for n in nodes if n.op_type == "llm"]

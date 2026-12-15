@@ -12,7 +12,7 @@ import operator
 
 import pytest
 
-from operonx import END, PARENT, SCRATCH, START, Operon, graph, op
+from operonx import END, PARENT, SCRATCH, START, ExecOp, graph, op
 from operonx.core.ops import if_
 from operonx.core.ops.graph.validation import GraphValidationError
 
@@ -37,7 +37,7 @@ def g(x):
 
 def test_build_rejects_a_read_nothing_orders():
     with pytest.raises(GraphValidationError) as caught:
-        Operon(g, params={"x": None})
+        ExecOp(g, params={"x": None})
     text = str(caught.value)
     assert "op 's' reads 'f'['y']" in text
     assert "START >> f >> s" in text
@@ -54,7 +54,7 @@ def read_beside_producer(x):
 
 def test_a_read_beside_the_producer_is_rejected():
     with pytest.raises(GraphValidationError, match="nothing makes 'f' run first"):
-        Operon(read_beside_producer, params={"x": None})
+        ExecOp(read_beside_producer, params={"x": None})
 
 
 @graph
@@ -68,7 +68,7 @@ def push_form(x):
 
 def test_the_push_form_is_checked_too():
     with pytest.raises(GraphValidationError, match="op 's' is fed 'f'\\['y'\\]"):
-        Operon(push_form, params={"x": None})
+        ExecOp(push_form, params={"x": None})
 
 
 @graph
@@ -79,7 +79,7 @@ def ordered_reads(x):
 
 
 async def test_ordered_reads_build_and_run():
-    assert (await Operon(ordered_reads, params={"x": None}).run({"x": 1}))["z"] == 2
+    assert (await ExecOp(ordered_reads, params={"x": None}).run({"x": 1}))["z"] == 2
 
 
 @op
@@ -180,11 +180,11 @@ def inputs(x):
 async def test_every_ordered_shape_builds():
     """Soft edges, branch arms, error edges, loops, PARENT and SCRATCH reads."""
 
-    assert (await Operon(race).run({}))["text"] == "cached"
-    assert (await Operon(branchy, params={"n": None}).run({"n": 30}))["text"] == "n=30"
-    assert "ConnectionError" in (await Operon(handled, params={"x": None}).run({"x": 1}))["noted"]
-    assert (await Operon(looped).run({}))["final"] == 3
-    out = await Operon(inputs, params={"x": None}).run({"x": 4}, scratch={"tag": "t"})
+    assert (await ExecOp(race).run({}))["text"] == "cached"
+    assert (await ExecOp(branchy, params={"n": None}).run({"n": 30}))["text"] == "n=30"
+    assert "ConnectionError" in (await ExecOp(handled, params={"x": None}).run({"x": 1}))["noted"]
+    assert (await ExecOp(looped).run({}))["final"] == 3
+    out = await ExecOp(inputs, params={"x": None}).run({"x": 4}, scratch={"tag": "t"})
     assert out["out"] == "4:t"
 
 

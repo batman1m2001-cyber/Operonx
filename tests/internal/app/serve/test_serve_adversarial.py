@@ -21,7 +21,7 @@ from operonx.app.serve import (
     ingress,
     resolve_transport,
 )
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 
@@ -97,7 +97,7 @@ async def test_a_transport_that_dies_mid_accept_drains_what_it_started():
             pass
 
     transport = DyingTransport()
-    runner = ServeRunner(Operon(echo_graph), spec(kind="x:y"), transport=transport)
+    runner = ServeRunner(ExecOp(echo_graph), spec(kind="x:y"), transport=transport)
 
     with pytest.raises(RuntimeError):
         await runner.run()
@@ -177,7 +177,7 @@ def test_a_transport_import_path_that_does_not_resolve_says_so():
 async def test_a_session_that_yields_nothing_still_completes_its_run():
     """A peer that connects and says nothing must not hang the server."""
     transport = MemoryTransport()
-    runner = ServeRunner(Operon(echo_graph), spec(), transport=transport)
+    runner = ServeRunner(ExecOp(echo_graph), spec(), transport=transport)
     session = transport.open()
     session.end_input()  # not one item
     transport.stop()
@@ -219,7 +219,7 @@ async def test_a_session_whose_recv_raises_does_not_hang_the_run():
     from operonx.app.serve import serve_connection
 
     session = RecvExplodes(max_inflight=8)
-    await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
+    await asyncio.wait_for(serve_connection(ExecOp(echo_graph), session), timeout=8)
 
 
 @pytest.mark.asyncio
@@ -234,7 +234,7 @@ async def test_a_session_whose_send_raises_loses_the_item_not_the_run():
     session = SendExplodes(max_inflight=8)
     await session.feed("x")
     session.end_input()
-    await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
+    await asyncio.wait_for(serve_connection(ExecOp(echo_graph), session), timeout=8)
 
 
 @pytest.mark.asyncio
@@ -245,7 +245,7 @@ async def test_a_close_that_raises_does_not_fail_a_completed_run():
     session = CloseExplodes(max_inflight=8)
     await session.feed("x")
     session.end_input()
-    handle = await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
+    handle = await asyncio.wait_for(serve_connection(ExecOp(echo_graph), session), timeout=8)
     assert handle is not None
     assert session.sent == ["x"]
 
@@ -263,8 +263,8 @@ async def test_a_drained_session_never_blocks_a_second_reader():
     session = MemoryConnection(max_inflight=8)
     await session.feed("x")
     session.end_input()
-    await serve_connection(Operon(echo_graph), session)
-    await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
+    await serve_connection(ExecOp(echo_graph), session)
+    await asyncio.wait_for(serve_connection(ExecOp(echo_graph), session), timeout=8)
 
 
 # -- manifests that should be refused at parse ---------------------------

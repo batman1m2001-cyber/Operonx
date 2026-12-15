@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core import PARENT
 from operonx.providers.ops import LLMOp
 
@@ -52,7 +52,7 @@ class TestRefsAreRefused:
 
     def test_a_graph_parameter_is_a_ref_too(self):
         with pytest.raises(TypeError, match="validators"):
-            Operon(classify, params={"q": None, "allowed": None})
+            ExecOp(classify, params={"q": None, "allowed": None})
 
     def test_a_ref_without_fields_gets_the_ref_message(self):
         with pytest.raises(TypeError, match="Ref"):

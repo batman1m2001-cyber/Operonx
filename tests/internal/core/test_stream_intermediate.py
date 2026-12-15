@@ -22,7 +22,7 @@ import time
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 pytestmark = pytest.mark.unit
 
@@ -55,7 +55,7 @@ class TestUpdatesAreLive:
         """The regression this guards released all four together."""
         started = time.perf_counter()
         arrivals = []
-        async for batch in Operon(_late_output_graph("live")).stream({"n": 1}, mode="updates"):
+        async for batch in ExecOp(_late_output_graph("live")).stream({"n": 1}, mode="updates"):
             for payload in batch.values():
                 if "chunk" in payload and not isinstance(payload["chunk"], list):
                     arrivals.append(time.perf_counter() - started)
@@ -68,7 +68,7 @@ class TestUpdatesAreLive:
     @pytest.mark.asyncio
     async def test_every_chunk_is_delivered_in_order(self):
         seen = []
-        async for batch in Operon(_late_output_graph("order")).stream({"n": 1}, mode="updates"):
+        async for batch in ExecOp(_late_output_graph("order")).stream({"n": 1}, mode="updates"):
             for payload in batch.values():
                 if "chunk" in payload and not isinstance(payload["chunk"], list):
                     seen.append(payload["chunk"])
@@ -79,7 +79,7 @@ class TestUpdatesAreLive:
         """Pacing changed; completeness must not."""
         joined = [
             payload["joined"]
-            async for batch in Operon(_late_output_graph("done")).stream({"n": 1}, mode="updates")
+            async for batch in ExecOp(_late_output_graph("done")).stream({"n": 1}, mode="updates")
             for payload in batch.values()
             if "joined" in payload
         ]
@@ -94,7 +94,7 @@ class TestFramesAreOutputsOnly:
     async def test_a_consumed_generator_emits_no_frames(self):
         chunks = [
             data
-            async for _op, _ctx, data in Operon(_late_output_graph("f_out")).stream(
+            async for _op, _ctx, data in ExecOp(_late_output_graph("f_out")).stream(
                 {"n": 1}, mode="frames"
             )
             if "chunk" in data
@@ -114,13 +114,13 @@ class TestFramesAreOutputsOnly:
 
         chunks = [
             data["chunk"]
-            async for _op, _ctx, data in Operon(g).stream({"n": 1}, mode="frames")
+            async for _op, _ctx, data in ExecOp(g).stream({"n": 1}, mode="frames")
             if "chunk" in data
         ]
         assert chunks == ["0", "1", "2"]
 
     @pytest.mark.asyncio
     async def test_the_result_is_unaffected_by_any_of_this(self):
-        result = await Operon(_late_output_graph("res")).run(inputs={"n": 1})
+        result = await ExecOp(_late_output_graph("res")).run(inputs={"n": 1})
         assert result["joined"] == "0123"
         assert "chunk" not in result, "intermediate vars must stay out of the result"

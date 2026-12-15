@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx import END, START, EmitOp, InterruptOp, Operon, Retry, child, graph, op
+from operonx import END, START, EmitOp, ExecOp, InterruptOp, Retry, child, graph, op
 from operonx.checkpoint import CustomEvent, InterruptEvent
 from operonx.core.runtime import TaskFailed, TaskFinished, TaskStarted
 
@@ -44,7 +44,7 @@ def pipeline(n):
 
 
 def _engine():
-    return Operon(pipeline, params={"n": None})
+    return ExecOp(pipeline, params={"n": None})
 
 
 @pytest.mark.asyncio
@@ -113,7 +113,7 @@ def failing():
 @pytest.mark.asyncio
 async def test_stream_tasks_mode_reports_failures_and_attempts():
     TRIES.clear()
-    events = [e async for e in Operon(failing).stream({}, mode="tasks")]
+    events = [e async for e in ExecOp(failing).stream({}, mode="tasks")]
     flaky_events = [(type(e).__name__, e.attempt) for e in events if e.op.endswith(".f")]
     assert flaky_events == [
         ("TaskStarted", 1),
@@ -136,7 +136,7 @@ def asks():
 @pytest.mark.asyncio
 async def test_interrupts_go_to_their_own_mode_when_asked_for():
     got = []
-    async for mode, chunk in Operon(asks).stream({}, mode=["updates", "interrupts"]):
+    async for mode, chunk in ExecOp(asks).stream({}, mode=["updates", "interrupts"]):
         got.append((mode, chunk))
         if isinstance(chunk, InterruptEvent):
             chunk.resume("yes")

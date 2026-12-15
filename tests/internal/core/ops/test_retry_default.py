@@ -1,4 +1,4 @@
-"""A run's default retry: ``Operon(g, retry=Retry(...))``, ``@op(retry=False)``.
+"""A run's default retry: ``ExecOp(g, retry=Retry(...))``, ``@op(retry=False)``.
 
 docs/RETRY_PLAN.md R2. The default is looked at only when an op without a
 policy of its own fails, so an op that does not fail runs as before. A plain
@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.policy import Retry
 from operonx.durable import MemoryJournal
 
@@ -170,7 +170,7 @@ def outer(x):
 
 
 def _engine(g, **kw):
-    return Operon(g, params={"x": None}, **kw)
+    return ExecOp(g, params={"x": None}, **kw)
 
 
 async def test_an_async_op_is_retried_by_the_default():

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 
 
 @op
@@ -91,7 +91,7 @@ def callbot(samples):
 
 async def main() -> None:
     g = callbot(samples=5)
-    result = await Operon(g).run(inputs={})
+    result = await ExecOp(g).run(inputs={})
     content = {k: v for k, v in result.items() if k != "$state"}
     print(f"[callbot] {content}")
 

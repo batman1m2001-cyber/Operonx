@@ -13,7 +13,7 @@ import gc
 import pytest
 
 from operonx.checkpoint import ObserveBudgetExceeded
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 MODES = ["updates", "values", "custom", "frames"]
 
@@ -47,7 +47,7 @@ def _op_fails():
 
 async def test_run_raises_it():
     with pytest.raises(ObserveBudgetExceeded):
-        await Operon(_fatal()).run(inputs={})
+        await ExecOp(_fatal()).run(inputs={})
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -58,7 +58,7 @@ async def test_every_mode_raises_it_and_leaves_no_task_unretrieved(mode):
     loop.set_exception_handler(lambda _loop, context: unretrieved.append(context))
     try:
         with pytest.raises(ObserveBudgetExceeded):
-            async for _ in Operon(_fatal()).stream({}, mode=mode):
+            async for _ in ExecOp(_fatal()).stream({}, mode=mode):
                 pass
         await asyncio.sleep(0)
         gc.collect()
@@ -71,5 +71,5 @@ async def test_every_mode_raises_it_and_leaves_no_task_unretrieved(mode):
 async def test_an_op_that_raises_ends_every_mode_cleanly(mode):
     """Only a fatal error raises. An op's own exception does not end
     `run()`, so it must not end a stream either."""
-    async for _ in Operon(_op_fails()).stream({"x": "nope"}, mode=mode):
+    async for _ in ExecOp(_op_fails()).stream({"x": "nope"}, mode=mode):
         pass

@@ -8,7 +8,7 @@ which nothing should have run ran every arm.
 
 import pytest
 
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.core.ops.base import END, START
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.ops.graph.graph_op import GraphOp
@@ -58,21 +58,21 @@ def _graph(n):
 
 class TestNoCaseMatches:
     async def test_no_arm_runs(self):
-        out = await Operon(_graph(1)).run(inputs={})
+        out = await ExecOp(_graph(1)).run(inputs={})
         assert not _ran(out, "h")
         assert not _ran(out, "m")
 
     async def test_an_op_fed_only_by_the_arms_does_not_run(self):
-        out = await Operon(_graph(1)).run(inputs={})
+        out = await ExecOp(_graph(1)).run(inputs={})
         assert not _ran(out, "a")
         assert "after" not in out
 
     async def test_the_run_still_completes(self):
-        out = await Operon(_graph(1)).run(inputs={})
+        out = await ExecOp(_graph(1)).run(inputs={})
         assert out["n"] == 1
 
     async def test_the_branch_reports_no_target(self):
-        out = await Operon(_graph(1)).run(inputs={})
+        out = await ExecOp(_graph(1)).run(inputs={})
         state = out["$state"]
         assert state["g.route_1", "target", None] is None
 
@@ -80,7 +80,7 @@ class TestNoCaseMatches:
 class TestACaseMatches:
     @pytest.mark.parametrize("n,ran,skipped", [(500, "h", "m"), (70, "m", "h")])
     async def test_only_that_arm_runs(self, n, ran, skipped):
-        out = await Operon(_graph(n)).run(inputs={})
+        out = await ExecOp(_graph(n)).run(inputs={})
         assert _ran(out, ran)
         assert not _ran(out, skipped)
         assert out["after"] is True

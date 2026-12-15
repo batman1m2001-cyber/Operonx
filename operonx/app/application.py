@@ -58,7 +58,7 @@ class GraphRef:
     graph: Any = field(default=None, compare=False, repr=False)
 
     def compile(self, **kwargs: Any) -> Any:
-        """An ``Operon`` for this graph, the way a served graph is compiled:
+        """An ``ExecOp`` for this graph, the way a served graph is compiled:
         every unbound parameter becomes a runtime input."""
         from .serve.app import compile_graph
 

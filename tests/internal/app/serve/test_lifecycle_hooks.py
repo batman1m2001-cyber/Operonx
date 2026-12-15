@@ -11,7 +11,7 @@ import pytest
 
 from operonx.app.manifest import ServeSpec
 from operonx.app.serve import MemoryTransport, ServeRunner, egress, ingress
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 CALLS = {"started": 0}
@@ -54,7 +54,7 @@ def test_on_startup_runs_before_any_endpoint_accepts():
     mod.reset()
 
     spec = ServeSpec(name="h", kind="http", path="/go", method="POST", graph=f"{here}:tiny")
-    app = build_app((spec,), engines={"h": Operon(tiny)}, on_startup=(f"{here}:note_startup",))
+    app = build_app((spec,), engines={"h": ExecOp(tiny)}, on_startup=(f"{here}:note_startup",))
     assert mod.CALLS["started"] == 0  # not at build time
     with TestClient(app) as client:
         assert mod.CALLS["started"] == 1  # before the first request

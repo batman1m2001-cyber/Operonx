@@ -14,7 +14,7 @@ import httpx
 import openai
 import pytest
 
-from operonx import END, START, Operon, Retry, graph, op
+from operonx import END, START, ExecOp, Retry, graph, op
 from operonx.core.policy import resource_retry
 from operonx.providers.llms.config import LLMType, OpenAIConfig
 from operonx.providers.ops.llm import LLMOp, _is_empty_completion
@@ -372,7 +372,7 @@ class TestComposesWithOpRetry:
     @staticmethod
     async def _run(max_retries, calls):
         llm = _llm(_config(max_retries=max_retries))
-        engine = Operon(ask_graph, params={"q": None, "llm": None, "calls": None})
+        engine = ExecOp(ask_graph, params={"q": None, "llm": None, "calls": None})
         return await engine.run({"q": "hi", "llm": llm, "calls": calls})
 
     @pytest.mark.asyncio

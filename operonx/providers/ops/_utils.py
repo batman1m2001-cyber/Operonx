@@ -7,7 +7,7 @@ def resolve_hub() -> ResourceHub:
     """Return the active ResourceHub singleton.
 
     Raises ``RuntimeError`` if no hub has been loaded. Construct an
-    ``Operon`` engine to install one.
+    ``ExecOp`` engine to install one.
     """
     return ResourceHub.instance()
 

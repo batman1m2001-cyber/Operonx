@@ -6,14 +6,14 @@ and Studio reads ``<project>/.operonx/runs``. ``trace="project"`` traces a
 script where the project's own ``[tracing]`` says, the way its services
 and jobs are traced.
 
-``trace=None`` stays off, inside a project too: tracing every ``Operon()``
+``trace=None`` stays off, inside a project too: tracing every ``ExecOp()``
 in a project by default would trace each test and each engine a service
 builds inside an op, at a cost nobody asked for.
 """
 
 import pytest
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.core.workflow_trace import active_project, project_root, set_project_root
 from operonx.telemetry.consumer import Consumer
 from operonx.telemetry.consumers.local import LocalConsumer, resolve_root
@@ -67,7 +67,7 @@ def test_the_root_is_found_by_searching_up_for_operonx_toml(tmp_path, monkeypatc
 
 async def test_no_trace_is_still_no_trace_inside_a_project(tmp_path, monkeypatch):
     project = _project(tmp_path, monkeypatch)
-    engine = Operon(doubling, params={"val": None})
+    engine = ExecOp(doubling, params={"val": None})
     assert engine._trace_consumers == []
     await engine.run(inputs={"val": 1})
     assert not (project / ".operonx").exists()
@@ -75,7 +75,7 @@ async def test_no_trace_is_still_no_trace_inside_a_project(tmp_path, monkeypatch
 
 async def test_trace_local_writes_to_the_project_and_studio_lists_it(tmp_path, monkeypatch):
     project = _project(tmp_path, monkeypatch)
-    out = await Operon(doubling, params={"val": None}, trace="local").run(inputs={"val": 2})
+    out = await ExecOp(doubling, params={"val": None}, trace="local").run(inputs={"val": 2})
     assert out["result"] == 4
 
     (meta,) = (project / ".operonx" / "runs").rglob("meta.json")
@@ -86,38 +86,38 @@ async def test_trace_local_writes_to_the_project_and_studio_lists_it(tmp_path, m
 
 def test_trace_project_uses_the_projects_tracing_sinks(tmp_path, monkeypatch):
     _project(tmp_path, monkeypatch, '\n[tracing]\nsinks = ["local"]\n')
-    (consumer,) = Operon(doubling, params={"val": None}, trace="project")._trace_consumers
+    (consumer,) = ExecOp(doubling, params={"val": None}, trace="project")._trace_consumers
     assert isinstance(consumer, LocalConsumer)
 
 
 def test_trace_project_falls_back_to_the_project_trace_list(tmp_path, monkeypatch):
     _project(tmp_path, monkeypatch, 'trace = ["local"]\n')
-    (consumer,) = Operon(doubling, params={"val": None}, trace="project")._trace_consumers
+    (consumer,) = ExecOp(doubling, params={"val": None}, trace="project")._trace_consumers
     assert isinstance(consumer, LocalConsumer)
 
 
 def test_trace_project_with_sinks_off_traces_nothing(tmp_path, monkeypatch):
     _project(tmp_path, monkeypatch, "\n[tracing]\nsinks = []\n")
-    assert Operon(doubling, params={"val": None}, trace="project")._trace_consumers == []
+    assert ExecOp(doubling, params={"val": None}, trace="project")._trace_consumers == []
 
 
 def test_trace_project_with_nothing_configured_records_locally(tmp_path, monkeypatch):
     """Like a job: a run that asked to be traced is never untraced by omission."""
     _project(tmp_path, monkeypatch)
-    (consumer,) = Operon(doubling, params={"val": None}, trace="project")._trace_consumers
+    (consumer,) = ExecOp(doubling, params={"val": None}, trace="project")._trace_consumers
     assert isinstance(consumer, LocalConsumer)
 
 
 def test_trace_project_names_a_missing_sink(tmp_path, monkeypatch):
     _project(tmp_path, monkeypatch, '\n[tracing]\nsinks = ["trace_langfuse:nowhere"]\n')
     with pytest.raises(Exception, match="trace_langfuse:nowhere"):
-        Operon(doubling, params={"val": None}, trace="project")
+        ExecOp(doubling, params={"val": None}, trace="project")
 
 
 def test_trace_project_outside_a_project_says_so(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match=r"trace=\"project\".*operonx\.toml"):
-        Operon(doubling, params={"val": None}, trace="project")
+        ExecOp(doubling, params={"val": None}, trace="project")
 
 
 @op
@@ -138,8 +138,8 @@ async def test_an_engine_run_inside_an_op_opens_no_trace_of_its_own():
     its consumers are not called, so a service that runs a helper graph
     per call does not file a second trace per call."""
     inner_cap, outer_cap = Capture(), Capture()
-    inner = Operon(doubling, params={"val": None}, trace=[inner_cap])
-    outer = Operon(runs_a_graph, params={"x": None, "inner": None}, trace=[outer_cap])
+    inner = ExecOp(doubling, params={"val": None}, trace=[inner_cap])
+    outer = ExecOp(runs_a_graph, params={"x": None, "inner": None}, trace=[outer_cap])
     out = await outer.run(inputs={"x": 3, "inner": inner})
     assert out["y"] == 6
     assert out["nested_nodes"] == 1  # the nested run still records into its own handle

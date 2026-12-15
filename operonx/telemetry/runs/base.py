@@ -7,7 +7,7 @@ joins, no updates — a backend implements five methods natively, and
 anything past that line is the caller's own code over a backend's client.
 
 A store **is** a trace consumer: its :meth:`consume` writes the finished
-trace, so ``Operon(graph, trace="run_store:default")`` needs no adapter,
+trace, so ``ExecOp(graph, trace="run_store:default")`` needs no adapter,
 and there is exactly one capture path — the engine's — into every store.
 
 The methods are synchronous. Both callers are: the engine runs consumers

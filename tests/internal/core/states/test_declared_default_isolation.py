@@ -11,7 +11,7 @@ only make one. This file makes two, deliberately.
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph
+from operonx.core import END, PARENT, START, ExecOp, graph
 from operonx.core.ops import op
 
 
@@ -65,7 +65,7 @@ def handle_graph(n=0):
     [("set", set(), add_to), ("list", [], append_to), ("dict", {}, put_in)],
 )
 async def test_mutable_default_is_per_run(kind, initial, opfn):
-    ENGINE = Operon(bag_graph(n=None, initial=initial, opfn=opfn))
+    ENGINE = ExecOp(bag_graph(n=None, initial=initial, opfn=opfn))
 
     first = ENGINE.start(inputs={"n": 1})
     await first.collect()
@@ -88,7 +88,7 @@ async def test_non_container_default_keeps_its_identity():
     in a default — ONNX sessions and Triton clients reject deepcopy — so
     anything that is not one of the three containers is left aliased.
     """
-    ENGINE = Operon(handle_graph, params={"n": None})
+    ENGINE = ExecOp(handle_graph, params={"n": None})
     for _ in range(2):
         h = ENGINE.start(inputs={"n": 1})
         await h.collect()

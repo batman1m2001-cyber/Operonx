@@ -17,7 +17,7 @@ from operonx.app import ServiceOp, http, webhook, websocket
 from operonx.app.manifest import ManifestError, ServeSpec
 from operonx.app.serve import egress, ingress
 from operonx.app.serve.app import build_app
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 starlette = pytest.importorskip("starlette")
@@ -52,8 +52,8 @@ def failing_flow():
     START >> b >> END
 
 
-ENGINE = Operon(describe_flow)
-FAILING = Operon(failing_flow)
+ENGINE = ExecOp(describe_flow)
+FAILING = ExecOp(failing_flow)
 
 
 @pytest.fixture(autouse=True)

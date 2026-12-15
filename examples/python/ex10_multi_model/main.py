@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.providers import LLMOp
 
@@ -162,7 +162,7 @@ async def main() -> None:
     ]
     for label, g, inputs in runs:
         try:
-            result = await Operon(g).run(inputs=inputs)
+            result = await ExecOp(g).run(inputs=inputs)
             content = {k: v for k, v in result.items() if k != "$state"}
             print(f"[{label}] {content}")
         except Exception as e:

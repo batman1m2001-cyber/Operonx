@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 class Meter:
@@ -78,7 +78,7 @@ def sequential(n):
 async def _peak(g, n=10):
     global METER
     METER = Meter()
-    out = await Operon(g, params={"n": None}).run(inputs={"n": n})
+    out = await ExecOp(g, params={"n": None}).run(inputs={"n": n})
     assert sorted(out["o"]) == list(range(n))  # every item still ran
     return METER.peak
 

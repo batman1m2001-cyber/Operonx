@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.providers import DocFetchOp, EmbeddingOp, LLMOp, VectorSearchOp
 
 # ── The corpus ──────────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ async def main() -> None:
     operonx.bootstrap()
     await seed()
 
-    engine = Operon(rag(question=PARENT["question"]))
+    engine = ExecOp(rag(question=PARENT["question"]))
 
     questions = [
         "How long do refunds take?",

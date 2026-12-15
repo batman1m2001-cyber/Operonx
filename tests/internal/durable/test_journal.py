@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core import Interrupt
 from operonx.durable import (
     END as STEP_END,
@@ -133,7 +133,7 @@ async def _stopped(engine, inputs, run_id="r"):
 def test_a_resumed_run_does_not_run_again_what_ended():
     CALLS.clear()
     journal = _StopAfter(1)  # `first` ends; `second` is never recorded
-    engine = Operon(chain, params={"x": None}, journal=journal, durability="sync")
+    engine = ExecOp(chain, params={"x": None}, journal=journal, durability="sync")
     asyncio.run(_stopped(engine, {"x": 1}))
     assert CALLS == ["first", "second"]
 
@@ -158,9 +158,9 @@ def rewired(x):  # the run's graph, changed: one op fewer
 
 def test_resume_refuses_a_changed_graph():
     journal = MemoryJournal()
-    asyncio.run(Operon(chain, params={"x": None}, journal=journal).run({"x": 1}, run_id="r"))
+    asyncio.run(ExecOp(chain, params={"x": None}, journal=journal).run({"x": 1}, run_id="r"))
 
-    other = Operon(rewired, params={"x": None}, journal=journal)
+    other = ExecOp(rewired, params={"x": None}, journal=journal)
     with pytest.raises(JournalError, match="this engine's graph is"):
         _resume(other)
     assert _resume(other, allow_graph_change=True) is not None
@@ -178,7 +178,7 @@ def g(x):
 
 
 def test_an_unjournalable_value_names_the_op_and_var():
-    engine = Operon(g, params={"x": None}, journal=MemoryJournal(), durability="sync")
+    engine = ExecOp(g, params={"x": None}, journal=MemoryJournal(), durability="sync")
     with pytest.raises(JournalError, match=r"\.o\.handle wrote a function"):
         asyncio.run(engine.run({"x": 1}, run_id="r"))
 
@@ -187,7 +187,7 @@ def test_an_unjournalable_value_names_the_op_and_var():
 def test_every_durability_resumes_to_the_same_result(durability):
     CALLS.clear()
     journal = MemoryJournal()
-    engine = Operon(chain, params={"x": None}, journal=journal, durability=durability)
+    engine = ExecOp(chain, params={"x": None}, journal=journal, durability=durability)
     first_out = asyncio.run(engine.run({"x": 2}, run_id="r"))
     CALLS.clear()
     again = _resume(engine)
@@ -222,19 +222,19 @@ def drifting(x):
 def test_a_generator_that_yields_otherwise_on_resume_is_refused():
     DRIFTS["n"] = 0
     journal = _StopAfter(1)  # the first yield is recorded, the generator never ends
-    engine = Operon(drifting, params={"x": None}, journal=journal, durability="sync")
+    engine = ExecOp(drifting, params={"x": None}, journal=journal, durability="sync")
     asyncio.run(_stopped(engine, {"x": 1}))
     journal.after = 10**9
     with pytest.raises(NonDeterministicResume, match="yield 0 differs"):
         _resume(engine)
 
-    strict = Operon(drifting, params={"x": None}, journal=journal, on_resume="fail")
+    strict = ExecOp(drifting, params={"x": None}, journal=journal, on_resume="fail")
     with pytest.raises(NonDeterministicResume, match="on_resume='fail'"):
         _resume(strict)
 
 
 def test_without_a_journal_nothing_is_recorded():
-    engine = Operon(chain, params={"x": None})
+    engine = ExecOp(chain, params={"x": None})
 
     async def go():
         handle = engine.start({"x": 1})
@@ -251,7 +251,7 @@ def test_without_a_journal_nothing_is_recorded():
 _CHILD = """
 import asyncio, os, sys
 sys.path.insert(0, {root!r})
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.durable import SqliteJournal
 
 LOG = {log!r}
@@ -279,7 +279,7 @@ def order(order):
     s = ship(receipt=c["receipt"])
     START >> c >> s >> END
 
-engine = Operon(order, params={{"order": None}}, journal=SqliteJournal({db!r}), durability="sync")
+engine = ExecOp(order, params={{"order": None}}, journal=SqliteJournal({db!r}), durability="sync")
 if sys.argv[1] == "start":
     asyncio.run(engine.run({{"order": 42}}, run_id="order-42"))
 else:
@@ -359,7 +359,7 @@ def interrupted(x):
 
 def test_an_interrupt_an_op_yielded_is_replayed_on_resume():
     journal = MemoryJournal()
-    engine = Operon(interrupted, params={"x": None}, journal=journal, durability="sync")
+    engine = ExecOp(interrupted, params={"x": None}, journal=journal, durability="sync")
 
     async def first():
         handle = engine.start({"x": 1}, run_id="r")

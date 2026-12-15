@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph
+from operonx.core import END, PARENT, START, ExecOp, graph
 from operonx.core.ops import op
 
 
@@ -38,7 +38,7 @@ def _cell_entries(state) -> int:
 @pytest.mark.asyncio
 async def test_transient_run_is_flat_in_items():
     """Cell count must not grow with the number of items streamed."""
-    engine = Operon(_flat, params={"n": None})
+    engine = ExecOp(_flat, params={"n": None})
     counts = []
     for n in (50, 500, 5000):
         handle = engine.start(inputs={"n": n})
@@ -68,7 +68,7 @@ def _grows(n=0):
 async def test_without_transient_it_grows():
     """The guard on the test above: prove the measurement can detect a leak."""
 
-    engine = Operon(_grows, params={"n": None})
+    engine = ExecOp(_grows, params={"n": None})
     small = engine.start(inputs={"n": 50})
     await small.collect()
     large = engine.start(inputs={"n": 500})
@@ -88,7 +88,7 @@ def test_collect_on_a_transient_source_is_a_compile_error():
     """`.collect()` buffers until EOF — exactly what transient releases."""
 
     with pytest.raises(ValueError, match="collect"):
-        Operon(_bad, params={"n": None})
+        ExecOp(_bad, params={"n": None})
 
 
 @op(bound="sync")
@@ -109,7 +109,7 @@ def test_two_consumers_of_a_transient_port_is_a_compile_error():
     """Eviction fires on context completion; that is only safe for 1-1."""
 
     with pytest.raises(ValueError, match="consumer"):
-        Operon(_fanout, params={"n": None})
+        ExecOp(_fanout, params={"n": None})
 
 
 @op(transient=True)
@@ -137,7 +137,7 @@ async def test_transient_may_push_into_a_declared_cell():
     state. Asserted here so the two cases do not get conflated later.
     """
 
-    engine = Operon(_shared, params={"n": None})
+    engine = ExecOp(_shared, params={"n": None})
     handle = engine.start(inputs={"n": 20})
     result = await handle.collect()
     # Every yield pushed, and the shared cell kept them all — none was lost
@@ -217,7 +217,7 @@ async def test_transient_survives_a_three_op_chain():
     and every item after the first arrived as None.
     """
     seen = COLLECTED
-    engine = Operon(three_op_chain, params={"n": None})
+    engine = ExecOp(three_op_chain, params={"n": None})
     for count in (3, 50):
         seen.clear()
         handle = engine.start(inputs={"n": count})
@@ -242,7 +242,7 @@ async def test_transient_survives_whatever_the_consumer_is_bound_to(mid_bound):
     exactly how this survived being found twice.
     """
     seen = COLLECTED
-    engine = Operon(bound_chain(n=None, middle=MIDDLES[mid_bound]))
+    engine = ExecOp(bound_chain(n=None, middle=MIDDLES[mid_bound]))
     for count in (1, 3, 40):
         seen.clear()
         handle = engine.start(inputs={"n": count})
@@ -287,7 +287,7 @@ async def test_the_release_guard_did_not_become_a_no_op():
     count grows by two orders of magnitude.
     """
 
-    engine = Operon(blob_chain, params={"n": None})
+    engine = ExecOp(blob_chain, params={"n": None})
 
     def entries(state):
         total = 0
@@ -328,7 +328,7 @@ async def test_an_item_releases_only_the_cells_it_can_hold():
     """A finished item visits the cells of its producer and what runs after
     it, not every cell of the run's state (CCU plan phase 3: 476 cells per
     audio packet in the callbot). Nothing of the item is left behind."""
-    engine = Operon(_beside, params={"n": None})
+    engine = ExecOp(_beside, params={"n": None})
     handle = engine.start(inputs={"n": 500})
     await handle.collect()
     state = handle.state

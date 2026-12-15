@@ -9,7 +9,7 @@ else arm, with only an "is not reachable" warning to show for it.
 
 import pytest
 
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.core.ops.base import END, PARENT, START
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.ops.graph.graph_op import GraphOp, graph
@@ -59,12 +59,12 @@ class TestRefCondition:
             START >> if_(PARENT["n"] > 5, b).else_(s)
             b >> END
             s >> END
-        out = await Operon(g).run(inputs={"n": n})
+        out = await ExecOp(g).run(inputs={"n": n})
         assert out["w"] == want
 
     @pytest.mark.parametrize("n,want", CASES)
     async def test_on_a_graph_parameter(self, n, want):
-        out = await Operon(flow, params={"n": None}).run(inputs={"n": n})
+        out = await ExecOp(flow, params={"n": None}).run(inputs={"n": n})
         assert out["w"] == want
 
 
@@ -92,12 +92,12 @@ class TestPredicateCondition:
 
     @pytest.mark.parametrize("n,want", CASES)
     async def test_on_a_parent_input(self, n, want):
-        out = await Operon(self._graph()).run(inputs={"n": n})
+        out = await ExecOp(self._graph()).run(inputs={"n": n})
         assert out["w"] == want
 
     @pytest.mark.parametrize("n,want", CASES)
     async def test_on_a_graph_parameter(self, n, want):
-        out = await Operon(param_flow, params={"n": None}).run(inputs={"n": n})
+        out = await ExecOp(param_flow, params={"n": None}).run(inputs={"n": n})
         assert out["w"] == want
 
     @pytest.mark.parametrize("n,want", CASES)
@@ -110,7 +110,7 @@ class TestPredicateCondition:
             s >> END
             o >> END
         assert _entries(g) == ["is_big", "o"]
-        out = await Operon(g).run(inputs={"n": n})
+        out = await ExecOp(g).run(inputs={"n": n})
         assert out["w"] == want
         assert out["o"] == "other"
 
@@ -157,5 +157,5 @@ class TestPredicateAfterAList:
 
     @pytest.mark.parametrize("x,want", CASES)
     async def test_it_routes(self, x, want):
-        out = await Operon(self._graph(x)).run(inputs={})
+        out = await ExecOp(self._graph(x)).run(inputs={})
         assert out["w"] == want

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.registry import ResourceHub
 from operonx.core.workflow_trace import STATUS_ERROR, STATUS_OK, OpExecution, WorkflowTrace
 from operonx.telemetry.consumers.local import LocalConsumer
@@ -383,7 +383,7 @@ def test_an_engine_run_lands_in_the_store_with_its_media(tmp_path, backend):
     store = open_run_store(
         {"backend": backend, "root": str(tmp_path / "runs"), "path": str(tmp_path / "r.sqlite")}
     )
-    engine = Operon(shout, params={"text": None}, trace=[store])
+    engine = ExecOp(shout, params={"text": None}, trace=[store])
 
     async def go():
         handle = engine.start(inputs={"text": "hi"}, trace_id="e-1")
@@ -410,7 +410,7 @@ def test_a_store_is_a_resource_and_a_trace_consumer(tmp_path):
     import operonx.telemetry  # noqa: F401 — registers run_store:
 
     ResourceHub.set_instance(ResourceHub.from_yaml(str(cfg)))
-    engine = Operon(shout, params={"text": None}, trace="run_store:default")
+    engine = ExecOp(shout, params={"text": None}, trace="run_store:default")
 
     async def go():
         await engine.start(inputs={"text": "x"}, trace_id="hub-1").collect()

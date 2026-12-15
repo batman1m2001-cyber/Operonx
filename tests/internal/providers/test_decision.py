@@ -13,7 +13,7 @@ import json
 import httpx
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core.exceptions import DecisionError
 from operonx.core.registry import ResourceHub
 from operonx.providers.decisions import (
@@ -352,14 +352,14 @@ def triage_on(model, message):
 
 class TestOp:
     def test_in_a_graph(self, hub):
-        out = asyncio.run(Operon(triage, params={"message": None}).run({"message": "refund now"}))
+        out = asyncio.run(ExecOp(triage, params={"message": None}).run({"message": "refund now"}))
         assert out["answers"]["refund"]["noul"] == 0.95
         assert verdict(out["answers"]["tone"]) == "angry"
         assert out["cost_usd"] == 0.0 and out["model_used"] == "fake"
         assert hub.get("decide:jev").calls[0]["state"] == "refund now"
 
     def test_resource_at_run_time(self, hub):
-        engine = Operon(triage_on, params={"model": None, "message": None})
+        engine = ExecOp(triage_on, params={"model": None, "message": None})
 
         async def go():
             return [await engine.run({"model": m, "message": "x"}) for m in ("jev", "other")]
@@ -378,7 +378,7 @@ class TestOp:
 
     def test_a_run_row_counts_it_as_a_priced_model_call(self, wire, hub):
         async def go():
-            handle = Operon(priced).start(inputs={})
+            handle = ExecOp(priced).start(inputs={})
             await asyncio.wait_for(handle.collect(), timeout=20)
             return handle.trace
 
@@ -515,7 +515,7 @@ def test_a_run_resource_in_a_graph(wire, tmp_path):
             START >> d >> END
 
         wire["reply"] = [_envelope]
-        out = asyncio.run(Operon(ask, params={"message": None}).run({"message": "refund now"}))
+        out = asyncio.run(ExecOp(ask, params={"message": None}).run({"message": "refund now"}))
     finally:
         ResourceHub._instance = saved
     assert out["answers"]["refund"]["noul"] == 0.9 and out["model_used"] == "glide-2b-v2"

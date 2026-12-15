@@ -25,7 +25,7 @@ from operonx.app.serve import (
     resolve_transport,
     serve_connection,
 )
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 # -- manifest ------------------------------------------------------------
@@ -90,7 +90,7 @@ def echo_pipeline():
     START >> src >> loud >> out >> END
 
 
-ENGINE = Operon(echo_pipeline)
+ENGINE = ExecOp(echo_pipeline)
 
 
 @pytest.mark.asyncio

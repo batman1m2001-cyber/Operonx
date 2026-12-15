@@ -159,7 +159,7 @@ import operonx
 operonx.bootstrap()
 ```
 
-`bootstrap()` is **explicit** — `Operon(graph)` does not auto-load
+`bootstrap()` is **explicit** — `ExecOp(graph)` does not auto-load
 anything. See [Resource hub](../architecture/resource-hub.md) for the
 full setup model and failure surface.
 
@@ -169,7 +169,7 @@ If your graph doesn't reference any resource by name (no `LLMOp`,
 `EmbeddingOp`, etc.), you can skip `bootstrap()` entirely:
 
 ```python
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -183,7 +183,7 @@ def pure(x):
     START >> d >> END
 
 
-result = await Operon(pure, params={"x": None}).run(inputs={"x": 5})
+result = await ExecOp(pure, params={"x": None}).run(inputs={"x": 5})
 ```
 
 ## Verify

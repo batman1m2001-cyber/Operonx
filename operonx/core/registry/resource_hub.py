@@ -308,7 +308,7 @@ class ResourceHub:
 
     @classmethod
     def set_instance(cls, hub: "ResourceHub") -> None:
-        """Install *hub* as the global singleton (used by ``Operon(...)``)."""
+        """Install *hub* as the global singleton (used by ``ExecOp(...)``)."""
         cls._instance = hub
         ResourceHub.revision += 1
 

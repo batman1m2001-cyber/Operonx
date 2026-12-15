@@ -48,7 +48,7 @@ def _build_fn_args(input_mappings, param_names):
     through as-is for use at graph build time.
 
     None is treated as a placeholder for "provide at engine.start() time",
-    enabling graph reuse: Operon(graph, params={"x": None}) compiles once,
+    enabling graph reuse: ExecOp(graph, params={"x": None}) compiles once,
     engine.start(inputs={"x": real_value}) per call.
     """
     args = {}
@@ -114,8 +114,8 @@ def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False):
             if graph_strict_dag and "strict_dag" not in init_kwargs:
                 init_kwargs["strict_dag"] = True
 
-            # Not assigned to a variable (`self._engine = Operon(flow)`,
-            # `out = await Operon(flow).run()`), a graph is named after its
+            # Not assigned to a variable (`self._engine = ExecOp(flow)`,
+            # `out = await ExecOp(flow).run()`), a graph is named after its
             # function rather than a random id.
             g = GraphOp(inputs=input_mappings or None, name_hint=fn.__name__, **init_kwargs)
             g._built_by = fn

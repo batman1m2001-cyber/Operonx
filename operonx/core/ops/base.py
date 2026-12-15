@@ -855,7 +855,7 @@ class BaseOp(ABC):
         as ``"TypeName: message"``), ``op`` (this op's full name) and
         ``inputs`` (what this op was called with) receive the failure,
         unless they are wired to something else. The failure is still
-        recorded in ``"$errors"``; ``Operon(g, errors="raise")`` does not
+        recorded in ``"$errors"``; ``ExecOp(g, errors="raise")`` does not
         end the run for it.
 
         Returns *handler*, so ``look.on_error(sorry) >> reply`` reads on.
@@ -1587,7 +1587,7 @@ class BaseOp(ABC):
         ctx_for_end = context_id if context_id is not None else DEFAULT_CONTEXT
 
         # V3 tracing: `_wf_trace` is None when no consumer is attached
-        # (i.e. Operon.start() didn't install a WorkflowTrace). All V3
+        # (i.e. ExecOp.start() didn't install a WorkflowTrace). All V3
         # code paths guard on `_wf_trace is not None` so the no-tracing
         # case pays only one ContextVar.get. `_v3_upstreams` is computed
         # once at entry and shared across every OpExecution this op emits
@@ -1655,7 +1655,7 @@ class BaseOp(ABC):
                     _inputs, frame, state, _wf_trace, _v3_upstreams, ctx_for_end
                 )
             prefix = self._item_prefix
-            # A run's default `retry=` (`Operon(retry=)`, `[retry]`) is looked
+            # A run's default `retry=` (`ExecOp(retry=)`, `[retry]`) is looked
             # at only here, when an attempt of an op without its own policy
             # failed: an op that does not fail runs the path it always did.
             while True:

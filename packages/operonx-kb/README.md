@@ -52,7 +52,7 @@ def answer_flow(question, catalog):
     reply = cite(hits=found["hits"])          # your own op
     START >> found >> reply >> END
 
-engine = Operon(answer_flow, params={"question": None, "catalog": None})
+engine = ExecOp(answer_flow, params={"question": None, "catalog": None})
 out = await engine.run(inputs={"question": "...", "catalog": "kb_catalog:main"})
 ```
 

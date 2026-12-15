@@ -1,6 +1,6 @@
 """A run started inside an op body records under the step that started it.
 
-``invoke(target, ...)`` (and a plain ``Operon(g).run()``) inside an op body
+``invoke(target, ...)`` (and a plain ``ExecOp(g).run()``) inside an op body
 is a step of the caller's run: the nested run's own record (op_type
 ``"graph"``) is shaped like a ``child()`` step of the caller, its ops carry
 that record's full name and ctx as prefixes, and ``build_tree`` places them
@@ -13,7 +13,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, OpFailed, child, graph, invoke, op
+from operonx import END, PARENT, START, ExecOp, OpFailed, child, graph, invoke, op
 from operonx.core.ops import if_
 from operonx.telemetry.consumers.langfuse import build_tree
 
@@ -112,7 +112,7 @@ def _one_ctx(trace, full, ctx):
 
 
 async def _run(g, **inputs):
-    handle = Operon(g, params={k: None for k in inputs}).start(inputs)
+    handle = ExecOp(g, params={k: None for k in inputs}).start(inputs)
     out = await handle.result()
     return out, handle.trace
 
@@ -223,7 +223,7 @@ async def test_a_generator_and_a_loop_inside_a_nested_run_stay_inside_it():
 @op
 async def stepper(order_id: str) -> dict:
     async with child("tool", inputs={"order_id": order_id}, op_type="tool") as t:
-        out = await Operon(lookup_flow, params={"order_id": None}).run({"order_id": order_id})
+        out = await ExecOp(lookup_flow, params={"order_id": None}).run({"order_id": order_id})
         t.outputs = {"text": out["text"]}
     return {"text": out["text"]}
 
@@ -291,7 +291,7 @@ def fail_app(x):
 
 @pytest.mark.asyncio
 async def test_a_failure_that_reaches_the_caller_fails_the_run():
-    handle = Operon(fail_app, params={"x": None}).start({"x": 2})
+    handle = ExecOp(fail_app, params={"x": None}).start({"x": 2})
     out = await handle.result()
     assert "$errors" in out
     trace = handle.trace
@@ -319,7 +319,7 @@ def wait_app(t):
 
 @pytest.mark.asyncio
 async def test_a_cancelled_caller_cancels_the_nested_run():
-    handle = Operon(wait_app, params={"t": None}).start({"t": 30})
+    handle = ExecOp(wait_app, params={"t": None}).start({"t": 30})
     await asyncio.sleep(0.05)
     handle.cancel()
     await asyncio.sleep(0.05)
@@ -334,7 +334,7 @@ async def test_a_cancelled_caller_cancels_the_nested_run():
 
 @pytest.mark.asyncio
 async def test_task_events_of_a_nested_run_reach_the_callers_stream():
-    engine = Operon(host_app, params={"order_id": None})
+    engine = ExecOp(host_app, params={"order_id": None})
     events = [e async for e in engine.stream({"order_id": "A1"}, mode="tasks")]
     seen = [(type(e).__name__, e.op, e.ctx) for e in events]
     g, slot = engine.name, ("main", "lookup[0]")
@@ -363,7 +363,7 @@ def trap_app(order_id):
 
 @pytest.mark.asyncio
 async def test_calling_an_op_inside_a_running_op_says_how_to_run_it():
-    handle = Operon(trap_app, params={"order_id": None}).start({"order_id": "A1"})
+    handle = ExecOp(trap_app, params={"order_id": None}).start({"order_id": "A1"})
     out = await handle.result()
     err = out["$errors"]["trap_app.h"]
     assert err["type"] == "TypeError"
@@ -414,7 +414,7 @@ def root_app(x):
 
 @pytest.mark.asyncio
 async def test_a_nested_runs_trace_knows_the_run_it_is_a_step_of():
-    handle = Operon(root_app, params={"x": None}).start({"x": 1}, trace_id="the-run")
+    handle = ExecOp(root_app, params={"x": None}).start({"x": 1}, trace_id="the-run")
     out = await handle.result()
     assert out["mine"] == "the-run"
     assert out["nested"] is True and out["root"] == "the-run"

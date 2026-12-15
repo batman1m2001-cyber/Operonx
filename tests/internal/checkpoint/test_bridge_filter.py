@@ -271,7 +271,7 @@ class TestObserveBudgetWithoutCheckpointer:
 
     @pytest.mark.asyncio
     async def test_runaway_generator_is_capped_under_plain_run(self):
-        from operonx.core import Operon, op
+        from operonx.core import ExecOp, op
 
         @op(observe_max=5)
         def tokens(n: int):
@@ -283,12 +283,12 @@ class TestObserveBudgetWithoutCheckpointer:
             START >> t >> END
 
         with pytest.raises(ObserveBudgetExceeded) as exc_info:
-            await Operon(g).run(inputs={"n": 1})
+            await ExecOp(g).run(inputs={"n": 1})
         assert exc_info.value.limit == 5
 
     @pytest.mark.asyncio
     async def test_an_op_within_budget_still_completes(self):
-        from operonx.core import Operon, op
+        from operonx.core import ExecOp, op
 
         @op(observe_max=50)
         def tokens(n: int):
@@ -299,7 +299,7 @@ class TestObserveBudgetWithoutCheckpointer:
             t = tokens(n=PARENT["n"])
             START >> t >> END
 
-        result = await Operon(g).run(inputs={"n": 1})
+        result = await ExecOp(g).run(inputs={"n": 1})
         assert len(result["tok"]) == 3
 
 

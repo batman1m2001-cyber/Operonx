@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core.registry import ResourceHub
 from operonx.providers.llms import claude_code
 from operonx.providers.llms.config import ClaudeCodeConfig, LLMConfig
@@ -304,7 +304,7 @@ async def test_an_llmop_in_a_graph_runs_on_the_callers_account(box, tmp_path):
     try:
         sign_in(box, "lan", "lan@x.test")
         with claude_code.use_account("lan"):
-            out = await Operon(claude_code_draft, params={"question": None}).run({"question": "hi"})
+            out = await ExecOp(claude_code_draft, params={"question": None}).run({"question": "hi"})
     finally:
         ResourceHub._instance = saved
     assert not out.get("$errors"), out

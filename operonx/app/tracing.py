@@ -333,7 +333,7 @@ def _check_wanted(app: str, wanted: Dict[Tuple[str, str], List[str]]) -> None:
 
 
 def project_sinks() -> List[str]:
-    """The sinks ``Operon(trace="project")`` uses: the project's own.
+    """The sinks ``ExecOp(trace="project")`` uses: the project's own.
 
     The project is the one an ``Application`` bootstrapped, else the
     nearest ``operonx.toml`` at or above the working directory. Its sinks

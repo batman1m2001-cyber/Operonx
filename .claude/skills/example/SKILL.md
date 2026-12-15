@@ -62,12 +62,12 @@ Run: cd examples/python && uv run python ex{NN}_{name}/demo.py
 """
 
 import asyncio
-from operonx.core import Operon
+from operonx.core import ExecOp
 from workflow import build_workflow
 
 
 async def main():
-    engine = Operon(build_workflow())
+    engine = ExecOp(build_workflow())
     result = await engine.run(inputs={"x": 5})
     print(result)
 
@@ -86,10 +86,10 @@ Run: cd examples/python && uv run python ex{NN}_{name}/serve_python.py
 
 import os
 from operonx.serve import build_app
-from operonx.core import Operon
+from operonx.core import ExecOp
 from workflow import build_workflow
 
-app = build_app(engine_factory=lambda: Operon(build_workflow()))
+app = build_app(engine_factory=lambda: ExecOp(build_workflow()))
 
 if __name__ == "__main__":
     import uvicorn

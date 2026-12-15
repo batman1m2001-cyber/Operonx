@@ -8,7 +8,7 @@ suite locks in the fix.
 
 import pytest
 
-from operonx import PARENT, SCRATCH, Operon, op
+from operonx import PARENT, SCRATCH, ExecOp, op
 from operonx.checkpoint import InMemoryCheckpointer
 from operonx.core.ops.graph.graph_op import END, START, GraphOp
 from operonx.core.ops.transform.func_op import FuncOp
@@ -103,7 +103,7 @@ class TestScratchEndToEndCheckpointer:
             START >> w >> END
 
         cp = InMemoryCheckpointer()
-        await Operon(g).run(inputs={}, checkpointer=cp)
+        await ExecOp(g).run(inputs={}, checkpointer=cp)
 
         # Collate all cell keys the checkpointer saw across steps.
         seen: dict = {}
@@ -129,7 +129,7 @@ class TestScratchEndToEndCheckpointer:
             START >> w >> END
 
         cp = InMemoryCheckpointer()
-        await Operon(g).run(inputs={}, checkpointer=cp)
+        await ExecOp(g).run(inputs={}, checkpointer=cp)
 
         seen: dict = {}
         for s in cp.list_steps():

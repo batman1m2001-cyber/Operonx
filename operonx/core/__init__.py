@@ -1,26 +1,26 @@
 """Operon core — workflow engine, ops, state, tracing, registry.
 
 Public surface re-exported from the submodules below. For top-level
-convenience imports (``from operonx import Operon``), see
+convenience imports (``from operonx import ExecOp``), see
 :mod:`operonx.__init__`.
 
 Example::
 
-    from operonx.core import Operon, GraphOp, START, END, PARENT
+    from operonx.core import ExecOp, GraphOp, START, END, PARENT
     from operonx.core.ops import FuncOp
 
     with GraphOp(name="workflow") as graph:
         node = FuncOp(name="processor", ...)
         START >> node >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"key": "value"})
     print(result["output"])   # workflow output
     print(result["$state"])   # MemoryState for debugging
 """
 
 from operonx.core.configs import EdgeConfig, EdgeType
-from operonx.core.engine import ExecOp, ExecutionHandle, Operon
+from operonx.core.engine import ExecOp, ExecutionHandle
 from operonx.core.invoke import invoke
 from operonx.core.loggings import LOGGER
 from operonx.core.media import Media
@@ -82,7 +82,6 @@ from operonx.core.utils import Param
 __all__ = [
     # Engine
     "ExecOp",
-    "Operon",
     "ExecutionHandle",
     # Op base / markers
     "BaseOp",

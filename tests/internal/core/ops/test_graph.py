@@ -2,7 +2,7 @@
 
 import pytest
 
-from operonx.core.engine import Operon
+from operonx.core.engine import ExecOp
 from operonx.core.ops.base import END, PARENT, START
 from operonx.core.ops.graph.graph_op import GraphOp, graph
 from operonx.core.ops.transform.func_op import op
@@ -209,7 +209,7 @@ class TestSubgraphNested:
             sub = double_flow(val=PARENT["input"])
             START >> sub >> END
 
-        engine = Operon(outer)
+        engine = ExecOp(outer)
         result = await engine.run(inputs={"input": 5})
         assert result["result"] == 10
 
@@ -226,7 +226,7 @@ class TestSubgraphStaticExecution:
             f = conditional_flow(use_negate=True, val=PARENT["input"])
             START >> f >> END
 
-        result = await Operon(main1).run(inputs={"input": 5})
+        result = await ExecOp(main1).run(inputs={"input": 5})
         assert result["result"] == -5
 
         # Test with use_negate=False
@@ -234,7 +234,7 @@ class TestSubgraphStaticExecution:
             f = conditional_flow(use_negate=False, val=PARENT["input"])
             START >> f >> END
 
-        result = await Operon(main2).run(inputs={"input": 5})
+        result = await ExecOp(main2).run(inputs={"input": 5})
         assert result["result"] == 5
 
     @pytest.mark.asyncio
@@ -245,7 +245,7 @@ class TestSubgraphStaticExecution:
             s = scaled_flow(factor=10, val=PARENT["input"])
             START >> s >> END
 
-        result = await Operon(main).run(inputs={"input": 3})
+        result = await ExecOp(main).run(inputs={"input": 3})
         assert result["result"] == 30
 
     @pytest.mark.asyncio
@@ -270,7 +270,7 @@ class TestSubgraphExecution:
             d = double_flow(val=PARENT["input"])
             START >> d >> END
 
-        engine = Operon(main)
+        engine = ExecOp(main)
         result = await engine.run(inputs={"input": 5})
         assert result["result"] == 10
 
@@ -281,7 +281,7 @@ class TestSubgraphExecution:
             d2 = double_flow(val=d1["result"])
             START >> d1 >> d2 >> END
 
-        engine = Operon(main)
+        engine = ExecOp(main)
         result = await engine.run(inputs={"input": 3})
         assert result["result"] == 12  # 3 * 2 * 2
 
@@ -294,6 +294,6 @@ class TestSubgraphExecution:
             d["doubled"] >> PARENT["answer"]
             START >> d >> END
 
-        engine = Operon(main)
+        engine = ExecOp(main)
         result = await engine.run(inputs={"input": 7})
         assert result["answer"] == 14

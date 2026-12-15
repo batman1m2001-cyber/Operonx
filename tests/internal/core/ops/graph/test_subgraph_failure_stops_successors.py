@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.app.serve import egress, ingress
 
 
@@ -52,7 +52,7 @@ def flat(x):
 
 
 async def _run(g) -> tuple:
-    engine = Operon(g, params={"x": None})
+    engine = ExecOp(g, params={"x": None})
     return engine.name, await engine.run(inputs={"x": 1})
 
 
@@ -114,7 +114,7 @@ def per_item(n):
 async def test_every_failing_item_is_stopped_not_only_the_first():
     """`$errors` keeps the first failure of each op; the check must not
     lean on it, or only the first item would be stopped."""
-    engine = Operon(per_item, params={"n": None})
+    engine = ExecOp(per_item, params={"n": None})
     out = await engine.run(inputs={"n": 3})
 
     assert "z" not in out
@@ -176,7 +176,7 @@ def test_http_door_answers_500_not_200_null():
     from operonx.app.serve.app import build_app
 
     spec = ServeSpec(name="d", kind="http", graph="x:y", path="/go", method="POST")
-    app = build_app((spec,), engines={"d": Operon(door)})
+    app = build_app((spec,), engines={"d": ExecOp(door)})
     with TestClient(app) as client:
         response = client.post("/go", json="hello")
 
@@ -241,7 +241,7 @@ def nested_writer_skipped(text):
 
 
 async def _run_text(g, text: str) -> tuple:
-    engine = Operon(g, params={"text": None})
+    engine = ExecOp(g, params={"text": None})
     return engine.name, await engine.run(inputs={"text": text})
 
 
@@ -281,7 +281,7 @@ def per_word(text):
 
 
 async def test_a_failing_item_does_not_hand_on_its_input_and_the_others_flow():
-    engine = Operon(per_word, params={"text": None})
+    engine = ExecOp(per_word, params={"text": None})
     out = await engine.run(inputs={"text": "a bad c"})
 
     assert sorted(out["shown"]) == ["got A", "got C"]

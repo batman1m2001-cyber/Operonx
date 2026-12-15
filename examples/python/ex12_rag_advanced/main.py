@@ -18,7 +18,7 @@ import asyncio
 import numpy as np
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.providers import EmbeddingOp, LLMOp
 
 DOCUMENTS = [
@@ -139,13 +139,13 @@ async def main() -> None:
 
     # 1. Pure-compute keyword RRF.
     g = keyword_rrf(query=PARENT["query"], documents=PARENT["documents"])
-    result = await Operon(g).run(inputs={"query": "biển đẹp", "documents": DOCUMENTS})
+    result = await ExecOp(g).run(inputs={"query": "biển đẹp", "documents": DOCUMENTS})
     print(f"[keyword_rrf] {result.get('results', result)}")
 
     # 2. Hybrid RAG — needs API key + pre-computed doc vectors.
     try:
         precomp = precompute_embeddings(texts=PARENT["texts"])
-        emb = await Operon(precomp).run(inputs={"texts": DOCUMENTS})
+        emb = await ExecOp(precomp).run(inputs={"texts": DOCUMENTS})
         doc_vectors = emb["vectors"]
 
         g = hybrid_rag(
@@ -153,7 +153,7 @@ async def main() -> None:
             documents=PARENT["documents"],
             doc_vectors=PARENT["doc_vectors"],
         )
-        result = await Operon(g).run(
+        result = await ExecOp(g).run(
             inputs={
                 "query": "Thành phố nào có bãi biển Mỹ Khê?",
                 "documents": DOCUMENTS,

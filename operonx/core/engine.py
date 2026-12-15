@@ -1,11 +1,11 @@
-"""Operon - Workflow execution engine.
+"""ExecOp - the workflow execution engine.
 
-This module provides the Operon class, an execution engine that runs
+This module provides the ExecOp class, an execution engine that runs
 GraphOp workflows with state management and observability.
 
 Example:
     ```python
-    from operonx.core import Operon, GraphOp, START, END, PARENT
+    from operonx.core import ExecOp, GraphOp, START, END, PARENT
     from operonx.core.ops import FuncOp
 
     # Define graph
@@ -14,7 +14,7 @@ Example:
         START >> node >> END
 
     # Create engine and run
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"query": "hello"})
     print(result["answer"])  # workflow output
     print(result["$state"])  # access state for debugging/tracing
@@ -63,7 +63,7 @@ _MISSING = object()
 #: declares, holding an object `json.dumps` rejects.
 _INTERRUPT_TAG = "__interrupt__"
 
-#: What ``Operon.stream(mode=...)`` takes, alone or as a list.
+#: What ``ExecOp.stream(mode=...)`` takes, alone or as a list.
 STREAM_MODES = ("updates", "values", "frames", "custom", "interrupts", "tasks")
 
 
@@ -270,7 +270,7 @@ class ExecutionHandle:
         downstream consumer yields nothing to this iterator no matter how
         much it produces — ``result()``/``collect()`` are built from these
         frames, so widening it would put every intermediate var into the
-        result. ``Operon.stream(mode="updates")`` watches those ops.
+        result. ``ExecOp.stream(mode="updates")`` watches those ops.
         """
         async with self._cond:
             while self._idx >= len(self._frames):
@@ -354,7 +354,7 @@ class ExecutionHandle:
         is how a long-lived run (a call) sees a failure before it ends.
 
         ``collect()`` and ``result()`` carry the same dict under
-        ``"$errors"``, and ``Operon.run()`` does too — only when it is
+        ``"$errors"``, and ``ExecOp.run()`` does too — only when it is
         not empty.
         """
         if self.state is None:
@@ -490,7 +490,7 @@ class ExecutionHandle:
         the ops in flight finish and are journalled, and the run stops with
         status ``drained``. Returns once it has; ``result()`` then has
         ``"$drained": True``. ``await engine.resume(run_id)`` — on any worker
-        — continues it. Needs ``Operon(journal=…)``.
+        — continues it. Needs ``ExecOp(journal=…)``.
         """
         recorder = getattr(self.state, "_durable", None)
         if recorder is None:
@@ -566,9 +566,9 @@ def _summary(samples: List[float]) -> Dict[str, float]:
 class ExecOp:
     """Workflow execution engine: the unit of execution of operonx 2
     (``docs/V2_SYSTEM_PLAN.md`` §2). One graph and how it runs; one start
-    is one run. ``Operon`` is its 1.x name, kept as a deprecated subclass.
+    is one run.
 
-    Operon takes a GraphOp and provides execution capabilities:
+    ExecOp takes a GraphOp and provides execution capabilities:
     - Builds and validates the graph structure
     - Creates state schema for data flow
     - Executes workflows with fresh state per run
@@ -587,7 +587,7 @@ class ExecOp:
             START >> llm >> END
 
         # Create engine (builds automatically)
-        engine = Operon(graph)
+        engine = ExecOp(graph)
 
         # Run multiple times with fresh state
         result = await engine.run(inputs={"query": "Hello!"})
@@ -633,7 +633,7 @@ class ExecOp:
         on_resume: str = "restart",
         carry: Sequence[str] = (),
     ):
-        """Initialize Operon engine with a GraphOp or a graph factory.
+        """Initialize the engine with a GraphOp or a graph factory.
 
         Pure orchestrator — does **not** load ``.env`` or ``resources.yaml``.
         Call :func:`operonx.bootstrap` (or :meth:`ResourceHub.from_yaml` directly)
@@ -688,7 +688,7 @@ class ExecOp:
                    ``def`` op runs inline and a subgraph holds no slot of
                    its own. ``None`` (the default): no shared cap.
             retry: The default ``Retry`` of every op that sets none of its own:
-                   ``Operon(g, retry=Retry(max_attempts=3))`` runs any op
+                   ``ExecOp(g, retry=Retry(max_attempts=3))`` runs any op
                    again on an error worth another try (a timeout, a
                    connection error, HTTP 429 or 5xx — not a ``ValueError``
                    or a 400). An op's own ``retry=`` wins, and
@@ -801,7 +801,7 @@ class ExecOp:
         self._warmup_ops()
 
         LOGGER.debug(
-            "Operon engine initialized for workflow [highlight]%s[/highlight]",
+            "ExecOp initialized for workflow [highlight]%s[/highlight]",
             self.name,
         )
 
@@ -933,7 +933,7 @@ class ExecOp:
         Does not block — the graph runs in the background. Use the handle to
         stream frames, await specific outputs, or collect the final result.
 
-        V3 trace consumers (declared via ``Operon(..., trace=...)``) fire
+        V3 trace consumers (declared via ``ExecOp(..., trace=...)``) fire
         automatically once the scheduler completes — no explicit finalize
         needed.
 
@@ -1628,7 +1628,7 @@ class ExecOp:
             handle = engine.start(inputs, ...)
             result = await handle.collect(unwrap=True)
 
-        V3 trace consumers (declared via ``Operon(..., trace=...)``)
+        V3 trace consumers (declared via ``ExecOp(..., trace=...)``)
         fire automatically inside ``start()`` when the scheduler
         completes.
 
@@ -2037,47 +2037,13 @@ class ExecOp:
 
     def show(self) -> None:
         """Display workflow structure for debugging."""
-        print(f"\n=== Operon Engine: {self.name} ===")
+        print(f"\n=== ExecOp: {self.name} ===")
         self.graph.show()
         print()
         self._schema.show()
 
     def __repr__(self) -> str:
-        return f"<Operon engine='{self.name}' ops={len(self.graph._ops)}>"
-
-
-_OPERON_WARNED = False
-
-
-class _OldName(type):
-    """``isinstance(x, Operon)`` stays true of any ``ExecOp``, so a 1.x check
-    on an engine the library built still holds."""
-
-    def __instancecheck__(cls, obj: Any) -> bool:
-        return isinstance(obj, ExecOp)
-
-
-class Operon(ExecOp, metaclass=_OldName):
-    """Deprecated: the 1.x name of :class:`ExecOp`, kept through 2.x.
-    ``Operon(graph, ...)`` builds an ``ExecOp`` as it always built the
-    engine, and warns once per process (a ``DeprecationWarning``).
-    ``operonx migrate`` rewrites it."""
-
-    __slots__ = ()
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        global _OPERON_WARNED
-        if not _OPERON_WARNED:
-            _OPERON_WARNED = True
-            import warnings
-
-            warnings.warn(
-                "`Operon(graph)` is `ExecOp(graph)` in operonx 2; the name Operon is "
-                "deprecated (the project is an @operon now)",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        super().__init__(*args, **kwargs)
+        return f"<ExecOp '{self.name}' ops={len(self.graph._ops)}>"
 
 
 def _with_outputs(step: Any, rel: str, outputs: Dict[str, Any]) -> Any:

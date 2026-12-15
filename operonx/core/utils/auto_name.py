@@ -73,7 +73,7 @@ def auto_name() -> Optional[str]:
     Then reads the bytecode after the call: a ``STORE`` of its result is
     the name (``llm = LLMOp(...)`` → ``"llm"``). Anything else — an
     attribute or subscript target, a call chained onto the result
-    (``out = await Operon(flow).run()``), no assignment at all — is
+    (``out = await ExecOp(flow).run()``), no assignment at all — is
     ``None``.
 
     Returns:

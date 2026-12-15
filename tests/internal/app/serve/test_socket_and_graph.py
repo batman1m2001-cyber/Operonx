@@ -287,10 +287,10 @@ def times_out():
 @pytest.mark.asyncio
 async def test_a_timed_out_run_runs_its_end_op_before_the_session_closes():
     from operonx.app.serve import MemoryTransport, RunTimeout, serve_connection
-    from operonx.core import Operon
+    from operonx.core import ExecOp
 
     session = MemoryTransport().open()
     with pytest.raises(RunTimeout):
-        await serve_connection(Operon(times_out), session, timeout=0.2)
+        await serve_connection(ExecOp(times_out), session, timeout=0.2)
     assert SEEN == [("open at end", True)]
     assert session._finished  # and closed after it

@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 from operonx.io import Channel, ChannelClosed, channel_source
 
 pytestmark = pytest.mark.unit
@@ -45,7 +45,7 @@ class TestTheCloseProtocol:
     @pytest.mark.asyncio
     async def test_items_pushed_before_close_all_arrive(self):
         seen: list = []
-        handle = Operon(_drain_graph(seen)).start(inputs={"chan": (chan := Channel())})
+        handle = ExecOp(_drain_graph(seen)).start(inputs={"chan": (chan := Channel())})
         for i in range(5):
             await chan.push(i)
         await chan.close()
@@ -85,7 +85,7 @@ class TestTheCloseProtocol:
     @pytest.mark.asyncio
     async def test_a_none_item_reaches_an_op_that_declares_a_default(self):
         seen: list = []
-        handle = Operon(_drain_graph(seen)).start(inputs={"chan": (chan := Channel())})
+        handle = ExecOp(_drain_graph(seen)).start(inputs={"chan": (chan := Channel())})
         await chan.push(None)
         await chan.push(1)
         await chan.close()
@@ -105,7 +105,7 @@ class TestTheCloseProtocol:
     @pytest.mark.asyncio
     async def test_an_unopened_channel_ends_the_source_cleanly(self):
         seen: list = []
-        handle = Operon(_drain_graph(seen)).start(inputs={"chan": None})
+        handle = ExecOp(_drain_graph(seen)).start(inputs={"chan": None})
         await asyncio.wait_for(handle.collect(), timeout=10)
         assert seen == []
 
@@ -131,7 +131,7 @@ class TestWhyThisExistsAtAll:
         needed; this is the second one.
         """
         graceful: list = []
-        handle = Operon(_drain_graph(graceful, delay=0.05)).start(
+        handle = ExecOp(_drain_graph(graceful, delay=0.05)).start(
             inputs={"chan": (chan := Channel())}
         )
         for i in range(3):
@@ -141,7 +141,7 @@ class TestWhyThisExistsAtAll:
         await asyncio.wait_for(handle.collect(), timeout=10)
 
         abrupt: list = []
-        handle2 = Operon(_drain_graph(abrupt, delay=0.05)).start(
+        handle2 = ExecOp(_drain_graph(abrupt, delay=0.05)).start(
             inputs={"chan": (chan2 := Channel())}
         )
         for i in range(3):

@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 import operonx
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.providers.ops import LLMOp
 from operonx.testing import fake_model
 
@@ -20,7 +20,7 @@ def ask(q):
 
 
 def _ask(q="hi"):
-    return asyncio.run(Operon(ask, params={"q": None}).run(inputs={"q": q})).get("content")
+    return asyncio.run(ExecOp(ask, params={"q": None}).run(inputs={"q": q})).get("content")
 
 
 @pytest.fixture
@@ -61,7 +61,7 @@ def test_with_no_hub_one_is_installed_for_the_block():
 def test_an_engine_that_already_ran_answers_from_the_block(hub):
     # The template's session fixture warms one engine before any test runs; T9 of round 2 (both
     # tracks) opened `fake_model` after that and the op kept the model it had taken first.
-    engine = Operon(ask, params={"q": None})
+    engine = ExecOp(ask, params={"q": None})
     run = lambda: asyncio.run(engine.run(inputs={"q": "hi"})).get("content")  # noqa: E731
     assert run() == "Echo: hi"
     with fake_model("from the block"):

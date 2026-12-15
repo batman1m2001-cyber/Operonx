@@ -10,7 +10,7 @@ validation, policy, approval, a failure the model reads.
 from __future__ import annotations
 
 import pytest
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.telemetry.consumers.langfuse import build_tree
 
 from operonx_agents import Agent, AgentOp, Approve, InMemoryStateStore, Model, Runner, tool
@@ -165,7 +165,7 @@ class TestTrace:
                 says("done"),
             )
         )
-        handle = Operon(app, params={"question": None}).start({"question": "where is A1?"})
+        handle = ExecOp(app, params={"question": None}).start({"question": "where is A1?"})
         out = await handle.result()
         assert out["status"] == "completed"
         trace = handle.trace
@@ -190,7 +190,7 @@ class TestTrace:
             a = AgentOp.of(agent=_agent([explode]), input=question)
             START >> a >> END
 
-        handle = Operon(failing, params={"question": None}).start({"question": "?"})
+        handle = ExecOp(failing, params={"question": None}).start({"question": "?"})
         assert (await handle.result())["status"] == "completed"
         trace = handle.trace
         bad = [n for n in trace.nodes if n.status == "error"]

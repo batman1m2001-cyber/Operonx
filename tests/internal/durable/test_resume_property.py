@@ -21,7 +21,7 @@ import pytest
 from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 from operonx.core.runtime import run_context
 from operonx.durable import END as STEP_END
@@ -173,13 +173,13 @@ def _outcome(out: dict, state, parallel: bool) -> dict:
 
 async def _uninterrupted(parallel, inputs):
     RAN.clear()
-    out = await Operon(_flow(parallel)).run(inputs)
+    out = await ExecOp(_flow(parallel)).run(inputs)
     return _outcome(out, out["$state"], parallel), sum(RAN.values())
 
 
 async def _stopped_then_resumed(parallel, inputs, after):
     journal = StoppingJournal(after)
-    engine = Operon(
+    engine = ExecOp(
         _flow(parallel),
         journal=journal,
         durability="sync",
@@ -242,7 +242,7 @@ class DrainingJournal(MemoryJournal):
 
 async def _drained_then_resumed(parallel, inputs, after):
     journal = DrainingJournal(after)
-    engine = Operon(
+    engine = ExecOp(
         _flow(parallel),
         journal=journal,
         durability="sync",  # append runs in a worker thread

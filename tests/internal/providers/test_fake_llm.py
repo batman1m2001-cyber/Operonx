@@ -8,7 +8,7 @@ import asyncio
 import openai
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops import LLMOp
 
@@ -46,7 +46,7 @@ def ask(q):
 
 
 def test_turns_come_in_script_order_and_the_last_repeats(hub):
-    engine = Operon(ask, params={"q": None})
+    engine = ExecOp(ask, params={"q": None})
 
     async def go():
         return [await engine.run({"q": f"q{i}"}) for i in range(5)]

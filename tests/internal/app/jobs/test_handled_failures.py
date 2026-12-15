@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from operonx import END, START, graph, op
 from operonx.app import JobOp
-from operonx.core import PARENT, GraphOp, Operon
+from operonx.core import PARENT, ExecOp, GraphOp
 from operonx.core.workflow_trace import unhandled
 from operonx.telemetry.consumers.local import LocalConsumer
 
@@ -65,7 +65,7 @@ def test_an_unhandled_raise_still_fails_the_item(tmp_path):
 
 
 def test_the_handled_record_stays_on_the_run():
-    out = asyncio.run(Operon(answer, params={"order": None}).run({"order": -1}))
+    out = asyncio.run(ExecOp(answer, params={"order": None}).run({"order": -1}))
     (record,) = out["$errors"].values()
     assert record["handled"] is True and record["type"] == "ConnectionError"
     assert unhandled(out["$errors"]) == {}
@@ -128,7 +128,7 @@ def test_a_parse_failure_is_not_handled_and_fails_the_item(tmp_path):
 
 
 def test_a_trace_with_only_handled_failures_is_ok(tmp_path):
-    engine = Operon(
+    engine = ExecOp(
         answer, params={"order": None}, trace=LocalConsumer(config={"root": str(tmp_path)})
     )
     asyncio.run(engine.run({"order": -1}))

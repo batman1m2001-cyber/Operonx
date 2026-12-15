@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops import LLMOp
 
@@ -118,7 +118,7 @@ def gateway(tmp_path, request):
 
 
 def test_a_token_renewed_mid_run_reaches_the_request(gateway):
-    engine = Operon(ask(text="hi"))
+    engine = ExecOp(ask(text="hi"))
     assert asyncio.run(engine.run(inputs={})).get("content") == "ok"
 
     with gateway.provider._lock:  # what the provider's background thread does near expiry
@@ -129,7 +129,7 @@ def test_a_token_renewed_mid_run_reaches_the_request(gateway):
 
 
 def test_a_401_retries_once_with_a_token_fetched_now(gateway):
-    engine = Operon(ask(text="hi"))
+    engine = ExecOp(ask(text="hi"))
     assert asyncio.run(engine.run(inputs={})).get("content") == "ok"
 
     gateway.revoked = True  # the endpoint stops taking a token before its advertised expiry

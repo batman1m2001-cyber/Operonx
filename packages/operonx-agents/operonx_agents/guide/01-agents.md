@@ -287,7 +287,7 @@ with TestClient(Application.find(".").asgi()) as client:
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.agents import AgentOp
 
 from orders import support
@@ -307,7 +307,7 @@ def flow(question):
 
 async def main():
     operonx.bootstrap(resources="resources.yaml")
-    out = await Operon(flow, params={"question": None}).run(
+    out = await ExecOp(flow, params={"question": None}).run(
         {"question": "What is the status of order A2?"}
     )
     assert out["loud"] == "DONE: A2 IS PROCESSING"
@@ -335,7 +335,7 @@ trace under that tool call, and the studio opens the call onto the graph.
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.agents import Agent, AgentOp, Model, tool
 
 
@@ -377,7 +377,7 @@ def desk(question):
 
 async def main():
     operonx.bootstrap(resources="resources.yaml")
-    handle = Operon(desk, params={"question": None}).start(
+    handle = ExecOp(desk, params={"question": None}).start(
         {"question": "Give me the order report for A1"}
     )
     out = await handle.result()

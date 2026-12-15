@@ -3,12 +3,12 @@
 `auto_name` read an assignment target off the source lines *above* the
 call when the bytecode showed none, so every service run was ``engine``
 (the serve layer's local), every job run ``params`` (the line above
-`Operon(...)` in `Job.engine`) and a script run ``out``.
+`ExecOp(...)` in `Job.engine`) and a script run ``out``.
 """
 
 from operonx.app import JobOp
 from operonx.app.serve.app import compile_graph
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.telemetry.consumer import Consumer
 
 
@@ -39,13 +39,13 @@ class _Holder:
 def test_no_assignment_falls_back_to_the_graph_function_name():
     params = {"val": None}  # the line above used to name the graph
     holder = _Holder()
-    holder.engine = Operon(enrich_one, params=params)
+    holder.engine = ExecOp(enrich_one, params=params)
     assert holder.engine.name == "enrich_one"
 
 
 async def test_a_script_run_is_named_after_its_graph_not_its_result():
     cap = _Capture()
-    out = await Operon(enrich_one, params={"val": None}, trace=[cap]).run(inputs={"val": 2})
+    out = await ExecOp(enrich_one, params={"val": None}, trace=[cap]).run(inputs={"val": 2})
     assert out["result"] == 4
     assert cap.traces[0].workflow_name == "enrich_one"
 
@@ -53,7 +53,7 @@ async def test_a_script_run_is_named_after_its_graph_not_its_result():
 async def test_a_graph_assigned_to_a_variable_keeps_that_name():
     g = enrich_one(val=None)
     cap = _Capture()
-    out = await Operon(g, trace=[cap]).run(inputs={"val": 2})
+    out = await ExecOp(g, trace=[cap]).run(inputs={"val": 2})
     assert out["result"] == 4
     assert cap.traces[0].workflow_name == "g"
 

@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.providers.ops import LLMOp
 
 # ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ async def test_structured_basic():
             parser="xml",
             text="vâng đúng rồi",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 1
     assert result["intent"] == "CONFIRM"
@@ -123,7 +123,7 @@ async def test_validators_default_applies_on_mismatch():
             validators={"result": ["CONFIRM", "DENY", "@FALLBACK"]},
             text="test",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 1
     assert result["result"] == "FALLBACK"
@@ -142,7 +142,7 @@ async def test_multiple_fields():
             parser="xml",
             text="không",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert result["intent"] == "DENY"
     assert result["confidence"] == 0.95
@@ -173,7 +173,7 @@ async def test_semantic_retry_parse_then_success():
             max_retries=2,
             text="vâng đúng rồi",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 2
     assert result["result"] == "CONFIRM"
@@ -195,7 +195,7 @@ async def test_semantic_retry_injects_prior_error_as_hint():
             max_retries=1,
             text="x",
         )
-        await Operon(g).run(inputs={})
+        await ExecOp(g).run(inputs={})
 
     # First attempt: just the original messages.
     assert len(call_count["messages_history"][0]) == 1
@@ -223,7 +223,7 @@ async def test_retry_hint_off_does_not_inject_messages():
             retry_hint=False,
             text="x",
         )
-        await Operon(g).run(inputs={})
+        await ExecOp(g).run(inputs={})
 
     # Every attempt has the same message count as the first.
     for msgs in call_count["messages_history"]:
@@ -245,7 +245,7 @@ async def test_max_retries_zero_makes_single_attempt():
             validators={"result": ["CONFIRM", "DENY"]},
             text="test",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 1
     assert result.get("result") is None
@@ -268,7 +268,7 @@ async def test_max_retries_exhausted_surfaces_error():
             max_retries=2,
             text="test",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 3
     assert result.get("result") is None
@@ -290,7 +290,7 @@ async def test_first_try_success_no_retries():
             max_retries=3,
             text="vâng",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 1
     assert result["intent"] == "CONFIRM"
@@ -316,7 +316,7 @@ async def test_retry_twice_then_success():
             max_retries=3,
             text="vâng đúng rồi",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 3
     assert result["result"] == "CONFIRM"
@@ -342,7 +342,7 @@ async def test_refusal_via_finish_reason_no_fallback_records_error():
         g = _wf(resource="mock", prompt="X")
         # Scheduler catches the exception and stores it on state; run
         # completes but the op's ``error`` cell holds the refusal message.
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     state = result["$state"]
     err_idx = state.schema.get_index(g.full_name + ".node", "error")
@@ -392,7 +392,7 @@ async def test_semantic_failure_does_not_trigger_fallback():
             max_retries=1,
             text="x",
         )
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
 
     assert call_count["n"] == 2  # primary retried once
     assert fallback_called["n"] == 0  # fallback never touched
@@ -431,7 +431,7 @@ async def test_a_hard_failure_raises_by_default():
             parser="json",
             text="x",
         )
-        out = await Operon(g).run(inputs={})
+        out = await ExecOp(g).run(inputs={})
     assert out.get("reason") is None and "error" not in out
     assert next(iter(out["$errors"].values()))["failed"] == "timeout"
     state = out["$state"]

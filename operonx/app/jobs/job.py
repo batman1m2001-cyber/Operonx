@@ -76,12 +76,12 @@ def _compile(
     journal: Any = None,
     durability: str = "async",
 ) -> Any:
-    """A graph as a compiled Operon: an ``Operon`` as is, a ``GraphOp``
+    """A graph as a compiled ExecOp: an ``ExecOp`` as is, a ``GraphOp``
     wrapped, a module-level ``@graph`` with every parameter a run input.
     ``retry`` is the project's default op retry (``[retry]``) and
     ``journal`` its ``[durable]`` journal, taken by a graph without a door
     (a door's items come from a live connection no journal holds); an
-    ``Operon`` given as is keeps its own."""
+    ``ExecOp`` given as is keeps its own."""
     from operonx.core.engine import ExecOp, _ingress_of
     from operonx.core.ops.graph import GraphOp
 
@@ -104,7 +104,7 @@ def _compile(
             params = {p: None for p in inspect.signature(g).parameters}
         except (TypeError, ValueError):
             params = {}
-        # Named after the graph explicitly: built inside `Operon(...)` it
+        # Named after the graph explicitly: built inside `ExecOp(...)` it
         # would take its name from the code around this call. A setting, so
         # a graph parameter called `name` stays an input.
         built = g.configure(name=g.__name__)(**params)
@@ -120,7 +120,7 @@ class Job:
 
     Args:
         name: The job's name: the CLI argument and the record's folder.
-        graph: A module-level ``@graph``, a ``GraphOp``, an ``Operon``, or
+        graph: A module-level ``@graph``, a ``GraphOp``, an ``ExecOp``, or
             ``"module:attr"`` naming one. Runs once per item.
         items: What to loop over: a function returning an iterable (called
             on every run), an iterable or async iterable, a ``.jsonl``
@@ -156,7 +156,7 @@ class Job:
         steps: Instead of ``graph``: jobs to run in order, as one command.
             The first step whose run is not ``ok`` stops the rest.
         trace: Trace consumers for the runs (``[tracing]`` in operonx.toml
-            overrides it). Ignored when ``graph`` is already an ``Operon``.
+            overrides it). Ignored when ``graph`` is already an ``ExecOp``.
         keep_results: Keep each result in the record's ``results.jsonl``.
             ``False`` for results too big to keep; ``reduce`` then has
             nothing to read and is refused.
@@ -317,7 +317,7 @@ class Job:
     # -- the graph ---------------------------------------------------------
 
     def engine(self) -> Any:
-        """The compiled Operon, built once."""
+        """The compiled ExecOp, built once."""
         if self._engine is None:
             if self.steps is not None:
                 raise TypeError(f"job {self.name!r} runs steps; it has no graph")

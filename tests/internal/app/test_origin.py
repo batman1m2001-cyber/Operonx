@@ -31,7 +31,7 @@ from operonx.app.origin import (
     stamp_process,
 )
 from operonx.app.serve import MemoryTransport, ServeRunner, egress, ingress
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.core.workflow_trace import (
     WorkflowTrace,
     project_root,
@@ -100,7 +100,7 @@ def test_in_runbook_scopes_the_runbook_run_and_restores_it():
 
 async def test_a_service_run_carries_its_service():
     cap = Capture()
-    engine = Operon(shout_flow, trace=[cap])
+    engine = ExecOp(shout_flow, trace=[cap])
     spec = ServeSpec(name="shouter", kind="memory", graph="x:y", max_inflight=8)
     transport = MemoryTransport(max_inflight=8)
     runner = ServeRunner(engine, spec, transport=transport)
@@ -262,7 +262,7 @@ async def test_every_run_carries_the_process_metadata_and_its_own_ids_win(tmp_pa
     stamp_process(tmp_path, "demo")
     set_run_metadata(version="abc123def456", request_id="must-not-win")
     cap = Capture()
-    engine = Operon(shout_flow, trace=[cap])
+    engine = ExecOp(shout_flow, trace=[cap])
     handle = engine.start(inputs={}, request_id="r-1")
     await handle.collect()
     await asyncio.sleep(0.05)

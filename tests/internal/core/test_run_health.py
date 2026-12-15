@@ -18,7 +18,7 @@ import time
 
 import pytest
 
-from operonx import END, START, Operon, graph, measure, op
+from operonx import END, START, ExecOp, graph, measure, op
 from operonx.core import loop_lag
 from operonx.telemetry.consumer import Consumer
 
@@ -99,7 +99,7 @@ def blocking(x):
 
 async def test_items_queued_on_an_edge_are_reported_with_their_wait():
     capture = _Capture()
-    await Operon(backed_up, params={"n": None}, trace=[capture]).start(inputs={"n": 10}).collect()
+    await ExecOp(backed_up, params={"n": None}, trace=[capture]).start(inputs={"n": 10}).collect()
     trace = await _traced(capture)
     (edge,) = trace.metadata["backlog"]
     assert edge == "backed_up.b -> backed_up.s"
@@ -111,19 +111,19 @@ async def test_items_queued_on_an_edge_are_reported_with_their_wait():
 
 async def test_a_run_that_never_queued_reports_no_backlog():
     capture = _Capture()
-    await Operon(single, params={"x": None}, trace=[capture]).run({"x": 1})
+    await ExecOp(single, params={"x": None}, trace=[capture]).run({"x": 1})
     assert "backlog" not in (await _traced(capture)).metadata
 
 
 async def test_one_item_waiting_behind_one_running_is_not_a_backlog():
     capture = _Capture()
-    await Operon(keeping_up, params={"n": None}, trace=[capture]).start(inputs={"n": 2}).collect()
+    await ExecOp(keeping_up, params={"n": None}, trace=[capture]).start(inputs={"n": 2}).collect()
     assert "backlog" not in (await _traced(capture)).metadata
 
 
 async def test_no_loop_lag_without_a_beacon():
     capture = _Capture()
-    await Operon(blocking, params={"x": None}, trace=[capture]).run({"x": 1})
+    await ExecOp(blocking, params={"x": None}, trace=[capture]).run({"x": 1})
     assert "loop_lag_ms" not in (await _traced(capture)).metadata
 
 
@@ -131,7 +131,7 @@ async def test_a_held_loop_shows_as_loop_lag():
     loop_lag.start()
     await asyncio.sleep(loop_lag.INTERVAL_S * 2)  # a tick or two before the run
     capture = _Capture()
-    await Operon(blocking, params={"x": None}, trace=[capture]).run({"x": 1})
+    await ExecOp(blocking, params={"x": None}, trace=[capture]).run({"x": 1})
     lag = (await _traced(capture)).metadata["loop_lag_ms"]
     assert lag["max"] >= 150, lag  # the 200 ms sleep, seen by the beacon
 
@@ -155,14 +155,14 @@ def measured(n):
 
 async def test_measures_are_summarised_on_the_run():
     capture = _Capture()
-    await Operon(measured, params={"n": None}, trace=[capture]).run({"n": 100})
+    await ExecOp(measured, params={"n": None}, trace=[capture]).run({"n": 100})
     reply = (await _traced(capture)).metadata["latency_ms"]["reply"]
     assert reply == {"n": 100, "p50": 500.0, "p95": 950.0, "max": 1000.0}
 
 
 async def test_a_run_that_measured_nothing_has_no_latency():
     capture = _Capture()
-    await Operon(single, params={"x": None}, trace=[capture]).run({"x": 1})
+    await ExecOp(single, params={"x": None}, trace=[capture]).run({"x": 1})
     assert "latency_ms" not in (await _traced(capture)).metadata
 
 
@@ -189,6 +189,6 @@ async def test_a_busy_process_shows_its_cpu():
     loop_lag.start()
     await asyncio.sleep(loop_lag.INTERVAL_S * 2)
     capture = _Capture()
-    await Operon(busy, params={"x": None}, trace=[capture]).run({"x": 1})
+    await ExecOp(busy, params={"x": None}, trace=[capture]).run({"x": 1})
     cpu = (await _traced(capture)).metadata["cpu_pct"]
     assert cpu["max"] >= 60, cpu  # the spin, about one core

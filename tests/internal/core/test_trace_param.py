@@ -1,4 +1,4 @@
-"""Tests for `trace=` param on `Operon.__init__` — the V3 wiring.
+"""Tests for `trace=` param on `ExecOp.__init__` — the V3 wiring.
 
 Covers:
 * `trace=None` → no consumers, no invocation.
@@ -18,7 +18,7 @@ from typing import Any, List
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph
+from operonx.core import END, PARENT, START, ExecOp, graph
 from operonx.core.ops import op
 from operonx.core.registry import ResourceHub
 from operonx.core.workflow_trace import WorkflowTrace
@@ -41,7 +41,7 @@ def wf(a: int, b: int):
 
 
 def _mk_engine(**operon_kwargs):
-    return Operon(wf, params={"a": 0, "b": 0}, **operon_kwargs)
+    return ExecOp(wf, params={"a": 0, "b": 0}, **operon_kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +181,7 @@ def test_a_trace_key_resolves_without_importing_telemetry_first(tmp_path):
     (tmp_path / "resources.yaml").write_text("trace_local:\n  default:\n    layout: flat\n")
     script = textwrap.dedent(f"""
         import asyncio, sys
-        from operonx.core import END, START, Operon, graph, op
+        from operonx.core import END, START, ExecOp, graph, op
         from operonx.core.registry import ResourceHub
         ResourceHub.set_instance(ResourceHub.from_yaml({str(tmp_path / "resources.yaml")!r}))
         assert "operonx.telemetry" not in sys.modules
@@ -195,7 +195,7 @@ def test_a_trace_key_resolves_without_importing_telemetry_first(tmp_path):
             s = one()
             START >> s >> END
 
-        engine = Operon(g, trace="trace_local:default")
+        engine = ExecOp(g, trace="trace_local:default")
         print(type(engine._trace_consumers[0]).__name__)
     """)
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)

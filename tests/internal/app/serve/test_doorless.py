@@ -14,7 +14,7 @@ import time
 import pytest
 from starlette.testclient import TestClient
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.app import JobOp, ServiceOp, http, webhook, websocket
 from operonx.app.doors import BindError, bind_item, has_doors, serve_inputs
 from operonx.app.serve import RunRequest, current_connection, egress, ingress
@@ -457,7 +457,7 @@ def own_door_flow(item=None):
 def test_has_doors_counts_a_projects_own_ingress_op():
     assert has_doors(door_flow) and has_doors(own_door_flow)
     assert not has_doors(chat_flow)
-    assert not has_doors(Operon(sweep))
+    assert not has_doors(ExecOp(sweep))
 
 
 def test_a_job_feeds_its_item_through_a_projects_own_door(tmp_path):

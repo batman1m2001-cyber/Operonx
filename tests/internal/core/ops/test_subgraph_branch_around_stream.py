@@ -9,7 +9,7 @@ took the branch around the stream had none, so the parent's next op never
 ran and the run reported nothing.
 """
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.ops import if_
 
 
@@ -89,7 +89,7 @@ def outer_empty(xs):
 
 
 async def test_the_op_after_the_subgraph_runs_when_the_branch_skips_the_stream():
-    engine = Operon(outer, params={"xs": None})
+    engine = ExecOp(outer, params={"xs": None})
     out = await engine.run(inputs={"xs": [1, 2]})
     assert out["final"] == ["after", 10, 20]
     out = await engine.run(inputs={"xs": []})
@@ -99,5 +99,5 @@ async def test_the_op_after_the_subgraph_runs_when_the_branch_skips_the_stream()
 
 async def test_a_subgraph_whose_stream_is_empty_still_hands_on_nothing():
     """Unchanged: a generator that yields nothing has no stream, so nothing after it runs."""
-    out = await Operon(outer_empty, params={"xs": None}).run(inputs={"xs": []})
+    out = await ExecOp(outer_empty, params={"xs": None}).run(inputs={"xs": []})
     assert "seen" not in out and "$errors" not in out

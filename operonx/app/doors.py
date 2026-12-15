@@ -8,7 +8,7 @@ A graph is run in one of two shapes, and services and jobs agree on which:
   answer. A stream (a call, a socket) needs this shape.
 - **doorless** — no ingress op anywhere. The caller's data fills the
   graph's parameters by name, and the run's outputs are the answer: what
-  ``Operon.run`` returns for the same inputs, without the ``$`` keys.
+  ``ExecOp.run`` returns for the same inputs, without the ``$`` keys.
 
 One rule for both, here, so a graph served on Monday and run over a file
 on Tuesday is read the same way. Design: ``docs/DOORLESS_SERVICES_PLAN.md``.
@@ -76,7 +76,7 @@ def _label(fn: Any) -> str:
 
 
 def _graph_of(target: Any) -> Any:
-    """The ``GraphOp`` of an ``Operon``, a ``GraphOp``, or a module-level
+    """The ``GraphOp`` of an ``ExecOp``, a ``GraphOp``, or a module-level
     ``@graph`` (built with every parameter left open)."""
     graph = getattr(target, "graph", None)
     if graph is not None and hasattr(graph, "_ops"):
@@ -94,8 +94,8 @@ def _graph_of(target: Any) -> Any:
 
 def has_doors(target: Any) -> bool:
     """True when any op in the graph, at any depth, is a door that takes the
-    caller's items in (``door_of(op) == "trigger"``). Takes an ``Operon``, a ``GraphOp`` or a
-    module-level ``@graph``; the answer is kept on a compiled ``Operon``."""
+    caller's items in (``door_of(op) == "trigger"``). Takes an ``ExecOp``, a ``GraphOp`` or a
+    module-level ``@graph``; the answer is kept on a compiled ``ExecOp``."""
     cached = getattr(target, "_doors", None) if hasattr(target, "graph") else None
     if cached is not None:
         return cached
@@ -118,7 +118,7 @@ def has_doors(target: Any) -> bool:
 def sends(target: Any) -> bool:
     """True when any op in the graph, at any depth, is a ``reply`` door: the
     run answers with what it sends, not with its outputs. Takes what
-    :func:`has_doors` takes; the answer is kept on a compiled ``Operon``."""
+    :func:`has_doors` takes; the answer is kept on a compiled ``ExecOp``."""
     cached = getattr(target, "_sends", None) if hasattr(target, "graph") else None
     if cached is not None:
         return cached

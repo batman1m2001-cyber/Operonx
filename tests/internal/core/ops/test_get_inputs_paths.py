@@ -8,7 +8,7 @@ and every item of a fan-out share — so an op's body saw a different type,
 or `None` instead of a value, depending only on whether it had run before.
 """
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 from operonx.core.media import Media
 from operonx.core.states import MemoryState
 
@@ -34,7 +34,7 @@ class TestMediaUnwrap:
             u = use(blob=m["blob"].parallel())
             START >> m >> u >> END
 
-        await Operon(g).run(inputs={"n": 3})
+        await ExecOp(g).run(inputs={"n": 3})
         assert seen == ["bytes", "bytes", "bytes"]
 
     async def test_a_second_run_receives_raw_bytes_too(self):
@@ -55,7 +55,7 @@ class TestMediaUnwrap:
             p = produce()
             c = consume(audio=p["audio"])
             START >> p >> c >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         await engine.run(inputs={})
         await engine.run(inputs={})
@@ -89,7 +89,7 @@ class TestAncestorWalk:
             u = use(i=gn["i"])
             s["v"] >> u["v"]
             START >> s >> gn >> u >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         idx = engine.schema.get_index("s6.u", "v")
         assert engine.schema._pull_refs[idx] is None  # the shape under test
@@ -125,7 +125,7 @@ class TestFirstCallEqualsLaterCalls:
             s = src()
             t = target(pulled=s["a"], declared=PARENT["counter"], literal="lit")
             START >> s >> t >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
         schema = engine.schema
 
         def fresh():

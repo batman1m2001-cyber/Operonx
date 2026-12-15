@@ -13,7 +13,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Interrupt, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, Interrupt, op
 from operonx.core.ops.graph.graph_op import graph
 from operonx.core.ops.graph.task_scheduler import InterruptTargetError
 
@@ -72,13 +72,13 @@ class TestSelfAtTheRootContext:
     async def test_it_refuses_rather_than_sweeping_the_run(self):
         g, _ran = self._flat_graph()
         with pytest.raises(InterruptTargetError, match="root"):
-            await asyncio.wait_for(Operon(g).run(inputs={"n": 3}), timeout=20)
+            await asyncio.wait_for(ExecOp(g).run(inputs={"n": 3}), timeout=20)
 
     @pytest.mark.asyncio
     async def test_the_message_names_both_ways_out(self):
         g, _ran = self._flat_graph()
         with pytest.raises(InterruptTargetError) as exc:
-            await asyncio.wait_for(Operon(g).run(inputs={"n": 3}), timeout=20)
+            await asyncio.wait_for(ExecOp(g).run(inputs={"n": 3}), timeout=20)
         text = str(exc.value)
         assert "Interrupt.ALL" in text, "must name the way to end the run"
         assert "generator" in text or "iteration" in text, "and where SELF does apply"
@@ -100,7 +100,7 @@ class TestSelfAtTheRootContext:
             gd = guard(x=s["x"])
             START >> s >> gd >> END
 
-        handle = Operon(g).start(inputs={"n": 1})
+        handle = ExecOp(g).start(inputs={"n": 1})
         await asyncio.wait_for(handle.collect(), timeout=20)
         assert handle.interrupts
 
@@ -127,7 +127,7 @@ class TestSelfAtTheRootContext:
             sd >> sub
             sd >> slow >> END
 
-        handle = Operon(g).start(inputs={"n": 1})
+        handle = ExecOp(g).start(inputs={"n": 1})
         out = await asyncio.wait_for(handle.collect(), timeout=20)
         assert "slow" in out, "the parent's sibling must survive"
 
@@ -172,7 +172,7 @@ class TestInlineOpsAreSwept:
             s >> b >> END
             s >> c >> END
 
-        handle = Operon(g).start(inputs={"n": 5})
+        handle = ExecOp(g).start(inputs={"n": 5})
         await asyncio.wait_for(handle.collect(), timeout=20)
         assert ran == ["a"], f"sync ops downstream of an ALL sweep still ran: {ran}"
 
@@ -208,7 +208,7 @@ class TestTheEmittersOwnEofSurvives:
             w = work(i=s["i"])
             START >> s >> w >> END
 
-        handle = Operon(g).start(inputs={"n": 1})
+        handle = ExecOp(g).start(inputs={"n": 1})
         out = await asyncio.wait_for(handle.collect(), timeout=25)
         assert ran == [0, 1, 2, 3, 4, 5], f"items were stranded: {ran}"
         assert out.get("j") == [0, 2, 3, 4, 5]
@@ -235,7 +235,7 @@ class TestAFatalErrorDoesNotHang:
             START >> b >> END
 
         with pytest.raises(ObserveBudgetExceeded):
-            await asyncio.wait_for(Operon(g).run(inputs={"n": 1}), timeout=10)
+            await asyncio.wait_for(ExecOp(g).run(inputs={"n": 1}), timeout=10)
 
     @pytest.mark.asyncio
     async def test_a_sync_op_over_budget_still_raises(self):
@@ -250,7 +250,7 @@ class TestAFatalErrorDoesNotHang:
             START >> b >> END
 
         with pytest.raises(ObserveBudgetExceeded):
-            await asyncio.wait_for(Operon(g).run(inputs={"n": 1}), timeout=10)
+            await asyncio.wait_for(ExecOp(g).run(inputs={"n": 1}), timeout=10)
 
 
 class TestAReusedInterruptIsNotMutated:
@@ -280,7 +280,7 @@ class TestAReusedInterruptIsNotMutated:
             w = work(i=s["i"].parallel())
             START >> s >> w >> END
 
-        handle = Operon(g).start(inputs={"n": 1})
+        handle = ExecOp(g).start(inputs={"n": 1})
         await asyncio.wait_for(handle.collect(), timeout=25)
 
         targets = [e.ctx_to_cancel for e in handle.interrupts]
@@ -330,7 +330,7 @@ class TestCancelReleasesOpsParkedOnAnExternalAwait:
             START >> s >> w >> END
 
         queue: asyncio.Queue = asyncio.Queue()
-        handle = Operon(g).start(inputs={"q": queue})
+        handle = ExecOp(g).start(inputs={"q": queue})
         for i in range(3):
             queue.put_nowait(i)
         await asyncio.sleep(0.15)
@@ -364,6 +364,6 @@ class TestCancelReleasesOpsParkedOnAnExternalAwait:
             d = double(i=s["i"])
             START >> s >> d >> END
 
-        handle = Operon(g).start(inputs={"n": 5})
+        handle = ExecOp(g).start(inputs={"n": 5})
         out = await asyncio.wait_for(handle.collect(), timeout=25)
         assert out, "a normal run returned nothing"

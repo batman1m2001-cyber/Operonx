@@ -11,7 +11,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, FAILURE_TYPES, START, Operon, OpFailed, Retry, graph, op
+from operonx import END, FAILURE_TYPES, START, ExecOp, OpFailed, Retry, graph, op
 from operonx.core.exceptions import (
     EmbeddingError,
     LLMRefusalError,
@@ -196,7 +196,7 @@ def answer(order):
 
 async def test_the_handler_gets_failed():
     SEEN.clear()
-    engine = Operon(answer, params={"order": None})
+    engine = ExecOp(answer, params={"order": None})
     out = await engine.run({"order": -1})
     assert out["status"] == "sorry (transport)"
     assert SEEN == [
@@ -212,7 +212,7 @@ async def test_the_handler_gets_failed():
 
 async def test_a_handled_failure_is_still_recorded_as_handled():
     SEEN.clear()
-    engine = Operon(answer, params={"order": None})
+    engine = ExecOp(answer, params={"order": None})
     out = await engine.run({"order": 0})
     assert out["status"] == "sorry (internal)"
     assert SEEN[0]["message"] == "ValueError: order 0 does not exist"
@@ -224,7 +224,7 @@ async def test_a_handled_failure_is_still_recorded_as_handled():
 
 
 async def test_a_handled_failure_does_not_fail_a_raise_run():
-    out = await Operon(answer, params={"order": None}, errors="raise").run({"order": -1})
+    out = await ExecOp(answer, params={"order": None}, errors="raise").run({"order": -1})
     assert out["status"] == "sorry (transport)"
 
 
@@ -243,7 +243,7 @@ def answer_1_57(order):
 
 
 async def test_a_1_57_handler_without_failed_still_works():
-    engine = Operon(answer_1_57, params={"order": None})
+    engine = ExecOp(answer_1_57, params={"order": None})
     out = await engine.run({"order": -1})
     assert out["status"] == (
         f"ConnectionError: crm down in {engine.name}.look with {{'order': -1}}"
@@ -265,7 +265,7 @@ def answer_both(order):
 
 
 async def test_a_handler_may_take_error_and_failed():
-    out = await Operon(answer_both, params={"order": None}).run({"order": -1})
+    out = await ExecOp(answer_both, params={"order": None}).run({"order": -1})
     assert out["status"] == "ConnectionError: crm down / transport"
 
 
@@ -292,7 +292,7 @@ def plain(order):
 
 
 async def test_errors_record_without_a_handler_is_unchanged():
-    engine = Operon(plain, params={"order": None})
+    engine = ExecOp(plain, params={"order": None})
     handle = engine.start(inputs={"order": -1})
     out = await handle.result()
     assert "done" not in out or out["done"] is None  # what depends on it did not run
@@ -307,7 +307,7 @@ async def test_errors_record_without_a_handler_is_unchanged():
 
 
 async def test_errors_raise_without_a_handler_is_unchanged():
-    engine = Operon(plain, params={"order": None}, errors="raise")
+    engine = ExecOp(plain, params={"order": None}, errors="raise")
     with pytest.raises(OpFailed) as caught:
         await engine.run({"order": -1})
     assert caught.value.op == f"{engine.name}.f"
@@ -316,7 +316,7 @@ async def test_errors_raise_without_a_handler_is_unchanged():
 
 
 async def test_success_is_untouched():
-    engine = Operon(plain, params={"order": None})
+    engine = ExecOp(plain, params={"order": None})
     handle = engine.start(inputs={"order": 4})
     out = await handle.result()
     assert out["done"] == 4 and "$errors" not in out

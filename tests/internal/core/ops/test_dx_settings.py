@@ -8,7 +8,7 @@ import operator
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.policy import Retry
 
 pytestmark = pytest.mark.unit
@@ -26,7 +26,7 @@ def g(x):
 
 
 def test_a_keyword_the_function_takes_reaches_it():
-    out = asyncio.run(Operon(g, params={"x": None}).run({"x": 1}))
+    out = asyncio.run(ExecOp(g, params={"x": None}).run({"x": 1}))
     assert out["text"] == "order#7"
 
 
@@ -37,7 +37,7 @@ def colliding_setting(x):
 
 
 def test_configure_gives_a_colliding_setting():
-    engine = Operon(colliding_setting, params={"x": None})
+    engine = ExecOp(colliding_setting, params={"x": None})
     assert "labeller" in engine.graph._ops
     assert asyncio.run(engine.run({"x": 3}))["text"] == "order#3"
 
@@ -63,5 +63,5 @@ def final_cells(n):
 
 
 def test_cells_holds_the_final_values():
-    out = asyncio.run(Operon(final_cells, params={"n": None}).run({"n": 5}))
+    out = asyncio.run(ExecOp(final_cells, params={"n": None}).run({"n": 5}))
     assert out["$cells"] == {"seen": [5, 5]}

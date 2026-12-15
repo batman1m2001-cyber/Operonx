@@ -11,14 +11,14 @@ the basic shape of every Operonx program.
 - `>>` — wire ops in sequence.
 - `PARENT["k"]` — read an input from `engine.run(inputs={...})`.
 - `op["k"]` — read an output from a sibling op.
-- `Operon(graph)` — the engine.
+- `ExecOp(graph)` — the engine.
 - `await engine.run(...)` — execute.
 
 ## Hello world
 
 ```python
 import asyncio
-from operonx.core import Operon, GraphOp, op, START, END, PARENT
+from operonx.core import ExecOp, GraphOp, op, START, END, PARENT
 
 @op
 def greet(name: str):
@@ -34,7 +34,7 @@ async def main():
         s = shout(text=g["message"])
         START >> g >> s >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"name": "World"})
     print(result["result"])  # HELLO, WORLD!
 

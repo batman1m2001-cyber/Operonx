@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from operonx import END, START, Operon, Retry, graph, op
+from operonx import END, START, ExecOp, Retry, graph, op
 from operonx.core.policy import _RETRIED_ATTR, resource_retry, retry_call
 
 pytestmark = pytest.mark.unit
@@ -163,7 +163,7 @@ def side_by_side(x):
 
 async def test_a_call_retry_inside_an_op_gives_the_slot_back():
     LOG.clear()
-    out = await Operon(side_by_side, params={"x": None}, max_concurrency=1).run({"x": 3})
+    out = await ExecOp(side_by_side, params={"x": None}, max_concurrency=1).run({"x": 3})
     assert out["a"] == 3 and out["h"] == 3
     first, second = LOG["calls"]
     assert second - first >= 0.25
@@ -264,7 +264,7 @@ def traced(x):
 
 async def test_each_retried_call_is_on_the_node_that_sent_it():
     FAILS.clear()
-    handle = Operon(traced, params={"x": None}).start({"x": 1})
+    handle = ExecOp(traced, params={"x": None}).start({"x": 1})
     await handle.result()
     nodes = {(n.op_name, n.attempt, n.status): n for n in handle.trace.nodes}
 
@@ -314,7 +314,7 @@ def step_beside(x):
 
 async def test_a_call_retry_inside_a_child_step_gives_the_slot_back_too():
     LOG.clear()
-    handle = Operon(step_beside, params={"x": None}, max_concurrency=1).start({"x": 2})
+    handle = ExecOp(step_beside, params={"x": None}, max_concurrency=1).start({"x": 2})
     out = await handle.result()
     assert out["a"] == 2 and out["h"] == 2
     first, second = LOG["calls"]

@@ -131,12 +131,12 @@ class MemoryState:
         # trace's metadata["backlog"].
         "_edge_backlog",
         # The run's `RunPolicy` (errors="raise", the shared concurrency
-        # limiter) from `Operon.start`, or None: record and carry on, no
+        # limiter) from `ExecOp.start`, or None: record and carry on, no
         # shared limit — an op called directly, or an engine left at the
         # defaults. See operonx/core/policy.py.
         "_run_policy",
         # The run's ids and the caller's `context` (`runtime._RunInfo`), set
-        # by `Operon.start`; what `run_context()` reports. None for an op
+        # by `ExecOp.start`; what `run_context()` reports. None for an op
         # driven outside an engine run.
         "_run_info",
         # The run's journal recorder (`operonx.durable.RunRecorder`) when the

@@ -1,13 +1,11 @@
-"""`ExecOp`, the unit of execution, and `Operon`, its deprecated 1.x name;
+"""`ExecOp`, the unit of execution (its 1.x name `Operon` is gone);
 `>>` that no graph receives (``V2_SYSTEM_PLAN.md`` §2.1, §2.2)."""
 
 from __future__ import annotations
 
-import warnings
-
 import pytest
 
-from operonx.core import END, START, ExecOp, GraphOp, Operon, graph, op
+from operonx.core import END, START, ExecOp, GraphOp, graph, op
 from operonx.core import engine as engine_module
 
 pytestmark = pytest.mark.unit
@@ -29,22 +27,11 @@ async def test_an_exec_op_runs_a_graph():
     assert out["y"] == 8
 
 
-async def test_operon_is_a_deprecated_exec_op_that_warns_once(monkeypatch):
-    monkeypatch.setattr(engine_module, "_OPERON_WARNED", False)
-    with warnings.catch_warnings(record=True) as seen:
-        warnings.simplefilter("always")
-        first = Operon(flow, params={"x": None})
-        Operon(flow, params={"x": None})
-    deprecations = [w for w in seen if issubclass(w.category, DeprecationWarning)]
-    assert len(deprecations) == 1 and "ExecOp" in str(deprecations[0].message)
-    assert isinstance(first, ExecOp)
-    assert (await first.run(inputs={"x": 1}))["y"] == 2
+def test_the_1x_name_operon_is_gone():
+    import operonx
+    import operonx.core
 
-
-def test_an_engine_the_library_built_is_still_an_operon():
-    built = ExecOp(flow, params={"x": None})
-    assert isinstance(built, Operon) and type(built) is ExecOp
-    assert not isinstance(object(), Operon)
+    assert not any(hasattr(m, "Operon") for m in (operonx, operonx.core, engine_module))
 
 
 def test_rshift_with_no_graph_to_receive_it_raises():

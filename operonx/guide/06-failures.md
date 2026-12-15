@@ -8,19 +8,19 @@ all of it is declared, never written into an op body.
 | You want | Write |
 |---|---|
 | try a flaky call again | `@op(retry=Retry(max_attempts=4))` |
-| retry every op of a run, or a project | `Operon(g, retry=Retry())`, `[retry]` in `operonx.toml` |
+| retry every op of a run, or a project | `ExecOp(g, retry=Retry())`, `[retry]` in `operonx.toml` |
 | never retry this op | `@op(retry=False)` |
 | stop a call that hangs | `@op(timeout=Timeout(run=30))` |
 | do something when an op fails | `op.on_error(handler)` |
-| the failure itself, as an exception | `Operon(g, errors="raise")` |
-| at most N ops running at once | `Operon(g, max_concurrency=N)` |
+| the failure itself, as an exception | `ExecOp(g, errors="raise")` |
+| at most N ops running at once | `ExecOp(g, max_concurrency=N)` |
 
 ## `retry=` — try again, after a pause
 
 ```python
 import asyncio
 
-from operonx import END, START, Operon, Retry, graph, op
+from operonx import END, START, ExecOp, Retry, graph, op
 
 CALLS = []
 
@@ -40,7 +40,7 @@ def track(order):
 
 
 async def main():
-    handle = Operon(track, params={"order": None}).start({"order": 7})
+    handle = ExecOp(track, params={"order": None}).start({"order": 7})
     out = await handle.result()
     assert out["status"] == "shipped" and "$errors" not in out
     assert len(CALLS) == 3
@@ -89,7 +89,7 @@ errors worth it (`TRANSIENT`):
 | | op retry | call retry |
 |---|---|---|
 | runs again | the whole op | one request |
-| set with | `@op(retry=)`, `Operon(retry=)`, `[retry]` | `retry:` on the resource in `resources.yaml` |
+| set with | `@op(retry=)`, `ExecOp(retry=)`, `[retry]` | `retry:` on the resource in `resources.yaml` |
 | use it for | an op that makes one call | an op that makes many (an agent: model, tool, model) |
 
 An agent's fifth model call that hits a 429 must not run its first four
@@ -117,7 +117,7 @@ waited}` each. The studio's step panel reads it as "llm:assistant: 3 calls,
 ```python
 import asyncio
 
-from operonx import END, START, Operon, Retry, graph, op
+from operonx import END, START, ExecOp, Retry, graph, op
 
 SENT = []
 
@@ -144,7 +144,7 @@ def checkout(order):
 
 
 async def main():
-    engine = Operon(checkout, params={"order": None}, retry=Retry(max_attempts=3, initial=0.01))
+    engine = ExecOp(checkout, params={"order": None}, retry=Retry(max_attempts=3, initial=0.01))
     out = await engine.run({"order": 7})
     assert out["receipt"] == "R-42" and SENT == ["quote", "quote", "charge"]
 
@@ -153,7 +153,7 @@ asyncio.run(main())
 ```
 
 - **Precedence, narrowest first:** one use (`op(..., retry=...)`), the op
-  (`@op(retry=...)`), the engine (`Operon(g, retry=...)`), the project
+  (`@op(retry=...)`), the engine (`ExecOp(g, retry=...)`), the project
   (`[retry]`). `retry=False` at the op or one use opts out.
 - **In `operonx.toml`**, for the project's jobs and request-response
   services:
@@ -167,7 +167,7 @@ asyncio.run(main())
 
   A stream door (a websocket call) does not take it: an item already sent
   to the caller cannot be sent again. A job's own `JobOp(retry=)` is another
-  thing: it runs a failed *item* again. An `Operon` given to a job as is
+  thing: it runs a failed *item* again. An `ExecOp` given to a job as is
   keeps its own `retry=`.
 - **Only errors worth another try** are retried (`TRANSIENT`), so turning
   the default on is safe for pure code: a bug fails once, as before.
@@ -181,7 +181,7 @@ asyncio.run(main())
 import asyncio
 import time
 
-from operonx import END, START, Operon, Retry, Timeout, graph, op
+from operonx import END, START, ExecOp, Retry, Timeout, graph, op
 
 
 @op(timeout=Timeout(run=0.1))
@@ -210,14 +210,14 @@ def ask_twice(q):
 
 
 async def main():
-    engine = Operon(ask, params={"q": None})
+    engine = ExecOp(ask, params={"q": None})
     t0 = time.perf_counter()
     out = await engine.run({"q": "hi"})
     assert time.perf_counter() - t0 < 1
     assert "text" not in out  # the op failed, so reply did not run
     assert "TimeoutError" in str(out["$errors"][f"{engine.name}.lk"])
 
-    handle = Operon(ask_twice, params={"q": None}).start({"q": "hi"})
+    handle = ExecOp(ask_twice, params={"q": None}).start({"q": "hi"})
     await handle.result()
     assert len([n for n in handle.trace.nodes if n.op_name == "lk"]) == 2
 
@@ -241,7 +241,7 @@ asyncio.run(main())
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -273,7 +273,7 @@ def answer(order):
 
 
 async def main():
-    engine = Operon(answer, params={"order": None})
+    engine = ExecOp(answer, params={"order": None})
     assert (await engine.run({"order": 2}))["text"] == "> order 2 shipped"
     out = await engine.run({"order": -1})
     assert out["text"] == "> sorry, look failed (ConnectionError: crm down)"
@@ -298,7 +298,7 @@ asyncio.run(main())
 ```python
 import asyncio
 
-from operonx import END, START, OpFailed, Operon, graph, op
+from operonx import END, START, OpFailed, ExecOp, graph, op
 
 
 @op
@@ -321,7 +321,7 @@ def batch(x):
 
 
 async def main():
-    engine = Operon(batch, params={"x": None}, errors="raise")
+    engine = ExecOp(batch, params={"x": None}, errors="raise")
     try:
         await engine.run({"x": "not a number"})
     except OpFailed as failed:
@@ -349,13 +349,13 @@ asyncio.run(main())
 
 A graph's `concurrency=N` (default 64) caps that graph only, so nested
 graphs multiply: two subgraphs at `concurrency=2` run four ops at once.
-`Operon(g, max_concurrency=N)` is one cap for every op of the run, nested
+`ExecOp(g, max_concurrency=N)` is one cap for every op of the run, nested
 or not.
 
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 LIVE = {"now": 0, "max": 0}
 
@@ -396,7 +396,7 @@ def outer(m):
 
 
 async def main():
-    out = await Operon(outer(m=None, concurrency=2), max_concurrency=2).run({"m": 4})
+    out = await ExecOp(outer(m=None, concurrency=2), max_concurrency=2).run({"m": 4})
     assert len(out["r"]) == 16
     assert LIVE["max"] <= 2  # without max_concurrency: 4
 
@@ -415,7 +415,7 @@ cell that has no reducer, fail the build: the cell would keep whichever
 write lands last, which changes from run to run.
 
 ```python
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.graph.validation import GraphValidationError
 
 
@@ -452,13 +452,13 @@ def race_on_purpose(x):
 
 
 try:
-    Operon(race, params={"x": None})
+    ExecOp(race, params={"x": None})
 except GraphValidationError as e:
     assert "concurrent writers" in str(e)
 else:
     raise AssertionError("expected the build to fail")
 
-Operon(race_on_purpose, params={"x": None})
+ExecOp(race_on_purpose, params={"x": None})
 ```
 
 The fixes, in order of preference: order the writers (`a >> b`), give the

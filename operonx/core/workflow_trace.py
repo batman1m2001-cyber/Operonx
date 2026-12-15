@@ -503,7 +503,7 @@ def all_edges(
 # Engine-internal ContextVars
 # ---------------------------------------------------------------------------
 
-# `Operon.start()` sets this at the top of the run task; `BaseOp.run()`
+# `ExecOp.start()` sets this at the top of the run task; `BaseOp.run()`
 # reads it to append `OpExecution` records as ops complete. `None` means
 # no tracing installed → recording is a cheap no-op guard.
 _current_trace: ContextVar[Optional[WorkflowTrace]] = ContextVar(
@@ -518,7 +518,7 @@ _current_trace: ContextVar[Optional[WorkflowTrace]] = ContextVar(
 #
 # Some facts are true of every run a process makes: which commit of the
 # code is running, which project it belongs to. `Application.bootstrap()`
-# states them once here; `Operon.start()` merges the metadata into every
+# states them once here; `ExecOp.start()` merges the metadata into every
 # trace it creates, so a consumer — local, Langfuse, a run store — sees
 # the version without any author passing it along. The project root is
 # where consumers resolve a relative directory (``.operonx/runs``).

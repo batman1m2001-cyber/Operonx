@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from operonx import graph
-from operonx.core import END, PARENT, START, GraphOp, Operon
+from operonx.core import END, PARENT, START, ExecOp, GraphOp
 from operonx.core.ops import op
 
 pytestmark = pytest.mark.asyncio
@@ -57,7 +57,7 @@ class TestOpCacheMemory:
             step = expensive(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         # First call — cache miss
         r1 = await engine.run(inputs={"x": 5})
@@ -83,7 +83,7 @@ class TestOpCacheMemory:
             step = double(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         r1 = await engine.run(inputs={"x": 3})
         assert r1["result"] == 6
@@ -117,7 +117,7 @@ class TestOpCacheFile:
             step = compute(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         await engine.run(inputs={"x": 4})
         await engine.run(inputs={"x": 5})
 
@@ -149,11 +149,11 @@ class TestOpCacheFile:
                 START >> step >> END
             return g
 
-        assert (await Operon(build()).run(inputs={"x": 42}))["result"] == 43
+        assert (await ExecOp(build()).run(inputs={"x": 42}))["result"] == 43
         BaseOp.save_all_caches()
         BaseOp._cache_stores.clear()  # what a new process starts with
 
-        r = await Operon(build()).run(inputs={"x": 42})
+        r = await ExecOp(build()).run(inputs={"x": 42})
         assert r["result"] == 43
         assert calls == [42]  # the second run read the file
 
@@ -171,7 +171,7 @@ class TestOpCacheFile:
             step = slow(x=PARENT["x"])
             START >> step >> END
 
-        r = await Operon(g).run(inputs={"x": 42})
+        r = await ExecOp(g).run(inputs={"x": 42})
         assert r["result"] == -1
         assert "older operonx" in caplog.text
 
@@ -193,7 +193,7 @@ class TestOpCacheDecorator:
             step = cached_op(text=PARENT["text"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         await engine.run(inputs={"text": "hello"})
         assert call_count == 1
@@ -217,7 +217,7 @@ class TestOpCacheSerialize:
             step = my_op(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         config = engine.graph.serialize()
         # Find the op config by looking for the one with cache
         op_configs = [v for v in config["ops"].values() if isinstance(v, dict) and v.get("cache")]
@@ -233,7 +233,7 @@ class TestOpCacheSerialize:
             step = my_op(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         config = engine.graph.serialize()
         op_configs = [v for v in config["ops"].values() if isinstance(v, dict) and v.get("cache")]
         assert len(op_configs) == 1
@@ -248,7 +248,7 @@ class TestOpCacheSerialize:
             step = my_op(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         config = engine.graph.serialize()
         op_configs = [v for v in config["ops"].values() if isinstance(v, dict)]
         for oc in op_configs:
@@ -272,7 +272,7 @@ class TestEmbeddingLikeCache:
             step = embed(texts=PARENT["texts"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         r1 = await engine.run(inputs={"texts": ["hello", "world"]})
         assert len(r1["embeddings"]) == 2
@@ -304,7 +304,7 @@ class TestLLMLikeCache:
             step = llm_call(prompt=PARENT["prompt"], model=PARENT["model"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         r1 = await engine.run(inputs={"prompt": "What is AI?", "model": "gpt-4"})
         assert "Response to" in r1["content"]
@@ -358,9 +358,9 @@ class TestCacheKey:
     """
 
     async def test_cache_isolated_across_graphs_with_same_names(self):
-        engine = Operon(ga, params={"x": None})
+        engine = ExecOp(ga, params={"x": None})
         r1 = (await engine.run(inputs={"x": 7}))["r"]
-        engine = Operon(gb, params={"x": None})  # a different graph, same names
+        engine = ExecOp(gb, params={"x": None})  # a different graph, same names
         r2 = (await engine.run(inputs={"x": 7}))["r"]
 
         assert (r1, r2) == ("A7", "B7")
@@ -394,7 +394,7 @@ class TestCacheKey:
             step = read(t=PARENT["t"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         assert (await engine.run(inputs={"t": Celsius(1)}))["kind"] == "Celsius"
         assert (await engine.run(inputs={"t": Fahrenheit(1)}))["kind"] == "Fahrenheit"
         assert (await engine.run(inputs={"t": Celsius(1)}))["kind"] == "Celsius"
@@ -421,8 +421,8 @@ class TestCacheKey:
                 START >> s >> END
             return g
 
-        r1 = (await Operon(build(True)).run(inputs={"x": 1}))["r"]
-        r2 = (await Operon(build(False)).run(inputs={"x": 1}))["r"]
+        r1 = (await ExecOp(build(True)).run(inputs={"x": 1}))["r"]
+        r2 = (await ExecOp(build(False)).run(inputs={"x": 1}))["r"]
         assert (r1, r2) == (2, 3)
 
     async def test_unencodable_input_fails_loudly(self):
@@ -440,7 +440,7 @@ class TestCacheKey:
             step = read(t=PARENT["t"])
             START >> step >> END
 
-        out = await Operon(g).run(inputs={"t": Opaque()})
+        out = await ExecOp(g).run(inputs={"t": Opaque()})
         assert "ok" not in out
         (err,) = out["$errors"].values()
         assert "cache" in err["message"] and "Opaque" in err["message"]
@@ -461,7 +461,7 @@ class TestCacheKey:
             step = sq(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         for x in (1, 2, 1, 3, 1, 2):
             await engine.run(inputs={"x": x})
         # 1 miss, 2 miss, 1 hit (1 is now newest), 3 miss evicts 2,

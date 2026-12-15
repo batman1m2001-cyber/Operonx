@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon
+from operonx.core import END, PARENT, START, ExecOp, GraphOp
 
 # =============================================================================
 # Mock Helpers
@@ -222,7 +222,7 @@ class TestStreamingLLMInGraph:
         llm._llms = [mock_llm]
         llm._initialized = True
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         handle = engine.start(inputs={"messages": [{"role": "user", "content": "hi"}]})
         frames = []
         async for op, ctx, data in handle:
@@ -272,7 +272,7 @@ class TestStreamingLLMInGraph:
         llm._llms = [mock_llm]
         llm._initialized = True
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.run(inputs={"messages": [{"role": "user", "content": "hi"}]})
 
         # run() collects all yields — last yield (final metadata) is the output

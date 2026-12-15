@@ -13,7 +13,7 @@ import warnings
 
 import pytest
 
-from operonx import PARENT, Operon, op
+from operonx import PARENT, ExecOp, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.ops.graph._decorators import graph
 from operonx.core.ops.graph.cycle_rewrite import (
@@ -307,7 +307,7 @@ class TestSyntheticLoopTermination:
         edge source doesn't fire → outer scheduler terminates the loop."""
 
         g = cycling()
-        result = await Operon(g).run(inputs={"count": 0})
+        result = await ExecOp(g).run(inputs={"count": 0})
         state = result["$state"]
 
         count_idx = state.schema.get_index(g.full_name, "count")
@@ -337,7 +337,7 @@ class TestSyntheticLoopTermination:
         loop. It used to keep the entry's old name as its target, so the loop
         never started, nothing after it ran, and the run reported no error."""
 
-        engine = Operon(flow, params={"go": None})
+        engine = ExecOp(flow, params={"go": None})
         out = await engine.run(inputs={"go": True})
         assert "$errors" not in out
         assert out["n"] == [1, 2, 3] and out["result"] == 3
@@ -351,7 +351,7 @@ class TestSyntheticLoopTermination:
         g = infinite()
         # Would loop forever without the cap. Run should return; count should
         # equal the cap (1000 iters).
-        result = await Operon(g).run(inputs={"count": 0})
+        result = await ExecOp(g).run(inputs={"count": 0})
         state = result["$state"]
         count_idx = state.schema.get_index(g.full_name, "count")
         assert count_idx >= 0
@@ -427,7 +427,7 @@ class TestReducerAcrossIterations:
         # clobbering. We hand-cap via a counter.
 
         g = accumulate()
-        result = await Operon(g).run(inputs={"count": 0, "log": []})
+        result = await ExecOp(g).run(inputs={"count": 0, "log": []})
         state = result["$state"]
         log_idx = state.schema.get_index(g.full_name, "log")
         assert log_idx >= 0
@@ -554,7 +554,7 @@ class TestAutoSoftInteraction:
         handled by auto-soft after the SCC becomes a hidden loop body."""
 
         g = branchy()
-        result = await Operon(g).run(inputs={"count": 0})
+        result = await ExecOp(g).run(inputs={"count": 0})
         state = result["$state"]
         count_idx = state.schema.get_index(g.full_name, "count")
         assert count_idx >= 0

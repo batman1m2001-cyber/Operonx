@@ -21,7 +21,7 @@ import logging
 
 import pytest
 
-from operonx.core import END, PARENT, SCRATCH, START, Operon, graph, op
+from operonx.core import END, PARENT, SCRATCH, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.policy import OpFailed, Timeout
 from operonx.core.workflow_trace import unhandled
@@ -168,7 +168,7 @@ def _fresh():
 
 
 async def _run(g, **inputs):
-    return await asyncio.wait_for(Operon(g).run(inputs=inputs), timeout=20)
+    return await asyncio.wait_for(ExecOp(g).run(inputs=inputs), timeout=20)
 
 
 class TestWhenItRuns:
@@ -188,7 +188,7 @@ class TestWhenItRuns:
     @pytest.mark.asyncio
     async def test_under_fail_fast(self):
         with pytest.raises(OpFailed):
-            await asyncio.wait_for(Operon(failing(n=1), errors="raise").run(inputs={}), timeout=20)
+            await asyncio.wait_for(ExecOp(failing(n=1), errors="raise").run(inputs={}), timeout=20)
         assert len(SEEN) == 1
 
     @pytest.mark.asyncio
@@ -199,7 +199,7 @@ class TestWhenItRuns:
 
     @pytest.mark.asyncio
     async def test_on_cancel_and_through_repeated_cancels(self):
-        handle = Operon(endless(n=1)).start(inputs={})
+        handle = ExecOp(endless(n=1)).start(inputs={})
         await asyncio.sleep(0.1)
         task = handle._scheduler_task
         for _ in range(3):
@@ -477,7 +477,7 @@ class TestTheChain:
         assert any(k.endswith(".a") for k in out["$errors"])
 
     async def test_on_cancel(self):
-        handle = Operon(chained_endless(n=1)).start(inputs={})
+        handle = ExecOp(chained_endless(n=1)).start(inputs={})
         await asyncio.sleep(0.1)
         task = handle._scheduler_task
         handle.cancel()

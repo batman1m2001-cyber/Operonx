@@ -22,7 +22,7 @@ from operonx.app.declare import describe_service
 from operonx.app.manifest import Manifest, ServeSpec
 from operonx.app.play import SCRIPT_LIMIT, SCRIPT_MESSAGE_LIMIT, PlayCodec
 from operonx.app.serve import MemoryTransport, ServeRunner, egress, ingress
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.telemetry.consumer import Consumer
 
 
@@ -54,7 +54,7 @@ async def _serve(items, *, replay=True, query=None, bound=64, **options):
     opts.update(options)
     spec = ServeSpec(name="chat", kind="memory", graph="x:y", max_inflight=bound, options=opts)
     transport = MemoryTransport(max_inflight=bound)
-    runner = ServeRunner(Operon(echo_flow, trace=[cap]), spec, transport=transport)
+    runner = ServeRunner(ExecOp(echo_flow, trace=[cap]), spec, transport=transport)
     session = transport.open(meta={"query": query or {}})
     for item in items:
         session.feed_nowait(item)

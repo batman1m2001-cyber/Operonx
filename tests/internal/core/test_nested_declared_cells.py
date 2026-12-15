@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 
 pytestmark = pytest.mark.unit
 
@@ -60,13 +60,13 @@ def outer(word):
 
 
 async def test_standalone_reference():
-    engine = Operon(collector, params={"xs": None})
+    engine = ExecOp(collector, params={"xs": None})
     out = await engine.run(inputs={"xs": ["hello"]})
     assert out["$state"][engine.name, "xs"] == ["hello", "step saw 1"]
 
 
 async def test_nested_cell_starts_from_the_parents_value_and_is_not_doubled():
-    engine = Operon(outer, params={"word": None})
+    engine = ExecOp(outer, params={"word": None})
     out = await engine.run(inputs={"word": "hello"})
     assert "$errors" not in out
     # the next op reads exactly what the standalone run holds

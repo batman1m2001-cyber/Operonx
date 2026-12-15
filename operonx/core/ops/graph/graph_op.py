@@ -696,7 +696,7 @@ class GraphOp(BaseOp):
         PARENT refs still point at *this* outer graph, so we descend into
         synthetic-loop children when collecting refs (BUG 8 fix — otherwise
         outer.inputs silently loses the moved ops' PARENT contributions
-        and Operon.input_schema() returns an incomplete surface).
+        and ExecOp.input_schema() returns an incomplete surface).
         """
         LOGGER.debug("Graph [highlight]%s[/highlight]: building schema...", self.name)
         graph_inputs = {}

@@ -31,7 +31,7 @@ import uuid
 import wave
 from urllib.parse import urlparse
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.media import Media
 from operonx.telemetry.consumer import Consumer
 from operonx.telemetry.runs.clickhouse import ClickHouseRunStore
@@ -99,7 +99,7 @@ stores = {
 }
 
 keep = Keep()
-engine = Operon(call, params={"n": None}, trace=[keep])
+engine = ExecOp(call, params={"n": None}, trace=[keep])
 
 
 async def one():

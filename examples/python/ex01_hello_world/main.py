@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 
 
 @op
@@ -75,7 +75,7 @@ async def main() -> None:
         ("parallel", fan_out_in()),
     ]
     for label, g in runs:
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
         print(f"[{label}] {result}")
 
 

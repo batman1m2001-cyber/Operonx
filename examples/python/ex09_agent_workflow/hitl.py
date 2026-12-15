@@ -9,7 +9,7 @@ at is the approval machinery rather than a language model. Swap
 
 The harness is the part worth copying — roughly fifteen lines:
 
-    handle = Operon(agent).start(inputs=...)
+    handle = ExecOp(agent).start(inputs=...)
     bind_interrupt_bus(handle.state, sink=on_approval)
     await handle.result()
 
@@ -26,7 +26,7 @@ import sys
 
 from operonx.agents import ToolPolicy, agent_result, build_react_agent, tool
 from operonx.checkpoint import bind_interrupt_bus
-from operonx.core import Operon, op
+from operonx.core import ExecOp, op
 
 # ── Tools ───────────────────────────────────────────────────────────────
 
@@ -104,7 +104,7 @@ async def main() -> int:
         policy=ToolPolicy(default="allow", destructive="ask", readonly="allow"),
     )(messages=None)
 
-    handle = Operon(agent).start(
+    handle = ExecOp(agent).start(
         inputs={"messages": [{"role": "user", "content": "Clean up the workspace."}]}
     )
 

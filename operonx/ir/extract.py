@@ -1707,7 +1707,7 @@ def graph_specs(manifest: Manifest) -> List[GraphSpec]:
 
 def _built_graph(obj: Any) -> Any:
     """The GraphOp in *obj* when an application handed over a graph already
-    built (a job may take one, or an Operon around one), else None."""
+    built (a job may take one, or an ExecOp around one), else None."""
     from operonx.core import GraphOp
 
     if isinstance(obj, GraphOp):

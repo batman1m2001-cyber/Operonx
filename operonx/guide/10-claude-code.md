@@ -57,7 +57,7 @@ An ordinary `LLMOp`. The caller's account is not an argument of the op: wrap
 the run in `use_account`, with the id your product gives the person.
 
 ```python norun
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.providers.llms import claude_code
 from operonx.providers.ops import LLMOp
 
@@ -74,7 +74,7 @@ def draft(document):
 
 async def draft_for(user_id: str, document: str) -> str:
     with claude_code.use_account(user_id):  # this person's own sign-in, if they have one
-        out = await Operon(draft, params={"document": None}).run({"document": document})
+        out = await ExecOp(draft, params={"document": None}).run({"document": document})
     return out["content"]
 ```
 

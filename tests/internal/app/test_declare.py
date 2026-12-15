@@ -29,7 +29,7 @@ from operonx.app import (
     websocket,
 )
 from operonx.app.serve import egress, ingress
-from operonx.core import END, PARENT, START, Operon, graph
+from operonx.core import END, PARENT, START, ExecOp, graph
 from operonx.core.ops import op
 
 # -- a project, declared in Python --------------------------------------
@@ -155,7 +155,7 @@ def test_graph_refs_compile_from_the_objects():
 
     app = demo._application()
     engine = next(g for g in app.graphs if g.name == "styled[quiet]").compile()
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
 
 
 def test_the_declared_app_serves_and_runs_its_startup_hooks():

@@ -19,7 +19,7 @@ import asyncio
 import numpy as np
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.providers import EmbeddingOp, LLMOp, RerankOp
 
 DOCUMENTS = [
@@ -111,12 +111,12 @@ async def main() -> None:
 
     # 1. Basic embedding
     g = basic_embedding(texts=PARENT["texts"])
-    embed_result = await Operon(g).run(inputs={"texts": ["Xin chào!", "Operon workflow engine"]})
+    embed_result = await ExecOp(g).run(inputs={"texts": ["Xin chào!", "Operon workflow engine"]})
     print(f"[embed] vectors={len(embed_result.get('vectors', []))} returned")
 
     # 2. Pre-compute doc embeddings, then run RAG.
     precomp = basic_embedding(texts=PARENT["texts"])
-    doc_emb = await Operon(precomp).run(inputs={"texts": DOCUMENTS})
+    doc_emb = await ExecOp(precomp).run(inputs={"texts": DOCUMENTS})
     doc_vectors = doc_emb["vectors"]
 
     g = simple_rag(
@@ -124,7 +124,7 @@ async def main() -> None:
         documents=PARENT["documents"],
         doc_vectors=PARENT["doc_vectors"],
     )
-    rag_result = await Operon(g).run(
+    rag_result = await ExecOp(g).run(
         inputs={
             "query": "Thủ đô Việt Nam là gì?",
             "documents": DOCUMENTS,
@@ -136,7 +136,7 @@ async def main() -> None:
     # 3. RAG + rerank (skip cleanly if reranker not configured).
     try:
         g = rag_with_rerank(query=PARENT["query"], documents=PARENT["documents"])
-        rer_result = await Operon(g).run(
+        rer_result = await ExecOp(g).run(
             inputs={
                 "query": "Thành phố biển đẹp nhất Việt Nam?",
                 "documents": DOCUMENTS,

@@ -1,7 +1,7 @@
 """A run started inside an op body is a step of the run that op is in.
 
 An op body that runs a graph — an agent's tool, a helper graph a service
-op runs per call — starts a run of its own (``Operon(g).run(...)``,
+op runs per call — starts a run of its own (``ExecOp(g).run(...)``,
 :func:`operonx.invoke`). That run still records into its own handle's
 trace, as every run does. With :class:`NestedRun` its records also join the
 caller's trace, under the step that started it, so a trace viewer opens the
@@ -50,7 +50,7 @@ class NestedRun:
     """Forwards one nested run's records and task events into the caller's
     trace, renamed under the step that started it.
 
-    Built by ``Operon.start`` when it runs inside an op body whose trace is
+    Built by ``ExecOp.start`` when it runs inside an op body whose trace is
     live; ``record`` and ``task`` are the nested trace's listeners, and
     ``close`` writes the run's own record when it ends.
     """

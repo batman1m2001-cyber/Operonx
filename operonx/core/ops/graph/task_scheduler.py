@@ -791,7 +791,7 @@ class Scheduler:
         # Concurrency gate: limits how many async _pump tasks run simultaneously.
         # Prevents thundering herd when many stream items dispatch at once.
         _sem = asyncio.Semaphore(g.concurrency)
-        # `Operon(max_concurrency=N)`: one semaphore for the whole run, shared
+        # `ExecOp(max_concurrency=N)`: one semaphore for the whole run, shared
         # by this scheduler and every nested one. Taken by leaf ops only — a
         # subgraph holding a slot while its ops wait for one deadlocks at N=1.
         run_policy = state._run_policy

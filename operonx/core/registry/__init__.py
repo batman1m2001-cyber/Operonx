@@ -2,7 +2,7 @@
 
 Provides a centralized resource management system. Access the singleton
 via ``ResourceHub.instance()``; it is installed automatically when you
-construct an ``Operon`` engine.
+construct an ``ExecOp`` engine.
 
 Basic usage:
     from operonx.core.registry import ResourceHub

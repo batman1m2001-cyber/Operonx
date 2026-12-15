@@ -10,7 +10,7 @@ import operator
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 from operonx.core.ops.graph.validation import GraphValidationError
 
@@ -49,7 +49,7 @@ def g_par(d1, d2, allow_race=False):
 
 def test_build_rejects_concurrent_writers():
     with pytest.raises(GraphValidationError) as caught:
-        Operon(g_par, params={"d1": None, "d2": None})
+        ExecOp(g_par, params={"d1": None, "d2": None})
     text = str(caught.value)
     assert "cell 'v'" in text and "'w_fast'" in text and "'w_slow'" in text
     assert "allow_race=True" in text and "reducers=" in text
@@ -57,15 +57,15 @@ def test_build_rejects_concurrent_writers():
 
 
 async def test_allow_race_opts_out():
-    engine = Operon(g_par(d1=None, d2=None, allow_race=True))
+    engine = ExecOp(g_par(d1=None, d2=None, allow_race=True))
     out = await engine.run({"d1": 0.0, "d2": 0.01})
     assert out["final_v"] == "slow"
-    Operon(g_par(d1=None, d2=None, allow_race=["v"]))
+    ExecOp(g_par(d1=None, d2=None, allow_race=["v"]))
 
 
 def test_allow_race_names_are_checked():
     with pytest.raises(ValueError, match="undeclared"):
-        Operon(g_par(d1=None, d2=None, allow_race=["nope"]))
+        ExecOp(g_par(d1=None, d2=None, allow_race=["nope"]))
 
 
 @graph
@@ -78,7 +78,7 @@ def g(d):
 
 
 def test_ordered_writers_build():
-    Operon(g, params={"d": None})
+    ExecOp(g, params={"d": None})
 
 
 @op
@@ -108,7 +108,7 @@ def branch_arms(n):
 
 
 async def test_branch_arms_are_not_concurrent():
-    engine = Operon(branch_arms, params={"n": None})
+    engine = ExecOp(branch_arms, params={"n": None})
     assert (await engine.run({"n": 30}))["label"] == "big"
 
 
@@ -135,7 +135,7 @@ def op_and_handler(x):
 
 
 def test_an_op_and_its_error_handler_are_not_concurrent():
-    Operon(op_and_handler, params={"x": None})
+    ExecOp(op_and_handler, params={"x": None})
 
 
 @op
@@ -162,4 +162,4 @@ def loop_beside_sibling(x):
 
 def test_a_loop_racing_a_sibling_is_reported():
     with pytest.raises(GraphValidationError, match=r"'s' \(in a loop\)"):
-        Operon(loop_beside_sibling, params={"x": None})
+        ExecOp(loop_beside_sibling, params={"x": None})

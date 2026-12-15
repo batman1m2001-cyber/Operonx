@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from operonx import END, START, Operon, Retry, RunContext, Timeout, graph, op, run_context
+from operonx import END, START, ExecOp, Retry, RunContext, Timeout, graph, op, run_context
 from operonx.core.runtime import invocation_key
 
 pytestmark = pytest.mark.unit
@@ -47,7 +47,7 @@ def _clear():
 
 @pytest.mark.asyncio
 async def test_run_context_fields():
-    handle = Operon(one).start({}, trace_id="run-1", session_id="cust-7", context=Tenant("acme"))
+    handle = ExecOp(one).start({}, trace_id="run-1", session_id="cust-7", context=Tenant("acme"))
     await handle.result()
     (rc,) = SEEN
     assert isinstance(rc, RunContext)
@@ -63,7 +63,7 @@ async def test_run_context_fields():
 
 @pytest.mark.asyncio
 async def test_run_context_without_session_or_context():
-    out = await Operon(one).run({})
+    out = await ExecOp(one).run({})
     (rc,) = SEEN
     assert rc.thread_id is None, "no session_id given: the run belongs to no thread"
     assert rc.context is None
@@ -76,7 +76,7 @@ def test_run_context_outside_a_run_is_none():
 
 @pytest.mark.asyncio
 async def test_run_context_is_read_only():
-    await Operon(one).run({})
+    await ExecOp(one).run({})
     with pytest.raises(AttributeError):
         SEEN[0].attempt = 3  # type: ignore[misc]
 
@@ -102,7 +102,7 @@ def retried():
 @pytest.mark.asyncio
 async def test_idempotency_key_stable_across_retries_and_runs_differ():
     ATTEMPTS.clear()
-    engine = Operon(retried)
+    engine = ExecOp(retried)
     await engine.run({}, trace_id="r-1")
     await engine.run({}, trace_id="r-2")
     first, second = ATTEMPTS[:3], ATTEMPTS[3:]
@@ -131,7 +131,7 @@ def fan(n):
 
 @pytest.mark.asyncio
 async def test_each_fanned_out_invocation_has_its_own_key():
-    out = await Operon(fan, params={"n": None}).run({"n": 3}, trace_id="fan")
+    out = await ExecOp(fan, params={"n": None}).run({"n": 3}, trace_id="fan")
     assert sorted(out["ctx"]) == [("main", "[0]"), ("main", "[1]"), ("main", "[2]")]
     assert len(set(out["key"])) == 3
 
@@ -150,7 +150,7 @@ def timed():
 
 @pytest.mark.asyncio
 async def test_run_context_deadline():
-    out = await Operon(timed).run({})
+    out = await ExecOp(timed).run({})
     assert out["deadline"] == pytest.approx(out["now"] + 5, abs=0.5)
     assert 4.5 < out["remaining"] <= 5
 
@@ -168,7 +168,7 @@ def threaded():
 
 @pytest.mark.asyncio
 async def test_run_context_reaches_a_cpu_bound_op():
-    out = await Operon(threaded).run({})
+    out = await ExecOp(threaded).run({})
     assert out["path"] == "threaded.t"
 
 

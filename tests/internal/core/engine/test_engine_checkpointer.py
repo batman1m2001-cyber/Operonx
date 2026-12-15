@@ -15,7 +15,7 @@ import operator
 
 import pytest
 
-from operonx import PARENT, Operon
+from operonx import PARENT, ExecOp
 from operonx.checkpoint import InMemoryCheckpointer, ObserveBudgetExceeded
 from operonx.core.ops.graph.graph_op import END, START, GraphOp
 from operonx.core.ops.transform.func_op import FuncOp, op
@@ -49,12 +49,12 @@ def _simple_graph():
 
 class TestCheckpointerBinding:
     async def test_run_with_no_checkpointer_still_works(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         result = await engine.run(inputs={})
         assert result["count"] == 10
 
     async def test_run_with_checkpointer_captures_writes(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         cp = InMemoryCheckpointer()
 
         await engine.run(inputs={}, checkpointer=cp)
@@ -69,7 +69,7 @@ class TestCheckpointerBinding:
         )
 
     async def test_step_id_monotonic_across_ops(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         cp = InMemoryCheckpointer()
 
         await engine.run(inputs={}, checkpointer=cp)
@@ -79,7 +79,7 @@ class TestCheckpointerBinding:
         assert len(steps) >= 3, "at least seed, double, publish should each bump"
 
     async def test_checkpointer_detached_on_run_end(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         cp = InMemoryCheckpointer()
 
         await engine.run(inputs={}, checkpointer=cp)
@@ -117,7 +117,7 @@ class TestCheckpointerReducerInteraction:
 
             START >> a >> b >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         cp = InMemoryCheckpointer()
         await engine.run(inputs={}, checkpointer=cp)
 
@@ -141,7 +141,7 @@ class TestObservabilityFilterIntegration:
 
             START >> h >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         cp = InMemoryCheckpointer()
         await engine.run(inputs={}, checkpointer=cp)
 
@@ -167,7 +167,7 @@ class TestObservabilityFilterIntegration:
 
             START >> b >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         cp = InMemoryCheckpointer()
 
         # burst emits ≥2 events for its op (each of "a", "b"); cap=1 → raise.
@@ -180,7 +180,7 @@ class TestObservabilityFilterIntegration:
 
 class TestEngineInvokeAlias:
     async def test_invoke_matches_run(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         r1 = await engine.run(inputs={})
         r2 = await engine.invoke(inputs={})
         # $state differs; ignore. Payload should match.
@@ -195,7 +195,7 @@ class TestEngineStreamModes:
         to the graph output (PARENT/END). For a linear pipeline like
         seed→double→publish where only publish's push_ref reaches PARENT,
         that means one output frame — the shape depends on the graph."""
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         frames = []
         async for frame in engine.stream(inputs={}, mode="frames"):
             frames.append(frame)
@@ -204,7 +204,7 @@ class TestEngineStreamModes:
             assert len(f) == 3  # (op, ctx, data)
 
     async def test_stream_updates_yields_op_dict(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         seen_ops = []
         chunks = []
         async for chunk in engine.stream(inputs={}, mode="updates"):
@@ -217,7 +217,7 @@ class TestEngineStreamModes:
         assert any(op.endswith(".publish") for op in seen_ops), seen_ops
 
     async def test_stream_values_yields_snapshots(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         snapshots = []
         async for snap in engine.stream(inputs={}, mode="values"):
             snapshots.append(snap)
@@ -227,7 +227,7 @@ class TestEngineStreamModes:
         assert any(k[1] == "count" and v == 10 for k, v in final.items())
 
     async def test_stream_unknown_mode_raises(self):
-        engine = Operon(_simple_graph())
+        engine = ExecOp(_simple_graph())
         with pytest.raises(ValueError, match="valid modes"):
             async for _ in engine.stream(inputs={}, mode="bogus"):
                 pass

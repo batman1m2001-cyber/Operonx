@@ -13,7 +13,7 @@
         media: local                # local: blobs in media_dir; clickhouse: in the database
         media_dir: /data/operonx-media
 
-    Operon(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default"])
+    ExecOp(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default"])
 
 The consumer **is** a :class:`~operonx.telemetry.runs.clickhouse.ClickHouseRunStore`:
 its ``consume`` queues the run and returns, a background thread writes.

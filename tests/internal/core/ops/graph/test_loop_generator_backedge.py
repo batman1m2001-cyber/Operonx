@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 
 pytestmark = pytest.mark.unit
@@ -122,7 +122,7 @@ def collect_loop():
 class TestLoopWithGeneratorInside:
     async def _run(self, build):
         built = build()
-        result = await Operon(built).run(inputs={})
+        result = await ExecOp(built).run(inputs={})
         return built, result
 
     @pytest.mark.asyncio

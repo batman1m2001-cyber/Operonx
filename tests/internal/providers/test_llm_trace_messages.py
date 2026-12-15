@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Media, Operon
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, Media
 from operonx.core.workflow_trace import STATUS_ERROR
 from tests.internal.providers.test_extract_retry import make_mock_hub
 
@@ -45,7 +45,7 @@ async def _trace_of(responses=("ok",), **llm_kwargs):
         with GraphOp(name="g") as g:
             llm = LLMOp.of(resource="mock", **llm_kwargs)
             START >> llm >> END
-        handle = Operon(g).start(inputs={"text": "printer on fire"})
+        handle = ExecOp(g).start(inputs={"text": "printer on fire"})
         await handle.result()
     nodes = [n for n in handle.trace.nodes if n.op_name == "llm"]
     return nodes, calls

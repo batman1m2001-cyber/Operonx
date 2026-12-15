@@ -39,7 +39,7 @@ fields out of the reply and optionally retry on validation failure.
 ```python
 import asyncio
 import operonx
-from operonx.core import Operon, GraphOp, START, END, PARENT
+from operonx.core import ExecOp, GraphOp, START, END, PARENT
 from operonx.providers import LLMOp
 
 async def main():
@@ -56,7 +56,7 @@ async def main():
         )
         START >> c >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"question": "What is Python?"})
     print(result["content"])
 

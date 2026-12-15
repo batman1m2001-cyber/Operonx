@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 
 @op
@@ -54,7 +54,7 @@ async def test_collect_downstream_receives_full_list():
         agg = record(items=gen["item"].collect())
         START >> gen >> agg >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"count": 4})
 
     # record() called exactly once with the full list
@@ -74,7 +74,7 @@ async def test_collect_graph_output_is_scalar_not_list():
         agg = summarize(results=gen["item"].collect())
         START >> gen >> agg >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"count": 5})
 
     assert result["count"] == 5  # scalar 5, not [5]
@@ -104,7 +104,7 @@ async def test_collect_waits_for_source_exhaustion():
         recv = receiver(items=src["item"].collect())
         START >> src >> recv >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     await engine.run(inputs={"n": 3})
 
     # All yields must come before receiver
@@ -133,7 +133,7 @@ async def test_collect_waits_for_source_exhaustion_timing():
         recv = receiver(items=src["item"].collect())
         START >> src >> recv >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     wall_start = time.monotonic()
     result = await engine.run(inputs={"n": 3})
     elapsed = time.monotonic() - wall_start
@@ -172,7 +172,7 @@ async def test_collect_runs_once_vs_parallel_runs_per_item():
         START >> gen >> proc >> END
 
     result_par = {}
-    async for _, _, frame in Operon(g_par).start(inputs={"count": 4}):
+    async for _, _, frame in ExecOp(g_par).start(inputs={"count": 4}):
         for k, v in frame.items():
             result_par.setdefault(k, []).append(v)
 
@@ -186,7 +186,7 @@ async def test_collect_runs_once_vs_parallel_runs_per_item():
         proc2 = count_calls_collect(items=gen2["item"].collect())
         START >> gen2 >> proc2 >> END
 
-    result_col = await Operon(g_col).run(inputs={"count": 4})
+    result_col = await ExecOp(g_col).run(inputs={"count": 4})
 
     # .collect() → proc called once, result is scalar
     assert len(collect_calls) == 1
@@ -220,8 +220,8 @@ async def test_parallel_collect_same_as_collect():
         r2 = recv_par_collect(items=gen2["item"].parallel().collect())
         START >> gen2 >> r2 >> END
 
-    res1 = await Operon(g1).run(inputs={"count": 3})
-    res2 = await Operon(g2).run(inputs={"count": 3})
+    res1 = await ExecOp(g1).run(inputs={"count": 3})
+    res2 = await ExecOp(g2).run(inputs={"count": 3})
 
     # Both called exactly once with full list
     assert calls_collect == [[0, 1, 2]]
@@ -245,7 +245,7 @@ async def test_collect_after_parallel_processing():
         proc = slow_process(item=gen["item"].parallel())
         START >> gen >> proc >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     wall_start = time.monotonic()
     result = {}
     async for _, _, frame in engine.start(inputs={"count": 5}):
@@ -268,7 +268,7 @@ async def test_collect_with_summarize():
         agg = summarize(results=gen["item"].collect())
         START >> gen >> agg >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
 
     result = await engine.run(inputs={"count": 4})
     assert result["total"] == 6  # 0+1+2+3

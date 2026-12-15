@@ -12,7 +12,7 @@ import httpx
 import openai
 import pytest
 
-from operonx import END, START, TRANSIENT, Operon, Retry, graph, op
+from operonx import END, START, TRANSIENT, ExecOp, Retry, graph, op
 from operonx.providers.llms.config import LLMType, OpenAIConfig
 from operonx.providers.ops.llm import LLMOp
 from operonx.providers.triton.client import _is_transient
@@ -142,7 +142,7 @@ def sync(x):
 async def test_an_ops_retry_takes_the_projects_error():
     CALLS.clear()
     TRANSIENT.also(Throttled)
-    out = await Operon(sync, params={"x": None}, retry=Retry(initial=0.001)).run({"x": 2})
+    out = await ExecOp(sync, params={"x": None}, retry=Retry(initial=0.001)).run({"x": 2})
     assert out["y"] == 2 and len(CALLS) == 2
 
 

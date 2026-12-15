@@ -10,7 +10,7 @@ clear, consistent conventions for building scalable async workflows.
 
 Example::
 
-    from operonx import Operon, GraphOp, START, END, PARENT, op
+    from operonx import ExecOp, GraphOp, START, END, PARENT, op
 
     @op
     def double(x: int):
@@ -20,7 +20,7 @@ Example::
         step = double(x=PARENT["input"])
         START >> step >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"input": 5})
 
 Sub-namespaces:
@@ -54,7 +54,6 @@ from operonx.core import (
     GraphOp,
     Interrupt,
     InterruptOp,
-    Operon,
     OpFailed,
     Retry,
     RunContext,
@@ -145,7 +144,6 @@ def _load_env_into_bootstrap() -> None:
 __all__ = [
     # Engine
     "ExecOp",
-    "Operon",
     # Core op types
     "GraphOp",
     "BranchOp",

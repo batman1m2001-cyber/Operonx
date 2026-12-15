@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 from operonx.core.exceptions import LLMRefusalError
 from operonx.providers.ops import EmbeddingOp, LLMOp
 
@@ -89,7 +89,7 @@ def _run(llms, *, handler=True, **op_kwargs):
                 h = on_fail()
                 ex.on_error(h)
                 h >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
         out = asyncio.run(engine.run(inputs={"text": "ticket"}))
     return out, f"{engine.name}.ex"
 
@@ -248,7 +248,7 @@ def test_embedding_failure_through_the_wrapped_cause(error, expected):
         e.on_error(h)
         h >> END
     e.backend, e._initialized = _Backend(error), True
-    engine = Operon(g)
+    engine = ExecOp(g)
     out = asyncio.run(engine.run(inputs={"texts": ["a", "b"]}))
     assert out["handled"] == expected
     (failed,) = SEEN

@@ -9,7 +9,7 @@ import warnings
 
 import pytest
 
-from operonx import PARENT, Operon, op
+from operonx import PARENT, ExecOp, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.ops.graph._decorators import graph
 from operonx.core.ops.graph.graph_op import END, START, GraphOp
@@ -54,7 +54,7 @@ class TestBug1BranchAwareTermination:
 
     async def test_compact_self_loop_via_branch_terminates(self):
         g = selfloop()
-        result = await Operon(g).run(inputs={"count": 0})
+        result = await ExecOp(g).run(inputs={"count": 0})
         state = result["$state"]
         count_idx = state.schema.get_index(g.full_name, "count")
         assert state._cells[count_idx][("main",)] == 3
@@ -64,7 +64,7 @@ class TestBug1BranchAwareTermination:
         loop targets), only the chosen one should count as a back-edge fire."""
 
         g = two_backs()
-        result = await Operon(g).run(inputs={"count": 0})
+        result = await ExecOp(g).run(inputs={"count": 0})
         state = result["$state"]
         count_idx = state.schema.get_index(g.full_name, "count")
         assert state._cells[count_idx][("main",)] == 4
@@ -103,7 +103,7 @@ class TestBug2E3MultiExitBranch:
 
     async def test_branch_candidate_pointing_outside_scc_is_legal(self):
         g = multi_exit()
-        result = await Operon(g).run(inputs={"count": 0})
+        result = await ExecOp(g).run(inputs={"count": 0})
         state = result["$state"]
         count_idx = state.schema.get_index(g.full_name, "count")
         assert state._cells[count_idx][("main",)] == 3
@@ -286,7 +286,7 @@ class TestHazardNestedSyntheticCtxNamespace:
 
     async def test_nested_synthetic_loops_produce_unique_ctxs(self):
         g = outer_g()
-        result = await Operon(g).run(inputs={"o": 0, "i": 0})
+        result = await ExecOp(g).run(inputs={"o": 0, "i": 0})
         state = result["$state"]
 
         # Iterate every end_time cell for inner-graph ops — every ctx must

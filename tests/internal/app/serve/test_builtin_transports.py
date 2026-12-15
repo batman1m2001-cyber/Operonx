@@ -11,7 +11,7 @@ from operonx.app import ServiceOp, http, operon
 from operonx.app.manifest import ServeSpec
 from operonx.app.serve import egress, ingress
 from operonx.app.serve.app import build_app, engine_for
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 starlette = pytest.importorskip("starlette")
@@ -57,9 +57,9 @@ def failing_pipeline():
     START >> src >> x >> out >> END
 
 
-ENGINE = Operon(loud_pipeline)
-SILENT = Operon(silent_pipeline)
-FAILING = Operon(failing_pipeline)
+ENGINE = ExecOp(loud_pipeline)
+SILENT = ExecOp(silent_pipeline)
+FAILING = ExecOp(failing_pipeline)
 
 
 def _spec(**kw) -> ServeSpec:
@@ -161,4 +161,4 @@ def test_engine_for_declares_every_graph_parameter_as_an_input():
     parameters are declared rather than discovered at the first call.
     """
     spec = _spec(graph="tests.internal.app.serve.test_builtin_transports:loud_pipeline")
-    assert isinstance(engine_for(spec), Operon)
+    assert isinstance(engine_for(spec), ExecOp)

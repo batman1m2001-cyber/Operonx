@@ -9,7 +9,7 @@ tag arrived in the result as a key no graph declares, holding an object
 
 import json
 
-from operonx.core import END, PARENT, START, GraphOp, Interrupt, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, Interrupt, op
 
 
 @op
@@ -33,13 +33,13 @@ def _graph():
 
 
 async def test_run_payload_has_only_the_graph_outputs():
-    out = await Operon(_graph()).run(inputs={"x": "hi"})
+    out = await ExecOp(_graph()).run(inputs={"x": "hi"})
     assert set(out) == {"echo", "$state"}
     json.dumps({k: v for k, v in out.items() if k != "$state"})
 
 
 async def test_collect_and_result_leave_it_out_and_interrupts_keeps_it():
-    engine = Operon(_graph())
+    engine = ExecOp(_graph())
 
     handle = engine.start(inputs={"x": "hi"})
     assert await handle.collect() == {"echo": ["hi"]}

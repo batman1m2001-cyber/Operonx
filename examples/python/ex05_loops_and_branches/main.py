@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 
 # ── Generator ops (yield-based iteration) ───────────────────────────────
@@ -202,7 +202,7 @@ async def main() -> None:
         ("branch", branch(score=PARENT["score"]), {"score": 95}),
     ]
     for label, g, inputs in runs:
-        result = await Operon(g).run(inputs=inputs)
+        result = await ExecOp(g).run(inputs=inputs)
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[{label}] {content}")
 

@@ -1,14 +1,14 @@
 # 1. Op types
 
 An **op** is one step. You write ops, wire them inside a `@graph`, and run
-the graph with `Operon`. Every example below is a complete script.
+the graph with `ExecOp`. Every example below is a complete script.
 
 ## `@op` — a Python function as an op
 
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -30,7 +30,7 @@ def calc(a):
 
 
 async def main():
-    out = await Operon(calc, params={"a": None}).run(inputs={"a": 2})
+    out = await ExecOp(calc, params={"a": None}).run(inputs={"a": 2})
     assert out["doubled"] == 6
 
 
@@ -58,7 +58,7 @@ ops downstream of it once. See [control flow](03-control-flow.md#streaming).
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -80,7 +80,7 @@ def flow(text):
 
 
 async def main():
-    out = await Operon(flow, params={"text": None}).run(inputs={"text": "hi there"})
+    out = await ExecOp(flow, params={"text": None}).run(inputs={"text": "hi there"})
     assert out["loud"] == ["HI", "THERE"]  # one value per item: a list
 
 
@@ -471,7 +471,7 @@ calling it inside another graph makes it a sub-graph op.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -498,9 +498,9 @@ def outer(n):
 
 
 async def main():
-    engine = Operon(outer, params={"n": None})  # None: `n` is a runtime input
+    engine = ExecOp(outer, params={"n": None})  # None: `n` is a runtime input
     assert (await engine.run(inputs={"n": 5}))["text"] == "= 10"
-    fixed = Operon(outer, params={"n": 7})  # a value: baked in at build time
+    fixed = ExecOp(outer, params={"n": 7})  # a value: baked in at build time
     assert (await fixed.run(inputs={}))["text"] == "= 14"
 
 
@@ -543,7 +543,7 @@ llm:assistant:
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.providers.ops import LLMOp
 
 
@@ -569,10 +569,10 @@ def classify(message):
 
 
 async def main():
-    operonx.bootstrap(resources="resources.yaml")  # before any Operon() that uses a model
-    out = await Operon(answer, params={"question": None}).run(inputs={"question": "Hello?"})
+    operonx.bootstrap(resources="resources.yaml")  # before any ExecOp() that uses a model
+    out = await ExecOp(answer, params={"question": None}).run(inputs={"question": "Hello?"})
     assert out["content"]  # also: usage, cost_usd, finish_reason, model_used
-    out = await Operon(classify, params={"message": None}).run(
+    out = await ExecOp(classify, params={"message": None}).run(
         inputs={"message": "I want my money back"}
     )
     assert out["intent"] == "refund"  # a reply that does not parse fails the op
@@ -647,7 +647,7 @@ A prompt that matters is an object in the project's `prompts/`, with an id
 import asyncio
 from pathlib import Path
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.prompts import prompt
 from operonx.providers.ops import LLMOp
 from operonx.testing import fake_model
@@ -685,7 +685,7 @@ def intake(customer, team, days, message):
 
 async def main():
     params = {"customer": None, "team": None, "days": None, "message": None}
-    handle = Operon(intake, params=params).start(
+    handle = ExecOp(intake, params=params).start(
         {"customer": "Lan", "team": "billing", "days": 30, "message": "money back please"}
     )
     await handle.result()
@@ -778,7 +778,7 @@ operonx-agents guide (`.operonx/guide/agents/` once it is installed). The older 
 ```python
 import asyncio
 
-from operonx import END, START, EmitOp, Operon, graph, op
+from operonx import END, START, EmitOp, ExecOp, graph, op
 
 
 @op
@@ -795,7 +795,7 @@ def progress(n):
 
 
 async def main():
-    engine = Operon(progress, params={"n": None})
+    engine = ExecOp(progress, params={"n": None})
     seen = [e.payload async for e in engine.stream({"n": 4}, mode="custom", channels=["progress"])]
     assert seen == ["doubled 4"]
 
@@ -806,7 +806,7 @@ asyncio.run(main())
 ```python
 import asyncio
 
-from operonx import END, START, InterruptOp, Operon, graph, op
+from operonx import END, START, InterruptOp, ExecOp, graph, op
 
 
 @op
@@ -828,7 +828,7 @@ def guarded(x):
 
 
 async def main():
-    engine = Operon(guarded, params={"x": None})
+    engine = ExecOp(guarded, params={"x": None})
     async for event in engine.stream({"x": 3}, mode="interrupts"):
         assert event.payload == "delete 3 rows"
         assert event.resume("yes")  # False if the op was no longer waiting
@@ -865,7 +865,7 @@ vector:docs:                # vector_store: until 1.57, still read
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.providers.ops import VectorDeleteOp, VectorSearchOp, VectorUpsertOp
 
 
@@ -880,7 +880,7 @@ def sync(ids, vectors, removed, query):
 async def main():
     operonx.bootstrap(resources="resources.yaml")
     params = {"ids": None, "vectors": None, "removed": None, "query": None}
-    out = await Operon(sync, params=params).run(
+    out = await ExecOp(sync, params=params).run(
         inputs={
             "ids": [1, 2, 3],
             "vectors": [[1, 0, 0], [0.9, 0.1, 0], [0, 1, 0]],
@@ -923,7 +923,7 @@ decide:jev:
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.providers.decisions import verdict
 from operonx.providers.ops import DecisionOp
 
@@ -952,7 +952,7 @@ def triage(message):
 
 async def main():
     operonx.bootstrap(resources="resources.yaml")
-    out = await Operon(triage, params={"message": None}).run(inputs={"message": "Money back, now!"})
+    out = await ExecOp(triage, params={"message": None}).run(inputs={"message": "Money back, now!"})
     assert out["refund"] is True
 
 

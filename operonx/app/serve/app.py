@@ -58,7 +58,7 @@ def compile_graph(
     durable: Any = None,
     where: str = "graph",
 ) -> Any:
-    """An ``Operon`` from a ``module:attr`` entry point, the way anything
+    """An ``ExecOp`` from a ``module:attr`` entry point, the way anything
     declared in the manifest is compiled.
 
     Every parameter of the graph factory becomes a runtime input port. A
@@ -86,7 +86,7 @@ def compile_graph(
                 "parameters, not built inside a function (operonx guide 05)."
             )
         bound = _resolve_bind(bind, where)
-    # `Operon(...)` on something that is not a graph fails as
+    # `ExecOp(...)` on something that is not a graph fails as
     # `AttributeError: 'str' object has no attribute 'name'`, which names
     # neither the manifest entry nor what was actually wrong.
     if not hasattr(graph_fn, "name") and not callable(graph_fn):
@@ -120,7 +120,7 @@ def compile_graph(
         kwargs["retry"] = retry
 
     if getattr(graph_fn, "_operonx_graph", False):
-        # Named after the graph, explicitly: built inside `Operon(...)` it
+        # Named after the graph, explicitly: built inside `ExecOp(...)` it
         # took the name of the local below, and every service run was
         # called `engine`.
         # (`configure`, so a graph with an input called `name` still gets it)
@@ -344,7 +344,7 @@ def build_app(
     # its own engine, runner and runs, filed under `<name>.resume`.
     specs = tuple(x for spec in specs for x in (spec, spec.resume_spec()) if x is not None)
     # before any engine is compiled: a missing sink named with the level
-    # that chose it, not a KeyError from inside the first `Operon(...)`
+    # that chose it, not a KeyError from inside the first `ExecOp(...)`
     check_sinks("serve", specs)
     check_transient()
     engines = dict(engines or {})

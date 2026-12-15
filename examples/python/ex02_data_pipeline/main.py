@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 
 SAMPLE_TEXT = (
     "        Trí tuệ nhân tạo   đang thay đổi   cách chúng ta sống\n"
@@ -102,7 +102,7 @@ async def main() -> None:
         ("text", text_pipeline(text=SAMPLE_TEXT)),
     ]
     for label, g in runs:
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
         print(f"[{label}] {result}")
 
 

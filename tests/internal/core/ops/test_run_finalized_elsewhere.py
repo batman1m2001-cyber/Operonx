@@ -13,7 +13,7 @@ different Context`` to the loop's exception handler, and the rest of the
 import asyncio
 import gc
 
-from operonx import END, START, GraphOp, Operon, op
+from operonx import END, START, ExecOp, GraphOp, op
 from operonx.core.runtime import _current_frame
 
 
@@ -45,7 +45,7 @@ async def test_generator_closed_by_the_finalizer_reports_nothing():
             w = stuck(i=s["i"].sequential(max_pending=2))
             START >> s >> w >> END
 
-        handle = Operon(g).start(inputs={})
+        handle = ExecOp(g).start(inputs={})
         await asyncio.sleep(0.1)  # the producer is parked after its 3rd yield
         handle.cancel()
         await asyncio.wait_for(released.wait(), timeout=5)

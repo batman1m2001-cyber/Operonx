@@ -20,7 +20,7 @@ from operonx.app import Application, ManifestError, ServiceOp, http
 from operonx.app.manifest import Manifest, ServeSpec
 from operonx.app.serve import MemoryTransport, RunRequest, ServeRunner, egress, ingress
 from operonx.app.serve.app import compile_graph
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 # -- the manifest --------------------------------------------------------
@@ -81,10 +81,10 @@ def build(style, suffix: str):
 
 def test_compile_graph_loads_entry_point_values_and_keeps_literals():
     engine = compile_graph(f"{ME}:styled", bind={"style": f"{ME}:LOUD", "suffix": "!"})
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
     # a value that does not read as module:attr is a literal
     engine = compile_graph(f"{ME}:styled", bind={"style": f"{ME}:QUIET", "suffix": "a:b:c"})
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
 
 
 def test_a_graph_factory_is_refused_naming_the_rule():
@@ -94,7 +94,7 @@ def test_a_graph_factory_is_refused_naming_the_rule():
 
 def test_a_graph_binds_its_own_parameters():
     engine = compile_graph(f"{ME}:styled", bind={"style": f"{ME}:LOUD", "suffix": "!"})
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
 
 
 def test_binding_a_parameter_the_graph_does_not_have_says_so():
@@ -177,7 +177,7 @@ def test_src_roots_go_on_sys_path_and_variants_are_graphs(project):
     app.bootstrap()
     assert str(root / "src") in sys.path
     engine = next(g for g in app.graphs if g.name == "pipeline[quiet]").compile()
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
 
 
 def test_one_door_serves_every_variant(project):

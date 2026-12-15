@@ -11,7 +11,7 @@ keys.
 `engine.run(...)` accumulates yielded frames into lists. The streaming
 `engine.start(...)` real-time delivery path is covered in the
 streaming docs; this demo exercises the generator scheduler plumbing
-itself. Add a `LangfuseTracer` (or any tracer) at `Operon(g, tracer=...)`
+itself. Add a `LangfuseTracer` (or any tracer) at `ExecOp(g, tracer=...)`
 to see frame-by-frame spans.
 
 ## Project layout

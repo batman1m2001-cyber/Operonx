@@ -5,7 +5,7 @@ pages is a complete program, and the operonx test suite runs each one
 against the version this guide ships with (`operonx --version`).
 
 operonx is an async graph engine. You write **ops** (Python functions), wire
-them into a **graph**, and run it with **`Operon`**. The same graph runs as
+them into a **graph**, and run it with **`ExecOp`**. The same graph runs as
 a **JobOp** over a batch of items or as a **ServiceOp** behind HTTP or a
 websocket, and the project is one **`@operon`** function in which a
 product's jobs and services are made.
@@ -88,7 +88,7 @@ the lines to add. `--force` overwrites.
 ## Imports
 
 ```python
-from operonx import END, PARENT, SCRATCH, START, EmitOp, InterruptOp, Operon, bootstrap, graph, op
+from operonx import END, PARENT, SCRATCH, START, EmitOp, InterruptOp, ExecOp, bootstrap, graph, op
 from operonx import OpFailed, Retry, Timeout  # failure policies (page 6)
 from operonx import TaskFailed, TaskFinished, TaskStarted, child, run_context  # page 8
 from operonx.app import Application, Eval, JobOp, ServiceOp, operon  # the project (page 2)
@@ -113,7 +113,7 @@ from operonx.providers.ops import (
 2. **`a >> b` orders; `b(x=a["y"])` only reads.** Always draw the edge; a
    read nothing orders fails the build.
 3. **A graph parameter is a runtime input only with
-   `Operon(g, params={"x": None})`** — and inside the body it already is
+   `ExecOp(g, params={"x": None})`** — and inside the body it already is
    `PARENT["x"]`: use it by name, never `PARENT["x"]` beside it.
 4. **An op that raises does not raise.** Its outputs are just missing;
    the run's result has `"$errors"` naming it. `retry=`, `timeout=`,

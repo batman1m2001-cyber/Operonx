@@ -1,4 +1,4 @@
-"""``Operon(g, errors="raise")``: the first op failure ends the run.
+"""``ExecOp(g, errors="raise")``: the first op failure ends the run.
 
 R1 in docs/roadmap/ROADMAP.md, row 7 of track2_langgraph_gap.md. The default
 stays ``errors="record"`` — a live session must outlive one failing op — but
@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, OpFailed, Retry, Timeout, graph, op
+from operonx import END, PARENT, START, ExecOp, OpFailed, Retry, Timeout, graph, op
 from operonx.core.ops import if_
 
 SEEN = {"slow_done": 0, "after": 0}
@@ -45,7 +45,7 @@ def fan(x):
 
 async def test_errors_raise_mode_cancels_siblings():
     SEEN["slow_done"] = 0
-    engine = Operon(fan, params={"x": None}, errors="raise")
+    engine = ExecOp(fan, params={"x": None}, errors="raise")
     t0 = time.perf_counter()
     with pytest.raises(OpFailed) as caught:
         await engine.run({"x": 3})
@@ -63,7 +63,7 @@ async def test_errors_raise_mode_cancels_siblings():
 
 async def test_errors_record_is_the_default():
     SEEN["slow_done"] = 0
-    out = await Operon(fan, params={"x": None}).run({"x": 3})
+    out = await ExecOp(fan, params={"x": None}).run({"x": 3})
     assert out["s"] == 3
     assert "cannot use 3" in str(out["$errors"])
     assert SEEN["slow_done"] == 1
@@ -84,7 +84,7 @@ def g(x):
 async def test_errors_raise_from_an_inline_op():
     SEEN["after"] = 0
     with pytest.raises(OpFailed, match="missing"):
-        await Operon(g, params={"x": None}, errors="raise").run({"x": 1})
+        await ExecOp(g, params={"x": None}, errors="raise").run({"x": 1})
     assert SEEN["after"] == 0
 
 
@@ -104,7 +104,7 @@ def outer(x):
 
 async def test_errors_raise_inside_subgraph():
     SEEN["slow_done"] = 0
-    engine = Operon(outer, params={"x": None}, errors="raise")
+    engine = ExecOp(outer, params={"x": None}, errors="raise")
     with pytest.raises(OpFailed) as caught:
         await engine.run({"x": 1})
     assert caught.value.op == f"{engine.name}.sub.b"
@@ -131,12 +131,12 @@ def down_graph(x):
 async def test_errors_raise_after_the_last_retry():
     DOWN_CALLS.clear()
     with pytest.raises(OpFailed, match="refused"):
-        await Operon(down_graph, params={"x": None}, errors="raise").run({"x": 1})
+        await ExecOp(down_graph, params={"x": None}, errors="raise").run({"x": 1})
     assert len(DOWN_CALLS) == 3
 
 
 async def test_errors_raise_through_stream_and_handle():
-    engine = Operon(fan, params={"x": None}, errors="raise")
+    engine = ExecOp(fan, params={"x": None}, errors="raise")
     with pytest.raises(OpFailed):
         async for _ in engine.stream({"x": 1}, mode="updates"):
             pass
@@ -161,12 +161,12 @@ def spin():
 
 async def test_errors_raise_on_loop_limit():
     with pytest.raises(OpFailed, match="LoopLimitExceeded"):
-        await Operon(spin, errors="raise").run({})
+        await ExecOp(spin, errors="raise").run({})
 
 
 def test_errors_mode_is_checked():
     with pytest.raises(ValueError, match="'record' or 'raise'"):
-        Operon(fan, params={"x": None}, errors="ignore")
+        ExecOp(fan, params={"x": None}, errors="ignore")
 
 
 @op
@@ -188,7 +188,7 @@ def timed_out_subgraph(x):
 
 
 async def test_errors_raise_on_a_subgraph_timeout():
-    engine = Operon(timed_out_subgraph, params={"x": None}, errors="raise")
+    engine = ExecOp(timed_out_subgraph, params={"x": None}, errors="raise")
     with pytest.raises(OpFailed) as caught:
         await engine.run({"x": 1})
     assert caught.value.op == f"{engine.name}.sub"

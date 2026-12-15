@@ -8,7 +8,7 @@ engine paying for a second clock read per op.
 import asyncio
 import time
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.workflow_trace import WorkflowTrace
 
 #: How wrong a `time.time()` bound is allowed to be — its own resolution.
@@ -45,7 +45,7 @@ def flow(n):
 
 
 def test_trace_is_anchored_to_wall_time_and_records_convert():
-    engine = Operon(flow, params={"n": 3})
+    engine = ExecOp(flow, params={"n": 3})
     before = time.time()
 
     async def run():
@@ -82,7 +82,7 @@ def test_local_consumer_writes_wall_time(tmp_path):
 
     from operonx.telemetry.consumers.local import LocalConsumer
 
-    engine = Operon(
+    engine = ExecOp(
         flow, params={"n": 2}, trace=LocalConsumer(config={"root": str(tmp_path), "layout": "flat"})
     )
     before = time.time()

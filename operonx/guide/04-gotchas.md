@@ -18,7 +18,7 @@ in the trace and the op's `error` cell.
 ```python
 import asyncio
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 
 
 @op
@@ -33,7 +33,7 @@ def flow():
 
 
 async def main():
-    engine = Operon(flow)
+    engine = ExecOp(flow)
     out = await engine.run(inputs={"x": "not a number"})
     assert "n" not in out  # no exception: the output is just missing
     error = out["$errors"][f"{engine.name}.p"]
@@ -66,7 +66,7 @@ up at run time has no known keys, and its values are dropped.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -89,8 +89,8 @@ def fixed():
 
 
 async def main():
-    assert "total" not in await Operon(silent).run(inputs={})
-    assert (await Operon(fixed).run(inputs={}))["total"] == 3
+    assert "total" not in await ExecOp(silent).run(inputs={})
+    assert (await ExecOp(fixed).run(inputs={}))["total"] == 3
 
 
 asyncio.run(main())
@@ -111,7 +111,7 @@ parameter default when the key never arrives.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.ops.graph import GraphValidationError
 
 
@@ -141,11 +141,11 @@ def optional(x):
 
 async def main():
     try:
-        Operon(typo, params={"x": None})
+        ExecOp(typo, params={"x": None})
         raise AssertionError("expected a build error")
     except GraphValidationError as e:
         assert "did you mean 'total'?" in str(e)
-    out = await Operon(optional, params={"x": None}).run(inputs={"x": 1})
+    out = await ExecOp(optional, params={"x": None}).run(inputs={"x": 1})
     assert out["text"] == "total=2 note=none"
 
 
@@ -161,7 +161,7 @@ the value or its default depending on timing. Draw the edge.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.ops.graph.validation import GraphValidationError
 
 
@@ -193,12 +193,12 @@ def with_edge():
 
 async def main():
     try:
-        Operon(no_edge)
+        ExecOp(no_edge)
     except GraphValidationError as e:
         assert "START >> a >> b" in str(e)  # the message names the edge to draw
     else:
         raise AssertionError("expected the build to fail")
-    assert (await Operon(with_edge).run(inputs={}))["z"] == 2
+    assert (await ExecOp(with_edge).run(inputs={}))["z"] == 2
 
 
 asyncio.run(main())
@@ -220,7 +220,7 @@ they raise a `TypeError` when the graph is built. Use `&`, `|`, `~`.
 ```python
 import asyncio
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 
 
@@ -256,8 +256,8 @@ async def main():
         raise AssertionError("expected a TypeError")
     except TypeError as e:
         assert "&" in str(e)  # the message names the operators to use
-    assert (await Operon(with_amp).run(inputs={"a": 5, "b": 2}))["r"] == "no"
-    assert (await Operon(with_amp).run(inputs={"a": 1, "b": 2}))["r"] == "yes"
+    assert (await ExecOp(with_amp).run(inputs={"a": 5, "b": 2}))["r"] == "no"
+    assert (await ExecOp(with_amp).run(inputs={"a": 1, "b": 2}))["r"] == "yes"
 
 
 asyncio.run(main())
@@ -272,7 +272,7 @@ a default.
 ```python
 import asyncio
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 
 
 @op
@@ -293,7 +293,7 @@ def flow():
 
 
 async def main():
-    assert (await Operon(flow).run(inputs={"key": "missing"}))["text"] == "(none)"
+    assert (await ExecOp(flow).run(inputs={"key": "missing"}))["text"] == "(none)"
 
 
 asyncio.run(main())
@@ -322,7 +322,7 @@ llm:assistant:
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core.exceptions import PromptError
 from operonx.providers.ops import LLMOp
 
@@ -344,11 +344,11 @@ def right(q):
 async def main():
     operonx.bootstrap(resources="resources.yaml")
     try:
-        Operon(wrong, params={"q": None})
+        ExecOp(wrong, params={"q": None})
         raise AssertionError("expected PromptError")
     except PromptError as e:
         assert "{user}" in str(e)  # names the placeholder and suggests {user_prompt}
-    assert (await Operon(right, params={"q": None}).run(inputs={"q": "hi"}))["content"]
+    assert (await ExecOp(right, params={"q": None}).run(inputs={"q": "hi"}))["content"]
 
 
 asyncio.run(main())
@@ -358,7 +358,7 @@ asyncio.run(main())
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.providers.ops import LLMOp
 
 PROMPT = "Give the intent of: {message}. Reply as <intent>...</intent>"
@@ -392,11 +392,11 @@ async def main():
     operonx.bootstrap(resources="resources.yaml")
     params = {"message": None, "allowed": None}
     try:
-        Operon(wrong, params=params)
+        ExecOp(wrong, params=params)
         raise AssertionError("expected TypeError")
     except TypeError as e:
         assert "validators" in str(e)
-    out = await Operon(right, params=params).run(
+    out = await ExecOp(right, params=params).run(
         inputs={"message": "I want my money back", "allowed": ["refund", "cancel"]}
     )
     assert out["intent"] == "refund"
@@ -409,8 +409,8 @@ asyncio.run(main())
 
 An op or graph is named after the variable it is assigned to; an engine's
 root graph after the variable holding the engine. Not assigned to a plain
-variable (`self.engine = Operon(greet)`, `out = await
-Operon(greet).run()`), a `@graph` is named after its function. Jobs and
+variable (`self.engine = ExecOp(greet)`, `out = await
+ExecOp(greet).run()`), a `@graph` is named after its function. Jobs and
 services name their runs after the graph's function. State keys and trace
 names follow, so renaming a variable renames them. Pin names that other
 code reads.
@@ -431,7 +431,7 @@ back to their function names), on every Python version. Write
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -446,11 +446,11 @@ def greet():
 
 
 async def main():
-    engine = Operon(greet)
+    engine = ExecOp(greet)
     assert engine.name == "engine"  # not "greet"
-    pinned = Operon(greet(name="greet"))
+    pinned = ExecOp(greet(name="greet"))
     assert pinned.name == "greet"
-    engines = {"greet": Operon(greet)}  # no plain variable: the function's name
+    engines = {"greet": ExecOp(greet)}  # no plain variable: the function's name
     assert engines["greet"].name == "greet"
 
 
@@ -459,7 +459,7 @@ asyncio.run(main())
 
 ## Smaller rules
 
-- **Graph parameters:** pass `params={"x": None}` to `Operon` for each
+- **Graph parameters:** pass `params={"x": None}` to `ExecOp` for each
   runtime input. Keys in `run(inputs=...)` that nothing reads are ignored,
   not reported.
 - **A long-running op reads its inputs once.** A generator that runs for a

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon
+from operonx.core import END, PARENT, START, ExecOp, GraphOp
 from operonx.providers.ops import LLMOp
 
 from .test_extract_retry import _wf, make_mock_hub
@@ -59,7 +59,7 @@ async def test_a_run_reads_the_whole_answer_from_full_content():
     llm._llms = [_LLM(chunk("Hel"), chunk("lo"), chunk(finish_reason="stop"))]
     llm._initialized = True
 
-    out = await Operon(g).run(inputs={"m": MESSAGES})
+    out = await ExecOp(g).run(inputs={"m": MESSAGES})
     assert out["full_content"] == "Hello"
 
 
@@ -68,6 +68,6 @@ async def test_a_batch_call_has_full_content_too():
     mock_hub, _ = make_mock_hub(["Hello"])
     with patch("operonx.providers.ops._utils.ResourceHub") as mock_cls:
         mock_cls.instance.return_value = mock_hub
-        out = await Operon(_wf(resource="mock", prompt="hi")).run(inputs={})
+        out = await ExecOp(_wf(resource="mock", prompt="hi")).run(inputs={})
 
     assert out["content"] == out["full_content"] == "Hello"

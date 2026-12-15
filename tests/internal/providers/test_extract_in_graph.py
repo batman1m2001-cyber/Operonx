@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 from operonx.core.ops.flow import if_
 from operonx.providers.ops import LLMOp
@@ -90,7 +90,7 @@ class TestExtractAfterBranch:
         with patch("operonx.providers.ops._utils.ResourceHub") as mock_cls:
             mock_cls.instance.return_value = mock_hub
             g = branch_flow(text="test", needs_llm=needs_llm)
-            engine = Operon(g)
+            engine = ExecOp(g)
             result = asyncio.run(engine.run(inputs={}))
 
         assert result.get("final") == expected_final
@@ -115,7 +115,7 @@ class TestExtractAfterBranch:
             mock_cls.instance.return_value = mock_hub
 
             g = wf(text="yes")
-            engine = Operon(g)
+            engine = ExecOp(g)
             result = asyncio.run(engine.run(inputs={}))
 
         assert result.get("final") == "confirm"
@@ -126,7 +126,7 @@ class TestExtractAfterBranch:
             mock_cls.instance.return_value = mock_hub
 
             g = wf(text="test")
-            engine = Operon(g)
+            engine = ExecOp(g)
             result = asyncio.run(engine.run(inputs={}))
 
         assert result.get("final") == "fallback"

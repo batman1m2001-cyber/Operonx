@@ -46,10 +46,10 @@ run_store:
 On one engine:
 
 ```python
-from operonx import Operon, bootstrap
+from operonx import ExecOp, bootstrap
 
 bootstrap(resources="resources.yaml")
-engine = Operon(graph, trace=["trace_local:default", "trace_langfuse:default"])
+engine = ExecOp(graph, trace=["trace_local:default", "trace_langfuse:default"])
 ```
 
 A key, a consumer object, or a list of both. `trace=[]` records nothing,
@@ -218,7 +218,7 @@ class SlowOps(Consumer):
         if slow:
             print(trace.trace_id, "slow:", slow)
 
-engine = Operon(graph, trace=["trace_local:default", SlowOps()])
+engine = ExecOp(graph, trace=["trace_local:default", SlowOps()])
 ```
 
 The base offers `sanitize`, `offload_media` and `truncate` for payloads

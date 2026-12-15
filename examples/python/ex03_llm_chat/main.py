@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 
 import operonx
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.providers import LLMOp
 
 
@@ -69,7 +69,7 @@ async def main() -> None:
         ("summarize", summarize_pipeline(text=SAMPLE_TEXT)),
     ]
     for label, g in runs:
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
         # Strip $state for tidier output
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[{label}] {content}")

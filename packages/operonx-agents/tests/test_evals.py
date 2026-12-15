@@ -9,7 +9,7 @@ cases that an ``Eval`` of the same service then passes.
 from __future__ import annotations
 
 import pytest
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.app import http
 from operonx.app.evals import Eval, TraceView, trajectory
 from operonx.app.serve.app import build_app
@@ -83,7 +83,7 @@ def asked(agent, question):
 
 async def traced(agent: Agent, question: str):
     """One run of ``agent`` in a graph: its outputs and its TraceView."""
-    engine = Operon(asked, params={"agent": None, "question": None})
+    engine = ExecOp(asked, params={"agent": None, "question": None})
     handle = engine.start({"agent": agent, "question": question})
     async for _ in handle:
         pass

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, PARENT, SCRATCH, START, EmitOp, InterruptOp, Operon, graph, op
+from operonx.core import END, PARENT, SCRATCH, START, EmitOp, ExecOp, InterruptOp, graph, op
 
 # ── SCRATCH: state that outlives a single op ────────────────────────────
 
@@ -120,7 +120,7 @@ def approval_flow(amount):
 
 
 async def run_scratch() -> None:
-    result = await Operon(
+    result = await ExecOp(
         scratch_flow(item=PARENT["item"], qty=PARENT["qty"], unit_price=PARENT["unit_price"])
     ).run(
         inputs={"item": "widget", "qty": 3, "unit_price": 4.5},
@@ -131,7 +131,7 @@ async def run_scratch() -> None:
 
 async def run_progress() -> None:
     """mode='custom' yields only what EmitOp sent, filtered by channel."""
-    engine = Operon(progress_flow(n=PARENT["n"]))
+    engine = ExecOp(progress_flow(n=PARENT["n"]))
     seen = []
     async for evt in engine.stream({"n": 5}, mode="custom", channels=["progress"]):
         seen.append(evt.payload)
@@ -140,7 +140,7 @@ async def run_progress() -> None:
 
 async def run_approval() -> None:
     """Answer the interrupt from outside the graph, then let it finish."""
-    engine = Operon(approval_flow(amount=PARENT["amount"]))
+    engine = ExecOp(approval_flow(amount=PARENT["amount"]))
     handle = engine.start(inputs={"amount": 12.5})
 
     async def approve_when_asked():

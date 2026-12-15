@@ -14,7 +14,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 from operonx.core.ops.graph.graph_op import graph
 from operonx.core.workflow_trace import STATUS_ERROR, STATUS_OK, SUBGRAPH
 from operonx.telemetry.consumers.langfuse import build_tree
@@ -64,7 +64,7 @@ def streamed(n):
 
 def _run(g, inputs):
     async def go():
-        handle = Operon(g).start(inputs=inputs)
+        handle = ExecOp(g).start(inputs=inputs)
         await asyncio.wait_for(handle.collect(), timeout=20)
         return handle.trace
 

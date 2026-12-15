@@ -22,7 +22,7 @@ def increment(counter: int):
 
 
 def _build_graph(g: GraphOp) -> GraphOp:
-    """Build a graph for testing (simulates what Operon() does)."""
+    """Build a graph for testing (simulates what ExecOp() does)."""
     g.build()
     return g
 

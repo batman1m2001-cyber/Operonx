@@ -144,7 +144,7 @@ A project made before `web/static/` has its pages in `web/` itself; lint and
 - **One feature, one folder.** Share code between features through a
   plain module, not by importing another feature's graph.
 - **Test the ops directly** (`score(call=...)()`), and the graphs by
-  running them with `Operon`.
+  running them with `ExecOp`.
 
 ## The files
 
@@ -236,7 +236,7 @@ def scorer():
 ```python file=tests/test_scoring.py
 import asyncio
 
-from operonx import Operon
+from operonx import ExecOp
 from operonx.app import JobOp
 
 from scoring import score, score_flow
