@@ -222,6 +222,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `reads=` / `writes=` (a door with one among them), and the B lint findings. It reads
   files only; a second run changes nothing.
 
+- **The B lint rules** (operonx 2, step 6; `operonx.lint.blocks`): a project's blocks
+  against the three rules of `V2_BLOCKS_PLAN.md` §2, decided from source as the other
+  rules are. Warnings in 2.0, so a 1.57 project still loads; `operonx lint --strict`
+  makes every warning fail. `operonx lint --rules` lists them.
+  - **B1** an op class with no kind (no `kind_default` on a `BaseOp` subclass, or one
+    that is not a kind).
+
 ### Changed
 
 - **The evals review queue is a review list** (operonx 2, `V2_SYSTEM_PLAN.md` §6 row

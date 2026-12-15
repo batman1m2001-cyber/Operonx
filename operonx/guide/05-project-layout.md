@@ -278,6 +278,9 @@ environment is read only in `src/_shared/config.py`, and the root holds only
 the folders and files above (plus `data/`, `out/`, `web/`, `deploy/`,
 `scripts/`). `operonx lint --rules` lists them, and `operonx lint --build`
 also loads the application and builds every graph with the network blocked.
+The B rules check a project's blocks against operonx 2's three rules (one kind
+per op and its I/O through a typed block, glue belongs to the block, one graph
+for each route); they are warnings, and `operonx lint --strict` makes them fail.
 A project older than a rule runs `operonx lint --baseline` once: today's
 count per rule goes in `operonx.toml`, and lint is red only when a count
 goes up.

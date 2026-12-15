@@ -4,6 +4,7 @@
     operonx lint --build [PATH]     also load the application and build every graph offline (C1, C2)
     operonx lint --baseline [PATH]  record today's count per rule in operonx.toml
     operonx lint --all [PATH]       every finding, the baseline ignored
+    operonx lint --strict [PATH]    warnings fail too (the B rules are warnings in 2.0)
     operonx lint --rules            what each rule checks
 
 It exits 1 when any error is found (warnings alone exit 0), so it drops into
@@ -53,6 +54,7 @@ RULES = {
     "C22": "in a store.py, a function other code can call that holds SQL is marked",
     "C23": "a flow and a store do not share a name",
     "C24": "@op(reads=, writes=) is kept by hand: declare a Store instead (warnings)",
+    "B1": "every op has a kind from the closed set (`operonx blocks`) (warnings)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)
@@ -108,7 +110,9 @@ def _write_baseline(root: Path, findings: Sequence[Finding]) -> int:
     return 0
 
 
-def _report(findings: Sequence[Finding], root: Path, notes: Sequence[str] = ()) -> int:
+def _report(
+    findings: Sequence[Finding], root: Path, notes: Sequence[str] = (), strict: bool = False
+) -> int:
     for note in notes:
         print(note)
     if not findings:
@@ -124,7 +128,7 @@ def _report(findings: Sequence[Finding], root: Path, notes: Sequence[str] = ()) 
         print(f"{shown}:{f.line}: [{f.rule}]{level} {f.message}")
     errors = [f for f in findings if f.severity == "error"]
     print(f"\n{len(errors)} error(s), {len(findings) - len(errors)} warning(s)")
-    return 1 if errors else 0
+    return 1 if errors or (strict and findings) else 0
 
 
 def _manifest(root: Path) -> List[str]:
@@ -188,6 +192,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="record today's error count per rule in operonx.toml ([lint] baseline)",
     )
     parser.add_argument("--all", action="store_true", help="every finding: ignore the baseline")
+    parser.add_argument(
+        "--strict", action="store_true", help="warnings fail too (the B rules are warnings in 2.0)"
+    )
     parser.add_argument("--rules", action="store_true", help="list the rules and exit")
     args = parser.parse_args(argv)
 
@@ -208,7 +215,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     notes: List[str] = []
     if root.is_dir() and not args.all:
         findings, notes = _hold(findings, _baseline(root))
-    rc = _report(findings, root, notes)
+    rc = _report(findings, root, notes, strict=args.strict)
     if args.build and not problems and root.is_dir():
         rc = _report_build(root) or rc
     return 1 if problems else rc
