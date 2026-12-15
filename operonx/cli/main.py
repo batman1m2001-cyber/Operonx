@@ -79,6 +79,10 @@ DELEGATED = {
         "operonx.cli.blocks",
         "the kinds of block: verbs, resource categories, classes and their ports",
     ),
+    "know": (
+        "operonx.cli.know",
+        "what a model needs here: the map, a kind's card (know llm), a recipe",
+    ),
     "migrate": (
         "operonx.cli.migrate",
         "what a 1.57 project must change for operonx 2; --write makes the mechanical renames",
