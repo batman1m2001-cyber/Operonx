@@ -2,7 +2,7 @@
 
 **Status (2026-12-14):** the direction of §2 is agreed by the owner: one tree of ops, declared in one
 `@operon` as a plain list of entries (no `>>` above a graph: review 3), with `ExecOp` as the unit that
-runs; so are the decisions of §9.1 to §9.6, §9.9, §9.12 and §9.13. The rest is proposed. Nothing here is built. Revised the
+runs; so are the decisions of §9.1 to §9.6, §9.9, §9.12 and §9.13. The rest is proposed; the design debts left after step 8 are in §10. Nothing here is built. Revised the
 same day after a first review round (three read-only passes: the three documents against each other,
 against the library, against the three projects); what that round changed is marked *(review 1)*.
 
@@ -276,6 +276,7 @@ resume and `reduce`.
 | 6 | Lint B1–B10 and `operonx migrate` (it reports, and rewrites only mechanical renames); the dead code of §6 row 11 | run on the three projects; the reports are read by hand | built on §9.1 and §9.2 (agreed) |
 | 7 | Routes without a router graph (rule 3): one graph for each action | mr-finance's ledger has no `keep_ledger_flow` | — |
 | 8 | Cards, recipes, the map, `operonx know`; the `AGENTS.md` template shrinks | every example runs in tests; map and card sizes are measured | — |
+| 8b | Consolidation before the projects move (§10): debts 2, 3, 5, 6, the registry half of 1, and the small defects of §10.9 | one way to declare an entry; ports from one method; `@X.reads` / `@X.writes` have one meaning; `runs:` needs no path; the tests of step 8 still pass | — |
 | 9 | The three projects move to v2, each on its own branch (the call bot on the server, from `staging`) | their own tests pass; lint is clean; the two bars of `CONTRACTS` §10 hold | — |
 | 10 | The studio draws kinds and the system zoom from the IR; the old IR keys go | needs its own mock and approval first | — |
 | 11 | Measure; improve cards and recipes until the target is met; release 2.0.0 | `BLOCKS_PLAN`, "How it is measured" | the owner's approval |
@@ -473,3 +474,216 @@ earlier, because the projects' code did not fit it):
     `[project] app = "module:function"` names the root `@operon`; a zone is built by its parent (§2.2).
 13. **An entry of another zone** Named by its address, a string
     (`"eval/qc_eval"`), in `steps=` and `uses=`. In the same zone the entry itself is used.
+
+## 10. Design debts after step 8 (to settle before 2.0)
+
+Found by reading the reports of steps 1 to 8 against the code (branch `v2-step8-know`). Each is
+what was built, what it costs, the smallest clean design, its size and when. Paths are under
+`operonx/` unless they say otherwise.
+
+| # | debt | size | when |
+|---|---|---|---|
+| 1 | join and early end are hidden nodes; an item parked on a sequential edge still starts after the end | small | registry half in 8b; the scheduler half after step 9 (trigger below) |
+| 2 | `@operon` builds a 1.x `Application`; two ways to declare an entry | medium | before step 9 (8b) |
+| 3 | ports are `null` for the kinds with verbs; a second source in `operonx know` | small | before step 9 (8b) |
+| 4 | the B rules read source, not the IR | medium | during step 9 |
+| 5 | `@X.reads` / `@X.writes` have two meanings, and a call guesses its form | small | before step 9 (8b) |
+| 6 | `runs:` is not a resource: it needs a folder as input | small | before step 9 (8b) |
+| 7 | `tool` and `auth` are kinds with no block | — | leave |
+| 8 | old names kept beside new ones | small | after step 9 (trigger below) |
+
+### 10.1 Join and early end are hidden nodes
+
+**What was built.** `.join()` adds a hidden `_BranchJoin` named `<branch>__join`
+(`core/ops/flow/branch_op.py:271`, `:288`); a check declared `-> Verdict` gets a hidden `_GraphEnd`
+named `<check>__end` (`core/ops/transform/check.py:149`, `:185`). `GraphOp.build` wires both
+(`wire_joins`, `wire_ends`; `core/ops/graph/graph_op.py:396-397`). The join uses the scheduler's soft
+edges, which already count as one arrival between them (`_count`, `core/ops/graph/task_scheduler.py:1228`):
+that is the OR the join needs. The end adds an `ended` list (`:459`, `:1316-1317`) that `_route` reads
+before it dispatches (`:1346-1353`). An item parked on a sequential edge is dispatched from
+`seq_queues` (`:1505`, `:1735`) without passing `_route`, so it still starts after the graph ended:
+`tests/internal/core/ops/test_check.py:414` is a strict xfail for it. The two hidden classes are
+also listed as classes of `branch` and `check` (`core/kinds.py:280`, `:313`), so `operonx blocks`
+shows them.
+
+**What it costs.** A known wrong behaviour: work after a check ended the graph, on a stream with
+`sequential` edges. Two internal classes appear in the kinds' JSON and in the cards as if a user
+could write them.
+
+**Proposal.** Keep the hidden nodes: they are ordinary nodes, with a `hidden` role in the IR
+(`ir/extract.py:755-757`), and they use only what the scheduler already has. Moving join and end
+into the scheduler would change its dispatch path for no new behaviour. Two changes: (a) in
+`kinds.py` mark the two classes hidden, and leave them out of `cli/blocks.py` and `know/`;
+(b) at the two places a parked item leaves `seq_queues`, skip it when its context is ended, with the
+same test `_route` makes; the xfail becomes a test. (b) is on the dispatch path that the call bot's
+measured capacity rests on (§6, "Not touched"). Measure before and after, on the call bot, at the
+same CCU and workers: the CCU run (`docs/CCU_CAPACITY_PLAN.md`, "Reproduce"), the per-packet loop
+cost and the stream bench. When no check has ended a graph, `ended` is empty and the new test is one
+falsy check; the numbers must not move.
+
+**Size** small. **When** (a) in 8b. (b) after step 9, when the call bot has moved and can be
+measured; trigger: a project ends a graph with a check on a sequential stream, or step 11 at the
+latest.
+
+### 10.2 `@operon` builds a 1.x `Application`
+
+**What was built.** `_build` flattens the tree into `_Built(Application)` with `services=` and
+`jobs=` (`app/tree.py:369`, `:383-394`; the subclass at `:340`). `ServiceOp` calls `Service()`
+(`:444-472`); `JobOp` subclasses `Job` (`:475`). The CLI, the server and the job runner read the
+`Application` (`cli/run.py:36`, `cli/serve.py:54`, `app/serve/app.py:1094`). Zones, addresses and
+`uses=` reach the IR's `system` key only through the private `app._tree` (`ir/extract.py:1470`,
+`:1478`). The options are listed twice, once for `@operon` (`app/tree.py:298-301`, `:402-418`) and
+once for `Application` (`app/application.py:80-99`). `Service` checks only `asgi` listeners
+(`app/declare.py:290-299`), so `ServiceOp("x", schedule(every=...))` is taken, which §6 row 2 forbids.
+
+**What it costs.** Two declaration models live side by side, both public. Each option the
+`Application` has must be plumbed through the tree by hand (step 5e did it for `middleware` and
+`on_startup`). An `Application` made without the tree has no system zoom. A forbidden form is
+accepted.
+
+**Proposal.** The tree is the only declaration. `Application(services=, jobs=)`, `Service()` and
+`Job()` leave the public API; `ServeSpec` and `Job` stay as the internal types an entry builds.
+`_Built` folds into `Application`, which takes the built tree and keeps its options in one list.
+`extract_system` reads the same tree the CLI reads, through a public attribute. `ServiceOp` refuses
+a `schedule` listener with the hint "a clock is on a `JobOp`". Touches `app/tree.py`,
+`app/application.py`, `app/declare.py`, `ir/extract.py`; removes `_Built` and the second option
+list.
+
+**Size** medium. **When** before step 9 (8b): the projects then move once, onto the only form.
+
+### 10.3 Ports are `null` for the kinds with verbs
+
+**What was built.** `BaseOp.static_ports()` returns `None` by default (`core/ops/base.py:600`), and
+`operonx blocks --json` prints that as `ports: null` (`cli/blocks.py:45-51`). That is right for
+classes whose ports are set per instance (`FuncOp`, `GraphOp`, `BranchOp`, `MapOp`). It is also
+`null` today for the one-class-with-`verb=` blocks: `StoreOp`, `CacheOp`, `BlobOp`, `QueueOp`,
+`SpeechOp`, `MemoryOp`, `SessionOp` (`sessions.py:183`), and for `AgentOp`, `LLMStepOp`,
+`InterruptOp`. Step 8's `operonx know` reads a module-level `_ports(verb)` instead
+(`know/__init__.py:99-102`), which exists in four modules (`providers/ops/blob.py:42`, `cache.py:44`,
+`queue.py:46`, `speech.py:49`); `app/jobs/runs.py` has both (`:42`, `:98`). `StoreOp`, `MemoryOp` and
+`SessionOp` have neither, so neither path shows their ports.
+
+**What it costs.** The fact the registry exists to hold has two sources, and the JSON the studio
+will read (step 10) has no ports for seven kinds.
+
+**Proposal.** `static_ports(verb=None)` on `BaseOp`; a class with verbs answers per verb, and the
+JSON gives `ports: {verb: {in, out}}` for it. The module-level `_ports` become that method;
+`StoreOp`, `MemoryOp` and `SessionOp` gain it. `know/` and `cli/blocks.py` call the one method;
+`_verb_ports` goes. `null` then means only "set per instance".
+
+**Size** small. **When** before step 9 (8b): the cards are read by the agents that do step 9.
+
+### 10.4 Lint reads source, not the IR
+
+**What was built.** `lint/blocks.py` decides B1 to B10 from an index of the project's source; the
+project is never imported, and a rule says nothing rather than guess (`lint/blocks.py:5-9`). The
+step 6 report lists six rules as partial for that reason: B2, B3, B7, B8, B9, B10. The C rules are
+split the same way: C1 and C2 build the application (`lint/build.py:1-13`, `Application.find`),
+the others read one module's AST and stay dependency-free (`lint/rules.py:3`, `lint/shape.py`). The
+IR, built by the same import C1 already does, has `block_kind`, the resource and the verb on every
+node.
+
+**What it costs.** A rule about kinds, resources, doors or hot blocks misses what only the built
+graph knows (a kind set at run time, an op reached through a name), so "lint is clean" at step 9
+says less than it seems.
+
+**Proposal.** Keep the AST for what only source shows (B2's I/O calls, B4, B5, B6). Decide the facts
+about nodes (B1, B3, B7, B8, B9, B10, and B2's kind half) from the IR, in the pass beside C1 in
+`lint/build.py`, which already imports the project in its own environment. A rule then reads one
+source of facts. Touches `lint/build.py` and `lint/blocks.py`; removes the index lookups those rules
+use.
+
+**Size** medium. **When** during step 9: the first project's report, read by hand, shows which of
+the six miss something; those move to the IR, the others stay.
+
+### 10.5 `@X.reads` / `@X.writes` have two meanings
+
+**What was built.** With `resource=` on the `Store`, the decorator makes an operation; without it,
+it is the 1.x mark, kept with a warning (`stores.py:173-193`, the switch at `:176` and `:190`;
+`:268-273`). The operation then picks its form at each call (`stores.py:234-241`): called with
+positional arguments it assumes the first is a handle and calls the function; inside a graph it
+makes a node; elsewhere it opens its own handle (`_run`, `:247`).
+
+**What it costs.** The same decorator means two things, decided by an argument elsewhere. A call
+with a stray positional argument is taken for a handle and fails inside the backend, not at the
+call.
+
+**Proposal.** One meaning: a `Store` with no `resource=` refuses `@X.reads` / `@X.writes`, with the
+migrate hint (the projects are rewritten at step 9 anyway; §9.6 already calls it a change of
+meaning). The handle is not passed by hand: `_run` keeps the open handle in a context variable of
+its store, and an operation called inside another operation of the same store uses it. An
+operation then takes keywords only, and a positional argument is refused. Touches `stores.py`;
+removes the 1.x mark path and the positional guess.
+
+**Size** small. **When** before step 9 (8b): the projects' store code changes once.
+
+### 10.6 `runs:` is filed under `store` and needs a folder
+
+**What was built.** `RunsOp` reads `<record_dir>/<job>/<run id>/` (`app/jobs/runs.py:9`); its kind is
+`store`, verb `read` (`:62-68`, `core/kinds.py:209-210`). `runs:` is a prefix the op parses (`:38-39`,
+`:85-90`), not a category the resource hub knows, and `record_dir` is a required input (`:44-47`).
+
+**What it costs.** Each graph that reads a record must be given the folder, which §6 row 4 says
+should be a resource key; and the picture's `runs:` thread is a name, not a resource. The kind
+(`store`, `read`) is right: a record is something kept and read back.
+
+**Proposal.** The hub resolves `runs:<job>` to the project's job record folder (`[jobs] dir`), and
+`record_dir` becomes an optional override. The kind stays. Touches `app/jobs/runs.py` and the hub's
+category list. The write side and one runs store stay "later" (§6 rows 5, 6).
+
+**Size** small. **When** before step 9 (8b): qc-snatcher's report step would otherwise be wired twice.
+
+### 10.7 `tool` and `auth` are kinds with no block
+
+**What was built.** Both are in the registry with no class, so their status is `planned`
+(`core/kinds.py:264-270`, `:325-333`; status at `:69-70`). `operonx know` says "planned"
+(`know/__init__.py:83`, `:143`). `auth` holds the 1.x categories `keycloak` and `oauth2`, which the
+rename map is built from (`core/registry/config_registry.py:18-20`).
+
+**What it costs.** "28 kinds" is 26 blocks and 2 kinds still to build. Nothing else.
+
+**Proposal.** Leave. The kind holds each resource category's name, and `auth` carries the rename the
+hub uses for `keycloak:` and `oauth2:` resources. Removing them would drop that and add them back
+later. The pages say "28 kinds, 26 built" where they count.
+
+**Size** —. **When** leave: each gets its block when a project needs one (an MCP server, a
+service's token).
+
+### 10.8 Old names kept beside new ones
+
+**What was built.** `operonx.Session` is the kind (`sessions.py:74`, exported at `__init__.py:83`).
+`operonx.app.serve.Session` is not a second class: it is one of the transport's old names
+(`Session`, `BoundedSession`, `WebSocketSession`, `current_session` …) that still resolve to the
+connection names and warn once (`app/serve/protocol.py:36-49`). `RENAMED_CATEGORIES` and
+`other_names()` (`core/registry/config_registry.py:18`, `:49`) let the hub and the guards find a
+resource under its 1.x category (`core/registry/guards.py:62`, `resource_hub.py:333`, `:527`).
+`Operon` is a deprecated subclass of `ExecOp` (`core/engine.py:2061`).
+
+**What it costs.** Two names for each thing in the code the agents read, and a lookup on every
+resource key that is renamed.
+
+**Proposal.** The owner is the only user and wants the old names removed. The three projects
+still start on them until they move at step 9; `operonx migrate` rewrites each. Once the three
+run on the new names, one pull request deletes `_RENAMED` and its `__getattr__`, `Operon` and its
+metaclass, and the hub's and the guards' `other_names` lookups. The map stays only in
+`cli/migrate.py:318`, which needs it to rewrite. Removing `Operon` changes §9.1 (agreed: "stays
+through 2.x"); the owner decides that change.
+
+**Size** small. **When** after step 9; trigger: the three projects' branches pass on the new names.
+Before step 11.
+
+### 10.9 Smaller defects found while writing the cards (step 8)
+
+Each was checked in the code; all are in 8b.
+
+- A job's graph with a parameter called `name` fails at build: `g(name=g.__name__, **params)`
+  passes `name` twice (`app/jobs/job.py:107`).
+- `memory` lists `embed` and `search` as built on (`core/kinds.py:243`), but `MemoryOp` refuses
+  `embed:` and `vector:` and recalls by words only
+  (`packages/operonx-agents/operonx_agents/memory/op.py:28-29`, `:94-95`). `built_on` says
+  `store` until recall by meaning is built.
+- `DecisionOp`'s docstring says a `decision:` resource (`providers/ops/decision.py:20`); the
+  category is `decide` (`core/kinds.py:145-146`).
+- `read_text()` without an encoding, which on Windows reads a UTF-8 file as cp1252: not three calls
+  but 22: twenty in `cli/add.py` (`:223`, `:257` …), `core/loggings/events.py:18`,
+  `lint/build.py:149`. Each gets `encoding="utf-8"`.
