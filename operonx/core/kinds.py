@@ -43,10 +43,12 @@ REMOVED_OP_TYPES = ("data", "lambda", "prompt", "doc-processor", "default", "too
 
 @dataclass(frozen=True)
 class KindClass:
-    """An op class of a kind. ``verbs`` is ``None`` when it covers all the kind's."""
+    """An op class of a kind. ``verbs`` is ``None`` when it covers all the kind's;
+    ``category`` is ``None`` when its resource is of the kind's category."""
 
     name: str
     verbs: Optional[Tuple[str, ...]] = None
+    category: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -206,8 +208,9 @@ KINDS: Tuple[Kind, ...] = (
         resource_category="store",
         classes=(
             KindClass(f"{_PROV}.store.StoreOp"),
-            # a job's record, `runs:<job>`: the read side only (V2_SYSTEM_PLAN §6 row 5)
-            KindClass("operonx.app.jobs.runs.RunsOp", verbs=("read",)),
+            # a job's record, `runs:<job>`: the read side only (V2_SYSTEM_PLAN §6 row 5);
+            # the project gives each of its jobs that resource, its record folder
+            KindClass("operonx.app.jobs.runs.RunsOp", verbs=("read",), category="runs"),
         ),
     ),
     Kind(

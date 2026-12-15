@@ -137,10 +137,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     reference: no node and no dispatch are added. A write is not retried unless
     idempotent; no operation is memoised. `operonx.app.serve.Session` stays the
     deprecated name of `Connection`.
-  - **`runs:<job>`**, the read side: `RunsOp.of(resource="runs:<job>", record_dir=,
-    run_id=)` (`operonx.app.jobs`, kind `store`, verb `read`) gives the job's run
-    (`JobRun`): the one named, else the last, else `None`. A run named and not there is
-    `not_found`.
+  - **`runs:<job>`**, the read side: `RunsOp.of(resource="runs:<job>", run_id=)`
+    (`operonx.app.jobs`, kind `store`, verb `read`) gives the job's run (`JobRun`): the
+    one named, else the last, else `None`. A run named and not there is `not_found`.
+    `runs:` is a resource category (step 8b, `V2_SYSTEM_PLAN.md` §10.6;
+    `operonx.providers.runs`): a project, when it is loaded, gives each of its jobs
+    `runs:<name>`, its record folder (`[jobs] dir`, or the job's `record_dir=`); outside
+    one it is declared in `resources.yaml` (`dir:`). The input `record_dir` is an
+    optional override. A job whose folder is not known fails with `not_found`.
   - **The failure map** types a `blob` or `store` block's `FileNotFoundError` as
     `not_found`, `PermissionError` as `denied`, any other `OSError` as `transport`.
   - **The IR**: `verb` on a node of a kind with verbs; `session` on a node that holds

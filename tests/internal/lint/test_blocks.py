@@ -213,6 +213,16 @@ def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path):
     )
 
 
+def test_b3_a_job_record_is_a_runs_resource_the_project_gives(tmp_path):
+    src = (
+        "from operonx.app.jobs import RunsOp\n"
+        "read = RunsOp.of(resource='runs:score')\n"
+        "wrong = RunsOp.of(resource='store:score')\n"
+    )
+    found = _found(tmp_path, {"resources.yaml": B3_RESOURCES, "src/ops.py": src}, "B3")
+    assert [(f.line, "not a store: one" in f.message) for f in found] == [(3, True)]
+
+
 # ── B4 ──────────────────────────────────────────────────────────────────────
 
 B4_OPS = """

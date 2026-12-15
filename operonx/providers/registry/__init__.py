@@ -71,6 +71,8 @@ CATEGORIES: Dict[str, Tuple[str, str]] = {
     "ocr": ("operonx.providers.ocr:OcrConfig", "operonx.providers.ocr:create_ocr"),
     "notify": ("operonx.providers.notify:NotifyConfig", "operonx.providers.notify:create_notify"),
     "guard": ("operonx.providers.guard:GuardConfig", "operonx.providers.guard:create_guard"),
+    # a job's record folder: registered for each job by the project, or declared
+    "runs": ("operonx.providers.runs:RunsConfig", "operonx.providers.runs:create_runs"),
 }
 
 

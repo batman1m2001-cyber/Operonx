@@ -771,7 +771,8 @@ def settle_jobs(jobs: Dict[str, Any], manifest: Any, root: Path) -> Dict[str, An
     """An application's jobs, each tracing where `operonx.app.tracing`
     says: ``[tracing.jobs.<name>]``, its own consumers, ``[tracing] sinks``,
     the application's (``trace=`` / ``[project] trace``), else locally —
-    and recording under the project unless it names its own folder.
+    and recording under the project unless it names its own folder, which
+    is the resource ``runs:<name>`` from then on.
     Idempotent: each job's own choice is kept aside the first time."""
     tracing = getattr(manifest, "tracing", None)
     if tracing is not None:
@@ -788,6 +789,9 @@ def settle_jobs(jobs: Dict[str, Any], manifest: Any, root: Path) -> Dict[str, An
         _place(job, root, getattr(manifest, "jobs_dir", None))
         _op_retry(job, retry)
         _journal(job, journal, durable)
+    from .jobs.runs import register_records
+
+    register_records(jobs.values())  # `runs:<job>`: each one's record folder
     return jobs
 
 

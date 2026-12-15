@@ -38,7 +38,7 @@ def test_ports_and_resource():
     assert (r.kind, r.verb, r.resource, r.job) == ("store", "read", "runs:score", "score")
     assert bare.resource == "runs:score"
     assert list(r.inputs) == ["record_dir", "run_id"] and list(r.outputs) == ["run"]
-    assert r.inputs["record_dir"].required and not r.inputs["run_id"].required
+    assert not r.inputs["record_dir"].required and not r.inputs["run_id"].required
     for wrong in ("store:score", "runs:", ""):
         with pytest.raises(ValueError, match="runs:<job>"):
             RunsOp(resource=wrong)
@@ -98,6 +98,106 @@ async def test_each_failure_type(tmp_path, monkeypatch):
     monkeypatch.setattr(JobRun, "load", unreadable)
     out = await _run(read_score, errors="record", record_dir=str(record), run_id=None)
     assert [e["failed"] for e in out["$errors"].values()] == ["transport"]
+
+
+# ─── runs:<job> is a resource: the folder comes from the hub ───────────
+
+
+@graph
+def read_last():
+    r = RunsOp.of(resource="runs:t5b_score")
+    START >> r >> END
+
+
+@pytest.fixture
+def hub(tmp_path):
+    from operonx.core.registry import ResourceHub
+
+    def install(yaml: str = "{}\n"):
+        (tmp_path / "resources.yaml").write_text(yaml, encoding="utf-8")
+        ResourceHub.set_instance(ResourceHub.from_yaml(str(tmp_path / "resources.yaml")))
+        return ResourceHub._instance
+
+    before = ResourceHub._instance
+    try:
+        yield install
+    finally:
+        ResourceHub._instance = before
+        ResourceHub.revision += 1
+
+
+async def test_a_declared_runs_resource_gives_the_folder(tmp_path, hub):
+    record = tmp_path / "rec"
+    first = await _score(record)
+    hub(f"runs:t5b_score:\n  dir: {record.as_posix()}\n")
+    assert (await _run(read_last))["run"].run_id == first.run_id
+
+
+async def test_a_job_with_no_known_folder_fails_not_found(hub):
+    hub()
+    out = await _run(read_last, errors="record")
+    ((failure,),) = [[e["failed"]] for e in out["$errors"].values()]
+    assert failure == "not_found"
+    assert "resources.yaml" in str(next(iter(out["$errors"].values())))
+
+
+PROJECT = """
+from operonx import END, START, graph, op
+from operonx.app import JobOp, operon
+from operonx.app.jobs import RunsOp
+
+
+@op
+def scored(n: int) -> dict:
+    return {"n": n}
+
+
+@op
+def summarize(run=None) -> dict:
+    return {"summary": None if run is None else run.counts}
+
+
+@graph
+def score_one(n: int):
+    s = scored(n=n)
+    START >> s >> END
+
+
+@graph
+def report():
+    read = RunsOp.of(resource="runs:score")  # no folder: the project's
+    said = summarize(run=read["run"])
+    START >> read >> said >> END
+
+
+@operon
+def qc():
+    score = JobOp("score", graph=score_one, items=[{"n": 1}, {"n": 2}], key="n")
+    report_job = JobOp("report", graph=report)
+    JobOp("main", steps=[score, report_job])
+"""
+
+
+def test_in_a_project_a_step_reads_the_step_before_it_by_its_name(tmp_path, monkeypatch, hub):
+    from operonx.app import Application
+
+    module = f"t5b_qc_{uuid.uuid4().hex[:8]}"
+    (tmp_path / f"{module}.py").write_text(PROJECT, encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "qc"\napp = "{module}:qc"\n[jobs]\ndir = "records"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    installed = hub()
+    try:
+        app = Application.find(tmp_path)
+        app.run_sync("main")
+    finally:
+        sys.modules.pop(module, None)
+    assert Path(installed.get("runs:score")) == tmp_path / "records"
+    (report_run,) = [r for r in (tmp_path / "records" / "report").iterdir()]
+    said = (report_run / "results.jsonl").read_text(encoding="utf-8")
+    assert '"summary": {"ok": 2, "failed": 0' in said  # the score run's counts, read by name
 
 
 # ─── the use: qc-snatcher's report reads the score run ─────────────────
@@ -199,8 +299,8 @@ def score_one(n: int):
 
 
 @graph
-def report(record_dir: str):
-    read = RunsOp.of(resource="runs:score", record_dir=record_dir)
+def report():
+    read = RunsOp.of(resource="runs:score")
     said = summarize(run=read["run"])
     START >> read >> said >> END
 
@@ -208,7 +308,7 @@ def report(record_dir: str):
 @operon
 def qc():
     score = JobOp("score", graph=score_one, items=[{"n": 1}], key="n")
-    report_job = JobOp("report", graph=report, inputs={"record_dir": ".runs"})
+    report_job = JobOp("report", graph=report)
     JobOp("main", steps=[score, report_job])
 """
 

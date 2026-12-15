@@ -354,15 +354,19 @@ A write is not retried unless it says `idempotent=True`, and no operation is
 memoised. `operonx.app.serve.Session` is still the old name of `Connection`.
 
 **A step that reads the step before it.** A report reads the record the score
-job left; the read is a block, so the picture shows the thread:
+job left; the read is a block, so the picture shows the thread. `runs:<job>` is
+a resource: the project gives each of its jobs one, its record folder (`[jobs]
+dir`), so the graph names only the job. Outside a project, declare it in
+`resources.yaml` (`runs:score: {dir: ...}`); the input `record_dir` overrides
+both.
 
 ```python norun
 from operonx.app.jobs import RunsOp
 
 
 @graph
-def report(record_dir: str):
-    scored = RunsOp.of(resource="runs:score", record_dir=record_dir)  # run_id= for one run
+def report():
+    scored = RunsOp.of(resource="runs:score")  # run_id= for one run
     said = summarize(run=scored["run"])  # a JobRun: the last run, or None
     START >> scored >> said >> END
 ```

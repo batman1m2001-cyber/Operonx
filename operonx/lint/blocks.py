@@ -372,11 +372,15 @@ def _categories_of_classes() -> Dict[str, Tuple[str, str]]:
     from operonx.core.kinds import KINDS
 
     return {
-        c.name.rsplit(".", 1)[-1]: (k.name, k.resource_category)
+        c.name.rsplit(".", 1)[-1]: (k.name, c.category or k.resource_category)
         for k in KINDS
         if k.resource_category
         for c in k.classes
     }
+
+
+#: Categories a project gives itself when it is loaded: never in a resources file.
+_GIVEN = ("runs",)
 
 
 def _declared(ix: _Index, key: str) -> bool:
@@ -453,7 +457,7 @@ def _b3(ix: _Index) -> Iterator[Finding]:
                     f"not a {given}: one",
                     severity="warning",
                 )
-            elif ix.has_resources and not _declared(ix, key):
+            elif ix.has_resources and category not in _GIVEN and not _declared(ix, key):
                 yield Finding(
                     "B3",
                     path,
