@@ -263,7 +263,7 @@ async def _attempt(
 
 
 class _Output:
-    """``Job(output=...)``: a ``.jsonl`` file (fresh per run, appended on
+    """``JobOp(output=...)``: a ``.jsonl`` file (fresh per run, appended on
     ``--resume``) or a function ``(key, result)``."""
 
     def __init__(self, target: Any, resume: bool):

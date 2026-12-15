@@ -146,7 +146,7 @@ class RunStore(Consumer):
     ) -> int:
         """Delete the runs of *job* started before *started_at* (when its
         oldest kept job run, *job_run*, started) — what
-        ``Job(keep_runs=)`` asks of every place its runs are traced to.
+        ``JobOp(keep_runs=)`` asks of every place its runs are traced to.
         Returns how many runs went; ``0`` on a store that cannot delete."""
         if not self.writable or started_at is None:
             return 0

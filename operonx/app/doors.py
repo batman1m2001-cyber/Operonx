@@ -217,7 +217,7 @@ def serve_inputs(
 
     ``input`` names the parameter that takes the whole body as it is — a
     third party's payload whose fields the graph does not declare (a mail
-    server's webhook), as ``Job(input=...)`` takes a whole item.
+    server's webhook), as ``JobOp(input=...)`` takes a whole item.
     """
     params = list(params)
     defaults = dict(defaults or {})

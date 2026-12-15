@@ -475,7 +475,7 @@ class ScheduleTransport:
 
 
 class JobClock:
-    """A scheduled job's clock (``Job(schedule=schedule(...))``): each tick
+    """A scheduled job's clock (``JobOp(schedule=schedule(...))``): each tick
     runs the job once, with what triggered it in the run's record.
 
     The clock is the schedule door's own: a tick that lands while the last

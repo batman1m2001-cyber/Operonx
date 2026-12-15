@@ -1,4 +1,4 @@
-"""What a job loops over: ``Job(items=...)``.
+"""What a job loops over: ``JobOp(items=...)``.
 
 Four forms, nothing else:
 

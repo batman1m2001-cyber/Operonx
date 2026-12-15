@@ -1,19 +1,20 @@
-"""`Job` — an Operon run over data that does not talk back.
+"""`Job` — an Operon run over data that does not talk back. The base of
+``JobOp`` (the entry a project declares in its ``@operon``) and ``Eval``.
 
 A job is not an op and not a graph. It says which graph runs, over which
 items, what identifies an item, what to do with all the results, and what
 a failure means. The graph stays what it was; the job is everything the
 graph should not know::
 
-    qc = Job("qc", graph=check_case, items="cases.jsonl", input="case", key="id",
-             reduce=score_cases, concurrency=4)
+    qc = JobOp("qc", graph=check_case, items="cases.jsonl", input="case", key="id",
+               reduce=score_cases, concurrency=4)
     run = qc.run_sync()        # or: operonx run qc  /  operonx run qc --resume
     run.results                # {key: result}
     run.reduced                # what score_cases returned
 
 Jobs that must run in order, as one command, are a job of ``steps``::
 
-    nightly = Job("nightly", steps=[fetch, qc, publish])
+    nightly = JobOp("nightly", steps=[fetch, qc, publish])
 
 Design and the reasons for each choice: ``docs/JOBS_AND_GUIDES_PLAN.md``.
 """
@@ -573,6 +574,9 @@ class Job:
 
     def __repr__(self) -> str:
         if self.steps is not None:
-            return f"Job({self.name!r}, steps={[s.name for s in self.steps]})"
+            return f"{type(self).__name__}({self.name!r}, steps={[s.name for s in self.steps]})"
         d = self.describe()
-        return f"Job({self.name!r}, graph={d['graph']!r}, items={d['items']!r}, key={d['key']!r})"
+        kind = type(self).__name__
+        return (
+            f"{kind}({self.name!r}, graph={d['graph']!r}, items={d['items']!r}, key={d['key']!r})"
+        )
