@@ -60,6 +60,7 @@ RULES = {
     "B4": "a flow is not an action router (an if_ fan on one input over unrelated arms): one graph for each route (warnings)",
     "B5": "no node only forwards a constant or a None (warnings)",
     "B6": "a graph's shape does not depend on config or environment read in its body; build parameters its ExecOp passes are fine (warnings)",
+    "B7": "a primitive used for a role that has a composite kind (a warning, by name: http for a notify, cache for a session, store for a memory)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)

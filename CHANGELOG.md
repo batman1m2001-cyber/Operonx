@@ -244,6 +244,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     reads config (a name imported from a config or settings module, or derived from one)
     or the environment. A parameter of the graph, which its ExecOp passes as a build
     parameter, is not flagged (V2_SYSTEM_PLAN.md §9.2).
+  - **B7** a primitive whose resource or binding is named for the role of a composite
+    kind: an http: or queue: one for a notify, a cache: one for a session, a store: one
+    for a memory. Decided by name only.
 
 ### Changed
 

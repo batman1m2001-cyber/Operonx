@@ -764,9 +764,64 @@ def _b6(ix: _Index) -> Iterator[Finding]:
                 )
 
 
+# ── B7: a primitive used for a role that has a composite kind ──────────────
+
+#: primitive category → (the composite kind its role has, the words that name the role)
+_ROLES = {
+    "http": ("notify", re.compile(r"slack|telegram|discord|teams|notif|alert|e?mail|sms|zalo|push", re.I)),
+    "queue": ("notify", re.compile(r"notif|alert|e?mail|sms", re.I)),
+    "cache": ("session", re.compile(r"session|conversation|history|chat_state", re.I)),
+    "store": ("memory", re.compile(r"memory|memories|recall|remember", re.I)),
+}  # fmt: skip
+
+
+def _b7(ix: _Index) -> Iterator[Finding]:
+    def role(category: str, words: str) -> Optional[str]:
+        found = _ROLES.get(_current(category))
+        return found[0] if found and found[1].search(words) else None
+
+    for key, (path, line) in sorted(ix.resources.items()):
+        category, _, name = key.partition(":")
+        kind = role(category, name)
+        if kind:
+            yield Finding(
+                "B7",
+                path,
+                line,
+                f"{key} reads as a {kind}: a {kind} block is built on it "
+                f"({kind}: resource, on: {_current(category)}:{name})",
+                severity="warning",
+            )
+    classes = _categories_of_classes()
+    for path, _rel, _source, tree in ix.files:
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)):
+                continue
+            name = _call_name(node.value)
+            category = classes.get(name, (None, _DECLARED.get(name)))[1]
+            key = _const(_kwargs(node.value).get("resource"))
+            if not category:
+                continue
+            if isinstance(key, str) and key in ix.resources and role(*key.split(":", 1)):
+                continue  # a declared key is said once, at its declaration
+            words = " ".join(
+                [*(t.id for t in node.targets if isinstance(t, ast.Name)), str(key or "")]
+            )
+            kind = role(category, words)
+            if kind:
+                yield Finding(
+                    "B7",
+                    path,
+                    node.lineno,
+                    f"{name} here reads as a {kind}: use a {kind} block on a {kind}: resource, "
+                    f"which names what it is built on",
+                    severity="warning",
+                )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3, _b4, _b5, _b6)
+_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:

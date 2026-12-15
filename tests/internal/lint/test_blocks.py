@@ -376,3 +376,32 @@ def test_b6_a_shape_on_a_build_parameter_passes_and_one_on_config_is_flagged(tmp
         (30, "the shape of layer depends on on"),
         (34, "the shape of layer depends on DEBUG"),
     ]
+
+
+# ── B7 ──────────────────────────────────────────────────────────────────────
+
+B7_RESOURCES = """
+http:slack-alerts:
+  base_url: https://hooks.example.invalid
+http:prices:
+  base_url: https://prices.example.invalid
+cache:main:
+  backend: memory
+"""
+
+B7_CODE = """
+from operonx import Outside
+from operonx.providers.ops import CacheOp
+
+exchange = Outside("exchange", resource="http:prices")
+chat_history = CacheOp(resource="cache:main")
+"""
+
+
+def test_b7_a_primitive_named_for_a_composite_role_is_a_warning(tmp_path):
+    found = _found(tmp_path, {"resources.yaml": B7_RESOURCES, "src/io.py": B7_CODE}, "B7")
+    assert [(f.file.name, f.line, f.message.split(":")[0]) for f in found] == [
+        ("resources.yaml", 2, "http"),
+        ("io.py", 6, "CacheOp here reads as a session"),
+    ]
+    assert found[0].message.startswith("http:slack-alerts reads as a notify")
