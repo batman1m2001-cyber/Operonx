@@ -4,7 +4,7 @@
 beside the body's fields. An op that outputs ``"$status": 404`` (or
 ``201``) sets the reply's status code; the key is not in the body. One
 that outputs ``"$body"`` answers that value alone (a JSON array). Both
-keep a route that needs them a ``Service`` (lint C14), traced like any run,
+keep a route that needs them a ``ServiceOp`` (lint C14), traced like any run,
 instead of a hand-written Starlette route.
 """
 
@@ -14,7 +14,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from operonx import END, START, graph, op
-from operonx.app import Application, Service, http
+from operonx.app import ServiceOp, http
+from operonx.app.serve.app import build_app
 
 pytestmark = pytest.mark.unit
 
@@ -92,17 +93,18 @@ def bad_flow(text):
 def _client():
     port = 8962
     return TestClient(
-        Application(
-            "t",
-            services=[
-                Service("summary", http("GET", "/summaries/{date}", port=port), graph=summary_flow),
-                Service("create", http("POST", "/tickets", port=port), graph=create_flow),
-                Service("list", http("GET", "/tickets", port=port), graph=list_flow),
-                Service("bad", http("POST", "/bad", port=port), graph=bad_flow),
-                Service("texts", http("GET", "/texts", port=port), graph=texts_flow),
-                Service("nothing", http("GET", "/nothing/{id}", port=port), graph=nothing_flow),
-            ],
-        ).asgi()
+        build_app(
+            (
+                ServiceOp(
+                    "summary", http("GET", "/summaries/{date}", port=port), graph=summary_flow
+                ),
+                ServiceOp("create", http("POST", "/tickets", port=port), graph=create_flow),
+                ServiceOp("list", http("GET", "/tickets", port=port), graph=list_flow),
+                ServiceOp("bad", http("POST", "/bad", port=port), graph=bad_flow),
+                ServiceOp("texts", http("GET", "/texts", port=port), graph=texts_flow),
+                ServiceOp("nothing", http("GET", "/nothing/{id}", port=port), graph=nothing_flow),
+            )
+        )
     )
 
 

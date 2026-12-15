@@ -1,4 +1,4 @@
-"""``Service(body=fn)``: one route's request contract, its own.
+"""``ServiceOp(body=fn)``: one route's request contract, its own.
 
 Several routes share one feature graph, each binding its branch with
 ``variants``. Without ``body=``, each route's contract is the shared
@@ -15,9 +15,10 @@ import pytest
 from starlette.testclient import TestClient
 
 from operonx import END, START, graph, op
-from operonx.app import Application, ManifestError, Service, http, websocket
+from operonx.app import ManifestError, ServiceOp, http, operon, websocket
 from operonx.app.play import Bridge
 from operonx.app.serve import egress, ingress
+from operonx.app.serve.app import build_app
 
 pytestmark = pytest.mark.unit
 
@@ -56,7 +57,7 @@ def send_body(client_id: str, note: str) -> dict:
 def _route(name, body=None, port=8961, **kw):
     if body is not None:
         kw["body"] = body
-    return Service(
+    return ServiceOp(
         name,
         http("POST", f"/{name}", port=port),
         graph=allocation_flow,
@@ -66,7 +67,7 @@ def _route(name, body=None, port=8961, **kw):
 
 
 def _client(*services):
-    return TestClient(Application("t", services=list(services)).asgi())
+    return TestClient(build_app(services))
 
 
 # ── a request ────────────────────────────────────────────────────────────
@@ -124,7 +125,11 @@ def test_a_manifest_names_body_by_module_attr():
 
 
 def test_the_playground_form_shows_the_routes_fields():
-    app = Application("t", services=[_route("tilt", tilt_body)])
+    @operon("t")
+    def t():
+        _route("tilt", tilt_body)
+
+    app = t._application()
     door = Bridge(app, lambda _m: None).describe()["doors"][0]
     assert door["inputs"] == ["client_id", "weight"]
     assert door["required"] == ["client_id"] and door["defaults"] == {"weight": 0.25}
@@ -158,7 +163,7 @@ def needs_two(action, client_id, account, weight=0.5):
         (_route("tilt", body_binds_action), "takes 'action', which graph .* leaves no parameter"),
         (_route("tilt", body_unknown), "takes 'colour'"),
         (
-            Service(
+            ServiceOp(
                 "tilt",
                 http("POST", "/tilt", port=8962),
                 graph=needs_two,
@@ -182,7 +187,7 @@ def door_flow(client_id=None):
 
 
 def test_a_graph_with_doors_takes_no_body():
-    service = Service("d", http("POST", "/d", port=8963), graph=door_flow, body=tilt_body)
+    service = ServiceOp("d", http("POST", "/d", port=8963), graph=door_flow, body=tilt_body)
     with pytest.raises(ManifestError, match="for a graph without doors"):
         _build(service)
 
@@ -194,7 +199,7 @@ def test_body_is_refused_where_it_cannot_mean_anything():
     with pytest.raises(ManifestError, match=r"takes \*fields"):
         _route("tilt", spread)
     with pytest.raises(ManifestError, match="not a websocket"):
-        Service(
+        ServiceOp(
             "w", websocket("/w", port=8964), graph=allocation_flow, max_inflight=4, body=tilt_body
         )
     with pytest.raises(ManifestError, match="pick one"):

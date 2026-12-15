@@ -23,32 +23,21 @@ from pathlib import Path
 
 import pytest
 
-from operonx.app import Application
-from operonx.app.declare import Listener, Service, describe_service
+from operonx.app import Application, ServiceOp
+from operonx.app.declare import Listener, describe_service
 from operonx.app.play import Bridge, JsonPlayCodec, PlayCodec, TextPlayCodec, codec_for, toy_message
 from operonx.telemetry.runs.files import FilesRunStore
 
 PROJECT = """
 from operonx.core import END, START, graph, op
 from operonx.app.play import PlayCodec
-from operonx.app.serve import RunRequest, egress, ingress
+from operonx.app.serve import egress, ingress
 
-SEEN = {"startup": 0, "sessions": [], "closed": 0}
+SEEN = {"startup": 0}
 
 
 def warm():
     SEEN["startup"] += 1
-
-
-def gate(session):
-    SEEN["sessions"].append(dict(session.meta))
-    if session.meta["query"].get("deny"):
-        return None
-    return RunRequest(inputs={"prefix": session.meta["query"].get("prefix", ">")})
-
-
-def closed(session, handle):
-    SEEN["closed"] += 1
 
 
 @op(bound="sync")
@@ -134,26 +123,20 @@ def tally_flow(n, by=2):  # no service: only the job below runs it
     START >> d >> END
 
 
-from operonx.app import Application, Job, Listener, Service, http, websocket
+from operonx.app import JobOp, Listener, ServiceOp, http, operon, websocket
 
-APP = Application(
-    "playdemo",
-    trace=["trace_local:default"],
-    on_startup=[warm],
-    services=[
-        Service("score", http("POST", "/score", port=8124), graph=score_flow),
-        Service("ask", http("POST", "/ask", port=8124), graph=ask_flow),
-        Service("chat", websocket("/chat", port=8124), graph=chat_flow, max_inflight=8,
-                on_session=gate, on_close=closed),
-        Service("raw", Listener("memory", "/raw"), graph=score_flow, max_inflight=4),
-        Service("custom", Listener("memory", "/custom"), graph=score_flow, max_inflight=4,
-                playground=Upper),
-        Service("hear", websocket("/hear", port=8124), graph=hear_flow, max_inflight=4),
-    ],
-    jobs=[Job("nightly", graph=score_flow, items=[{"call_id": "j1", "text": "a b"}],
-              key="call_id"),
-          Job("tally", graph=tally_flow, items=[{"n": 4}, {"n": 5}], inputs={"by": 3})],
-)
+
+@operon("playdemo", trace=["trace_local:default"], on_startup=[warm])
+def playdemo():
+    ServiceOp("score", http("POST", "/score", port=8124), graph=score_flow)
+    ServiceOp("ask", http("POST", "/ask", port=8124), graph=ask_flow)
+    ServiceOp("chat", websocket("/chat", port=8124), graph=chat_flow, max_inflight=8)
+    ServiceOp("raw", Listener("memory", "/raw"), graph=score_flow, max_inflight=4)
+    ServiceOp("custom", Listener("memory", "/custom"), graph=score_flow, max_inflight=4,
+              playground=Upper)
+    ServiceOp("hear", websocket("/hear", port=8124), graph=hear_flow, max_inflight=4)
+    JobOp("nightly", graph=score_flow, items=[{"call_id": "j1", "text": "a b"}], key="call_id")
+    JobOp("tally", graph=tally_flow, items=[{"n": 4}, {"n": 5}], inputs={"by": 3})
 """
 
 
@@ -163,7 +146,7 @@ def project(tmp_path, monkeypatch):
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(PROJECT), encoding="utf-8")
     (tmp_path / "resources.yaml").write_text("trace_local:\n  default: {}\n", encoding="utf-8")
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "playdemo"\napp = "{name}:APP"\n', encoding="utf-8"
+        f'[project]\nname = "playdemo"\napp = "{name}:playdemo"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("OPERONX_RUNS_DIR", raising=False)
@@ -202,7 +185,7 @@ def test_doors_are_described_with_their_toys(project):
     doors = {d["service"]: d for d in bridge.describe()["doors"]}
     assert doors["score"]["toys"] == ["form"] and doors["score"]["codec"] == "JsonPlayCodec"
     assert doors["chat"]["toys"] == ["chat", "form"] and doors["chat"]["inputs"] == ["prefix"]
-    assert doors["chat"]["custom_hook"] and doors["chat"]["session"] == "per_connection"
+    assert doors["chat"]["session"] == "per_connection"
     assert doors["raw"]["toys"] == [] and doors["raw"]["codec"] is None  # no codec, no toy
     assert doors["custom"]["toys"] == ["chat"] and doors["custom"]["codec"] == "Upper"
 
@@ -370,7 +353,7 @@ def test_a_failing_on_start_never_stops_the_run():
     assert isinstance(got, Handle)
 
 
-def test_a_chat_session_goes_through_the_gate_and_answers_in_order(project):
+def test_a_chat_session_binds_its_query_and_answers_in_order(project):
     name, root = project
     bridge, events = _bridge(root)
 
@@ -388,7 +371,6 @@ def test_a_chat_session_goes_through_the_gate_and_answers_in_order(project):
         return await _until(events, lambda e: e["t"] == "ended")
 
     ended = asyncio.run(go())
-    mod = sys.modules[name]
     outs = [e["msg"] for e in events if e["t"] == "out"]
     assert outs == [
         {"kind": "text", "text": "bot: HELLO"},
@@ -396,8 +378,6 @@ def test_a_chat_session_goes_through_the_gate_and_answers_in_order(project):
         {"kind": "json", "value": {"event": "got_json", "keys": ["a", "b"]}},
     ]
     assert ended["status"] == "ok"
-    # the service's own hook saw a playground session, and its on_close ran
-    assert mod.SEEN["sessions"][-1]["playground"] is True and mod.SEEN["closed"] == 1
     assert next(e for e in events if e["t"] == "opened")["inputs"] == {"prefix": "bot:"}
     run = _store(root).get_run(ended["trace_id"])
     assert [m.get("text") for m in run.summary.metadata["playground_script"]] == [
@@ -413,7 +393,6 @@ def test_refusals_and_failures_say_why(project):
     bridge, events = _bridge(root)
 
     async def go():
-        await bridge.handle({"op": "open", "sid": "no", "service": "chat", "query": {"deny": "1"}})
         await bridge.handle({"op": "open", "sid": "raw", "service": "raw"})
         await bridge.handle(
             {
@@ -430,7 +409,7 @@ def test_refusals_and_failures_say_why(project):
 
     ended = asyncio.run(go())
     refused = {e["sid"]: e["reason"] for e in events if e["t"] == "refused"}
-    assert "on_session refused" in refused["no"] and "no playground codec" in refused["raw"]
+    assert "no playground codec" in refused["raw"]
     assert ended["status"] == "error" and ended["error"] == "scored: ValueError: empty text"
     errors = [e for e in events if e["t"] == "error"]
     assert errors[0]["sid"] == "ghost" and errors[1] == {
@@ -562,15 +541,13 @@ def test_toy_messages_for_any_item():
 
 
 def test_service_declares_its_playground_codec():
-    spec = Service(
+    spec = ServiceOp(
         "door", Listener(kind="memory"), graph="m:g", max_inflight=2, playground="m:PlayCodec"
     )
     assert spec.options["playground"] == "m:PlayCodec"
     assert describe_service(spec)["playground"] == "m:PlayCodec"
-    assert (
-        describe_service(Service("h", Listener(kind="http", path="/h"), graph="m:g"))["playground"]
-        is None
-    )
+    plain = ServiceOp("h", Listener(kind="http", path="/h"), graph="m:g")
+    assert describe_service(plain)["playground"] is None
 
 
 def test_the_stdio_bridge_keeps_its_stream_clean(project):

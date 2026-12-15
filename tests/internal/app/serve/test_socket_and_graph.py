@@ -1,12 +1,11 @@
-"""A Service is a socket and a graph (callbot plan revision 2, O1–O7).
+"""A ServiceOp is a socket and a graph (callbot plan revision 2, O1–O7).
 
 The connection's data is the graph's parameters on every door, a stream
 included: bound from the handshake query before the socket is accepted,
 refused when a required one is missing. ``trace_id=`` names the parameter
 a run is found by, ``?variant=`` picks a variant, the graph's own
 ``END >> op`` closes what a run opened, and the door closes the socket
-when the run is over. ``on_session`` / ``on_close`` / ``session`` are
-deprecated.
+when the run is over.
 """
 
 from __future__ import annotations
@@ -21,10 +20,11 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from operonx import END, START, graph, op
-from operonx.app import Application, Service, http, webhook, websocket
+from operonx.app import ServiceOp, http, webhook, websocket
 from operonx.app.doors import serve_inputs
 from operonx.app.manifest import ManifestError
 from operonx.app.serve import current_session, egress, ingress
+from operonx.app.serve.app import build_app
 from operonx.core.runtime import run_context
 
 pytestmark = pytest.mark.unit
@@ -83,11 +83,11 @@ def call(call_id, agent="reminder"):
 
 
 def _call(**kw):
-    return Service("call", websocket("/ws", port=8951), graph=call, max_inflight=16, **kw)
+    return ServiceOp("call", websocket("/ws", port=8951), graph=call, max_inflight=16, **kw)
 
 
 def _app(*services):
-    return Application("t", services=list(services)).asgi()
+    return build_app(services)
 
 
 class TestTheQueryIsTheParameters:
@@ -139,7 +139,7 @@ class TestTheRunEnds:
         item. The peer then hears the bye and a close, instead of an open
         socket nobody reads (which used to hang the reader)."""
         with TestClient(
-            _app(Service("one", websocket("/one", port=8952), graph=one_item, max_inflight=2))
+            _app(ServiceOp("one", websocket("/one", port=8952), graph=one_item, max_inflight=2))
         ) as client:
             with client.websocket_connect("/one?call_id=c3") as ws:
                 ws.send_json("only")
@@ -182,7 +182,7 @@ def greeter(who, style):
 
 
 def test_variant_is_picked_by_query_first_declared_by_default_unknown_refused():
-    service = Service(
+    service = ServiceOp(
         "greet",
         http("POST", "/greet", port=8953),
         graph=greeter,
@@ -211,7 +211,7 @@ def hooked(call_id):
 
 
 def test_a_webhook_answers_with_the_declared_run_id():
-    service = Service("hook", webhook("/hook", port=8954), graph=hooked, trace_id="call_id")
+    service = ServiceOp("hook", webhook("/hook", port=8954), graph=hooked, trace_id="call_id")
     with TestClient(_app(service)) as client:
         reply = client.post("/hook?trace_id=ignored", json={"call_id": "w-1"})
     assert reply.status_code == 202
@@ -236,7 +236,7 @@ def with_default(call_id="x"):
 
 def test_a_parameter_named_like_a_door_read_is_refused():
     with pytest.raises(ManifestError, match="'variant'"):
-        _app(Service("v", http("POST", "/v", port=8955), graph=takes_variant))
+        _app(ServiceOp("v", http("POST", "/v", port=8955), graph=takes_variant))
 
 
 @pytest.mark.parametrize(
@@ -245,26 +245,13 @@ def test_a_parameter_named_like_a_door_read_is_refused():
 )
 def test_trace_id_must_name_a_required_parameter(graph_fn, field, match):
     with pytest.raises(ManifestError, match=match):
-        _app(Service("t", http("POST", "/t", port=8956), graph=graph_fn, trace_id=field))
+        _app(ServiceOp("t", http("POST", "/t", port=8956), graph=graph_fn, trace_id=field))
 
 
 def test_key_ops_name_ops_the_graph_has():
     with pytest.raises(ManifestError, match="no op called"):
         _app(_call(key_ops=["opened", "transcribe"]))
     _app(_call(key_ops=["opened", "said"]))  # names that exist build
-
-
-def test_the_hooks_are_deprecated_and_session_is_gone():
-    from operonx.app import declare
-
-    declare._WARNED_HOOKS.clear()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        _call(on_session=lambda s: None, on_close=lambda s, h: None)
-    names = " ".join(str(w.message) for w in caught if w.category is DeprecationWarning)
-    assert "on_session=" in names and "on_close=" in names
-    with pytest.raises(ManifestError, match="session= is gone"):
-        _call(session="per_connection")
 
 
 def test_a_default_is_a_copy_per_request():

@@ -65,7 +65,7 @@ def apply_body(changes: List[dict], source: Optional[str] = None): ...
 """
 
 ROUTER = f"""
-from operonx.app import Application, Service, http
+from operonx.app import ServiceOp, http, operon
 from operonx.core import END, START, graph
 from operonx.core.ops import if_
 
@@ -91,18 +91,18 @@ def keep_ledger_flow(
 
 
 def _service(name, path, action, body):
-    return Service(name, http("POST", path, port={PORT}), graph=keep_ledger_flow,
-                   variants={{action: {{"action": action}}}}, body=body)
+    return ServiceOp(name, http("POST", path, port={PORT}), graph=keep_ledger_flow,
+                     variants={{action: {{"action": action}}}}, body=body)
 
 
-APP = Application("ledger", services=[
-    _service("ledger", "/api/ledger", "book", book_body),
-    _service("ledger_proof", "/api/ledger/proof", "proof", proof_body),
-    _service("ledger_remove", "/api/ledger/remove", "remove", remove_body),
-    _service("ledger_setup", "/api/ledger/setup", "setup", setup_body),
-    _service("ledger_check", "/api/ledger/check", "check", check_body),
-    _service("ledger_apply", "/api/ledger/apply", "apply", apply_body),
-])
+@operon("ledger")
+def router():
+    _service("ledger", "/api/ledger", "book", book_body)
+    _service("ledger_proof", "/api/ledger/proof", "proof", proof_body)
+    _service("ledger_remove", "/api/ledger/remove", "remove", remove_body)
+    _service("ledger_setup", "/api/ledger/setup", "setup", setup_body)
+    _service("ledger_check", "/api/ledger/check", "check", check_body)
+    _service("ledger_apply", "/api/ledger/apply", "apply", apply_body)
 """
 
 ROUTES = f"""
@@ -210,7 +210,7 @@ def answers(tmp_path, monkeypatch):
 
 
 def test_each_route_runs_its_own_graph_and_answers_as_the_router_did(answers):
-    _, router = answers(ROUTER, "APP")
+    _, router = answers(ROUTER, "router")
     app, routes = answers(ROUTES, "ledger")
     assert routes == router
     ok = [a for a in routes if a[1] == 200]

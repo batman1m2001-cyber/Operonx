@@ -15,9 +15,10 @@ import pytest
 from starlette.testclient import TestClient
 
 from operonx import END, START, Operon, graph, op
-from operonx.app import Application, Job, Service, http, schedule, webhook, websocket
+from operonx.app import JobOp, ServiceOp, http, webhook, websocket
 from operonx.app.doors import BindError, bind_item, has_doors, serve_inputs
 from operonx.app.serve import RunRequest, current_session, egress, ingress
+from operonx.app.serve.app import build_app
 
 pytestmark = pytest.mark.unit
 
@@ -88,18 +89,6 @@ def sweep():
 
 
 @op
-def stamp_tick(tick: int) -> dict:
-    SEEN.append(tick)
-    return {"tick": tick}
-
-
-@graph
-def sweep_with_tick(tick):
-    s = stamp_tick(tick=tick)
-    START >> s >> END
-
-
-@op
 def shout(item: dict = None) -> dict:
     return {"said": item}
 
@@ -113,11 +102,11 @@ def door_flow():
 
 
 def _app(*services):
-    return Application("t", services=list(services)).asgi()
+    return build_app(services)
 
 
 def _chat(**kw):
-    return Service("chat", http("POST", "/chat", port=8901), graph=chat_flow, **kw)
+    return ServiceOp("chat", http("POST", "/chat", port=8901), graph=chat_flow, **kw)
 
 
 def _wait(predicate, timeout=5.0):
@@ -157,7 +146,7 @@ def test_a_bare_value_goes_to_the_one_required_parameter():
 
 
 def test_a_get_with_only_a_query_runs():
-    service = Service("chat", http("GET", "/chat", port=8902), graph=chat_flow)
+    service = ServiceOp("chat", http("GET", "/chat", port=8902), graph=chat_flow)
     with TestClient(_app(service)) as client:
         assert client.get("/chat?question=hi").json() == {"answer": "hi?", "k": 3}
 
@@ -199,7 +188,7 @@ def test_the_query_ignores_what_the_graph_does_not_take_and_empty_values(url):
 
 
 def test_a_failing_run_is_a_500_with_its_trace_id_and_no_detail():
-    service = Service("bad", http("POST", "/bad", port=8903), graph=failing_flow)
+    service = ServiceOp("bad", http("POST", "/bad", port=8903), graph=failing_flow)
     with TestClient(_app(service)) as client:
         reply = client.post("/bad", json={"question": "hi"})
     assert reply.status_code == 500
@@ -212,7 +201,7 @@ def test_a_run_that_refuses_with_an_http_status_answers_it():
     """An op raising an exception with a 4xx ``http_status`` is the
     project refusing the caller: that status and the exception's text, not
     the 500 of a run that failed — and the run is still recorded."""
-    service = Service("g", http("POST", "/g", port=8904), graph=guarded_flow)
+    service = ServiceOp("g", http("POST", "/g", port=8904), graph=guarded_flow)
     with TestClient(_app(service)) as client:
         refused = client.post("/g", json={"question": "secret"})
         streamed = client.post(
@@ -244,31 +233,14 @@ def test_a_stream_reader_of_a_request_that_does_not_fit_gets_a_400():
     assert reply.status_code == 400 and reply.json()["field"] == "nope"
 
 
-def test_on_session_and_the_body_together_fill_the_parameters():
-    def hook(session):
-        return RunRequest(inputs={"k": 9})
-
-    with TestClient(_app(_chat(on_session=hook))) as client:
-        assert client.post("/chat", json={"question": "hi"}).json() == {"answer": "hi?", "k": 9}
-        assert client.post("/chat", json={"question": "hi", "k": 1}).status_code == 400
-
-
-def test_on_close_runs_after_a_refusal():
-    closed = []
-    service = _chat(on_close=lambda session, handle: closed.append(handle))
-    with TestClient(_app(service)) as client:
-        assert client.post("/chat", json={"nope": 1}).status_code == 400
-    assert closed == [None]
-
-
 def test_a_graph_with_doors_is_served_as_before():
-    service = Service("door", http("POST", "/door", port=8904), graph=door_flow)
+    service = ServiceOp("door", http("POST", "/door", port=8904), graph=door_flow)
     with TestClient(_app(service)) as client:
         assert client.post("/door", json={"a": 1}).json() == {"a": 1}
 
 
 def test_a_doorless_graph_on_a_stream_listener_warns_and_runs_as_before(caplog):
-    service = Service("ws", websocket("/ws", port=8905), graph=sweep, max_inflight=4)
+    service = ServiceOp("ws", websocket("/ws", port=8905), graph=sweep, max_inflight=4)
     with TestClient(_app(service)) as client:
         with client.websocket_connect("/ws"):
             pass
@@ -280,7 +252,7 @@ def test_describe_says_which_shape_a_service_has():
     from operonx.app.declare import describe_service
 
     assert describe_service(_chat())["doors"] is False
-    door = Service("door", http("POST", "/door", port=8906), graph=door_flow)
+    door = ServiceOp("door", http("POST", "/door", port=8906), graph=door_flow)
     assert describe_service(door)["doors"] is True
 
 
@@ -297,7 +269,7 @@ def on_mail(payload):
 
 
 def test_input_hands_the_whole_body_to_one_parameter():
-    service = Service("mail", http("POST", "/mail", port=8911), graph=on_mail, input="payload")
+    service = ServiceOp("mail", http("POST", "/mail", port=8911), graph=on_mail, input="payload")
     with TestClient(_app(service)) as client:
         body = {"ID": "m1", "From": "a@b.c", "Subject": "hi"}  # fields the graph does not declare
         assert client.post("/mail", json=body).json() == {"id": "m1"}
@@ -320,7 +292,7 @@ def ticket_edit(tid, patch):
 def test_input_keeps_the_paths_parameters():
     """``input=`` hands the body over whole; the path's parameters still fill
     their own (they used to ride in the body, and the graph's ``tid`` was missing)."""
-    service = Service(
+    service = ServiceOp(
         "edit", http("POST", "/tickets/{tid}", port=8913), graph=ticket_edit, input="patch"
     )
     with TestClient(_app(service)) as client:
@@ -334,7 +306,7 @@ def test_input_keeps_the_paths_parameters():
 def test_a_refusal_is_one_log_line_not_a_traceback(caplog):
     """A 4xx ``http_status`` is the caller's fault: one log line, no traceback;
     an exception without one is still an error, with its traceback."""
-    service = Service("g", http("POST", "/g", port=8914), graph=guarded_flow)
+    service = ServiceOp("g", http("POST", "/g", port=8914), graph=guarded_flow)
     from operonx.core.loggings import LOGGER
 
     with caplog.at_level("INFO", logger=LOGGER.name), TestClient(_app(service)) as client:
@@ -370,7 +342,7 @@ def downloads(kind):
 
 
 def test_a_reply_can_be_a_file_bytes_text_or_a_redirect():
-    service = Service("dl", http("GET", "/dl/{kind}", port=8915), graph=downloads)
+    service = ServiceOp("dl", http("GET", "/dl/{kind}", port=8915), graph=downloads)
     with TestClient(_app(service)) as client:
         file = client.get("/dl/file")
         data = client.get("/dl/bytes")
@@ -404,7 +376,7 @@ def upload(name, data):
 
 
 def test_a_bytes_door_hands_the_body_over_as_it_came():
-    service = Service(
+    service = ServiceOp(
         "up", http("POST", "/up", port=8916, codec="bytes"), graph=upload, input="data"
     )
     with TestClient(_app(service)) as client:
@@ -414,7 +386,7 @@ def test_a_bytes_door_hands_the_body_over_as_it_came():
 
 
 def test_input_on_a_webhook_skips_the_field_check_before_the_202():
-    service = Service("mail", webhook("/mail", port=8912), graph=on_mail, input="payload")
+    service = ServiceOp("mail", webhook("/mail", port=8912), graph=on_mail, input="payload")
     with TestClient(_app(service)) as client:
         assert client.post("/mail", json={"ID": "m2", "Extra": 1}).status_code == 202
         assert _wait(lambda: SEEN == [{"ID": "m2", "Extra": 1}])
@@ -424,7 +396,7 @@ def test_input_on_a_webhook_skips_the_field_check_before_the_202():
 
 
 def test_a_webhook_refuses_a_body_that_does_not_fit_before_its_202():
-    service = Service("hook", webhook("/hook", port=8907), graph=chat_flow)
+    service = ServiceOp("hook", webhook("/hook", port=8907), graph=chat_flow)
     with TestClient(_app(service)) as client:
         bad = client.post("/hook", json={"nope": 1})
         missing = client.post("/hook", json={"k": 1})
@@ -440,7 +412,7 @@ def test_a_doorless_webhooks_outputs_reach_its_callback(tmp_path):
 
     receiver = Receiver()
     try:
-        service = Service(
+        service = ServiceOp(
             "hook",
             webhook("/hook", port=8908),
             graph=chat_flow,
@@ -457,23 +429,6 @@ def test_a_doorless_webhooks_outputs_reach_its_callback(tmp_path):
         assert got["output"] == {"answer": "hi?", "k": 3}
     finally:
         receiver.close()
-
-
-# ── schedule ─────────────────────────────────────────────────────────────
-
-
-def test_a_doorless_graph_with_no_parameters_runs_on_each_tick():
-    service = Service("sweep", schedule(every=0.05, port=8909), graph=sweep)
-    with TestClient(_app(service)):
-        assert _wait(lambda: len(SEEN) >= 3)
-    assert SEEN[:3] == ["tick"] * 3
-
-
-def test_a_graph_with_a_tick_parameter_gets_the_tick():
-    service = Service("sweep", schedule(every=0.05, port=8910), graph=sweep_with_tick)
-    with TestClient(_app(service)):
-        assert _wait(lambda: len(SEEN) >= 2)
-    assert SEEN[:2] == [1, 2]
 
 
 # ── the shared rules ─────────────────────────────────────────────────────
@@ -508,7 +463,7 @@ def test_has_doors_counts_a_projects_own_ingress_op():
 def test_a_job_feeds_its_item_through_a_projects_own_door(tmp_path):
     """Job.has_doors looked only for the library ingress; this graph's own
     door op got the item bound to its `item` parameter instead."""
-    run = Job("j", graph=own_door_flow, items=[{"a": 1}], record_dir=tmp_path).run_sync()
+    run = JobOp("j", graph=own_door_flow, items=[{"a": 1}], record_dir=tmp_path).run_sync()
     assert run.status == "ok"
     assert SEEN == [{"a": 1}]
 

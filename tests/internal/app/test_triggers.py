@@ -1,12 +1,13 @@
-"""Triggers: a webhook answers before the run; a schedule ticks on its own.
+"""Triggers: a webhook answers before the run.
 
 A webhook sender — a mail server, Slack, a CRM — waits seconds at most,
 and the flow it starts can take minutes. An `http` service answered only
 when the run ended. A `webhook` answers ``202`` with a run id at once and
 the run goes on in the background, traced like any other.
 
-A schedule has no caller at all. Its two silent failures are a backlog of
-overlapping runs and a clock that dies on the first error; both are tested.
+A schedule has no caller at all: it is a job's clock (``JobOp(schedule=)``),
+whose ticks, skips and failing runs ``jobs/test_job_schedule.py`` tests.
+Here: the ``schedule(...)`` listener reads its clock.
 """
 
 from __future__ import annotations
@@ -18,8 +19,9 @@ import pytest
 from starlette.testclient import TestClient
 
 from operonx import END, START, graph, op
-from operonx.app import Application, ManifestError, Service, schedule, webhook
+from operonx.app import ManifestError, ServiceOp, schedule, webhook
 from operonx.app.serve import egress, ingress
+from operonx.app.serve.app import build_app
 
 pytestmark = pytest.mark.unit
 
@@ -33,27 +35,12 @@ async def slow_record(item: dict = None) -> dict:
     return {"done": item}
 
 
-@op
-def record(item: dict = None) -> dict:
-    SEEN.append(item)
-    if item and item.get("tick") == 1:
-        raise RuntimeError("the first tick fails; the clock must go on")
-    return {"done": item}
-
-
 @graph
 def on_event():
     src = ingress()
     r = slow_record(item=src["item"])
     out = egress(item=r["done"])
     START >> src >> r >> out >> END
-
-
-@graph
-def on_tick():
-    src = ingress()
-    r = record(item=src["item"])
-    START >> src >> r >> END
 
 
 @pytest.fixture(autouse=True)
@@ -73,8 +60,8 @@ def wait_for(predicate, timeout=5.0):
 
 
 def test_webhook_answers_202_before_the_run_finishes():
-    app = Application("t", services=[Service("mail", webhook("/mail", port=8811), graph=on_event)])
-    with TestClient(app.asgi()) as client:
+    app = build_app((ServiceOp("mail", webhook("/mail", port=8811), graph=on_event),))
+    with TestClient(app) as client:
         t0 = time.monotonic()
         reply = client.post("/mail", json={"subject": "hello"})
         elapsed = time.monotonic() - t0
@@ -86,17 +73,16 @@ def test_webhook_answers_202_before_the_run_finishes():
 
 
 def test_webhook_keeps_a_run_id_the_sender_chose():
-    app = Application("t", services=[Service("mail", webhook("/mail", port=8812), graph=on_event)])
-    with TestClient(app.asgi()) as client:
+    app = build_app((ServiceOp("mail", webhook("/mail", port=8812), graph=on_event),))
+    with TestClient(app) as client:
         reply = client.post("/mail?trace_id=msg-42", json={"subject": "hi"})
         assert reply.json()["run_id"] == "msg-42"
 
 
 def test_webhook_refuses_beyond_max_inflight():
-    app = Application(
-        "t", services=[Service("mail", webhook("/mail", port=8813), graph=on_event, max_inflight=1)]
+    asgi_app = build_app(
+        (ServiceOp("mail", webhook("/mail", port=8813), graph=on_event, max_inflight=1),)
     )
-    asgi_app = app.asgi()
     with TestClient(asgi_app) as client:
         transport = asgi_app.state.operonx_runners[0].transport
         first = client.post("/mail", json={"n": 1})
@@ -107,27 +93,6 @@ def test_webhook_refuses_beyond_max_inflight():
         assert wait_for(lambda: all(s.finished.is_set() for s in transport._pending))
         assert client.post("/mail", json={"n": 3}).status_code == 202  # room again
         assert transport.refused == 1
-
-
-def test_schedule_ticks_and_survives_a_failing_run():
-    app = Application(
-        "t", services=[Service("sweep", schedule(every=0.05, port=8814), graph=on_tick)]
-    )
-    with TestClient(app.asgi()):
-        assert wait_for(lambda: len(SEEN) >= 3)  # tick 1 raised; ticks 2 and 3 still came
-    assert [s["tick"] for s in SEEN[:3]] == [1, 2, 3]
-
-
-def test_schedule_skips_a_tick_while_the_last_run_is_going():
-    app = Application(
-        "t", services=[Service("sweep", schedule(every=0.05, port=8815), graph=on_event)]
-    )
-    asgi_app = app.asgi()
-    with TestClient(asgi_app):
-        assert wait_for(lambda: len(SEEN) >= 2)
-    transport = asgi_app.state.operonx_runners[0].transport
-    assert transport.skipped > 0  # each run takes 0.3 s, the clock ticks every 0.05 s
-    assert [s["tick"] for s in SEEN] == list(range(1, len(SEEN) + 1))  # never two at once
 
 
 @pytest.mark.parametrize(

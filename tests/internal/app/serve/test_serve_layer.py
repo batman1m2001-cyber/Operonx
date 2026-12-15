@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator
 
 import pytest
 
-from operonx.app import Application, Service, asgi, http, websocket
+from operonx.app import ServiceOp, asgi, http, operon, websocket
 from operonx.app.manifest import ManifestError, ServeSpec
 from operonx.app.serve import (
     MemoryTransport,
@@ -42,39 +42,36 @@ def test_a_stream_kind_must_declare_a_bound():
     it is how `operonx.io.Channel` came to exist.
     """
     with pytest.raises(ManifestError, match="max_inflight"):
-        Service("ws", websocket("/ws"), graph="m:g")
+        ServiceOp("ws", websocket("/ws"), graph="m:g")
 
 
 def test_asgi_mounts_an_app_and_takes_no_graph():
-    spec = Service("admin", asgi("/"), app="demo.admin:app")
+    spec = ServiceOp("admin", asgi("/"), app="demo.admin:app")
     assert spec.app == "demo.admin:app"
     with pytest.raises(ManifestError, match="cannot also take a graph"):
-        Service("admin", asgi("/"), app="a:b", graph="m:g")
+        ServiceOp("admin", asgi("/"), app="a:b", graph="m:g")
 
 
 def test_endpoints_group_onto_listeners_by_address():
-    m = Application(
-        "t",
-        services=[
-            Service("a", http("POST", "/a", port=8080), graph="m:g"),
-            Service("b", http("POST", "/b", port=8080), graph="m:g"),
-            Service("c", http("POST", "/c", port=9090), graph="m:g"),
-        ],
-    ).manifest
-    listeners = m.listeners()
+    @operon("t")
+    def t():
+        ServiceOp("a", http("POST", "/a", port=8080), graph="m:g")
+        ServiceOp("b", http("POST", "/b", port=8080), graph="m:g")
+        ServiceOp("c", http("POST", "/c", port=9090), graph="m:g")
+
+    listeners = t._application().manifest.listeners()
     assert len(listeners) == 2
     assert [s.name for s in listeners[("0.0.0.0", 8080)]] == ["a", "b"]
 
 
 def test_duplicate_routes_are_refused():
+    @operon("t")
+    def t():
+        ServiceOp("a", http("POST", "/x"), graph="m:g")
+        ServiceOp("b", http("POST", "/x"), graph="m:g")
+
     with pytest.raises(ManifestError, match="both serve"):
-        Application(
-            "t",
-            services=[
-                Service("a", http("POST", "/x"), graph="m:g"),
-                Service("b", http("POST", "/x"), graph="m:g"),
-            ],
-        )
+        t._application()
 
 
 # -- a graph that is served ---------------------------------------------

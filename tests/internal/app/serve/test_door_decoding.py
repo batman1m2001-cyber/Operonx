@@ -13,7 +13,7 @@ frame on the socket). HTTP replies carry the run's ``x-operonx-trace-id``.
 
 import pytest
 
-from operonx.app import Service, http, webhook, websocket
+from operonx.app import ServiceOp, http, webhook, websocket
 from operonx.app.manifest import ManifestError, ServeSpec
 from operonx.app.serve import egress, ingress
 from operonx.app.serve.app import build_app
@@ -179,13 +179,14 @@ def test_a_webhook_refuses_a_malformed_body_and_names_its_run():
 
 def test_listeners_take_a_codec():
     assert (
-        Service("w", websocket("/ws", codec="text"), graph=describe_flow, max_inflight=4).options[
+        ServiceOp("w", websocket("/ws", codec="text"), graph=describe_flow, max_inflight=4).options[
             "codec"
         ]
         == "text"
     )
     assert (
-        Service("h", http("POST", "/h"), graph=describe_flow).options.get("codec", "json") == "json"
+        ServiceOp("h", http("POST", "/h"), graph=describe_flow).options.get("codec", "json")
+        == "json"
     )
     assert webhook("/hook", codec="text").options == {"codec": "text"}
 

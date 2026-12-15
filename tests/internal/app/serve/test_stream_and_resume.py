@@ -13,7 +13,7 @@ import threading
 
 import pytest
 
-from operonx.app import Application, Service, http, websocket
+from operonx.app import ServiceOp, http, operon, websocket
 from operonx.app.declare import describe_service
 from operonx.app.manifest import Manifest, ManifestError
 from operonx.app.serve import egress, ingress
@@ -138,7 +138,7 @@ class TestServerSentEvents:
 
         GATE.clear()
         SEEN.clear()
-        base = served(build_app((Service("c", http("POST", "/c"), graph=chatty),)))
+        base = served(build_app((ServiceOp("c", http("POST", "/c"), graph=chatty),)))
         with httpx.stream("POST", f"{base}/c", json="w", headers=SSE, timeout=10) as response:
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/event-stream")
@@ -155,14 +155,14 @@ class TestServerSentEvents:
 
     def test_without_the_accept_header_the_reply_is_json_as_before(self):
         GATE.set()
-        app = build_app((Service("c", http("POST", "/c"), graph=chatty),))
+        app = build_app((ServiceOp("c", http("POST", "/c"), graph=chatty),))
         with TestClient(app) as client:
             response = client.post("/c", json="w")
         assert response.headers["content-type"] == "application/json"
         assert response.json() == ["w-1", "w-2", "w-3"]
 
     def test_a_run_that_sends_nothing_is_a_500_not_an_empty_stream(self):
-        app = build_app((Service("s", http("POST", "/s"), graph=silent),))
+        app = build_app((ServiceOp("s", http("POST", "/s"), graph=silent),))
         with TestClient(app) as client:
             response = client.post("/s", json="w", headers=SSE)
         assert response.status_code == 500
@@ -175,10 +175,11 @@ class TestServerSentEvents:
 
 class TestResumeRoute:
     def _app(self):
-        return Application(
-            "r",
-            services=[Service("agent", http("POST", "/agent"), graph=starter, resume=resumer)],
-        )
+        @operon("r")
+        def r():
+            ServiceOp("agent", http("POST", "/agent"), graph=starter, resume=resumer)
+
+        return r._application()
 
     def test_the_door_answers_its_resume_route_with_the_resume_graph(self):
         app = build_app(self._app().services)
@@ -218,11 +219,11 @@ class TestResumeRoute:
 
     def test_only_an_http_door_takes_one(self):
         with pytest.raises(ManifestError, match="resume=.*http.*websocket door resumes"):
-            Service("w", websocket("/w"), graph=starter, resume=resumer, max_inflight=4)
+            ServiceOp("w", websocket("/w"), graph=starter, resume=resumer, max_inflight=4)
         with pytest.raises(ManifestError, match="resume.*variants"):
-            Service("v", http("POST", "/v"), graph=starter, resume=resumer, variants={"a": {}})
+            ServiceOp("v", http("POST", "/v"), graph=starter, resume=resumer, variants={"a": {}})
         with pytest.raises(ManifestError, match="resume.*not a `module:attr`"):
-            Service("a", http("POST", "/a"), graph="a:b", resume="nope")
+            ServiceOp("a", http("POST", "/a"), graph="a:b", resume="nope")
 
 
 def test_a_session_says_whether_its_peer_reads_a_stream():

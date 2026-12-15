@@ -11,9 +11,10 @@ import pytest
 from starlette.testclient import TestClient
 
 from operonx import END, START, graph, op
-from operonx.app import Application, ManifestError, Service, http, webhook
+from operonx.app import ManifestError, ServiceOp, http, webhook
 from operonx.app.queue import SqliteQueue
 from operonx.app.serve import egress, ingress
+from operonx.app.serve.app import build_app
 from tests.internal.app._receiver import Receiver
 
 pytestmark = pytest.mark.unit
@@ -47,10 +48,10 @@ def _wait(predicate, timeout=10.0):
 
 
 def _app(db, port, **options):
-    service = Service(
+    service = ServiceOp(
         "jobs", webhook("/jobs", port=port), graph=work, queue=str(db), poll=0.05, **options
     )
-    return Application("t", services=[service]).asgi()
+    return build_app((service,))
 
 
 @pytest.fixture(autouse=True)
@@ -97,10 +98,7 @@ def test_a_newer_message_stops_the_running_one(tmp_path, how, ended):
 
 def test_a_multitask_policy_needs_a_queue():
     with pytest.raises(ManifestError, match="queue="):
-        Application(
-            "t",
-            services=[Service("jobs", webhook("/j", port=8834), graph=work, multitask="reject")],
-        ).asgi()
+        build_app((ServiceOp("jobs", webhook("/j", port=8834), graph=work, multitask="reject"),))
 
 
 # ── a stream read again after it dropped (D9) ──────────────────────────────
@@ -133,8 +131,8 @@ def _events(lines):
 
 
 def test_a_dropped_stream_is_read_again_from_where_it_stopped():
-    service = Service("count", http("POST", "/count", port=8835), graph=counting)
-    app = Application("t", services=[service]).asgi()
+    service = ServiceOp("count", http("POST", "/count", port=8835), graph=counting)
+    app = build_app((service,))
     sse = {"accept": "text/event-stream"}
     with TestClient(app) as client:
         lines, run_id = [], None

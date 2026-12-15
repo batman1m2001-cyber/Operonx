@@ -45,7 +45,7 @@ def test_a_serve_block_is_refused_with_what_to_write_instead(tmp_path):
         _load(tmp_path, WITH_SERVE)
     text = str(caught.value)
     assert "operonx.toml" in text and "removed in operonx 2" in text
-    assert "Service(" in text and "[project] app" in text
+    assert "ServiceOp(" in text and "@operon" in text and "[project] app" in text
 
 
 def test_a_manifest_without_serve_blocks_loads(tmp_path):

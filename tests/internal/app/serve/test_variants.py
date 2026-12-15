@@ -1,4 +1,4 @@
-"""One door, several compiled graphs: `Service(variants=...)`.
+"""One door, several compiled graphs: `ServiceOp(variants=...)`.
 
 A door whose graph has parameters that differ per caller — a callbot
 with one turn graph per agent — declares the variants on its service
@@ -17,7 +17,7 @@ import uuid
 
 import pytest
 
-from operonx.app import Application, ManifestError, Service, http
+from operonx.app import Application, ManifestError, ServiceOp, http
 from operonx.app.manifest import Manifest, ServeSpec
 from operonx.app.serve import MemoryTransport, RunRequest, ServeRunner, egress, ingress
 from operonx.app.serve.app import compile_graph
@@ -34,7 +34,7 @@ def test_src_is_read_from_the_project_table():
 
 def test_a_variant_must_be_a_mapping_of_parameters():
     with pytest.raises(ManifestError, match="must be a mapping of parameters"):
-        Service("c", http("POST", "/c"), graph="a:b", variants={"x": 1})
+        ServiceOp("c", http("POST", "/c"), graph="a:b", variants={"x": 1})
 
 
 # -- the graph -----------------------------------------------------------
@@ -191,28 +191,24 @@ def project(tmp_path, monkeypatch):
     (src / "styles.py").write_text(textwrap.dedent(STYLES), encoding="utf-8")
     (tmp_path / f"{name}_app.py").write_text(
         textwrap.dedent(f"""
-        from operonx.app import Application, Service, http
+        from operonx.app import ServiceOp, http, operon
 
-        APP = Application(
-            "door",
-            services=[
-                Service(
-                    "call",
-                    http("POST", "/call", port=8124),
-                    graph="{name}:pipeline",
-                    on_session="{name}:open_call",
-                    variants={{
-                        "loud": {{"style": "styles:LOUD", "suffix": "!"}},
-                        "quiet": {{"style": "styles:QUIET", "suffix": "."}},
-                    }},
-                )
-            ],
-        )
+        @operon
+        def door():
+            ServiceOp(
+                "call",
+                http("POST", "/call", port=8124),
+                graph="{name}:pipeline",
+                variants={{
+                    "loud": {{"style": "styles:LOUD", "suffix": "!"}},
+                    "quiet": {{"style": "styles:QUIET", "suffix": "."}},
+                }},
+            )
     """),
         encoding="utf-8",
     )
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "door"\nsrc  = ["src", "."]\napp  = "{name}_app:APP"\n',
+        f'[project]\nname = "door"\nsrc  = ["src", "."]\napp  = "{name}_app:door"\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -246,8 +242,8 @@ def test_one_door_serves_every_variant(project):
     _, root = project
     app = Application.find(root)
     with TestClient(app.asgi(port=8124)) as client:
-        assert client.post("/call?v=loud", json="hey").json() == "HEY!"
-        assert client.post("/call?v=quiet", json="HEY").json() == "hey."
-        # refused at the door: no run, so no reply — the http door says 500
-        assert client.post("/call?v=nope", json="x").status_code == 500
-        assert client.post("/call", json="x").status_code == 500
+        assert client.post("/call?variant=loud", json="hey").json() == "HEY!"
+        assert client.post("/call?variant=quiet", json="HEY").json() == "hey."
+        assert client.post("/call", json="hey").json() == "HEY!"  # the first, when absent
+        # refused at the door: no run
+        assert client.post("/call?variant=nope", json="x").status_code >= 400

@@ -8,10 +8,10 @@ import json
 
 import pytest
 
-from operonx.app import Application, Service, http
+from operonx.app import ServiceOp, http
 from operonx.app.doors import sends
 from operonx.app.serve import egress
-from operonx.app.serve.app import SSE_DONE, sse_text_frame
+from operonx.app.serve.app import SSE_DONE, build_app, sse_text_frame
 from operonx.core import END, START, graph
 from operonx.core.ops import op
 
@@ -47,7 +47,7 @@ def quiet(topic):
 
 def _client(sse=True, flow=summary):
     door = http("GET", "/summary/{topic}", port=8902, sse=sse)
-    return TestClient(Application("t", services=[Service("s", door, graph=flow)]).asgi())
+    return TestClient(build_app((ServiceOp("s", door, graph=flow),)))
 
 
 def _events(body: str):
