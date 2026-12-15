@@ -35,7 +35,7 @@ class OcrOp(BaseOp):
     kind_default = "ocr"
 
     @classmethod
-    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
         """The ports every OcrOp has (``resource`` too when it is an input)."""
         return {
             "in": {

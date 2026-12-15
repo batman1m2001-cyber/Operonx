@@ -39,59 +39,69 @@ __all__ = ["BlobOp"]
 VERBS = ("put", "get", "list", "drop")
 
 
-def _ports(verb: str) -> Dict[str, Dict[str, Param]]:
-    key = Param(type=str, required=True, description="The blob's key: a path with /")
-    if verb == "put":
-        return {
-            "in": {
-                "key": key,
-                "data": Param(type=bytes, default=None, description="The bytes to keep"),
-                "path": Param(
-                    type=str, default=None, description="A file to keep, in place of data"
-                ),
-                "content_type": Param(
-                    type=str,
-                    default=None,
-                    description="The bytes' type; else the key's extension, else the bytes say",
-                ),
-            },
-            "out": {
-                "ref": Param(type=dict, required=True, description="What was kept: key, size, type")
-            },
-        }
-    if verb == "get":
-        return {
-            "in": {"key": key},
-            "out": {"data": Param(type=bytes, required=True, description="The bytes kept")},
-        }
-    if verb == "list":
-        return {
-            "in": {
-                "prefix": Param(type=str, default="", description="Only the keys that start so")
-            },
-            "out": {
-                "refs": Param(
-                    type=list, required=True, description="Each blob's key, size and type, by key"
-                )
-            },
-        }
-    return {
-        "in": {"key": key},
-        "out": {"done": Param(type=bool, required=True, description="It was there and is gone")},
-    }
-
-
 class BlobOp(BaseOp):
     """One ``put``, ``get``, ``list`` or ``drop`` on a ``blob:`` resource.
 
-    Its ports are its verb's (see the module); ``operonx blocks --json`` lists them as set per
-    instance.
+    Its ports are its verb's: ``static_ports(verb)``; ``operonx blocks --json`` lists them by
+    verb.
     """
 
     __slots__ = ["resource", "backend", "verb", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "blob"
     kind_default = "blob"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
+        """The ports of *verb*, ``{"in": ..., "out": ...}``; None with no verb (they are
+        the verb's)."""
+        if verb is None:
+            return None
+        key = Param(type=str, required=True, description="The blob's key: a path with /")
+        if verb == "put":
+            return {
+                "in": {
+                    "key": key,
+                    "data": Param(type=bytes, default=None, description="The bytes to keep"),
+                    "path": Param(
+                        type=str, default=None, description="A file to keep, in place of data"
+                    ),
+                    "content_type": Param(
+                        type=str,
+                        default=None,
+                        description="The bytes' type; else the key's extension, else the bytes say",
+                    ),
+                },
+                "out": {
+                    "ref": Param(
+                        type=dict, required=True, description="What was kept: key, size, type"
+                    )
+                },
+            }
+        if verb == "get":
+            return {
+                "in": {"key": key},
+                "out": {"data": Param(type=bytes, required=True, description="The bytes kept")},
+            }
+        if verb == "list":
+            return {
+                "in": {
+                    "prefix": Param(type=str, default="", description="Only the keys that start so")
+                },
+                "out": {
+                    "refs": Param(
+                        type=list,
+                        required=True,
+                        description="Each blob's key, size and type, by key",
+                    )
+                },
+            }
+        return {
+            "in": {"key": key},
+            "out": {
+                "done": Param(type=bool, required=True, description="It was there and is gone")
+            },
+        }
 
     def __init__(
         self,
@@ -122,7 +132,7 @@ class BlobOp(BaseOp):
         self.resource = resource
         self.verb = verb
 
-        ports = _ports(verb)
+        ports = self.static_ports(verb)
         input_schema = ports["in"]
         if self._dynamic:
             input_schema = {**input_schema, "resource": RESOURCE_PARAM}

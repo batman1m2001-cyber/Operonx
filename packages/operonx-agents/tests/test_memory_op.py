@@ -92,7 +92,8 @@ def test_the_memory_kind_is_built_and_says_what_it_stands_on():
     assert kind["built_on"] == ["store", "embed", "search"]
     (cls,) = kind["classes"]
     assert cls["name"] == "operonx_agents.memory.op.MemoryOp"
-    assert cls["ports"] is None  # set per instance, by verb
+    assert list(cls["ports"]) == kind["verbs"]  # by verb
+    assert [p["name"] for p in cls["ports"]["recall"]["out"]] == ["items"]
 
 
 @op

@@ -121,7 +121,9 @@ def test_the_speech_kind_is_built_and_lists_its_class():
     assert kind["status"] == "built"
     assert (kind["resource_category"], kind["verbs"]) == ("speech", ["stt", "tts", "vad"])
     assert [c["name"] for c in kind["classes"]] == ["operonx.providers.ops.speech.SpeechOp"]
-    assert kind["classes"][0]["ports"] is None  # set by the verb, per instance
+    ports = kind["classes"][0]["ports"]  # by verb
+    assert list(ports) == kind["verbs"]
+    assert [p["name"] for p in ports["stt"]["in"]][0] == "audio"
 
 
 # ─── the fake backend: each failure type on the error edge ──────────────

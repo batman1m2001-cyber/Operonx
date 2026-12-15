@@ -134,10 +134,9 @@ def _out_ports(kind, kc, verb):
     cls = resolve_class(kc.name)
     if cls is None:
         return None
-    static = cls.static_ports() if hasattr(cls, "static_ports") else None
-    if static is not None:
-        return set(static["out"])
-    ports = know._verb_ports(cls, verb or kind.class_verbs(kc)[0]) if kind.verbs else None
+    ports = cls.static_ports()
+    if ports is None and kind.verbs:
+        ports = cls.static_ports(verb or kind.class_verbs(kc)[0])
     return None if ports is None else set(ports["out"])
 
 

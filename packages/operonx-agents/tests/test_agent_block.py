@@ -69,7 +69,10 @@ def test_the_agent_kind_is_built():
     assert [c["name"] for c in kind["classes"]] == [
         "operonx_agents.compose.AgentOp", "operonx_agents.serve.AgentDoorOp",
     ]  # fmt: skip
-    assert all(c["ports"] is None for c in kind["classes"])  # set per instance (stream=)
+    run, door = (c["ports"] for c in kind["classes"])
+    assert [p["name"] for p in run["in"]] == ["input", "session_id", "deps"]
+    assert "output" in [p["name"] for p in run["out"]]  # stream=True: `event` in its place
+    assert [p["name"] for p in door["out"]] == ["frame"]
 
 
 async def test_the_model_errors_are_typed_by_the_failure_map(hub):

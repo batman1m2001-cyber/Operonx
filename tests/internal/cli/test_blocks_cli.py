@@ -36,35 +36,92 @@ def test_the_json_lists_every_kind_and_the_removed_op_types(data):
     json.dumps(data)
 
 
+def _instance(cls, verb):
+    """An instance of *cls* (for *verb* when its ports are the verb's)."""
+    from operonx import Queue
+    from operonx.core.ops.flow.interrupt_op import InterruptOp
+    from operonx.providers.ops.queue import QueueOp
+
+    if cls is InterruptOp:
+        return cls()
+    if cls is QueueOp:
+        return cls(Queue("q", "A queue.", resource="queue:r"), verb=verb)
+    if verb == "vad":
+        from operonx import Session
+        from operonx.providers.speech import VadState
+
+        return cls(resource="r", verb=verb, session=Session("s", "A stream.", fields={"v": VadState}))
+    return cls(resource="r", verb=verb) if verb else cls(resource="r")
+
+
+def _same(static, instance, where):
+    for side, params in (("in", instance.inputs), ("out", instance.outputs)):
+        for name, p in static[side].items():
+            assert name in params, (where, side, name)
+            got = params[name]
+            assert (got.type, got.required, got.default, got.description) == (
+                p.type,
+                p.required,
+                p.default,
+                p.description,
+            ), (where, side, name)
+    assert "resource" not in static["in"]
+
+
 def test_a_class_has_its_static_ports_and_an_instance_has_at_least_those(data):
-    checked = 0
+    flat, by_verb = [], []
     for kind in data["kinds"]:
         for c in kind["classes"]:
             cls = resolve_class(c["name"])
             if cls is None:  # its package is not installed
                 assert not c["name"].startswith("operonx.")
                 continue
-            assert c["ports"] == ports_of(cls)
+            assert c["ports"] == ports_of(cls, c["verbs"])
             static = cls.static_ports()
-            if static is None:
+            if static is not None:
+                flat.append(cls.__name__)
+                _same(static, _instance(cls, None), c["name"])
+                continue
+            per_verb = [cls.static_ports(v) for v in c["verbs"]]
+            if not c["verbs"] or None in per_verb:
                 assert c["ports"] is None
                 continue
-            checked += 1
-            instance = cls(resource="r")
-            for side, params in (("in", instance.inputs), ("out", instance.outputs)):
-                for name, p in static[side].items():
-                    assert name in params, (c["name"], side, name)
-                    got = params[name]
-                    assert (got.type, got.required, got.default, got.description) == (
-                        p.type,
-                        p.required,
-                        p.default,
-                        p.description,
-                    ), (c["name"], side, name)
-            assert "resource" not in static["in"]
-    assert checked == 13, (
-        "the eight provider ops, HttpOp, RunsOp, OcrOp, NotifyOp and GuardrailOp have static ports"
-    )
+            by_verb.append(cls.__name__)
+            assert list(c["ports"]) == c["verbs"]
+            for verb, ports in zip(c["verbs"], per_verb):
+                _same(ports, _instance(cls, verb), (c["name"], verb))
+    assert len(flat) == 14, flat  # the provider ops, HttpOp, RunsOp, ..., InterruptOp
+    assert sorted(by_verb) == ["BlobOp", "CacheOp", "QueueOp", "SpeechOp"]
+
+
+def test_a_class_with_verbs_answers_per_verb_and_none_without_one():
+    from operonx.providers.ops.blob import BlobOp
+
+    assert BlobOp.static_ports() is None
+    assert set(BlobOp.static_ports("get")["out"]) == {"data"}
+    assert set(BlobOp.static_ports("put")["out"]) == {"ref"}
+
+
+def test_ports_are_set_per_instance_only_where_a_block_sets_them(data):
+    by = {c["name"]: c for k in data["kinds"] for c in k["classes"]}
+    per_instance = {name for name, c in by.items() if c["ports"] is None}
+    assert per_instance == {
+        "operonx.core.ops.transform.func_op.FuncOp",
+        "operonx.core.ops.flow.emit_op.EmitOp",
+        "operonx.core.ops.graph.graph_op.GraphOp",
+        "operonx.core.ops.flow.branch_op.BranchOp",
+        "operonx.core.ops.flow.branch_op._BranchJoin",
+        "operonx.core.ops.flow.map_op.MapOp",
+        "operonx.core.ops.transform.check._GraphEnd",
+        # an operation's inputs are its own parameters
+        "operonx.providers.ops.store.StoreOp",
+        "operonx.sessions.SessionOp",
+        # not installed here: `operonx-agents` is its own package (its tests check its ports)
+        "operonx_agents.step.LLMStepOp",
+        "operonx_agents.compose.AgentOp",
+        "operonx_agents.serve.AgentDoorOp",
+        "operonx_agents.memory.op.MemoryOp",
+    } - {name for name in by if name.startswith("operonx_agents") and resolve_class(name)}
 
 
 def test_ports_are_set_per_instance_for_code_graphs_and_branches(data):

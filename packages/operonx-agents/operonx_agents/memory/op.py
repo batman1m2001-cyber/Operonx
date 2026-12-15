@@ -112,53 +112,66 @@ def register() -> None:
     REGISTRY.register(MemoryConfig, create_memory)
 
 
-def _ports(verb: str) -> Dict[str, Dict[str, Param]]:
-    owner = Param(type=str, required=True, description="Whom the items are about")
-    done = Param(type=bool, required=True, description="The verb was carried out")
-    if verb == "recall":
-        return {
-            "in": {
-                "owner": owner,
-                "query": Param(type=str, default=None, description="Words the items should share"),
-                "key": Param(type=str, default=None, description="One item's id"),
-                "limit": Param(type=int, default=10, description="The most items given"),
-            },
-            "out": {
-                "items": Param(type=list, required=True, description="The items, each as a dict"),
-            },
-        }
-    if verb == "keep":
-        return {
-            "in": {
-                "owner": owner,
-                "item": Param(
-                    type=dict,
-                    required=True,
-                    description="kind and text; source, confidence and expires if known",
-                ),
-                "key": Param(type=str, default=None, description="The id of an item to change"),
-            },
-            "out": {"done": done},
-        }
-    return {
-        "in": {"owner": owner, "key": Param(type=str, required=True, description="The item's id")},
-        "out": {
-            "done": Param(type=bool, required=True, description="The item was there and is gone")
-        },
-    }
-
-
 class MemoryOp(BaseOp):
     """One ``recall``, ``keep`` or ``forget`` on a ``memory:`` resource.
 
-    Its ports are its verb's (see the module); ``operonx blocks --json`` lists them as set per
-    instance.
+    Its ports are its verb's: ``static_ports(verb)``; ``operonx blocks --json`` lists them by
+    verb.
     """
 
     __slots__ = ["resource", "backend", "verb", "_initialized"]
 
     type = "memory"
     kind_default = "memory"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
+        """The ports of *verb*, ``{"in": ..., "out": ...}``; None with no verb (they are
+        the verb's)."""
+        if verb is None:
+            return None
+        owner = Param(type=str, required=True, description="Whom the items are about")
+        done = Param(type=bool, required=True, description="The verb was carried out")
+        if verb == "recall":
+            return {
+                "in": {
+                    "owner": owner,
+                    "query": Param(
+                        type=str, default=None, description="Words the items should share"
+                    ),
+                    "key": Param(type=str, default=None, description="One item's id"),
+                    "limit": Param(type=int, default=10, description="The most items given"),
+                },
+                "out": {
+                    "items": Param(
+                        type=list, required=True, description="The items, each as a dict"
+                    ),
+                },
+            }
+        if verb == "keep":
+            return {
+                "in": {
+                    "owner": owner,
+                    "item": Param(
+                        type=dict,
+                        required=True,
+                        description="kind and text; source, confidence and expires if known",
+                    ),
+                    "key": Param(type=str, default=None, description="The id of an item to change"),
+                },
+                "out": {"done": done},
+            }
+        return {
+            "in": {
+                "owner": owner,
+                "key": Param(type=str, required=True, description="The item's id"),
+            },
+            "out": {
+                "done": Param(
+                    type=bool, required=True, description="The item was there and is gone"
+                )
+            },
+        }
 
     def __init__(
         self,
@@ -187,7 +200,7 @@ class MemoryOp(BaseOp):
         super().__init__(**kwargs)
         self.resource = resource
         self.verb = verb
-        ports = _ports(verb)
+        ports = self.static_ports(verb)
         self.inputs = self._merge_params(ports["in"], self._normalize_params(inputs))
         self.outputs = self._merge_params(ports["out"], self._normalize_params(outputs))
         self.backend: Optional[MemoryStore] = None

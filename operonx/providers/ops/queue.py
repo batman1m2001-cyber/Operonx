@@ -43,38 +43,44 @@ __all__ = ["QueueOp"]
 VERBS = ("publish", "consume")
 
 
-def _ports(verb: str) -> Dict[str, Dict[str, Param]]:
-    if verb == "publish":
-        return {
-            "in": {
-                "message": Param(required=True, description="What is handed over (JSON)"),
-                "key": Param(
-                    type=str, default=None, description="Its identity: one message per key"
-                ),
-            },
-            "out": {"id": Param(type=int, required=True, description="The message's id")},
-        }
-    return {
-        "in": {
-            "max": Param(type=int, default=1, description="The most messages taken at once"),
-            "wait": Param(type=float, default=0.0, description="Seconds to wait for the first one"),
-        },
-        "out": {
-            "messages": Param(
-                type=list, required=True, description="The messages taken, oldest first"
-            )
-        },
-    }
-
-
 class QueueOp(BaseOp):
     """One ``publish`` or ``consume`` on a declared queue. Made by ``ORDERS.publish(...)`` /
-    ``ORDERS.consume(...)``; its ports are its verb's (see the module)."""
+    ``ORDERS.consume(...)``; its ports are its verb's: ``static_ports(verb)``."""
 
     __slots__ = ["queue", "resource", "backend", "verb", "_initialized"]
 
     type: OpType = "queue"
     kind_default = "queue"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
+        """The ports of *verb*, ``{"in": ..., "out": ...}``; None with no verb (they are
+        the verb's)."""
+        if verb is None:
+            return None
+        if verb == "publish":
+            return {
+                "in": {
+                    "message": Param(required=True, description="What is handed over (JSON)"),
+                    "key": Param(
+                        type=str, default=None, description="Its identity: one message per key"
+                    ),
+                },
+                "out": {"id": Param(type=int, required=True, description="The message's id")},
+            }
+        return {
+            "in": {
+                "max": Param(type=int, default=1, description="The most messages taken at once"),
+                "wait": Param(
+                    type=float, default=0.0, description="Seconds to wait for the first one"
+                ),
+            },
+            "out": {
+                "messages": Param(
+                    type=list, required=True, description="The messages taken, oldest first"
+                )
+            },
+        }
 
     def __init__(
         self,
@@ -104,7 +110,7 @@ class QueueOp(BaseOp):
         self.resource = queue.resource
         self.verb = verb
 
-        ports = _ports(verb)
+        ports = self.static_ports(verb)
         self.inputs = self._merge_params(ports["in"], inputs)
         self.outputs = self._merge_params(ports["out"], outputs)
 

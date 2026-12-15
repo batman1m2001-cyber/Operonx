@@ -41,51 +41,55 @@ __all__ = ["CacheOp"]
 VERBS = ("get", "set", "drop")
 
 
-def _ports(verb: str) -> Dict[str, Dict[str, Param]]:
-    key = Param(type=str, required=True, description="The value's key")
-    done = Param(type=bool, required=True, description="The verb was carried out")
-    if verb == "get":
-        return {
-            "in": {"key": key},
-            "out": {
-                "value": Param(description="The value kept under the key; None on a miss"),
-                "hit": Param(type=bool, required=True, description="A living value was there"),
-            },
-        }
-    if verb == "set":
-        return {
-            "in": {
-                "key": key,
-                "value": Param(required=True, description="The value to keep"),
-                "ttl": Param(
-                    type=float,
-                    default=None,
-                    description="Seconds it lives; the resource's ttl when absent",
-                ),
-            },
-            "out": {"done": done},
-        }
-    return {
-        "in": {"key": key},
-        "out": {
-            "done": Param(
-                type=bool, required=True, description="A living value was there and is gone"
-            )
-        },
-    }
-
-
 class CacheOp(BaseOp):
     """One ``get``, ``set`` or ``drop`` on a ``cache:`` resource.
 
-    Its ports are its verb's (see the module); ``operonx blocks --json`` lists them as set per
-    instance.
+    Its ports are its verb's: ``static_ports(verb)``; ``operonx blocks --json`` lists them by
+    verb.
     """
 
     __slots__ = ["resource", "backend", "verb", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "cache"
     kind_default = "cache"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
+        """The ports of *verb*, ``{"in": ..., "out": ...}``; None with no verb (they are
+        the verb's)."""
+        if verb is None:
+            return None
+        key = Param(type=str, required=True, description="The value's key")
+        done = Param(type=bool, required=True, description="The verb was carried out")
+        if verb == "get":
+            return {
+                "in": {"key": key},
+                "out": {
+                    "value": Param(description="The value kept under the key; None on a miss"),
+                    "hit": Param(type=bool, required=True, description="A living value was there"),
+                },
+            }
+        if verb == "set":
+            return {
+                "in": {
+                    "key": key,
+                    "value": Param(required=True, description="The value to keep"),
+                    "ttl": Param(
+                        type=float,
+                        default=None,
+                        description="Seconds it lives; the resource's ttl when absent",
+                    ),
+                },
+                "out": {"done": done},
+            }
+        return {
+            "in": {"key": key},
+            "out": {
+                "done": Param(
+                    type=bool, required=True, description="A living value was there and is gone"
+                )
+            },
+        }
 
     def __init__(
         self,
@@ -116,7 +120,7 @@ class CacheOp(BaseOp):
         self.resource = resource
         self.verb = verb
 
-        ports = _ports(verb)
+        ports = self.static_ports(verb)
         input_schema = ports["in"]
         if self._dynamic:
             input_schema = {**input_schema, "resource": RESOURCE_PARAM}

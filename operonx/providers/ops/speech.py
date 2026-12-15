@@ -46,61 +46,67 @@ __all__ = ["SpeechOp"]
 VERBS = ("stt", "tts", "vad")
 
 
-def _ports(verb: str) -> Dict[str, Dict[str, Param]]:
-    if verb == "stt":
-        return {
-            "in": {
-                "audio": Param(type=bytes, required=True, description="16-bit PCM, mono"),
-                "language": Param(
-                    type=str, default=None, description="The language; the resource's if absent"
-                ),
-            },
-            "out": {
-                "text": Param(type=str, required=True, description="What was said"),
-                "segments": Param(
-                    type=list, default=None, description="The text in timed pieces, if given"
-                ),
-                "embedding": Param(
-                    default=None, description="The recogniser's embedding, when it gives one"
-                ),
-            },
-        }
-    if verb == "tts":
-        return {
-            "in": {
-                "text": Param(type=str, required=True, description="What to say"),
-                "voice": Param(
-                    type=str, default=None, description="The voice; the resource's if absent"
-                ),
-            },
-            "out": {"audio": Param(type=bytes, required=True, description="16-bit PCM, mono")},
-        }
-    return {
-        "in": {
-            "frame": Param(type=bytes, required=True, description="A piece of the stream, PCM"),
-            "session": Param(
-                required=True, description="The session whose VadState keeps the stream's state"
-            ),
-        },
-        "out": {
-            "utterance": Param(type=bytes, required=True, description="The speech heard, PCM"),
-            "start": Param(type=int, required=True, description="Its start, ms into the stream"),
-            "end": Param(type=int, required=True, description="Its end, ms into the stream"),
-        },
-    }
-
-
 class SpeechOp(BaseOp):
     """One ``stt``, ``tts`` or ``vad`` on a ``speech:`` resource.
 
-    Its ports are its verb's (see the module); ``operonx blocks --json`` lists them as set per
-    instance.
+    Its ports are its verb's: ``static_ports(verb)``; ``operonx blocks --json`` lists them by
+    verb.
     """
 
     __slots__ = ["resource", "backend", "verb", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "speech"
     kind_default = "speech"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
+        """The ports of *verb*, ``{"in": ..., "out": ...}``; None with no verb (they are
+        the verb's)."""
+        if verb is None:
+            return None
+        if verb == "stt":
+            return {
+                "in": {
+                    "audio": Param(type=bytes, required=True, description="16-bit PCM, mono"),
+                    "language": Param(
+                        type=str, default=None, description="The language; the resource's if absent"
+                    ),
+                },
+                "out": {
+                    "text": Param(type=str, required=True, description="What was said"),
+                    "segments": Param(
+                        type=list, default=None, description="The text in timed pieces, if given"
+                    ),
+                    "embedding": Param(
+                        default=None, description="The recogniser's embedding, when it gives one"
+                    ),
+                },
+            }
+        if verb == "tts":
+            return {
+                "in": {
+                    "text": Param(type=str, required=True, description="What to say"),
+                    "voice": Param(
+                        type=str, default=None, description="The voice; the resource's if absent"
+                    ),
+                },
+                "out": {"audio": Param(type=bytes, required=True, description="16-bit PCM, mono")},
+            }
+        return {
+            "in": {
+                "frame": Param(type=bytes, required=True, description="A piece of the stream, PCM"),
+                "session": Param(
+                    required=True, description="The session whose VadState keeps the stream's state"
+                ),
+            },
+            "out": {
+                "utterance": Param(type=bytes, required=True, description="The speech heard, PCM"),
+                "start": Param(
+                    type=int, required=True, description="Its start, ms into the stream"
+                ),
+                "end": Param(type=int, required=True, description="Its end, ms into the stream"),
+            },
+        }
 
     def __init__(
         self,
@@ -145,7 +151,7 @@ class SpeechOp(BaseOp):
         self.resource = resource
         self.verb = verb
 
-        ports = _ports(verb)
+        ports = self.static_ports(verb)
         input_schema = ports["in"]
         if self._dynamic:
             input_schema = {**input_schema, "resource": RESOURCE_PARAM}

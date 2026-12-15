@@ -45,7 +45,7 @@ class RerankOp(BaseOp):
     kind_default = "rerank"
 
     @classmethod
-    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
         """The ports every RerankOp has (``resource`` too when it is an input)."""
         return {
             "in": {

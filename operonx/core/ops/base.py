@@ -597,12 +597,14 @@ class BaseOp(ABC):
         return resolve_value(key, value, self.parent)
 
     @classmethod
-    def static_ports(cls) -> Optional[Dict[str, Dict[str, Param]]]:
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
         """The ports every instance of the class has, ``{"in": {...}, "out": {...}}``,
-        built fresh on each call; ``None`` when the ports are set per instance
-        (a function's parameters, a graph's inputs). Neither holds the
-        ``resource`` port, which exists only when the resource is a graph input.
-        ``operonx blocks --json`` lists them."""
+        built fresh on each call. A class whose ports are its verb's (``BlobOp``,
+        ``CacheOp`` ...) answers for *verb*, and ``None`` when none is given; a class
+        whose ports do not depend on the verb ignores it. ``None`` otherwise means the
+        ports are set per instance (a function's parameters, a graph's inputs). Neither
+        holds the ``resource`` port, which exists only when the resource is a graph
+        input. ``operonx blocks --json`` and ``operonx know`` list them."""
         return None
 
     def _normalize_params(self, params: Any) -> Dict[str, Param]:

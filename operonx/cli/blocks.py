@@ -4,9 +4,11 @@
     operonx blocks --json     every kind with its verbs, resource categories and
                               classes, each class with its ports, as JSON
 
-A class's ports are its ``static_ports()``: the ports every instance has. A class
-whose ports are set per instance (``FuncOp``, ``GraphOp``, ...), or that cannot be
-imported here (its package is not installed), has ``"ports": null``.
+A class's ports are its ``static_ports()``: the ports every instance has, as
+``{"in": [...], "out": [...]}``. A class whose ports are its verb's (``BlobOp``, ...)
+has them by verb: ``{"<verb>": {"in": [...], "out": [...]}, ...}``. A class whose ports
+are set per instance (``FuncOp``, ``GraphOp``, a store's operation ...), or that cannot
+be imported here (its package is not installed), has ``"ports": null``.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import json
 import sys
 from typing import Any, Dict, List, Optional, Sequence
 
-__all__ = ["main", "blocks", "ports_of"]
+__all__ = ["main", "blocks", "class_ports", "ports_of"]
 
 #: The version of the JSON's shape.
 BLOCKS_VERSION = 1
@@ -42,13 +44,33 @@ def _port_list(params: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
-def ports_of(cls: Optional[type]) -> Optional[Dict[str, List[Dict[str, Any]]]]:
-    """A class's ``static_ports()`` as JSON; ``None`` when they are set per instance."""
+def class_ports(cls: Optional[type], verbs: Sequence[str] = ()) -> Optional[Dict[str, Any]]:
+    """A class's ports: ``{"in": ..., "out": ...}``, or one such for each of *verbs*
+    when they are its verb's; ``None`` when they are set per instance."""
     static = getattr(cls, "static_ports", None)
-    ports = static() if static is not None else None
+    if static is None:
+        return None
+    ports = static()
+    if ports is not None:
+        return ports
+    by_verb = {verb: static(verb) for verb in verbs}
+    if by_verb and all(p is not None for p in by_verb.values()):
+        return by_verb
+    return None
+
+
+def _json(ports: Dict[str, Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    return {"in": _port_list(ports["in"]), "out": _port_list(ports["out"])}
+
+
+def ports_of(cls: Optional[type], verbs: Sequence[str] = ()) -> Optional[Dict[str, Any]]:
+    """A class's ports (:func:`class_ports`) as JSON."""
+    ports = class_ports(cls, verbs)
     if ports is None:
         return None
-    return {"in": _port_list(ports["in"]), "out": _port_list(ports["out"])}
+    if "in" in ports:
+        return _json(ports)
+    return {verb: _json(p) for verb, p in ports.items()}
 
 
 def blocks() -> Dict[str, Any]:
@@ -61,7 +83,7 @@ def blocks() -> Dict[str, Any]:
             {
                 "name": c.name,
                 "verbs": list(kind.class_verbs(c)),
-                "ports": ports_of(resolve_class(c.name)),
+                "ports": ports_of(resolve_class(c.name), kind.class_verbs(c)),
             }
             for c in kind.classes
         ]

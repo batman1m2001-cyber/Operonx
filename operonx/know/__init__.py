@@ -20,9 +20,8 @@ from __future__ import annotations
 
 import difflib
 import re
-import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 __all__ = [
     "GROUPS",
@@ -96,13 +95,8 @@ def _ports_text(ports: Dict[str, Dict[str, object]]) -> str:
     return f"in {ins} | out {_port_names(ports['out'], False) or '-'}"
 
 
-def _verb_ports(cls: type, verb: str) -> Optional[Dict[str, Dict[str, object]]]:
-    """A class's ports for one verb, where its module says them (``_ports(verb)``)."""
-    fn = getattr(sys.modules.get(cls.__module__), "_ports", None)
-    return fn(verb) if callable(fn) else None
-
-
 def _class_lines(kind: object) -> List[str]:
+    from operonx.cli.blocks import class_ports
     from operonx.core.kinds import resolve_class
 
     lines: List[str] = []
@@ -119,16 +113,14 @@ def _class_lines(kind: object) -> List[str]:
         if cls is None:
             missing.append(f"- `{kc.name}` (not installed)")
             continue
-        static = cls.static_ports() if hasattr(cls, "static_ports") else None
-        if static is not None:
-            lines.append(f"- `{kc.name}`: {_ports_text(static)}")
-            continue
-        per_verb = [(v, _verb_ports(cls, v)) for v in kind.class_verbs(kc)]
-        if per_verb and all(p is not None for _, p in per_verb):
-            lines.append(f"- `{kc.name}`, by verb:")
-            lines += [f"  - {v}: {_ports_text(p)}" for v, p in per_verb]
-        else:
+        ports = class_ports(cls, kind.class_verbs(kc))
+        if ports is None:
             per_block.append(f"`{kc.name}`")
+        elif "in" in ports:
+            lines.append(f"- `{kc.name}`: {_ports_text(ports)}")
+        else:
+            lines.append(f"- `{kc.name}`, by verb:")
+            lines += [f"  - {v}: {_ports_text(p)}" for v, p in ports.items()]
     if per_block and not lines:  # shown only when no class of the kind has fixed ports
         lines.append(f"- {', '.join(per_block)}: ports set per block (see the example)")
     return lines or missing

@@ -166,11 +166,18 @@ class AgentDoorOp(BaseOp):
         self.verb = "run"  # the kind `agent`'s one verb
         # one lock per connection: a websocket's requests run in turn
         self._lines: "weakref.WeakKeyDictionary[Any, asyncio.Lock]" = weakref.WeakKeyDictionary()
-        self.inputs = self._merge_params(
-            {"item": Param(required=False, default=None)}, self._normalize_params(inputs)
-        )
-        self.outputs = {"frame": Param(default=None)}
+        ports = self.static_ports()
+        self.inputs = self._merge_params(ports["in"], self._normalize_params(inputs))
+        self.outputs = ports["out"]
         self._set_core(self._serve)
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """``item`` in (a request); ``frame`` out, one per frame of the answer."""
+        return {
+            "in": {"item": Param(required=False, default=None)},
+            "out": {"frame": Param(default=None)},
+        }
 
     def warmup(self) -> None:
         """Resolve the model's resources when the service starts."""

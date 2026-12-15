@@ -218,18 +218,27 @@ class AgentOp(BaseOp):
         self.sessions = sessions
         self.durability = durability
         self.verb = "run"  # the kind `agent`'s one verb
-        input_schema = {
-            "input": Param(required=True),
-            "session_id": Param(type=str, required=False, default=None),
-            "deps": Param(required=False, default=None),
-        }
+        ports = self.static_ports()
         if stream:
             output_schema = {"event": Param(default=None)}
         else:
-            output_schema = {name: Param(default=None) for name in _RESULT_OUTPUTS}
-        self.inputs = self._merge_params(input_schema, self._normalize_params(inputs))
+            output_schema = ports["out"]
+        self.inputs = self._merge_params(ports["in"], self._normalize_params(inputs))
         self.outputs = self._merge_params(output_schema, self._normalize_params(outputs))
         self._set_core(self._events if stream else self._run)
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """``input``, ``session_id``, ``deps`` in; the result's fields out. With
+        ``stream=True`` the one output is ``event`` in place of the result's."""
+        return {
+            "in": {
+                "input": Param(required=True),
+                "session_id": Param(type=str, required=False, default=None),
+                "deps": Param(required=False, default=None),
+            },
+            "out": {name: Param(default=None) for name in _RESULT_OUTPUTS},
+        }
 
     @shorthand
     def of(

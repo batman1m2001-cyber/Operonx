@@ -300,7 +300,7 @@ class LLMOp(BaseOp):
     kind_default = "llm"
 
     @classmethod
-    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
         """The ports every LLMOp has: the sampling knobs in, the answer out.
         An instance adds its template variables, one output per ``fields=``
         entry, and ``resource`` when it is an input."""

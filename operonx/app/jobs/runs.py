@@ -39,26 +39,6 @@ __all__ = ["RunsOp"]
 PREFIX = "runs:"
 
 
-def _ports() -> Dict[str, Dict[str, Param]]:
-    return {
-        "in": {
-            "record_dir": Param(
-                type=str, required=True, description="The folder the job keeps its records in"
-            ),
-            "run_id": Param(
-                type=str,
-                default=None,
-                description="The run to read; the job's last run when absent",
-            ),
-        },
-        "out": {
-            "run": Param(
-                type=JobRun, description="The job's run as recorded; None when it has none yet"
-            )
-        },
-    }
-
-
 class RunsOp(BaseOp):
     """One ``read`` of a job's record (kind ``store``, verb ``read``)."""
 
@@ -89,14 +69,30 @@ class RunsOp(BaseOp):
         self.job = resource.removeprefix(PREFIX)
         self.resource = PREFIX + self.job
         self.verb = "read"
-        ports = _ports()
+        ports = self.static_ports()
         self.inputs = self._merge_params(ports["in"], inputs)
         self.outputs = self._merge_params(ports["out"], outputs)
         self._set_core(self._read)
 
     @classmethod
-    def static_ports(cls) -> Optional[Dict[str, Dict[str, Param]]]:
-        return _ports()
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
+        return {
+            "in": {
+                "record_dir": Param(
+                    type=str, required=True, description="The folder the job keeps its records in"
+                ),
+                "run_id": Param(
+                    type=str,
+                    default=None,
+                    description="The run to read; the job's last run when absent",
+                ),
+            },
+            "out": {
+                "run": Param(
+                    type=JobRun, description="The job's run as recorded; None when it has none yet"
+                )
+            },
+        }
 
     async def _read(self, record_dir: str, run_id: Optional[str] = None) -> Dict[str, Any]:
         return {"run": await asyncio.to_thread(self._load, record_dir, run_id)}

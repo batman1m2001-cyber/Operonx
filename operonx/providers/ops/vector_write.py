@@ -58,7 +58,7 @@ class VectorUpsertOp(VectorStoreOpBase):
     kind_default = "search"
 
     @classmethod
-    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
         """The ports every VectorUpsertOp has (``resource`` too when it is an input)."""
         return {
             "in": {
@@ -126,7 +126,7 @@ class VectorDeleteOp(VectorStoreOpBase):
     kind_default = "search"
 
     @classmethod
-    def static_ports(cls) -> Dict[str, Dict[str, Param]]:
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
         """The ports every VectorDeleteOp has (``resource`` too when it is an input)."""
         return {
             "in": {
