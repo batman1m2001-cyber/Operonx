@@ -253,6 +253,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with reply doors, no trigger and nothing that streams (no stream=True, generator,
     transient block or EmitOp), which is one-shot: its outputs are the answer
     (V2_BLOCK_CONTRACTS.md §2.0).
+  - **B10** a node wired between two hot blocks (transient=True, and the library's
+    ingress), directly or through other nodes that are not hot (V2_BLOCK_CONTRACTS.md
+    §1.8).
 
 ### Changed
 

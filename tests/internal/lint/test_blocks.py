@@ -512,3 +512,55 @@ def test_b9_a_one_shot_flow_has_no_door_and_a_stream_flow_replies(tmp_path):
         (41, "deaf_call"),
     ]
     assert "no reply" in found[1].message
+
+
+# ── B10 ─────────────────────────────────────────────────────────────────────
+
+B10_FLOWS = """
+from operonx.app.serve import ingress
+from operonx.core import END, START, graph, op
+
+
+@op(transient=True, door="ingress")
+def receive_audio(item=None) -> dict:
+    return {"frame": item}
+
+
+@op(transient=True)
+def detect(frame=None) -> dict:
+    return {"speech": bool(frame)}
+
+
+@op
+def log_frame(frame=None) -> dict:
+    return {"frame": frame}
+
+
+@op(door="egress")
+def answer(item=None) -> dict:
+    return {"item": item}
+
+
+@graph
+def hot_path():
+    src = receive_audio()
+    seen = detect(frame=src["frame"])
+    said = answer(item=seen["speech"])
+    START >> src >> seen >> said >> END
+
+
+@graph
+def with_a_node_between():
+    src = receive_audio()
+    logged = log_frame(frame=src["frame"])
+    seen = detect(frame=logged["frame"])
+    said = answer(item=seen["speech"])
+    START >> src >> logged >> seen >> said >> END
+"""
+
+
+def test_b10_no_node_sits_on_an_edge_between_two_hot_blocks(tmp_path):
+    found = _found(tmp_path, {"src/flows.py": B10_FLOWS}, "B10")
+    assert [(f.line, f.message.split(" (")[0]) for f in found] == [
+        (37, "logged sits between hot blocks in with_a_node_between"),
+    ]

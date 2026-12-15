@@ -63,6 +63,7 @@ RULES = {
     "B7": "a primitive used for a role that has a composite kind (a warning, by name: http for a notify, cache for a session, store for a memory)",
     "B8": "an agent's tool is a block of a known kind, a flow, or a tool; a composite names what it is built on (warnings)",
     "B9": "a one-shot flow has no door node; a stream flow has a reply (warnings)",
+    "B10": "no node sits on an edge between two hot blocks (transient=True; the library's ingress) (warnings)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)

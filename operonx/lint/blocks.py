@@ -968,9 +968,76 @@ def _b9(ix: _Index) -> Iterator[Finding]:
                 )
 
 
+# ── B10: nothing between two hot blocks (V2_BLOCK_CONTRACTS.md §1.8) ────────
+
+
+def _hot_nodes(ix: _Index, fn: ast.AST) -> Tuple[Set[str], Dict[str, int]]:
+    """The names a graph binds to a hot block (``transient=True``; the library's
+    ``ingress``), and the line each name is bound on."""
+    hot: Set[str] = set()
+    lines: Dict[str, int] = {}
+    for n in ast.walk(fn):
+        if not (isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)):
+            continue
+        callee = _call_name(n.value)
+        block = ix.blocks.get(callee)
+        is_hot = (
+            callee == "ingress"
+            or _const(_kwargs(n.value).get("transient")) is True
+            or (block is not None and _const(block.options.get("transient")) is True)
+        )
+        for t in n.targets:
+            if isinstance(t, ast.Name):
+                lines.setdefault(t.id, n.lineno)
+                if is_hot:
+                    hot.add(t.id)
+    return hot, lines
+
+
+def _b10(ix: _Index) -> Iterator[Finding]:
+    for name, (path, fn) in ix.graphs.items():
+        hot, lines = _hot_nodes(ix, fn)
+        if len(hot) < 2:
+            continue
+        edges = _edges(fn)
+        succ: Dict[str, Set[str]] = {}
+        for a, b in edges:
+            succ.setdefault(a, set()).add(b)
+
+        def cold_reach(start: str) -> Set[str]:
+            """The cold nodes reached from *start* through cold nodes only."""
+            seen: Set[str] = set()
+            todo = [b for b in succ.get(start, ()) if b not in hot]
+            while todo:
+                here = todo.pop()
+                if here in seen or here in ("START", "END"):
+                    continue
+                seen.add(here)
+                todo += [b for b in succ.get(here, ()) if b not in hot]
+            return seen
+
+        flagged: Set[str] = set()
+        for a in sorted(hot):
+            for b in sorted(cold_reach(a)):
+                if b in flagged or b not in lines:
+                    continue
+                if any(c in hot for c in succ.get(b, ())) or any(
+                    c in hot for x in cold_reach(b) for c in succ.get(x, ())
+                ):
+                    flagged.add(b)
+                    yield Finding(
+                        "B10",
+                        path,
+                        lines[b],
+                        f"{b} sits between hot blocks in {name} (after {a}): nothing is put "
+                        "between two hot blocks; do its work inside one of them",
+                        severity="warning",
+                    )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7, _b8, _b9)
+_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7, _b8, _b9, _b10)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:
