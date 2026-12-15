@@ -138,9 +138,9 @@ async def test_judges_are_refused_and_a_trace_check_needs_a_store(ran):
         await rescore(run, [llm_judge("llm:bot", "Is it polite?")], store=store)
     with pytest.raises(ValueError, match="store="):
         await rescore(run, [budget(llm_calls=1)])
-    from operonx.app.jobs import Job
+    from operonx.app import JobOp
 
-    plain = await Job(
+    plain = await JobOp(
         "plain", graph=flow, items=[{"text": "hi"}], input="text", record_dir=ev.record_dir
     ).run()
     with pytest.raises(ValueError, match="not an eval run"):

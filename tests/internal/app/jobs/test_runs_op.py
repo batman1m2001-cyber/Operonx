@@ -16,7 +16,8 @@ from typing import Any, Dict, List
 import pytest
 
 from operonx import END, START, ExecOp, graph, op
-from operonx.app.jobs import Job, JobRun, RunsOp, last_run
+from operonx.app import JobOp
+from operonx.app.jobs import JobRun, RunsOp, last_run
 from operonx.cli.blocks import blocks
 
 pytestmark = pytest.mark.unit
@@ -66,7 +67,7 @@ def score_one(n: int):
 
 
 async def _score(record: Path) -> JobRun:
-    job = Job("t5b_score", graph=score_one, items=[{"n": 1}, {"n": 2}, {"n": 3}], key="n")
+    job = JobOp("t5b_score", graph=score_one, items=[{"n": 1}, {"n": 2}, {"n": 3}], key="n")
     return await job.run(record_dir=record)
 
 
@@ -260,12 +261,12 @@ def report(total: int, output_path: str, record_dir: str):
 def test_qc_snatcher_report_reads_the_score_run(tmp_path):
     record = tmp_path / "rec"
     inputs = {"total": 4, "output_path": "out", "record_dir": str(record)}
-    reporting = Job("t5b_report", graph=report, inputs=inputs)
+    reporting = JobOp("t5b_report", graph=report, inputs=inputs)
     SAID.clear()
     reporting.run_sync(record_dir=record)  # before any score run
     # a failed item fails the score step and stops the steps after it: these two pass
-    scoring = Job("t5b_score", graph=score_one, items=[{"n": 1}, {"n": 3}], key="n")
-    main = Job("t5b_main", steps=[scoring, reporting])
+    scoring = JobOp("t5b_score", graph=score_one, items=[{"n": 1}, {"n": 3}], key="n")
+    main = JobOp("t5b_main", steps=[scoring, reporting])
     main.run_sync(record_dir=record)
     nothing, text = SAID
     assert nothing == f"no {SCORE_JOB} run under {record} — nothing to report"

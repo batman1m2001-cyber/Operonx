@@ -24,7 +24,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from operonx.app import Application, Dataset, Eval
+from operonx.app import Application, Dataset, Eval, JobOp
 from operonx.app.evals import (
     contains,
     dataset_path,
@@ -34,7 +34,6 @@ from operonx.app.evals import (
     llm_judge,
     verdict_of,
 )
-from operonx.app.jobs import Job
 from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph, op
 from operonx.telemetry.runs.files import FilesRunStore
@@ -336,12 +335,12 @@ def flow(text: str = ""):
 def label_ok(output=None, expected=None):
     return output["label"] == expected["label"]
 
-from operonx.app import Application, Eval
+from operonx.app import Eval, operon
 
-APP = Application("evdemo", jobs=[
+@operon("evdemo")
+def evdemo():
     Eval("labels", graph=flow, input="text", dataset="dataset:labels",
-         evaluators=[label_ok], threshold=0.5),
-])
+         evaluators=[label_ok], threshold=0.5)
 """
 
 
@@ -352,7 +351,7 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "datasets").mkdir()
     _cases(tmp_path / "datasets" / "labels.jsonl", CASES)
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "evdemo"\napp = "{name}:APP"\n', encoding="utf-8"
+        f'[project]\nname = "evdemo"\napp = "{name}:evdemo"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     yield name, tmp_path
@@ -399,7 +398,7 @@ def test_operonx_run_gates_on_an_eval(project):
 
 
 def test_a_plain_job_record_is_unchanged(tmp_path):
-    run = Job(
+    run = JobOp(
         "plain",
         graph=classify_flow,
         input="text",

@@ -247,9 +247,11 @@ def _project(tmp_path, scores):
 
     name = f"ev_{uuid.uuid4().hex[:6]}"
     app = (
-        "\nfrom operonx.app import Application, Eval\n\n"
-        'APP = Application("evdemo", jobs=[Eval("labels", graph=flow, input="text", '
-        f'dataset="dataset:labels", evaluators=[label_ok], scores={scores!r})])\n'
+        "\nfrom operonx.app import Eval, operon\n\n"
+        '@operon("evdemo")\n'
+        "def evdemo():\n"
+        '    Eval("labels", graph=flow, input="text", '
+        f'dataset="dataset:labels", evaluators=[label_ok], scores={scores!r})\n'
     )
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(MOD) + app, encoding="utf-8")
     (tmp_path / "datasets").mkdir()
@@ -261,7 +263,7 @@ def _project(tmp_path, scores):
         encoding="utf-8",
     )
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "evdemo"\napp = "{name}:APP"\n\n[resources]\n'
+        f'[project]\nname = "evdemo"\napp = "{name}:evdemo"\n\n[resources]\n'
         'overlay = "resources.yaml"\n',
         encoding="utf-8",
     )

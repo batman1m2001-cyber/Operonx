@@ -1,6 +1,6 @@
-"""The entries of the three real projects, declared with ``@operon`` and with
-``Application``: ``operonx run``, ``--resume``, ``--set``, ``--list`` and
-``operonx serve`` treat the two the same (``V2_SYSTEM_PLAN.md`` §8, step 3).
+"""The entries of the three real projects, declared with ``@operon``:
+``operonx run``, ``--resume``, ``--set``, ``--list`` and ``operonx serve``
+treat the tree as a project (``V2_SYSTEM_PLAN.md`` §8, step 3).
 
 The shapes, from the call bot, qc-snatcher and mr-finance: a websocket
 service with startup hooks and workers, http services, an asgi service, jobs
@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import textwrap
 import uuid
 from contextlib import redirect_stdout
-from dataclasses import replace
 
 import pytest
 
@@ -120,66 +120,27 @@ def root():
     JobOp("nightly", steps=[preflight, "reports/weekly"])
 """
 
-PLAIN = """
-from operonx.app import Application, Job, Service, asgi, env, http, schedule, websocket
-from {flows} import *  # noqa: F403
-
-preflight = Job("preflight", graph=score, items=[{{"id": "p", "x": 1}}], key="id")
-backfill = Job("backfill", graph=score, items=call_files, key="id", concurrency=2)
-prices = [
-    Job(f"price_{{s}}", graph=score, items=[{{"id": s, "x": 3}}], key="id", inputs={{"k": 10}})
-    for s in SERIES
-]
-extra = (
-    [Job("extra", graph=score, items=[{{"id": "e", "x": 9}}], key="id")]
-    if env("SHAPES_EXTRA", False)
-    else []
-)
-weekly = Job("weekly", graph=score, items=[{{"id": "w", "x": 4}}], key="id",
-             schedule=schedule(every="1h", port=8411))
-
-APP = Application(
-    "shapes",
-    services=[
-        Service("call", websocket("/ws/call", port=8410, workers=env("SHAPES_WORKERS", 2)),
-                graph=call_pipeline, trace_id="call_id", max_inflight=4000,
-                on_startup=[configure_thread_pool, warmup_llm_at_boot]),
-        Service("summary", http("POST", "/api/v1/calls/summary/batch", port=8411),
-                graph=call_summary, input="request"),
-        Service("double", http("POST", "/double", port=8411), graph=score),
-        Service("admin", asgi("/", port=8412), app=admin, uses=[weekly]),
-    ],
-    jobs=[preflight, backfill, *prices, *extra, weekly,
-          Job("main", steps=[preflight, backfill]),
-          Job("nightly", steps=[preflight, weekly])],
-    description="the three projects' entries",
-)
-"""
-
 
 @pytest.fixture(params=[False, True], ids=["plain", "with-extra"])
 def projects(request, tmp_path, monkeypatch):
-    """One folder, two manifests: ``operonx.toml`` names the ``@operon``,
-    ``plain.toml`` the ``Application``; both import the same flows."""
+    """One folder: ``operonx.toml`` names the ``@operon`` over the flows."""
     if request.param:
         monkeypatch.setenv("SHAPES_EXTRA", "1")
     tag = uuid.uuid4().hex[:8]
-    flows, tree, plain = f"shapes_flows_{tag}", f"shapes_tree_{tag}", f"shapes_app_{tag}"
+    flows, tree = f"shapes_flows_{tag}", f"shapes_tree_{tag}"
     (tmp_path / f"{flows}.py").write_text(textwrap.dedent(FLOWS), encoding="utf-8")
     (tmp_path / f"{tree}.py").write_text(TREE.format(flows=flows), encoding="utf-8")
-    (tmp_path / f"{plain}.py").write_text(PLAIN.format(flows=flows), encoding="utf-8")
-    for file, entry in (("operonx.toml", f"{tree}:root"), ("plain.toml", f"{plain}:APP")):
-        (tmp_path / file).write_text(
-            f'[project]\nname = "shapes"\napp = "{entry}"\n', encoding="utf-8"
-        )
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "shapes"\napp = "{tree}:root"\n', encoding="utf-8"
+    )
     monkeypatch.chdir(tmp_path)
     yield tmp_path
-    for name in (flows, tree, plain):
+    for name in (flows, tree):
         sys.modules.pop(name, None)
 
 
-def _both(root):
-    return Application.load(root / "operonx.toml"), Application.load(root / "plain.toml")
+def _extra():
+    return ["extra"] if os.environ.get("SHAPES_EXTRA") else []
 
 
 def _cli(module, argv):
@@ -189,31 +150,45 @@ def _cli(module, argv):
     return code, out.getvalue()
 
 
-def test_the_two_declarations_describe_the_same_application(projects):
-    tree, plain = _both(projects)
-    assert tree.describe() == plain.describe()
-    assert [s.name for s in tree.services] == [s.name for s in plain.services]
-    # every service but a job's clock is the same record, objects and all
-    for a, b in zip(tree.services, plain.services):
-        if a.options.get("job") is None:  # `uses` holds each declaration's own job
-            assert replace(a, options={**a.options, "uses": None}) == replace(
-                b, options={**b.options, "uses": None}
-            ), a.name
-        assert describe_service(a) == describe_service(b)
-    assert tree.manifest.listeners().keys() == plain.manifest.listeners().keys()
-    assert [j.name for j in tree.jobs] == [j.name for j in plain.jobs]
-    assert [j.name for j in tree.job("nightly").steps] == ["preflight", "weekly"]
-    assert tree.job("nightly").steps[0] is tree.job("main").steps[0]
+def test_the_tree_holds_the_three_projects_entries(projects):
+    app = Application.load(projects / "operonx.toml")
+    assert app.manifest.project["description"] == "the three projects' entries"
+    # the services, then the clock of the scheduled job, served on its port
+    assert [s.name for s in app.services] == ["call", "summary", "double", "admin", "weekly"]
+    call = app.service("call")
+    assert call.workers == 2 and call.on_startup[0].__name__ == "configure_thread_pool"
+    assert app.service("summary").options["input"] == "request"
+    assert app.service("admin").options["uses"] == [app.job("weekly")]
+    assert app.service("weekly").options["job"] is app.job("weekly")
+    for spec in app.services:
+        assert describe_service(spec)["name"] == spec.name
+    assert sorted(port for _, port in app.manifest.listeners()) == [8410, 8411, 8412]
+    assert [j.name for j in app.jobs] == [
+        "preflight",
+        "backfill",
+        "price_gold",
+        "price_oil",
+        *_extra(),
+        "weekly",
+        "main",
+        "nightly",
+    ]
+    assert [j.name for j in app.job("nightly").steps] == ["preflight", "weekly"]
+    assert app.job("nightly").steps[0] is app.job("main").steps[0] is app.job("preflight")
 
 
-def test_run_list_and_serve_list_print_the_same(projects):
+def test_run_list_and_serve_list_name_every_entry(projects):
     from operonx.cli import run, serve
 
-    for module, argv in ((run, ["--list"]), (serve, ["--list"])):
-        got_tree = _cli(module, [*argv, "-f", str(projects / "operonx.toml")])
-        got_plain = _cli(module, [*argv, "-f", str(projects / "plain.toml")])
-        assert got_tree == got_plain
-        assert got_tree[0] == 0
+    manifest = str(projects / "operonx.toml")
+    code, out = _cli(run, ["--list", "-f", manifest])
+    assert code == 0
+    for name in ("preflight", "backfill", "price_oil", "weekly", "main", "nightly", *_extra()):
+        assert name in out, name
+    code, out = _cli(serve, ["--list", "-f", manifest])
+    assert code == 0
+    for name in ("call", "summary", "double", "admin"):
+        assert name in out, name
 
 
 def _records(root, name):
@@ -226,30 +201,21 @@ def _records(root, name):
     return items, sorted(json.loads(x)["result"]["y"] for x in kept)
 
 
-def test_operonx_run_resume_and_set_run_the_same(projects):
+def test_operonx_run_resume_and_set(projects):
     from operonx.cli import run
 
-    seen = {}
-    for label, toml in (("tree", "operonx.toml"), ("plain", "plain.toml")):
-        manifest = str(projects / toml)
-        codes = [
-            _cli(run, ["price_oil", "-f", manifest])[0],
-            _cli(run, ["backfill", "-f", manifest])[0],
-            _cli(run, ["backfill", "--resume", "-f", manifest])[0],
-            _cli(run, ["preflight", "--set", "k=7", "-f", manifest])[0],
-            _cli(run, ["nightly", "-f", manifest])[0],
-        ]
-        got = {n: _records(projects, n) for n in ("price_oil", "backfill", "preflight", "weekly")}
-        seen[label] = (codes, got)
-        # the second declaration records beside the first: start it clean
-        import shutil
-
-        shutil.rmtree(projects / ".operonx", ignore_errors=True)
-    assert seen["tree"] == seen["plain"]
-    codes, got = seen["tree"]
+    manifest = str(projects / "operonx.toml")
+    codes = [
+        _cli(run, ["price_oil", "-f", manifest])[0],
+        _cli(run, ["backfill", "-f", manifest])[0],
+        _cli(run, ["backfill", "--resume", "-f", manifest])[0],
+        _cli(run, ["preflight", "--set", "k=7", "-f", manifest])[0],
+        _cli(run, ["nightly", "-f", manifest])[0],
+    ]
     assert codes == [0, 1, 1, 0, 0]
-    assert got["price_oil"] == ([("oil", "ok")], [30])
-    assert got["preflight"] == ([("p", "ok")], [7])
+    assert _records(projects, "price_oil") == ([("oil", "ok")], [30])
+    assert _records(projects, "preflight") == ([("p", "ok")], [7])
+    assert (projects / ".operonx" / "jobs" / "weekly").is_dir()  # nightly ran its step
 
 
 def test_an_address_runs_the_job_of_its_zone(projects):
@@ -260,7 +226,7 @@ def test_an_address_runs_the_job_of_its_zone(projects):
     assert _records(projects, "weekly") == ([("w", "ok")], [4])
 
 
-def test_operonx_serve_serves_the_same(projects, monkeypatch):
+def test_operonx_serve_serves_the_tree(projects, monkeypatch):
     from starlette.testclient import TestClient
 
     from operonx.app.serve import app as serving
@@ -272,25 +238,14 @@ def test_operonx_serve_serves_the_same(projects, monkeypatch):
         "serve_manifest",
         lambda manifest, only=None, **bind: calls.append((manifest, only)),
     )
-    for toml in ("operonx.toml", "plain.toml"):
-        assert _cli(serve, ["-f", str(projects / toml), "--only", "summary"])[0] == 0
-    (tree_m, tree_only), (plain_m, plain_only) = calls
-    assert tree_only == plain_only == ["summary"]
-    assert [s.name for s in tree_m.serves] == [s.name for s in plain_m.serves]
-    assert tree_m.on_startup == plain_m.on_startup
-    # the project the same but for the entry point each file names
-    assert {**tree_m.project, "app": None} == {**plain_m.project, "app": None}
+    assert _cli(serve, ["-f", str(projects / "operonx.toml"), "--only", "summary"])[0] == 0
+    ((manifest, only),) = calls
+    assert only == ["summary"]
+    assert [s.name for s in manifest.serves] == ["call", "summary", "double", "admin", "weekly"]
 
-    answers = []
-    for app in _both(projects):
-        with TestClient(app.asgi(port=8411, startup=False)) as client:
-            answers.append(
-                (
-                    client.post("/api/v1/calls/summary/batch", json={"calls": [1, 2]}).json(),
-                    client.post("/double", json={"x": 4}).json(),
-                )
-            )
-        with TestClient(app.asgi(port=8412, startup=False)) as client:
-            answers.append(client.get("/").text)
-    assert answers[:2] == answers[2:]
-    assert answers[1] == "admin"
+    app = Application.load(projects / "operonx.toml")
+    with TestClient(app.asgi(port=8411, startup=False)) as client:
+        assert client.post("/api/v1/calls/summary/batch", json={"calls": [1, 2]}).status_code == 200
+        assert client.post("/double", json={"x": 4}).status_code == 200
+    with TestClient(app.asgi(port=8412, startup=False)) as client:
+        assert client.get("/").text == "admin"

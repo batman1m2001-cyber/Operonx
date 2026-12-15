@@ -1,10 +1,10 @@
 """The application declared in Python.
 
-`Service(...)` builds the `ServeSpec` every service is (`[[serve]]` in
-operonx.toml was removed in operonx 2), with the graph, the hooks and the
-bound objects in hand; `Application(name, services=, jobs=)` is the
-composition root over them; `operonx.toml` can point at that object with
-`[project] app` so the CLIs and the studio find it the usual way. The
+`ServiceOp(...)` builds the `ServeSpec` every service is (`[[serve]]` in
+operonx.toml was removed in operonx 2), with the graph and the bound
+objects in hand; an `@operon` is the composition root over the entries made
+in it; `operonx.toml` points at it with `[project] app` so the CLIs and the
+studio find it the usual way. The
 graph's signature is the door's contract; a door op declares itself;
 a listener's `workers=` and a service's `on_startup=` shape the process.
 """
@@ -17,7 +17,17 @@ import uuid
 
 import pytest
 
-from operonx.app import Application, ManifestError, Service, asgi, env, http, websocket
+from operonx.app import (
+    Application,
+    ManifestError,
+    Service,
+    ServiceOp,
+    asgi,
+    env,
+    http,
+    operon,
+    websocket,
+)
 from operonx.app.jobs import Job
 from operonx.app.serve import RunRequest, egress, ingress
 from operonx.core import END, PARENT, START, Operon, graph
@@ -144,7 +154,16 @@ def test_describe_names_objects_the_way_a_manifest_would():
 
 
 def test_graph_refs_compile_from_the_objects():
-    app = build_app_object()
+    @operon("demo")
+    def demo():
+        ServiceOp(
+            "greet",
+            http("POST", "/greet", port=8130),
+            graph=styled,
+            variants={"loud": dict(style=LOUD, suffix="!"), "quiet": dict(style=QUIET, suffix=".")},
+        )
+
+    app = demo._application()
     engine = next(g for g in app.graphs if g.name == "styled[quiet]").compile()
     assert isinstance(engine, Operon)
 
@@ -163,21 +182,21 @@ def test_the_declared_app_serves_and_runs_its_startup_hooks():
 
 def test_declaration_errors_name_the_service():
     with pytest.raises(
-        ManifestError, match="Service\\('ws'\\) is a websocket listener and must set max_inflight"
+        ManifestError, match="\\('ws'\\) is a websocket listener and must set max_inflight"
     ):
-        Service("ws", websocket("/ws"), graph=styled)
+        ServiceOp("ws", websocket("/ws"), graph=styled)
     with pytest.raises(ManifestError, match="needs app="):
-        Service("admin", asgi("/"))
+        ServiceOp("admin", asgi("/"))
     with pytest.raises(ManifestError, match="needs graph="):
-        Service("x", http("POST", "/x"))
+        ServiceOp("x", http("POST", "/x"))
+
+    @operon("dup")
+    def dup():
+        ServiceOp("a", http("POST", "/greet"), graph=styled, variants={"v": {}})
+        ServiceOp("b", http("POST", "/greet"), graph=styled, variants={"v": {}})
+
     with pytest.raises(ManifestError, match="both serve /greet"):
-        Application(
-            "dup",
-            services=[
-                Service("a", http("POST", "/greet"), graph=styled, variants={"v": {}}),
-                Service("b", http("POST", "/greet"), graph=styled, variants={"v": {}}),
-            ],
-        )
+        dup._application()
 
 
 # -- the door's contract is the graph's signature -------------------------
@@ -185,9 +204,9 @@ def test_declaration_errors_name_the_service():
 
 def test_what_moved_out_of_the_service_says_where_it_went():
     with pytest.raises(ManifestError, match="inputs= is gone — the graph's own runtime parameters"):
-        Service("flat", http("POST", "/flat"), graph=flat, inputs=["item", "tag"])
+        ServiceOp("flat", http("POST", "/flat"), graph=flat, inputs=["item", "tag"])
     with pytest.raises(ManifestError, match='ingress/egress= is gone — .*@op\\(door="ingress"\\)'):
-        Service("flat", http("POST", "/flat"), graph=flat, ingress=["src"], egress=["out"])
+        ServiceOp("flat", http("POST", "/flat"), graph=flat, ingress=["src"], egress=["out"])
 
 
 def test_a_door_op_says_what_it_is():
@@ -229,48 +248,56 @@ async def test_the_hook_must_build_the_graphs_parameters(built, refused):
 
 
 def test_a_listener_declares_its_workers_and_services_on_it_agree():
-    call = Service(
-        "call",
-        websocket("/ws", port=8140, workers=4),
-        max_inflight=8,
-        graph=scored,
-        variants={"a": dict(threshold=1)},
-    )
-    assert call.workers == 4
+    def call():
+        return ServiceOp(
+            "call",
+            websocket("/ws", port=8140, workers=4),
+            max_inflight=8,
+            graph=scored,
+            variants={"a": dict(threshold=1)},
+        )
+
+    assert call().workers == 4
     with pytest.raises(ManifestError, match="workers=0"):
         websocket("/ws", workers=0)
+
+    @operon("x")
+    def x():
+        call()
+        ServiceOp("admin", asgi("/", port=8140), app=object())
+
     with pytest.raises(
         ManifestError, match="share 0.0.0.0:8140 but declare workers=4 and workers=1"
     ):
-        Application("x", services=[call, Service("admin", asgi("/", port=8140), app=object())])
+        x._application()
 
 
 def test_the_plan_is_one_entry_per_listener():
     from operonx.app.serve.app import plan
 
-    app = build_app_object(
-        services=[
-            Service(
-                "call",
-                websocket("/ws", port=8141, workers=3),
-                max_inflight=8,
-                graph=scored,
-                variants={"a": dict(threshold=1)},
-            ),
-            Service(
-                "greet",
-                http("POST", "/greet", port=8142),
-                graph=scored,
-                variants={"a": dict(threshold=1)},
-            ),
-            Service(
-                "echo",
-                http("POST", "/echo", port=8142),
-                graph=scored,
-                variants={"a": dict(threshold=1)},
-            ),
-        ]
-    )
+    @operon("demo")
+    def demo():
+        ServiceOp(
+            "call",
+            websocket("/ws", port=8141, workers=3),
+            max_inflight=8,
+            graph=scored,
+            variants={"a": dict(threshold=1)},
+        )
+        ServiceOp(
+            "greet",
+            http("POST", "/greet", port=8142),
+            graph=scored,
+            variants={"a": dict(threshold=1)},
+        )
+        ServiceOp(
+            "echo",
+            http("POST", "/echo", port=8142),
+            graph=scored,
+            variants={"a": dict(threshold=1)},
+        )
+
+    app = demo._application()
     assert [
         (addr[1], [s.name for s in group], workers) for addr, group, workers in plan(app.manifest)
     ] == [
@@ -321,18 +348,17 @@ async def _tiny_asgi(scope, receive, send):  # an admin app that answers nothing
 def test_workers_need_a_manifest_each_worker_can_load():
     from operonx.app.serve.app import serve_manifest
 
-    app = build_app_object(
-        services=[
-            Service(
-                "call",
-                websocket("/ws", port=8160, workers=2),
-                max_inflight=8,
-                graph=scored,
-                variants={"a": dict(threshold=1)},
-            ),
-        ],
-        root="/nonexistent-project",
-    )
+    @operon("demo", root="/nonexistent-project")
+    def demo():
+        ServiceOp(
+            "call",
+            websocket("/ws", port=8160, workers=2),
+            max_inflight=8,
+            graph=scored,
+            variants={"a": dict(threshold=1)},
+        )
+
+    app = demo._application()
     with pytest.raises(ManifestError, match="workers > 1 needs an operonx.toml"):
         serve_manifest(app.manifest)
 
@@ -347,7 +373,7 @@ def pointed(tmp_path, monkeypatch):
     src.mkdir()
     (src / f"{name}.py").write_text(
         textwrap.dedent(f"""
-        from operonx.app import Application, Service, env, http
+        from operonx.app import ServiceOp, env, http, operon
         from operonx.app.serve import egress, ingress
         from operonx.core import END, START, graph
 
@@ -357,7 +383,9 @@ def pointed(tmp_path, monkeypatch):
             out = egress(item=src["item"])
             START >> src >> out >> END
 
-        APP = Application("pointed", services=[Service("echo", http("POST", "/echo", port=env("P", 8131)), graph=echo)])
+        @operon("pointed")
+        def pointed():
+            ServiceOp("echo", http("POST", "/echo", port=env("P", 8131)), graph=echo)
         """),
         encoding="utf-8",
     )
@@ -366,7 +394,7 @@ def pointed(tmp_path, monkeypatch):
         [project]
         name = "pointed"
         src  = ["src"]
-        app  = "{name}:APP"
+        app  = "{name}:pointed"
         """),
         encoding="utf-8",
     )
@@ -394,7 +422,7 @@ def test_a_pointer_to_something_else_is_a_manifest_error(pointed, tmp_path):
 
 
 def test_an_empty_trace_on_the_object_survives_the_manifest(tmp_path, monkeypatch):
-    """`Application(trace=[])` means "trace nothing", and loading it through
+    """`@operon(trace=[])` means "trace nothing", and loading it through
     the toml's `app =` must keep that. 1.10.0 merged only the object's truthy
     values, dropped the empty list, and every job fell back to the local
     consumer. The object's empty default description still gives way to the
@@ -402,8 +430,7 @@ def test_an_empty_trace_on_the_object_survives_the_manifest(tmp_path, monkeypatc
     name = f"quiet_{uuid.uuid4().hex[:6]}"
     (tmp_path / f"{name}.py").write_text(
         textwrap.dedent("""
-        from operonx.app import Application
-        from operonx.app.jobs import Job
+        from operonx.app import JobOp, operon
         from operonx.core import END, START, graph, op
 
         @op
@@ -415,12 +442,14 @@ def test_an_empty_trace_on_the_object_survives_the_manifest(tmp_path, monkeypatc
             o = one()
             START >> o >> END
 
-        APP = Application("quiet", jobs=[Job("j", graph=flow)], resources=None, src=["."], trace=[])
+        @operon("quiet", resources=None, src=["."], trace=[])
+        def quiet():
+            JobOp("j", graph=flow)
         """),
         encoding="utf-8",
     )
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "quiet"\ndescription = "from the file"\nsrc = ["."]\napp = "{name}:APP"\n',
+        f'[project]\nname = "quiet"\ndescription = "from the file"\nsrc = ["."]\napp = "{name}:quiet"\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -471,7 +500,7 @@ def test_a_worker_loads_its_listener_from_the_project(pointed, monkeypatch):
 
 
 def test_serve_runs_a_pooled_listener_as_worker_processes(tmp_path):
-    """The real thing: `APP.serve()` in a subprocess, a listener with
+    """The real thing: the project served in a subprocess, a listener with
     workers=2, answering over HTTP, and gone when the process is."""
     pytest.importorskip("uvicorn")
     import os
@@ -487,7 +516,7 @@ def test_serve_runs_a_pooled_listener_as_worker_processes(tmp_path):
     (tmp_path / f"{name}.py").write_text(
         textwrap.dedent(f"""
         import os
-        from operonx.app import Application, Service, http
+        from operonx.app import ServiceOp, http, operon
         from operonx.app.serve import egress, ingress
         from operonx.core import END, START, graph, op
 
@@ -502,14 +531,14 @@ def test_serve_runs_a_pooled_listener_as_worker_processes(tmp_path):
             out = egress(item=p["out"])
             START >> src >> p >> out >> END
 
-        APP = Application("pooled", services=[
-            Service("who", http("POST", "/who", port={port}, host="127.0.0.1", workers=2), graph=whoami),
-        ])
+        @operon("pooled")
+        def pooled():
+            ServiceOp("who", http("POST", "/who", port={port}, host="127.0.0.1", workers=2), graph=whoami)
         """),
         encoding="utf-8",
     )
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "pooled"\nsrc = ["."]\napp = "{name}:APP"\n', encoding="utf-8"
+        f'[project]\nname = "pooled"\nsrc = ["."]\napp = "{name}:pooled"\n', encoding="utf-8"
     )
     log = tmp_path / "serve.log"  # why it never answered, when it does not
     with log.open("wb") as err:

@@ -2,7 +2,7 @@
 
 An error edge (`op.on_error`) declares where a failure goes — for an llm
 step whose output is optional too. It was still read as the run's failure:
-`"$errors"` carried the record, and a `Job` marked the item `failed` from it —
+`"$errors"` carried the record, and a `JobOp` marked the item `failed` from it —
 sentiment's soften step timed out, its verdict was kept by the graph, and the
 call was written as `{"error": ...}` anyway.
 
@@ -16,7 +16,7 @@ import json
 from unittest.mock import patch
 
 from operonx import END, START, graph, op
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 from operonx.core import PARENT, GraphOp, Operon
 from operonx.core.workflow_trace import unhandled
 from operonx.telemetry.consumers.local import LocalConsumer
@@ -50,7 +50,7 @@ def answer_unhandled(order):
 
 
 def _job(g, tmp_path, items):
-    return Job("t", graph=g, items=items, key="order", record_dir=tmp_path, trace=[])
+    return JobOp("t", graph=g, items=items, key="order", record_dir=tmp_path, trace=[])
 
 
 def test_an_error_edge_keeps_the_item_ok(tmp_path):
@@ -106,7 +106,7 @@ def _run_job(g, tmp_path, responses):
     mock_hub, _ = make_mock_hub(responses)
     with patch("operonx.providers.ops._utils.ResourceHub") as mock_cls:
         mock_cls.instance.return_value = mock_hub
-        job = Job("t", graph=g, items=[{"text": "x"}], key="text", record_dir=tmp_path, trace=[])
+        job = JobOp("t", graph=g, items=[{"text": "x"}], key="text", record_dir=tmp_path, trace=[])
         return asyncio.run(job.run())
 
 
@@ -152,7 +152,7 @@ def test_one_unhandled_failure_clears_handled():
 def test_fail_run_false_keeps_a_batch_with_a_failed_item_ok(tmp_path):
     """A batch scorer writes an error file for a failed item and goes on:
     the run stays ok, the failure is still counted and recorded."""
-    job = Job(
+    job = JobOp(
         "t",
         graph=answer_unhandled,
         items=[{"order": -1}, {"order": 7}],
@@ -166,5 +166,5 @@ def test_fail_run_false_keeps_a_batch_with_a_failed_item_ok(tmp_path):
 
 
 def test_fail_run_defaults_to_the_class():
-    assert Job("a", graph=answer).items_fail_run is True
-    assert Job("b", graph=answer, fail_run=False).items_fail_run is False
+    assert JobOp("a", graph=answer).items_fail_run is True
+    assert JobOp("b", graph=answer, fail_run=False).items_fail_run is False

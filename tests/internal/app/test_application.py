@@ -16,12 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from operonx.app import Application, GraphRef, ManifestError
-from operonx.app.jobs import RUN_OK, Job
+from operonx.app import Application, GraphRef, JobOp, ManifestError, ServiceOp, http, operon
+from operonx.app.jobs import RUN_OK
 
 PIPELINE = """
 from operonx.core import END, START, graph, op
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 from operonx.app.serve import egress, ingress
 
 
@@ -45,7 +45,7 @@ def other_flow():
     START >> src >> out >> END
 
 
-inner = Job("inner", graph=score_flow, items=[{"call_id": "z", "text": "a b"}], key="call_id")
+inner = JobOp("inner", graph=score_flow, items=[{"call_id": "z", "text": "a b"}], key="call_id")
 
 
 class Stamp:
@@ -102,15 +102,12 @@ def project(tmp_path, monkeypatch):
     # loading the application imports the declaration and not the pipeline
     (tmp_path / f"{name}_app.py").write_text(
         textwrap.dedent(f"""
-        from operonx.app import Application, Service, http
+        from operonx.app import ServiceOp, http, operon
 
-        APP = Application(
-            "demo",
-            services=[
-                Service("score", http("POST", "/score", port=8123), graph="{name}:score_flow"),
-                Service("echo", http("POST", "/echo", port=8123), graph="{name}:other_flow"),
-            ],
-        )
+        @operon("demo")
+        def demo():
+            ServiceOp("score", http("POST", "/score", port=8123), graph="{name}:score_flow")
+            ServiceOp("echo", http("POST", "/echo", port=8123), graph="{name}:other_flow")
     """),
         encoding="utf-8",
     )
@@ -118,7 +115,7 @@ def project(tmp_path, monkeypatch):
         textwrap.dedent(f"""
         [project]
         name = "demo"
-        app  = "{name}_app:APP"
+        app  = "{name}_app:demo"
 
         [resources]
         overlay = "resources.yaml"
@@ -214,15 +211,19 @@ def _declared(name, root, monkeypatch):
 
     monkeypatch.syspath_prepend(str(root))
     mod = importlib.import_module(name)
-    score_calls = Job(
-        "score_calls",
-        graph=mod.score_flow,
-        items=root / "data" / "calls.jsonl",
-        output=root / "out" / "scores.jsonl",
-        key="call_id",
-    )
-    nightly = Job("nightly", steps=[mod.inner], record_dir=root / "runs")
-    return Application("demo", jobs=[score_calls, nightly], root=root, resources=None)
+
+    @operon("demo", root=root, resources=None)
+    def demo():
+        JobOp(
+            "score_calls",
+            graph=mod.score_flow,
+            items=root / "data" / "calls.jsonl",
+            output=root / "out" / "scores.jsonl",
+            key="call_id",
+        )
+        JobOp("nightly", steps=[mod.inner], record_dir=root / "runs")
+
+    return demo._application()
 
 
 async def test_run_a_job_and_a_job_of_steps(project, monkeypatch):
@@ -271,8 +272,6 @@ def test_middleware_wraps_the_whole_listener_from_the_toml_or_python(project, mo
     pytest.importorskip("starlette")
     from starlette.testclient import TestClient
 
-    from operonx.app import Service, http
-
     name, root = project
     toml = root / "operonx.toml"
     toml.write_text(
@@ -289,13 +288,12 @@ def test_middleware_wraps_the_whole_listener_from_the_toml_or_python(project, mo
 
     monkeypatch.syspath_prepend(str(root))
     mod = __import__(name)
-    declared = Application(
-        "demo",
-        services=[Service("echo", http("POST", "/echo", port=8124), graph=mod.other_flow)],
-        middleware=[mod.outer, mod.Stamp],
-        root=root,
-        resources=None,
-    )
+
+    @operon("demo", middleware=[mod.outer, mod.Stamp], root=root, resources=None)
+    def demo():
+        ServiceOp("echo", http("POST", "/echo", port=8124), graph=mod.other_flow)
+
+    declared = demo._application()
     with TestClient(declared.asgi(port=8124)) as client:
         r = client.post("/echo", json="hi")
         assert r.json() == "hi" and r.headers["x-stamp"] == "1" and r.headers["x-outer"] == "1"

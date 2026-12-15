@@ -4,7 +4,7 @@ The gates:
 
 * precedence, most specific first — ``[tracing.services.<n>]`` /
   ``[tracing.jobs.<n>]``, then the service's or job's own ``trace=``, then
-  ``[tracing] sinks``, then ``Application(trace=...)``, then the built-in
+  ``[tracing] sinks``, then ``@operon(trace=...)``, then the built-in
   default (a job records locally; a service traces nothing);
 * ``"local"`` is the built-in local consumer, any other sink a resource key;
 * an explicit ``sinks = []`` means "not traced" at that level;
@@ -78,8 +78,7 @@ def _manifest(text: str) -> Manifest:
 # -- precedence with an application declared in Python ----------------------------
 
 MODULE = """
-from operonx.app import Application, Service, http
-from operonx.app.jobs import Job
+from operonx.app import JobOp, ServiceOp, http, operon
 from operonx.core import END, START, graph, op
 
 
@@ -94,20 +93,15 @@ def flow():
     START >> o >> END
 
 
-member = Job("member", graph=flow)
-APP = Application(
-    "demo",
-    services=[
-        Service("call", http("POST", "/call", port=8471), graph=flow{svc}),
-        Service("plain", http("POST", "/plain", port=8471), graph=flow),
-    ],
-    jobs=[
-        Job("backfill", graph=flow{job}),
-        Job("nightly", steps=[member]),
-    ],
-    resources=None,
-    src=["."]{app},
-)
+member = JobOp("member", graph=flow)  # a step only: not an entry of the project
+
+
+@operon("demo", resources=None, src=["."]{app})
+def demo():
+    ServiceOp("call", http("POST", "/call", port=8471), graph=flow{svc})
+    ServiceOp("plain", http("POST", "/plain", port=8471), graph=flow)
+    JobOp("backfill", graph=flow{job})
+    JobOp("nightly", steps=[member])
 """
 
 
@@ -122,7 +116,8 @@ def _project(tmp_path, monkeypatch, *, tracing="", svc=None, job=None, app=None)
         encoding="utf-8",
     )
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:APP"\n\n' + textwrap.dedent(tracing),
+        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:demo"\n\n'
+        + textwrap.dedent(tracing),
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -153,7 +148,7 @@ def _tracing(override=None, sinks=None) -> str:
     return out.replace("'", '"')
 
 
-# (override, own, [tracing] sinks, Application(trace)) -> (sinks, from)
+# (override, own, [tracing] sinks, @operon(trace)) -> (sinks, from)
 MATRIX = [
     pytest.param(OV, S, T, A, OV, "[tracing.{kind}s.{name}]", id="override-beats-all"),
     pytest.param(OV, None, None, A, OV, "[tracing.{kind}s.{name}]", id="override-beats-app"),
@@ -226,13 +221,13 @@ def test_tracing_reaches_the_services_and_jobs_that_declare_nothing(
 def test_a_python_application_traces_where_its_file_says_before_any_load(
     tmp_path, monkeypatch, unimport
 ):
-    """Imported, not loaded: the object still reads its project's
-    `[tracing]`, so a test or script that imports `app.main:APP` traces
-    where `operonx serve` would."""
+    """Built, not loaded: the tree still reads its project's `[tracing]`,
+    so a test or script that builds `app.main:demo` traces where `operonx
+    serve` would."""
     import importlib
 
     name = _project(tmp_path, monkeypatch, tracing=_tracing(OV, T))
-    app = importlib.import_module(name).APP
+    app = importlib.import_module(name).demo._application()
     assert app.manifest.tracing.sinks == tuple(T)
     assert app.service("plain").options["trace"] == T
     assert app.service("call").options["trace"] == OV
@@ -359,7 +354,7 @@ def test_a_job_traced_to_local_records_under_the_project(tmp_path, monkeypatch, 
 # -- validation at load ---------------------------------------------------------------
 
 BASE_MODULE = """
-from operonx.app import Application, Service, asgi, http
+from operonx.app import ServiceOp, asgi, http, operon
 from operonx.core import END, START, graph, op
 
 
@@ -378,15 +373,10 @@ async def admin_app(scope, receive, send):
     pass
 
 
-APP = Application(
-    "x",
-    services=[
-        Service("call", http("POST", "/call"), graph=flow),
-        Service("admin", asgi("/admin"), app=admin_app),
-    ],
-    resources=None,
-    src=["."],
-)
+@operon("x", resources=None, src=["."])
+def x():
+    ServiceOp("call", http("POST", "/call"), graph=flow)
+    ServiceOp("admin", asgi("/admin"), app=admin_app)
 """
 
 
@@ -457,7 +447,7 @@ def test_a_mistake_in_tracing_fails_at_load_naming_the_key(
     name = f"tr_{uuid.uuid4().hex[:8]}"
     (tmp_path / f"{name}.py").write_text(BASE_MODULE, encoding="utf-8")
     path = tmp_path / "operonx.toml"
-    path.write_text(f'[project]\nname = "x"\napp = "{name}:APP"\n' + tracing, encoding="utf-8")
+    path.write_text(f'[project]\nname = "x"\napp = "{name}:x"\n' + tracing, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.syspath_prepend(str(tmp_path))
     with pytest.raises(ManifestError, match=match) as err:
@@ -477,7 +467,7 @@ def test_an_unknown_name_in_a_python_application_fails_at_load(tmp_path, monkeyp
 # -- one trace id per run, across every sink -----------------------------------------
 
 HOOKS = """
-from operonx.app import Application, Service, http, webhook
+from operonx.app import ServiceOp, http, operon, webhook
 from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph, op
 
@@ -495,15 +485,10 @@ def flow():
     START >> src >> e >> out >> END
 
 
-APP = Application(
-    "hooks",
-    services=[
-        Service("hook", webhook("/hook", port=8472), graph=flow),
-        Service("ask", http("POST", "/ask", port=8472), graph=flow),
-    ],
-    resources=None,
-    src=["."],
-)
+@operon("hooks", resources=None, src=["."])
+def hooks():
+    ServiceOp("hook", webhook("/hook", port=8472), graph=flow)
+    ServiceOp("ask", http("POST", "/ask", port=8472), graph=flow)
 """
 
 
@@ -512,7 +497,7 @@ def _hooks(tmp_path, monkeypatch, sinks, resources):
     (tmp_path / f"{name}.py").write_text(HOOKS, encoding="utf-8")
     (tmp_path / "resources.yaml").write_text(textwrap.dedent(resources), encoding="utf-8")
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "hooks"\nsrc = ["."]\napp = "{name}:APP"\n'
+        f'[project]\nname = "hooks"\nsrc = ["."]\napp = "{name}:hooks"\n'
         '[resources]\noverlay = "resources.yaml"\n'
         f"[tracing]\nsinks = {sinks}\n",
         encoding="utf-8",
@@ -616,10 +601,10 @@ def test_run_list_shows_each_jobs_sinks(tmp_path, monkeypatch, unimport, capsys)
 
 
 def test_describe_names_a_consumer_object_by_its_type(tmp_path):
-    from operonx.app import Service, http
+    from operonx.app import ServiceOp, http
     from operonx.app.declare import describe_service
 
-    spec = Service(
+    spec = ServiceOp(
         "x", http("POST", "/x"), graph="m:f", trace=[LocalConsumer(), Capture("t"), "trace_t:z"]
     )
     d = describe_service(spec)
@@ -634,7 +619,7 @@ def test_the_start_check_does_not_cache_a_sink_before_its_category_registers(tmp
     """`hub.has()` parses and caches a config; done before the project has
     imported the module registering a custom sink category, it cached the
     raw dict and the engine's `get()` then refused the key."""
-    from operonx.app import Service, http
+    from operonx.app import ServiceOp, http
     from operonx.app.serve.app import compile_graph
     from operonx.app.tracing import check_sinks
 
@@ -642,7 +627,7 @@ def test_the_start_check_does_not_cache_a_sink_before_its_category_registers(tmp
     cfg.write_text("trace_late:\n  x: {tag: late}\n", encoding="utf-8")
     ResourceHub.set_instance(ResourceHub.from_yaml(str(cfg)))
 
-    check_sinks("t", [Service("s", http("POST", "/s"), graph=flow, trace=["trace_late:x"])])
+    check_sinks("t", [ServiceOp("s", http("POST", "/s"), graph=flow, trace=["trace_late:x"])])
 
     class LateConfig(YamlModel):
         _category: ClassVar[str] = "trace_late"

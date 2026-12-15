@@ -13,9 +13,10 @@ import random
 import pytest
 
 from operonx import END, START, graph, op
+from operonx.app import JobOp
 from operonx.app.evals.online import Cursor, OnlineEval, RunStoreSource, sampled
 from operonx.app.evals.reviews import review_items
-from operonx.app.jobs import Job
+from operonx.app.jobs.job import Job
 from operonx.app.serve import egress, ingress
 from operonx.telemetry.runs.model import RunFilter
 from operonx.telemetry.runs.sqlite import SqliteRunStore
@@ -51,7 +52,7 @@ def scores(tmp_path):
     return open_score_store({"backend": "sqlite", "path": str(tmp_path / "scores.sqlite")})
 
 
-def _serve(runs, tmp_path, texts, kind=Job, name="bot"):
+def _serve(runs, tmp_path, texts, kind=JobOp, name="bot"):
     """The traffic: a job's runs, traced into the run store."""
     items = [{"id": f"t{i}", "text": t} for i, t in enumerate(texts)]
     job = kind(
