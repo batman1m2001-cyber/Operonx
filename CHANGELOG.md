@@ -231,6 +231,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **B2** a transform or a check that does I/O, itself or through the project's plain
     functions it calls: a database, network or subprocess module, open() and file reads,
     the clock, unseeded randomness, the hub, the session.
+  - **B3** an I/O block whose literal resource= is of another category than its kind's,
+    or that no resources file declares; a Store with operations and no resource=; a
+    store read that runs a str parameter as SQL, and a second open query read
+    (V2_SYSTEM_PLAN.md §9.3).
 
 ### Changed
 

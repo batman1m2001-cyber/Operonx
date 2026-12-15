@@ -354,9 +354,170 @@ def _b2(ix: _Index) -> Iterator[Finding]:
         )
 
 
+# ── B3: an I/O block names a declared resource of its kind's category ──────
+
+#: The declarations that name a resource, and the category each takes.
+_DECLARED = {"Store": "store", "Outside": "http", "Queue": "queue"}
+_EXECUTES = {"execute", "executemany", "executescript", "query", "sql", "fetch", "fetchrow"}
+
+
+def _current(category: str) -> str:
+    from operonx.core.registry.config_registry import RENAMED_CATEGORIES
+
+    return RENAMED_CATEGORIES.get(category, category)
+
+
+def _categories_of_classes() -> Dict[str, Tuple[str, str]]:
+    """An I/O op class's name → (its kind, the category its resource is)."""
+    from operonx.core.kinds import KINDS
+
+    return {
+        c.name.rsplit(".", 1)[-1]: (k.name, k.resource_category)
+        for k in KINDS
+        if k.resource_category
+        for c in k.classes
+    }
+
+
+def _declared(ix: _Index, key: str) -> bool:
+    category, _, name = key.partition(":")
+    return any(
+        f"{c}:{name}" in ix.resources
+        for c in {category, _current(category)}
+        | {old for old, new in _renamed().items() if new == _current(category)}
+    )
+
+
+def _renamed() -> Dict[str, str]:
+    from operonx.core.registry.config_registry import RENAMED_CATEGORIES
+
+    return dict(RENAMED_CATEGORIES)
+
+
+def _stores(ix: _Index) -> Dict[str, Tuple[Path, ast.Call]]:
+    """The project's ``Store(...)`` declarations, by the name they are bound to."""
+    out: Dict[str, Tuple[Path, ast.Call]] = {}
+    for path, _rel, _source, tree in ix.files:
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Call)
+                and _call_name(node.value) == "Store"
+            ):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        out.setdefault(t.id, (path, node.value))
+    return out
+
+
+def _operations(
+    ix: _Index, stores: Dict[str, Tuple[Path, ast.Call]]
+) -> Iterator[Tuple[str, str, Path, ast.AST]]:
+    """Each function marked ``@<store>.reads`` / ``.writes``: (store, verb, file, function)."""
+    for path, _rel, _source, tree in ix.files:
+        for node in ast.walk(tree):
+            for dec in getattr(node, "decorator_list", []):
+                f = dec.func if isinstance(dec, ast.Call) else dec
+                if (
+                    isinstance(f, ast.Attribute)
+                    and f.attr in ("reads", "writes")
+                    and isinstance(f.value, ast.Name)
+                    and f.value.id in stores
+                ):
+                    yield f.value.id, f.attr, path, node
+
+
+def _b3(ix: _Index) -> Iterator[Finding]:
+    classes = _categories_of_classes()
+    for path, _rel, _source, tree in ix.files:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _call_name(node)
+            if name in classes:
+                kind, category = classes[name]
+            elif name in _DECLARED:
+                kind, category = _DECLARED[name], _DECLARED[name]
+            else:
+                continue
+            key = _const(_kwargs(node).get("resource"))
+            if not isinstance(key, str) or ":" not in key:
+                continue  # none, or a parameter of the graph: the built graph knows
+            given = _current(key.split(":", 1)[0])
+            if given != category:
+                yield Finding(
+                    "B3",
+                    path,
+                    node.lineno,
+                    f"{name}(resource={key!r}): a {kind} block takes a {category}: resource, "
+                    f"not a {given}: one",
+                    severity="warning",
+                )
+            elif ix.has_resources and not _declared(ix, key):
+                yield Finding(
+                    "B3",
+                    path,
+                    node.lineno,
+                    f"{name}(resource={key!r}): no resources file declares {key}: declare it, "
+                    "so the block's resource is known before it runs",
+                    severity="warning",
+                )
+    stores = _stores(ix)
+    marked: Dict[str, int] = {}
+    queries: Dict[str, int] = {}
+    for store, verb, path, fn in _operations(ix, stores):
+        marked[store] = marked.get(store, 0) + 1
+        args = getattr(fn, "args", None)
+        params = {a.arg: a for a in (args.args + args.kwonlyargs)} if args else {}
+        if verb == "reads" and "query" in params:
+            queries[store] = queries.get(store, 0) + 1
+            if queries[store] == 2:
+                yield Finding(
+                    "B3",
+                    path,
+                    fn.lineno,  # type: ignore[attr-defined]
+                    f"{store} has a second open query read ({fn.name}): a store declares one "  # type: ignore[attr-defined]
+                    "query operation; name every other read",
+                    severity="warning",
+                )
+        for pname, arg in params.items():
+            text = isinstance(arg.annotation, ast.Name) and arg.annotation.id == "str"
+            if not (text or arg.annotation is None) or pname not in ("sql", "query"):
+                continue
+            runs = any(
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and n.func.attr in _EXECUTES
+                and n.args
+                and isinstance(n.args[0], ast.Name)
+                and n.args[0].id == pname
+                for n in ast.walk(fn)
+            )
+            if runs:
+                yield Finding(
+                    "B3",
+                    path,
+                    fn.lineno,  # type: ignore[attr-defined]
+                    f"{fn.name} runs its {pname} as SQL text: a store's one open read takes a "  # type: ignore[attr-defined]
+                    "typed query its backend checks, never a str of SQL",
+                    severity="warning",
+                )
+    for store, n in sorted(marked.items()):
+        path, call = stores[store]
+        if "resource" not in _kwargs(call):
+            yield Finding(
+                "B3",
+                path,
+                call.lineno,
+                f"the store {store} has {n} operation(s) and names no resource: give it "
+                'resource="store:<name>", a store: resource declared in resources.yaml',
+                severity="warning",
+            )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2)
+_RULES = (_b1, _b2, _b3)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:

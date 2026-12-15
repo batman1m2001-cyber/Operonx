@@ -136,3 +136,78 @@ def test_b2_a_transform_or_a_check_doing_io_is_flagged_even_through_a_helper(tmp
         (21, "fresh is a check and reads the clock (time.time())"),
         (26, "price is a transform and calls httpx.get() (the network)"),
     ]  # the door may do its I/O
+
+
+# ── B3 ──────────────────────────────────────────────────────────────────────
+
+B3_RESOURCES = """
+llm:main:
+  api_type: openai
+embedding:bge:
+  api_type: openai
+store:
+  books:
+    backend: sqlite
+"""
+
+B3_GOOD = """
+from operonx import Store
+from operonx.core import END, START, graph
+from operonx.providers.ops import EmbeddingOp, LLMOp
+
+ledger = Store("ledger", resource="store:books", tables=["tx"])
+
+
+@ledger.reads
+def find(db, query: "LedgerQuery"):
+    return db.run(query)
+
+
+@graph
+def ask(q: str = "", model: str = "llm:main"):
+    a = LLMOp.of(resource="llm:main")
+    b = LLMOp.of(resource=model)
+    c = EmbeddingOp(resource="embed:bge")
+    START >> a >> b >> c >> END
+"""
+
+B3_BAD = """
+from operonx import Store
+from operonx.core import END, START, graph
+from operonx.providers.ops import LLMOp
+
+ledger = Store("ledger")
+
+
+@ledger.reads
+def find(db, query: str):
+    return db.execute(query).fetchall()
+
+
+@ledger.reads
+def balance(db, query=None):
+    return db.run(query)
+
+
+@graph
+def ask(q: str = ""):
+    a = LLMOp.of(resource="llm:other")
+    b = LLMOp.of(resource="embed:bge")
+    START >> a >> b >> END
+"""
+
+
+def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path):
+    good = {"resources.yaml": B3_RESOURCES, "src/ops.py": B3_GOOD}
+    assert _found(tmp_path / "a", good, "B3") == []
+    found = _found(tmp_path / "b", {"resources.yaml": B3_RESOURCES, "src/ops.py": B3_BAD}, "B3")
+    assert sorted((f.line, f.message.split(":")[0]) for f in found) == [
+        (6, "the store ledger has 2 operation(s) and names no resource"),
+        (10, "find runs its query as SQL text"),
+        (15, "ledger has a second open query read (balance)"),
+        (21, "LLMOp(resource='llm"),
+        (22, "LLMOp(resource='embed"),
+    ]
+    assert "no resources file declares llm:other" in found[-2].message or any(
+        "no resources file declares llm:other" in f.message for f in found
+    )
