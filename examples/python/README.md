@@ -14,6 +14,10 @@ uv run python main.py
 
 (Or `pip install -e .` + `python main.py` if you prefer plain pip.)
 
+Each project is declared by an `@operon` function at the end of `main.py`
+(`app.py` in ex18), named in `operonx.toml` (`[project] app = "main:exNN_name"`):
+`uv run operonx serve` serves its `ServiceOp`, `uv run operonx run <job>` runs a `JobOp`.
+
 For LLM examples, copy `.env.example` to `.env` and fill in your key
 before `uv run`.
 
@@ -37,7 +41,8 @@ before `uv run`.
 | 14 | `ex14_streaming_tracing` | `operonx` (tier 1) | Generator pipelines, sync + async |
 | 15 | `ex15_callbot_streaming` | `operonx` (tier 1) | Multi-level streaming pipeline |
 | 16 | `ex16_rag_pipeline` | `operonx[faiss]` | Two-store RAG: vector index + document store |
-| 17 | `ex17_jobs` | `operonx` (tier 1) | A `Job`: one graph run over a JSONL file, record per run, resume by key |
+| 17 | `ex17_jobs` | `operonx` (tier 1) | A `JobOp`: one graph run over a JSONL file, record per run, resume by key |
+| 18 | `ex18_variants` | `operonx` (tier 1) | `ServiceOp(variants=...)`: one door, one compiled graph per caller kind |
 
 ex06 previously held a tracing tutorial, retired once every LLM example
 documented its own tracing setup; the slot now covers run-scoped state,

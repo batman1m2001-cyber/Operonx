@@ -1,7 +1,7 @@
 # Where the project is, and where its application is declared.
 #
-# The services and jobs live in main.py — `APP = Application(...)` with
-# `Service(...)` and `Job(...)` entries — where a reader sees the graph,
+# The service and jobs live in main.py — the `@operon` function with its
+# `ServiceOp(...)` and `JobOp(...)` entries — where a reader sees the graph,
 # the door and the source together. This file says what is not code:
 # the resources overlay and the graphs nothing serves, kept for lint and
 # the studio.
@@ -9,7 +9,7 @@
 [project]
 name = "ex17-jobs"
 description = "One graph: served as HTTP, and run over a JSONL file by a Job with a record per run."
-app = "main:APP"
+app = "main:ex17_jobs"
 
 [resources]
 overlay = "resources.yaml"

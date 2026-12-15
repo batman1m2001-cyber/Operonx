@@ -8,8 +8,8 @@ modules (``main``, ``app``) that one process cannot hold twice.
 Paths that differ per machine are written relative to the project or the
 repository; a ``file`` outside both is only named.
 
-``tests/internal/ir/ex17_operon`` is ``ex17_jobs`` declared with ``@operon``
-(``V2_SYSTEM_PLAN.md`` §8, step 3): its old keys are the example's saved ones.
+Both are declared with ``@operon`` (``V2_SYSTEM_PLAN.md`` §2.2): the saved copy
+holds IR 1's keys, and ex17's system zoom shows its tree.
 
 When it fails because you changed extraction, read ``test_ir_shape.py``'s
 docstring. Rewrite the saved copy with
@@ -127,13 +127,9 @@ def test_the_examples_print_the_saved_ir():
         )
 
 
-def test_ex17_declared_with_operon_prints_the_examples_old_keys():
-    """The same project declared with ``@operon``: every key of IR 1 is the
-    example's, value for value; the system zoom shows the tree."""
-    now = _extract("ex17_jobs", Path(__file__).parent / "ex17_operon")
-    saved = json.loads(GOLDEN.read_text(encoding="utf-8"))["ex17_jobs"]
-    assert _old(now) == saved
-    system = now["system"]
+def test_ex17_s_system_zoom_shows_its_operon():
+    """The example is an ``@operon``: the system zoom shows its tree."""
+    system = _extract("ex17_jobs")["system"]
     assert system["name"] == "ex17-jobs" and system["source"] == "main:ex17_jobs"
     assert [(e["path"], e["kind"]) for e in system["entries"]] == [
         ("ex17-jobs/score", "service"),
@@ -144,8 +140,6 @@ def test_ex17_declared_with_operon_prints_the_examples_old_keys():
     nightly = system["entries"][-1]
     assert nightly["steps"] == ["ex17-jobs/score_recent", "ex17-jobs/score_calls"]
     assert system["entries"][0]["graph"] == "main:score_call"
-    # the example, declared with Application, has the same entries in one zone
-    assert system["entries"] == _extract("ex17_jobs")["system"]["entries"]
 
 
 def test_every_node_has_its_block_kind():

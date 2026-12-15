@@ -4,7 +4,7 @@ The graph is the same shape every served graph has::
 
     ingress ─► score ─► egress
 
-A ``Service`` mints one run per request. A ``Job`` mints one run per
+A ``ServiceOp`` mints one run per request. A ``JobOp`` mints one run per
 *item* — here each line of ``data/calls.jsonl`` — and keeps what `egress`
 sends as that item's result. The graph cannot tell the difference, which
 is the point: nothing in ``score_call`` knows it is in a batch.
@@ -32,8 +32,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from operonx.app import Application, Service, env, http
-from operonx.app.jobs import Job
+from operonx.app import Application, JobOp, ServiceOp, env, http, operon
 from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph, op
 
@@ -85,20 +84,6 @@ def report(results):
 
 # ── the jobs ─────────────────────────────────────────────────────────────
 
-#: One run per line of the file; every result kept in the record, also
-#: exported to scores.jsonl as it finishes, and reduced to one report.
-score_calls = Job(
-    "score_calls",
-    graph=score_call,
-    items=HERE / "data" / "calls.jsonl",
-    key="call_id",
-    output=OUT / "scores.jsonl",
-    reduce=report,
-    concurrency=2,
-    record_dir=OUT / "jobs",
-    description="Score every call in data/calls.jsonl; one run per call.",
-)
-
 
 def recent_calls():
     """A custom loader: any function that yields items. Called on every run."""
@@ -106,49 +91,57 @@ def recent_calls():
     yield {"call_id": "r2", "transcript": "để sau nhé"}
 
 
-score_recent = Job(
-    "score_recent",
-    graph=score_call,
-    items=recent_calls,
-    key="call_id",
-    record_dir=OUT / "jobs",
-    description="The same graph over a loader function.",
-)
-
-#: Jobs in order, as one command. The first step that is not ok stops the
-#: rest; each step keeps its own record.
-nightly = Job(
-    "nightly",
-    steps=[score_recent, score_calls],
-    record_dir=OUT / "jobs",
-    description="Score the recent calls, then the file.",
-)
-
-# The application: the same graph behind an HTTP route and under the
-# jobs above. `operonx.toml` points here; `operonx serve` and
-# `operonx run` read this object.
-APP = Application(
+# The project: the same graph behind an HTTP route and under three jobs.
+# `operonx.toml` names this function; `operonx serve` and `operonx run`
+# build it. Every run — a request the service answered, an item a job
+# scored — is recorded by `trace=` unless it names its own consumers: one
+# directory per run under .operonx/runs, filed by origin. The studio's
+# Runs screen reads it.
+@operon(
     "ex17-jobs",
-    services=[
-        Service(
-            "score",
-            http("POST", "/score", port=env("HTTP_PORT", 8017)),
-            graph=score_call,
-            description="One call in, one score out.",
-        ),
-    ],
-    jobs=[score_calls, score_recent, nightly],
-    # Every run — a request the service answered, an item a job scored —
-    # is recorded here unless it names its own consumers: one directory
-    # per run under .operonx/runs, filed by origin. The studio's Runs
-    # screen reads it.
     trace=["trace_local:default"],
     description="One graph: served as HTTP, and run over a JSONL file by a Job with a record per run.",
 )
+def ex17_jobs():
+    ServiceOp(
+        "score",
+        http("POST", "/score", port=env("HTTP_PORT", 8017)),
+        graph=score_call,
+        description="One call in, one score out.",
+    )
+    # One run per line of the file; every result kept in the record, also
+    # exported to scores.jsonl as it finishes, and reduced to one report.
+    score_calls = JobOp(
+        "score_calls",
+        graph=score_call,
+        items=HERE / "data" / "calls.jsonl",
+        key="call_id",
+        output=OUT / "scores.jsonl",
+        reduce=report,
+        concurrency=2,
+        record_dir=OUT / "jobs",
+        description="Score every call in data/calls.jsonl; one run per call.",
+    )
+    score_recent = JobOp(
+        "score_recent",
+        graph=score_call,
+        items=recent_calls,
+        key="call_id",
+        record_dir=OUT / "jobs",
+        description="The same graph over a loader function.",
+    )
+    # Jobs in order, as one command. The first step that is not ok stops
+    # the rest; each step keeps its own record.
+    JobOp(
+        "nightly",
+        steps=[score_recent, score_calls],
+        record_dir=OUT / "jobs",
+        description="Score the recent calls, then the file.",
+    )
 
 
 if __name__ == "__main__":
-    run = score_calls.run_sync(resume="--resume" in sys.argv)
+    run = Application.find(HERE).run_sync("score_calls", resume="--resume" in sys.argv)
     print(run.summary())
     print(f"  record: {run.path}")
     print(f"  report: {run.reduced}")
