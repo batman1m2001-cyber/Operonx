@@ -6,7 +6,7 @@ call when the bytecode showed none, so every service run was ``engine``
 `Operon(...)` in `Job.engine`) and a script run ``out``.
 """
 
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 from operonx.app.serve.app import compile_graph
 from operonx.core import END, START, Operon, graph, op
 from operonx.telemetry.consumer import Consumer
@@ -60,7 +60,7 @@ async def test_a_graph_assigned_to_a_variable_keeps_that_name():
 
 async def test_a_job_trace_is_named_after_its_graph(tmp_path):
     cap = _Capture()
-    job = Job(
+    job = JobOp(
         "enrich",
         graph=enrich_one,
         items=[1, 2],

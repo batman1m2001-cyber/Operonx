@@ -1,6 +1,6 @@
 """``END >> op`` — the op the runtime calls once after the run.
 
-It replaces a Service's ``on_close`` hook: work that must happen however a
+It replaces the ``on_close`` hook a 1.x ``Service`` had: work that must happen however a
 run ended (a call's record, a counter given back) as an op of the graph,
 traced like any other. The contract (callbot plan, O4):
 

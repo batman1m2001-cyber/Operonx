@@ -4,7 +4,7 @@
   top-level names (a split feature's ``__init__`` names) or its ``graph``:
   ``from billing import charge`` and ``billing.graph`` are fine,
   ``billing.ops`` or ``billing._rates`` is reaching inside. ``app/`` wires every feature, so it is not checked.
-- **C14** every endpoint is a ``Service``: no hand-written route
+- **C14** every endpoint is a ``ServiceOp``: no hand-written route
   (``@app.get("/x")``, ``Route("/x", …)``, ``add_api_route``).
 - **C15** the environment is read only in ``src/_shared/config.py``.
 - **C16** the root holds only the allow-list below (and any ``*.md`` or
@@ -13,11 +13,11 @@
 - **C17** in ``web/static/``, only ``web/static/lib/`` calls ``fetch(``: pages
   and components reach the server through ``web/static/lib/api.js`` (``web/``
   for a project made before ``web/static/``).
-- **C20** ``src/`` declares no ``Service`` or ``Job``: what a feature
-  exposes is ``app/<feature>.py``. It finds an import of ``Service``,
-  ``Job``, ``http``, ``asgi``, ``websocket`` (``operonx.app``) or
+- **C20** ``src/`` declares no ``ServiceOp`` or ``JobOp``: what a feature
+  exposes is ``app/<feature>.py``. It finds an import of ``ServiceOp``,
+  ``JobOp``, ``http``, ``asgi``, ``websocket`` (``operonx.app``) or
   ``agent_service`` (``operonx.agents``), and a call through the module
-  (``app.Service(...)``). Helpers such as ``last_run`` stay allowed.
+  (``app.ServiceOp(...)``). Helpers such as ``last_run`` stay allowed.
 
 A feature is a module of ``src/`` whose name does not start with ``_``: one
 file, ``src/billing.py`` (the default), or a folder, ``src/billing/``. Tests
@@ -54,7 +54,7 @@ _CONFIG = Path("src") / "_shared" / "config.py"
 _FETCH = re.compile(r"(?<![\w.$])fetch\s*\(")
 _WEB_SOURCES = {".js", ".mjs", ".ts", ".html"}
 #: What declares a service or a job (C20), and the modules it comes from.
-_DECLARES = {"Service", "Job", "http", "asgi", "websocket", "agent_service"}
+_DECLARES = {"ServiceOp", "JobOp", "http", "asgi", "websocket", "agent_service"}
 _DECLARE_FROM = ("operonx.app", "operonx.agents", "operonx_agents")
 
 
@@ -128,7 +128,7 @@ def _c14(tree: ast.AST, path: Path) -> Iterator[Finding]:
                 "C14",
                 path,
                 n.lineno,
-                f"{first.value} is a hand-written route: declare it as a Service "
+                f"{first.value} is a hand-written route: declare it as a ServiceOp "
                 "(http(...)) so every request has a trace",
             )
 
@@ -167,9 +167,10 @@ def _from_operonx(module: str) -> bool:
 
 def _c20(tree: ast.AST, path: Path) -> Iterator[Finding]:
     hint = (
-        "src/ declares no Service or Job: put it in app/<feature>.py, beside the feature's others"
+        "src/ declares no ServiceOp or JobOp: put it in app/<feature>.py, beside the feature's "
+        "others"
     )
-    modules = set()  # local names bound to an operonx module: ``app`` in ``app.Service(...)``
+    modules = set()  # local names bound to an operonx module: ``app`` in ``app.ServiceOp(...)``
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             modules |= {a.asname for a in n.names if a.asname and _from_operonx(a.name)}

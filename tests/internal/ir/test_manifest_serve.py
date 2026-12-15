@@ -1,4 +1,4 @@
-"""What puts work into a graph is declared in Python (``Service``), not in ``operonx.toml``.
+"""What puts work into a graph is declared in Python (``ServiceOp``), not in ``operonx.toml``.
 
 ``[[serve]]`` was removed in operonx 2: the IR reads the file through core, which refuses
 the block with what to write instead. A project that serves nothing declares nothing.
@@ -35,5 +35,5 @@ def test_absent_serve_is_fine(tmp_path):
 
 def test_a_serve_block_is_refused(tmp_path):
     body = '\n[[serve]]\nkind = "http"\npath = "/x"\ngraph = "mod:build"\n'
-    with pytest.raises(ManifestError, match=r"\[\[serve\]\] was removed in operonx 2.*Service\("):
+    with pytest.raises(ManifestError, match=r"\[\[serve\]\] was removed in operonx 2.*ServiceOp\("):
         Manifest.load(_write(tmp_path, body))

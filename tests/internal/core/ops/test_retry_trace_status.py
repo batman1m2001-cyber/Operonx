@@ -11,7 +11,8 @@ A retried attempt now has ``status="retried"``, keeping its error text.
 import json
 
 from operonx import END, START, Operon, Retry, graph, op
-from operonx.app.jobs import ITEM_FAILED, ITEM_OK, Job
+from operonx.app import JobOp
+from operonx.app.jobs import ITEM_FAILED, ITEM_OK
 from operonx.core.workflow_trace import STATUS_ERROR, STATUS_OK, STATUS_RETRIED
 from operonx.telemetry.consumers.local import LocalConsumer
 from operonx.telemetry.runs.model import meta_of_trace, rows_of_trace, summarize
@@ -70,7 +71,7 @@ async def test_a_retried_then_successful_op_leaves_an_ok_run(tmp_path):
     assert summary.status == "ok" and summary.errors == 0 and summary.first_error is None
 
     (tmp_path / "src.jsonl").write_text(json.dumps("hi") + "\n")
-    job = Job(
+    job = JobOp(
         "j",
         graph=once,
         items=str(tmp_path / "src.jsonl"),
@@ -94,7 +95,7 @@ async def test_an_op_that_never_succeeds_keeps_its_error(tmp_path):
     assert "down" in summary.first_error
 
     (tmp_path / "src.jsonl").write_text(json.dumps("hi") + "\n")
-    job = Job(
+    job = JobOp(
         "j",
         graph=never,
         items=str(tmp_path / "src.jsonl"),

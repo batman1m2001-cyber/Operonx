@@ -1,4 +1,4 @@
-"""`Service(variants=...)`: one door, one drawn graph, its variants listed.
+"""`ServiceOp(variants=...)`: one door, one drawn graph, its variants listed.
 
 The application declares the door (`[[serve]]` in operonx.toml was removed in
 operonx 2); the extractor draws the door's graph once, unbound, and lists the
@@ -18,7 +18,7 @@ from operonx.ir.manifest import Manifest
 # -- the application declared in Python -----------------------------------
 
 APP_MODULE = """
-from operonx.app import Application, Service, http
+from operonx.app import ServiceOp, http, operon
 from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph, op
 
@@ -36,11 +36,10 @@ def door(style):
     START >> src >> loud >> out >> END
 
 
-APP = Application(
-    "declared",
-    services=[Service("greet", http("POST", "/greet"), graph=door,
-                      variants={"loud": dict(style=str.upper), "quiet": dict(style=str.lower)})],
-)
+@operon
+def declared():
+    ServiceOp("greet", http("POST", "/greet"), graph=door,
+              variants={"loud": dict(style=str.upper), "quiet": dict(style=str.lower)})
 """
 
 
@@ -50,14 +49,14 @@ def declared(tmp_path_factory):
     tag = uuid.uuid4().hex[:6]
     (root / f"appmod_{tag}.py").write_text(textwrap.dedent(APP_MODULE), encoding="utf-8")
     (root / "operonx.toml").write_text(
-        f'[project]\nname = "declared"\napp = "appmod_{tag}:APP"\n', encoding="utf-8"
+        f'[project]\nname = "declared"\napp = "appmod_{tag}:declared"\n', encoding="utf-8"
     )
     return root
 
 
 def test_a_manifest_that_points_at_an_app_loads_with_no_graphs_of_its_own(declared):
     m = Manifest.load(declared)
-    assert m.app.endswith(":APP") and m.graphs == ()
+    assert m.app.endswith(":declared") and m.graphs == ()
 
 
 def test_the_graphs_and_doors_come_from_the_application(declared):

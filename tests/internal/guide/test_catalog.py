@@ -4,7 +4,8 @@ from pathlib import Path
 
 from operonx.guide import catalog
 
-_OPS = '''from operonx import op, graph, Job
+_OPS = '''from operonx import op, graph
+from operonx.app import JobOp
 
 
 @op(retry=2)
@@ -17,7 +18,7 @@ def billing():
     """Charge, then mail the receipt."""
 
 
-nightly = Job("nightly-billing", graph=billing, description="every night at 2")
+nightly = JobOp("nightly-billing", graph=billing, description="every night at 2")
 '''
 
 
@@ -35,11 +36,11 @@ def _project(tmp_path: Path) -> Path:
 def test_the_catalog_lists_ops_graphs_and_jobs(tmp_path):
     text = catalog.render(_project(tmp_path))
     assert (
-        "- `charge(amount: int, currency: str='VND') -> dict` · src/billing/ops.py:5 · Charge the card once."
+        "- `charge(amount: int, currency: str='VND') -> dict` · src/billing/ops.py:6 · Charge the card once."
         in text
     )
-    assert "- `billing()` · src/billing/ops.py:10 · Charge, then mail the receipt." in text
-    assert "- `nightly-billing` runs `billing` · src/billing/ops.py:14 · every night at 2" in text
+    assert "- `billing()` · src/billing/ops.py:11 · Charge, then mail the receipt." in text
+    assert "- `nightly-billing` runs `billing` · src/billing/ops.py:15 · every night at 2" in text
     assert "fake" not in text and "## Services" not in text
 
 

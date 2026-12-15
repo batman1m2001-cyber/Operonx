@@ -13,6 +13,7 @@ generated projects in one process would share `greeting` and `_shared`.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -44,17 +45,33 @@ def _check(root: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-def _main_py(root: Path, services: str, extra: str = "") -> None:
+#: The entries of the generated project, as lines of its @operon, in the order given.
+GREET = 'ServiceOp("greet", http("POST", "/api/greet", port=PORT), graph=greet_flow)'
+WEB = (
+    'ServiceOp("web", asgi("/", port=PORT), '
+    'app=StaticFiles(directory=ROOT / "web" / "static", html=True))'
+)
+
+
+def _main_py(root: Path, entries: list, extra: str = "") -> None:
+    """app/main.py as one @operon with *entries* (made in that order), and
+    operonx.toml pointed at it."""
+    body = "".join(f"    {line}\n" for line in entries)
     (root / "app" / "main.py").write_text(
         '"""The application, rewired for a test."""\n\n'
-        "from operonx.app import Application, Service, asgi\n"
+        "from operonx.app import JobOp, ServiceOp, asgi, http, operon\n"
         "from starlette.staticfiles import StaticFiles\n\n"
-        "from _shared.config import PORT, ROOT\n"
-        "from app.greeting import JOBS, SERVICES\n"
-        f"{extra}\n"
-        'WEB = Service("web", asgi("/", port=PORT), '
-        'app=StaticFiles(directory=ROOT / "web" / "static", html=True))\n\n'
-        f'APP = Application("p", jobs=JOBS, services={services})\n'
+        "from _shared.config import DATA, PORT, ROOT\n"
+        "from greeting import greet_flow\n"
+        f"{extra}\n\n"
+        '@operon("p")\n'
+        "def p():\n"
+        '    JobOp("greet_people", graph=greet_flow, items=DATA / "people.jsonl", key="id")\n'
+        f"{body}"
+    )
+    toml = root / "operonx.toml"
+    toml.write_text(
+        re.sub(r"^app\s*=.*$", 'app = "app.main:p"', toml.read_text(), count=1, flags=re.M)
     )
 
 
@@ -79,13 +96,13 @@ def test_call_calls_a_post_route_filling_what_the_door_says_is_missing(tmp_path)
 
 def test_a_mount_at_root_listed_first_hides_every_route_after_it(tmp_path):
     root = _project(tmp_path)
-    _main_py(root, "[WEB, *SERVICES]")
+    _main_py(root, [WEB, GREET])
     got = _check(root, "--no-tests")
     assert got.returncode == 1
     line = next(x for x in got.stdout.splitlines() if "POST /api/greet" in x)
     assert line.split()[0] == "FAIL"
     assert "by StaticFiles at /, not service greet" in line
-    assert "list it last in APP" in line
+    assert "list it last" in line
 
 
 def test_a_prefix_mount_is_reached_only_with_a_trailing_slash(tmp_path):
@@ -97,16 +114,18 @@ def test_a_prefix_mount_is_reached_only_with_a_trailing_slash(tmp_path):
         "from starlette.responses import JSONResponse\n"
         "from starlette.routing import Route\n\n\n"
         "async def create(request):\n"
-        "    return JSONResponse({}, status_code=201)\n\n\n"
-        'TICKETS = Service("tickets", asgi("/tickets", port=PORT), '
-        'app=Starlette(routes=[Route("/", create, methods=["POST"])]))\n'
+        "    return JSONResponse({}, status_code=201)\n"
     )
-    _main_py(root, "[*SERVICES, TICKETS, WEB]", extra)
+    tickets = (
+        'ServiceOp("tickets", asgi("/tickets", port=PORT), '
+        'app=Starlette(routes=[Route("/", create, methods=["POST"])]))'
+    )
+    _main_py(root, [GREET, tickets, WEB], extra)
     got = _check(root, "--no-tests")
     assert got.returncode == 1
     line = next(x for x in got.stdout.splitlines() if "POST /tickets/" in x)
     assert "only /tickets/ reaches create; /tickets is answered by StaticFiles at /" in line
-    assert "Make the route a Service with http(...)" in line
+    assert "Make the route a Service" in line  # a ServiceOp with http(...)
     # and lint names the hand-written route (C14) on its own line
     assert "[C14]" in got.stdout
 
@@ -118,10 +137,9 @@ def test_a_raw_asgi_app_under_a_prefix_is_reached_where_it_is_mounted(tmp_path):
     extra = (
         "async def raw(scope, receive, send):\n"
         "    await send({'type': 'http.response.start', 'status': 200, 'headers': []})\n"
-        "    await send({'type': 'http.response.body', 'body': b'ok'})\n\n\n"
-        'RAW = Service("raw", asgi("/stream", port=PORT), app=raw)\n'
+        "    await send({'type': 'http.response.body', 'body': b'ok'})\n"
     )
-    _main_py(root, "[*SERVICES, RAW, WEB]", extra)
+    _main_py(root, [GREET, 'ServiceOp("raw", asgi("/stream", port=PORT), app=raw)', WEB], extra)
     got = _check(root, "--no-tests")
     assert got.returncode == 0, got.stdout + got.stderr
     assert "/stream" in got.stdout and "FAIL" not in got.stdout

@@ -416,8 +416,7 @@ class TestShowKeys:
 
 def test_the_ir_carries_services_and_jobs_from_the_application_layer(tmp_path):
     src = """
-from operonx.app import Application, Service, http
-from operonx.app.jobs import Job
+from operonx.app import JobOp, ServiceOp, http, operon
 from operonx.app.serve import egress, ingress
 from operonx.core import graph, op, START, END
 
@@ -432,11 +431,10 @@ def door():
     out = egress(item=e["out"])
     START >> src >> e >> out >> END
 
-APP = Application(
-    "app-demo",
-    services=[Service("echo", http("POST", "/echo"), graph=door)],
-    jobs=[Job("echo_all", graph=door, items="in.jsonl", record_dir="records")],
-)
+@operon("app-demo")
+def app_demo():
+    ServiceOp("echo", http("POST", "/echo"), graph=door)
+    JobOp("echo_all", graph=door, items="in.jsonl", record_dir="records")
 """
     manifest = project(
         tmp_path,
@@ -444,7 +442,7 @@ APP = Application(
         """
 [project]
 name = "app-demo"
-app  = "wf:APP"
+app  = "wf:app_demo"
 
 [[graph]]
 name  = "door"
@@ -460,10 +458,9 @@ entry = "wf:door"
 
 
 def test_a_job_handed_a_built_graph_is_drawn_not_run(tmp_path):
-    # Job(graph=score(item=PARENT, …)) is allowed: calling that instance again would run it
+    # JobOp(graph=score(item=PARENT, …)) is allowed: calling that instance again would run it
     src = '''
-from operonx.app import Application
-from operonx.app.jobs import Job
+from operonx.app import JobOp, operon
 from operonx.core import END, PARENT, START, graph, op
 
 @op
@@ -475,7 +472,9 @@ def score(item: dict):
     """Score one call."""
     START >> load(item=item) >> END
 
-APP = Application("built-demo", jobs=[Job("score_all", graph=score(item=PARENT, name="score"), items="in.jsonl")])
+@operon("built-demo")
+def built_demo():
+    JobOp("score_all", graph=score(item=PARENT, name="score"), items="in.jsonl")
 '''
     manifest = project(
         tmp_path,
@@ -483,7 +482,7 @@ APP = Application("built-demo", jobs=[Job("score_all", graph=score(item=PARENT, 
         """
 [project]
 name = "built-demo"
-app  = "wf:APP"
+app  = "wf:built_demo"
 """,
     )
     ir = extract_project(manifest)

@@ -107,15 +107,15 @@ def test_src_declares_no_service_or_job(project):
         project,
         {
             "src/billing/routes.py": (
-                "from operonx.app import Service, http\n"
-                "from operonx.app.jobs import Job, last_run\n"
-                'S = [Service("bill", http("POST", "/bill"), graph=g)]\n'
+                "from operonx.app import ServiceOp, http\n"
+                "from operonx.app import JobOp, env\n"
+                'S = ServiceOp("bill", http("POST", "/bill"), graph=g)\n'
             ),
             "src/report/__init__.py": (
                 "import operonx.app as oa\n"
                 "from operonx import agents\n"
                 "from operonx.agents import agent_service\n"
-                'S = oa.Service("r", oa.http("GET", "/r"), graph=g)\n'
+                'S = oa.ServiceOp("r", oa.http("GET", "/r"), graph=g)\n'
                 "A = agents.agent_service(X)\n"
             ),
         },
@@ -123,11 +123,11 @@ def test_src_declares_no_service_or_job(project):
     found = sorted((Path(f.file).name, f.line) for f in lint_path(project) if f.rule == "C20")
     assert found == [
         ("__init__.py", 3),  # from operonx.agents import agent_service
-        ("__init__.py", 4),  # oa.Service(
+        ("__init__.py", 4),  # oa.ServiceOp(
         ("__init__.py", 4),  # oa.http(
         ("__init__.py", 5),  # agents.agent_service(
-        ("routes.py", 1),  # Service, http
-        ("routes.py", 2),  # Job (last_run alone would be fine)
+        ("routes.py", 1),  # ServiceOp, http
+        ("routes.py", 2),  # JobOp (env alone would be fine)
     ]
 
 
@@ -138,10 +138,11 @@ def test_c20_allows_helpers_in_src_and_anything_in_app(project):
             "src/billing/ops.py": (
                 "from operonx.app.jobs import last_run\nfrom operonx.app import env\n"
             ),
-            "src/billing/models.py": "class Job: ...\nJ = Job()\n",  # its own Job, not operonx's
+            "src/billing/models.py": "class JobOp: ...\nJ = JobOp()\n",  # its own, not operonx's
             "app/billing.py": (
-                "from operonx.app import Service, http\nfrom operonx.app.jobs import Job\n"
-                'SERVICES = [Service("bill", http("POST", "/bill"), graph=g)]\n'
+                "from operonx.app import JobOp, ServiceOp, http\n"
+                'ServiceOp("bill", http("POST", "/bill"), graph=g)\n'
+                'JobOp("bill_all", graph=g, items=[])\n'
             ),
         },
     )
