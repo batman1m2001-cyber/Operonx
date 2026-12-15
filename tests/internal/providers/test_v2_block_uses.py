@@ -1,4 +1,5 @@
-"""Real uses of the step 5 blocks, written twice: the 1.57 way and with the block.
+"""Real uses of the step 5 blocks, written twice: the 1.57 way and with the block (the store
+only with the block: its 1.57 form, a Store with no resource, is gone in 2.0).
 
 Copies of the shapes, never the projects (``V2_BLOCK_CONTRACTS.md`` §10, point 4):
 
@@ -14,7 +15,6 @@ Copies of the shapes, never the projects (``V2_BLOCK_CONTRACTS.md`` §10, point 
 from __future__ import annotations
 
 import time
-from contextlib import contextmanager
 from typing import Any, Dict, Iterable, List, Optional
 
 import pytest
@@ -83,121 +83,7 @@ def _values(r: Dict[str, Any]) -> List[Any]:
     return [_ZERO.get(f) if r.get(f) is None else r.get(f) for f in TX_FIELDS]
 
 
-# The 1.57 way: a Store that only marks; each public function opens its own connection.
-
-LEDGER_157 = Store("t5a_ledger_157", "What we own and every change to it.")
-STATE: Dict[str, Any] = {}
-
-
-@contextmanager
-def _db():
-    import sqlite3
-
-    con = sqlite3.connect(STATE["path"], timeout=30)
-    con.row_factory = sqlite3.Row
-    try:
-        con.executescript(SCHEMA)
-        yield con
-        con.commit()
-    finally:
-        con.close()
-
-
-@LEDGER_157.writes
-def _put_accounts_157(con, rows: Iterable[Dict[str, Any]]) -> None:
-    con.executemany(
-        "insert or replace into accounts (id, name, kind, owner, currency, note) values (?, ?, ?, ?, ?, ?)",
-        [
-            (r["id"], r["name"], r["kind"], r["owner"], r.get("currency") or "VND", r.get("note"))
-            for r in rows
-        ],
-    )
-
-
-@LEDGER_157.writes
-def _put_assets_157(con, rows: Iterable[Dict[str, Any]]) -> None:
-    con.executemany(
-        "insert or replace into assets (id, name, class, unit, series, quote) values (?, ?, ?, ?, ?, ?)",
-        [
-            (
-                r["id"],
-                r["name"],
-                r["class"],
-                r.get("unit") or "",
-                r.get("series"),
-                r.get("quote") or "VND",
-            )
-            for r in rows
-        ],
-    )
-
-
-@LEDGER_157.writes
-def _add_157(con, rows: Iterable[Dict[str, Any]], batch: Optional[str]) -> List[int]:
-    now, ids = time.time(), []
-    for r in rows:
-        cur = con.execute(
-            f"insert into transactions ({', '.join(TX_FIELDS)}, batch, created) "
-            f"values ({', '.join('?' * len(TX_FIELDS))}, ?, ?)",
-            _values(r) + [batch, now],
-        )
-        ids.append(cur.lastrowid)
-        if r.get("proof"):
-            con.execute(
-                "insert into proofs (tx_id, kind, ref, file, text, at) values (?, ?, ?, ?, ?, ?)",
-                (cur.lastrowid, *[r["proof"].get(f) for f in PROOF_FIELDS], now),
-            )
-        if r.get("ref"):
-            con.execute(
-                "insert or replace into synced values (?, ?, ?)",
-                (r["ref"], cur.lastrowid, int(r["at"])),
-            )
-    return ids
-
-
-@LEDGER_157.writes
-def _remove_157(con, ids: Iterable[int]) -> int:
-    ids = [(int(i),) for i in ids]
-    con.executemany("delete from proofs where tx_id = ?", ids)
-    return sum(con.execute("delete from transactions where id = ?", i).rowcount for i in ids)
-
-
-@LEDGER_157.reads
-def transactions_157(until: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Every transaction (up to the day ``until``), oldest first."""
-    q, args = "select * from transactions", []
-    if until:
-        q += " where date <= ?"
-        args.append(until)
-    with _db() as con:
-        return [dict(r) for r in con.execute(q + " order by date, id", args)]
-
-
-@LEDGER_157.writes
-def change_157(
-    accounts: Iterable[Dict[str, Any]] = (),
-    assets: Iterable[Dict[str, Any]] = (),
-    removed: Iterable[int] = (),
-    edited: Optional[Dict[int, Dict[str, Any]]] = None,
-    added: Iterable[Dict[str, Any]] = (),
-    unheld: Iterable[str] = (),
-    batch: Optional[str] = None,
-) -> List[int]:
-    """Accounts and assets set, transactions removed, changed in place and added, held rows answered; in one
-    database transaction. The ids added."""
-    with _db() as con:
-        _put_accounts_157(con, accounts)
-        _put_assets_157(con, assets)
-        _remove_157(con, removed)
-        con.executemany(
-            f"update transactions set {', '.join(f + ' = ?' for f in TX_FIELDS)} where id = ?",
-            [_values(r) + [int(i)] for i, r in (edited or {}).items()],
-        )
-        con.executemany("delete from held where ref = ?", [(r,) for r in unheld])
-        return _add_157(con, added, batch)
-
-
-# With the block: the store names its resource and tables; each operation takes the handle.
+# The store names its resource and tables; each operation takes the handle.
 
 LEDGER = Store("t5a_ledger", "What we own and every change to it.", resource="store:ledger",
                tables=["accounts", "assets", "transactions", "synced", "proofs", "held"])  # fmt: skip
@@ -291,16 +177,16 @@ def change(
 ) -> List[int]:
     """Accounts and assets set, transactions removed, changed in place and added, held rows answered; in one
     database transaction: all of it is kept or none. The ids added."""
-    _ready(db)  # the other operations of the store, on this handle: one transaction
-    _put_accounts(db, accounts)
-    _put_assets(db, assets)
-    _remove(db, removed)
+    _ready()  # the other operations of the store run on this handle: one transaction
+    _put_accounts(rows=accounts)
+    _put_assets(rows=assets)
+    _remove(ids=removed)
     db.executemany(
         f"update transactions set {', '.join(f + ' = ?' for f in TX_FIELDS)} where id = ?",
         [_values(r) + [int(i)] for i, r in (edited or {}).items()],
     )
     db.executemany("delete from held where ref = ?", [(r,) for r in unheld])
-    return _add(db, added, batch)
+    return _add(rows=added, batch=batch)
 
 
 @graph
@@ -340,7 +226,6 @@ def ledger_hub(tmp_path):
         f"store:ledger:\n  api_type: sqlite\n  path: {(tmp_path / 'v2' / 'state.db').as_posix()}\n",
         encoding="utf-8",
     )
-    STATE["path"] = tmp_path / "state_157.db"
     before = ResourceHub._instance
     ResourceHub.set_instance(ResourceHub.from_yaml(str(tmp_path / "resources.yaml")))
     try:
@@ -350,23 +235,13 @@ def ledger_hub(tmp_path):
         ResourceHub.revision += 1
 
 
-def _book(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return [{k: v for k, v in r.items() if k != "created"} for r in rows]
-
-
 async def test_mr_finance_ledger_change_and_transactions_as_store_nodes(ledger_hub):
-    # 1.57: functions called by hand, each with its own connection
-    change_157(accounts=FIRST["accounts"], assets=FIRST["assets"], added=FIRST["added"], batch="b1")
-    change_157(removed=SECOND["removed"], edited=SECOND["edited"], added=SECOND["added"])
-    old = transactions_157(until="2026-11-30")
-
-    # with the block: one graph, three store nodes on store:ledger
+    # one graph, three store nodes on store:ledger
     built = keep_ledger(first=FIRST, second=SECOND, until="2026-11-30")
     assert [(n.kind, n.verb) for n in (built._ops[k] for k in ("made", "fixed", "book"))] == [
         ("store", "write"), ("store", "write"), ("store", "read"),
     ]  # fmt: skip
     out = await _run(keep_ledger, first=FIRST, second=SECOND, until="2026-11-30")
-    assert _book(out["value"]) == _book(old)
     assert [(r["id"], r["date"], r["type"], r["qty"]) for r in out["value"]] == [
         (1, "2026-11-01", "deposit", 6e6),
         (2, "2026-11-05", "buy", 0.01),
