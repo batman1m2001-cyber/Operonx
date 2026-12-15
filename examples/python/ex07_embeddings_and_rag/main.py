@@ -183,17 +183,15 @@ def main_flow():
 
 # ── the application ───────────────────────────────────────────────────
 # What puts work into this project: `operonx serve` boots it, and
-# operonx.toml points at it with `[project] app = "main:APP"`.
-from operonx.app import Application, Service, http  # noqa: E402
+# operonx.toml points at it with `[project] app = "main:ex07_embeddings_and_rag"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
 
-APP = Application(
-    "ex07-embeddings-and-rag",
-    services=[
-        Service(
-            "run",
-            http("POST", "/run"),
-            graph=main_flow,
-            description="The one main flow: payload in at ingress, answer out at egress.",
-        ),
-    ],
-)
+
+@operon("ex07-embeddings-and-rag")
+def ex07_embeddings_and_rag():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

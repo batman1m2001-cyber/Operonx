@@ -101,7 +101,7 @@ if __name__ == "__main__":
 
 
 # ── the served front door ───────────────────────────────────────────────
-# The same pipeline behind a real socket. `APP`, at the end of this file,
+# The same pipeline behind a real socket. The @operon at the end of this file
 # serves it on a websocket: one connection, one long-lived run, and the run always finishes — the peer disconnecting
 # ends `ingress`, the graph drains, and whatever must happen after the
 # caller is gone still happens.
@@ -137,18 +137,16 @@ def served_callbot():
 
 # ── the application ───────────────────────────────────────────────────
 # What puts work into this project: `operonx serve` boots it, and
-# operonx.toml points at it with `[project] app = "main:APP"`.
-from operonx.app import Application, Service, websocket  # noqa: E402
+# operonx.toml points at it with `[project] app = "main:ex15_callbot_streaming"`.
+from operonx.app import ServiceOp, operon, websocket  # noqa: E402
 
-APP = Application(
-    "ex15-callbot-streaming",
-    services=[
-        Service(
-            "ws_call",
-            websocket("/ws/call"),
-            graph=served_callbot,
-            max_inflight=256,
-            description="Audio frames in ('payload@timestamp_ms'), TTS chunks out, per connection.",
-        ),
-    ],
-)
+
+@operon("ex15-callbot-streaming")
+def ex15_callbot_streaming():
+    ServiceOp(
+        "ws_call",
+        websocket("/ws/call"),
+        graph=served_callbot,
+        max_inflight=256,
+        description="Audio frames in ('payload@timestamp_ms'), TTS chunks out, per connection.",
+    )

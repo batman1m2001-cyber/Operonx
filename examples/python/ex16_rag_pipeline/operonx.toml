@@ -3,7 +3,7 @@
 
 [project]
 name = "ex16-rag-pipeline"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex16_rag_pipeline"   # the @operon in main.py: its service
 description = "Two-store RAG: VectorSearchOp for ids, DocFetchOp for content."
 
 [resources]

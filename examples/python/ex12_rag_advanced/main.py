@@ -200,17 +200,15 @@ def main_flow():
 
 # ── the application ───────────────────────────────────────────────────
 # What puts work into this project: `operonx serve` boots it, and
-# operonx.toml points at it with `[project] app = "main:APP"`.
-from operonx.app import Application, Service, http  # noqa: E402
+# operonx.toml points at it with `[project] app = "main:ex12_rag_advanced"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
 
-APP = Application(
-    "ex12-rag-advanced",
-    services=[
-        Service(
-            "run",
-            http("POST", "/run"),
-            graph=main_flow,
-            description="The one main flow: payload in at ingress, answer out at egress.",
-        ),
-    ],
-)
+
+@operon("ex12-rag-advanced")
+def ex12_rag_advanced():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

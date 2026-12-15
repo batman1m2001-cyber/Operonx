@@ -3,7 +3,7 @@
 
 [project]
 name = "ex06-state-and-streaming"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex06_state_and_streaming"   # the @operon in main.py: its service
 description = "SCRATCH run-scoped state, EmitOp side channels, InterruptOp human-in-the-loop."
 
 # ── studio ──────────────────────────────────────────────────────────────

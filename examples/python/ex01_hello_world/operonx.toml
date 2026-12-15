@@ -3,7 +3,7 @@
 
 [project]
 name = "ex01-hello-world"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex01_hello_world"   # the @operon in main.py: its service
 description = "Operonx hello-world — three tiny graphs, no API keys."
 
 # ── studio ──────────────────────────────────────────────────────────────

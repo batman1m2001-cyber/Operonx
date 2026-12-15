@@ -3,7 +3,7 @@
 
 [project]
 name = "ex14-streaming-tracing"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex14_streaming_tracing"   # the @operon in main.py: its service
 description = "Operonx generator pipelines + tracing hooks (no API keys)."
 
 # ── studio ──────────────────────────────────────────────────────────────

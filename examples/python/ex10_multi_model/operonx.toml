@@ -3,7 +3,7 @@
 
 [project]
 name = "ex10-multi-model"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex10_multi_model"   # the @operon in main.py: its service
 description = "Operonx multi-model patterns — parallel, routing, load-balance, fallback, ensemble."
 
 [resources]

@@ -3,7 +3,7 @@
 
 [project]
 name = "ex08-error-handling"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex08_error_handling"   # the @operon in main.py: its service
 description = "Operonx error handling — capture, route, retry, LLM fallback."
 
 [resources]

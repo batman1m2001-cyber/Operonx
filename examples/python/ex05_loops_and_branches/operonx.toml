@@ -3,7 +3,7 @@
 
 [project]
 name = "ex05-loops-and-branches"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex05_loops_and_branches"   # the @operon in main.py: its service
 description = "Operonx generator ops + if_ branching — pure compute."
 
 # ── studio ──────────────────────────────────────────────────────────────

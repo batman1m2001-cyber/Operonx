@@ -3,7 +3,7 @@
 
 [project]
 name = "ex12-rag-advanced"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex12_rag_advanced"   # the @operon in main.py: its service
 description = "Operonx keyword RRF + hybrid (vector + keyword) RAG."
 
 [resources]

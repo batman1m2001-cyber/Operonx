@@ -87,7 +87,7 @@ if __name__ == "__main__":
 # where the client's payload enters, `egress` the door where the answer
 # leaves, and the teaching flows above are composed in between as nested
 # graphs — open them on the studio canvas to see inside. `operonx serve`
-# boots APP, at the end of this file (operonx.toml points at it).
+# boots the @operon at the end of this file (operonx.toml names it).
 from operonx.app.serve import egress, ingress
 
 
@@ -146,17 +146,15 @@ def main_flow():
 
 # ── the application ───────────────────────────────────────────────────
 # What puts work into this project: `operonx serve` boots it, and
-# operonx.toml points at it with `[project] app = "main:APP"`.
-from operonx.app import Application, Service, http  # noqa: E402
+# operonx.toml points at it with `[project] app = "main:ex01_hello_world"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
 
-APP = Application(
-    "ex01-hello-world",
-    services=[
-        Service(
-            "run",
-            http("POST", "/run"),
-            graph=main_flow,
-            description="The one main flow: payload in at ingress, answer out at egress.",
-        ),
-    ],
-)
+
+@operon("ex01-hello-world")
+def ex01_hello_world():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

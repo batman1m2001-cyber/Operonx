@@ -3,7 +3,7 @@
 
 [project]
 name = "ex07-embeddings-and-rag"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex07_embeddings_and_rag"   # the @operon in main.py: its service
 description = "Operonx embeddings + RAG with optional reranker."
 
 [resources]

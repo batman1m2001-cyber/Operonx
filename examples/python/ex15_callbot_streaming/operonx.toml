@@ -3,7 +3,7 @@
 
 [project]
 name = "ex15-callbot-streaming"
-app  = "main:APP"   # the application: its service is in main.py
+app  = "main:ex15_callbot_streaming"   # the @operon in main.py: its service
 description = "Operonx multi-level streaming callbot pipeline."
 
 # ── studio ──────────────────────────────────────────────────────────────

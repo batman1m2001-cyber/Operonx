@@ -200,17 +200,15 @@ def main_flow():
 
 # ── the application ───────────────────────────────────────────────────
 # What puts work into this project: `operonx serve` boots it, and
-# operonx.toml points at it with `[project] app = "main:APP"`.
-from operonx.app import Application, Service, http  # noqa: E402
+# operonx.toml points at it with `[project] app = "main:ex06_state_and_streaming"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
 
-APP = Application(
-    "ex06-state-and-streaming",
-    services=[
-        Service(
-            "run",
-            http("POST", "/run"),
-            graph=main_flow,
-            description="The one main flow: payload in at ingress, answer out at egress.",
-        ),
-    ],
-)
+
+@operon("ex06-state-and-streaming")
+def ex06_state_and_streaming():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )
