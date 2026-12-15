@@ -1,7 +1,7 @@
 """A door op says what it is: `@op(door="ingress")` / `@op(door="egress")`.
 
 A project's own door — one that reads or writes the session over
-`current_session()` — draws as a door without any list naming it, and
+`current_connection()` — draws as a door without any list naming it, and
 keeps its code in the inspector; an ordinary op is not a door.
 """
 

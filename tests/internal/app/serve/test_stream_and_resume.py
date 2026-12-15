@@ -227,7 +227,7 @@ class TestResumeRoute:
 
 
 def test_a_session_says_whether_its_peer_reads_a_stream():
-    """`BoundedSession.stream`: a graph that can answer with every event or
+    """`BoundedConnection.stream`: a graph that can answer with every event or
     with one result (an agent run) asks the session which its peer wants."""
     from operonx.app.jobs.session import JobConnection
     from operonx.app.serve import MemoryConnection

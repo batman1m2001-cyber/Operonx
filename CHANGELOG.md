@@ -348,15 +348,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the last model's error (the primary's included), so its type reads through.
   The streaming chain too.
 
-### Deprecated
-
-- **The 1.57 resource categories** `embedding:`, `reranking:`, `decision:`,
-  `vector_store:`, `doc_store:`, `keycloak:`, `oauth2:`: read through 2.x, one
-  warning per name.
-- **`Operon`, the engine's 1.x name.** `Operon(graph, ...)` still builds the engine
-  (a subclass of `ExecOp`) and warns once per process with a `DeprecationWarning`;
-  `isinstance(x, Operon)` stays true of every `ExecOp`. Kept through 2.x.
-
 ### Fixed
 
 - **Small defects found while writing the cards** (step 8b, `V2_SYSTEM_PLAN.md`
@@ -406,8 +397,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Operon.serve()`**, the one-endpoint form. A service is declared: `ServiceOp` in
   an `@operon`, or `Service` in an `Application`.
 - **`Service(session=...)`**: it was only printed. A websocket is one run per
-  connection, an http door one per request; passing it raises. `on_session` and
-  `on_close` stay deprecated.
+  connection, an http door one per request; passing it raises.
 - **`Service()`, `Job()` and `Application(name, services=, jobs=)`, the 1.x
   declaration** (step 8c, `V2_SYSTEM_PLAN.md` §10.2). A project is an `@operon`
   whose `ServiceOp(...)` and `JobOp(...)` are its entries, named in `operonx.toml`
@@ -424,6 +414,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `JobOp(` where that is all that changes, and reports, with file and line, a
   `Service`'s `session=` / `on_session=` / `on_close=`, `Job` used as a class and
   `Application(services=, jobs=)`.
+- **Every 1.x name kept beside its 2.0 one** (debt 8, `V2_SYSTEM_PLAN.md` §10.8):
+  - `Operon`, the engine's 1.x name: `ExecOp` is the engine, and `operonx`,
+    `operonx.core` and `operonx.core.engine` no longer have `Operon`. An `ExecOp`'s
+    repr and `show()` say `ExecOp`.
+  - The transport's session names (`Session`, `BoundedSession`, `HttpSession`,
+    `WebSocketSession`, `MemorySession`, `QueuedSession`, `JobSession`, `PlaySession`,
+    `current_session`, `serve_session`, `SESSION_KEY`): only the connection names
+    remain.
+  - The 1.57 resource categories `embedding:`, `reranking:`, `decision:`,
+    `vector_store:`, `doc_store:`, `keycloak:`, `oauth2:` are not read: an entry is
+    `embed:`, `rerank:`, `decide:`, `vector:`, `doc:`, or `auth:` with `api_type:
+    keycloak | oauth2`, and an `api_key` names `auth:<name>`. Gone with them:
+    `config_registry.RENAMED_CATEGORIES`, `current_category`, `other_names`, the hub's
+    and the guards' lookup under the other name, `hub.keycloak()` / `hub.oauth2()`
+    (use `hub.get("auth:<name>")`), the `_keycloak_provider` attribute
+    (`_token_provider`), `_resolve_keycloak` / `_refresh_keycloak`, and the
+    `operonx.providers.registry.*_plugin` modules (importing `operonx.providers`
+    registers every category). The map lives in `operonx.cli.migrate` only.
+  - The 1.7.1 import paths `operonx.core.manifest` and `operonx.core.serve`.
+  - The `operonx-run`, `operonx-serve` and `operonx-play` scripts: `operonx run`,
+    `serve`, `play`.
+  - An OpenAI embedding `base_url` that names the endpoint (`.../v1/embeddings`)
+    raises a `ValueError` naming the API root; it warned.
+  - `parent_strategy` of a `trace_langfuse:` resource (it was ignored).
+  - The serve layer's binding of a schedule's tick to a graph's inputs (a schedule
+    runs a `JobOp` only), and `ServeSpec.session` (the 1.x run-mode label, only
+    printed) with `SESSION_MODES`.
+
+  `operonx migrate` rewrites the engine name, the session names, the categories, the
+  two import paths and the scripts (in a Dockerfile, compose file, shell script,
+  Procfile or Makefile), and lists a service on a `schedule(...)`, `hub.keycloak()` /
+  `hub.oauth2()`, `_keycloak_provider`, a `*_plugin` import, `parent_strategy` and an
+  embedding endpoint URL, with file and line.
 - **`operonx.telemetry.runs.alerts`** (`Alert`, `AlertState`, `evaluate`,
   `step`, `message`, `deliver`). Nothing in the library called it: it was
   the engine of the studio's Alerts page, which the desktop studio has

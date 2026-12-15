@@ -279,6 +279,7 @@ resume and `reduce`.
 | 8b | Consolidation before the projects move (§10): debts 2, 3, 5, 6, the registry half of 1, and the small defects of §10.9 | one way to declare an entry; ports from one method; `@X.reads` / `@X.writes` have one meaning; `runs:` needs no path; the tests of step 8 still pass | — |
 | | *Built (branch `v2-step8b-consolidate`):* debts 3, 5, 6, the registry half of 1 and §10.9 are settled; debt 2 is half done: the tree is `Application.tree` and the options are one list, but `Application(services=, jobs=)`, `Service()` and `Job()` are still public (8c below) | | |
 | 8c | The rest of debt 2 (§10.2, "Left after 8b"): the old declaration leaves the public API, and every test, example, scaffold and guide declares its entries in an `@operon` | `Application(services=, jobs=)`, `Service()` and `Job()` are not public; the suite passes | 8b |
+| | *Built (branch `v2-step8c-debts`):* 8b and 8c are settled, so is debt 2 (§10.2); debt 8 is settled too (§10.8), before step 9 by the owner's choice: the old names are gone and `operonx migrate` rewrites or lists each. Still open: the scheduler half of debt 1 (after step 9), and debt 7, left by decision | | |
 | 9 | The three projects move to v2, each on its own branch (the call bot on the server, from `staging`) | their own tests pass; lint is clean; the two bars of `CONTRACTS` §10 hold | — |
 | 10 | The studio draws kinds and the system zoom from the IR; the old IR keys go | needs its own mock and approval first | — |
 | 11 | Measure; improve cards and recipes until the target is met; release 2.0.0 | `BLOCKS_PLAN`, "How it is measured" | the owner's approval |
@@ -488,13 +489,13 @@ what was built, what it costs, the smallest clean design, its size and when. Pat
 | # | debt | size | when |
 |---|---|---|---|
 | 1 | join and early end are hidden nodes; an item parked on a sequential edge still starts after the end | small | registry half **done in 8b**; the scheduler half after step 9 (trigger below) |
-| 2 | `@operon` builds a 1.x `Application`; two ways to declare an entry | large (the callers) | **half done in 8b**; the rest is 8c, before step 9 |
+| 2 | `@operon` builds a 1.x `Application`; two ways to declare an entry | large (the callers) | **done in 8b and 8c** |
 | 3 | ports are `null` for the kinds with verbs; a second source in `operonx know` | small | **done in 8b** |
 | 4 | the B rules read source, not the IR | medium | during step 9 |
 | 5 | `@X.reads` / `@X.writes` have two meanings, and a call guesses its form | small | **done in 8b** |
 | 6 | `runs:` is not a resource: it needs a folder as input | small | **done in 8b** |
 | 7 | `tool` and `auth` are kinds with no block | — | leave |
-| 8 | old names kept beside new ones | small | after step 9 (trigger below) |
+| 8 | old names kept beside new ones | small | **done** (branch `v2-step8c-debts`, before step 9) |
 
 ### 10.1 Join and early end are hidden nodes
 
@@ -577,6 +578,16 @@ deprecated `on_session` / `on_close` in serve tests reach the serve layer only t
 with it. A serve test that builds an application from specs made beforehand
 (`Application("t", services=list(specs)).asgi()`) becomes `build_app(specs)` or an `@operon`.
 Done as its own step, so the suite passes in each commit.
+
+**Settled in 8c.** `@operon` with `ServiceOp` / `JobOp` is the only public declaration.
+`Service()` became the private `declare._service` (it no longer registers), `Job` leaves
+`operonx.app` and `operonx.app.jobs` (the base of `JobOp` and `Eval` stays at
+`app/jobs/job.py`), and `Application(manifest)` takes only a manifest; the tree builds one
+through `Application._of_tree`. The `on_session` / `on_close` hooks are gone from the serve
+layer (`ServeSpec`, the runner, the playground, `describe()`); `ServiceOp` refuses them with
+what to write instead. Every test, example, guide, `operonx init`'s template and `operonx
+add` declare an `@operon`; `operonx migrate` renames `Service(` / `Job(` where every use is a
+call and lists the hooks and `Job` used as a class.
 
 ### 10.3 Ports are `null` for the kinds with verbs
 
@@ -724,6 +735,19 @@ through 2.x"); the owner agreed to it on 2026-12-15.
 
 **Size** small. **When** after step 9; trigger: the three projects' branches pass on the new names.
 Before step 11.
+
+**Settled (debt 8, branch `v2-step8c-debts`), before step 9 by the owner's choice: the
+projects move once, onto the new names.** Gone: `Operon` (`ExecOp` is the engine; `Operon` /
+`@operon` names only the project root); the transport's session names and their
+`__getattr__`s; the 1.57 categories (`RENAMED_CATEGORIES`, `current_category`, `other_names`,
+the hub's and the guards' lookups, the `keycloak:` / `oauth2:` registrations,
+`hub.keycloak()` / `hub.oauth2()`, `_keycloak_provider`, the `*_plugin` modules); the 1.7.1
+paths `operonx.core.manifest` / `operonx.core.serve`; the `operonx-run` / `-serve` / `-play`
+scripts; langfuse's `parent_strategy`; an embedding `base_url` naming the endpoint (now
+refused); the serve layer's tick binding for a scheduled service and `ServeSpec.session`.
+The 1.57 category map lives in `cli/migrate.py` only (`RENAMED_CATEGORIES`); `lint/blocks.py`
+reads it from there. `core/kinds.py` keeps `category_1x` as data (`operonx blocks --json`).
+`operonx migrate` rewrites each rename and lists the rest with file and line.
 
 ### 10.9 Smaller defects found while writing the cards (step 8)
 
