@@ -177,11 +177,11 @@ def test_a_mode_without_its_index_is_refused(kb):
 
 
 def test_the_search_flow_runs_as_a_job(loaded, tmp_path):
-    from operonx.app.jobs import Job
+    from operonx.app import JobOp
 
     from operonx_kb.graphs.retrieve import search_flow
 
-    job = Job("search_docs", graph=search_flow, inputs={"mode": "hybrid", "catalog": "kb_catalog:main"},
+    job = JobOp("search_docs", graph=search_flow, inputs={"mode": "hybrid", "catalog": "kb_catalog:main"},
               items=[
         {"id": "q1", "query": "annual leave", "collection": "docs", "k": 2},
         {"id": "q2", "query": "taxi", "collection": "docs", "filter": {"tags_any": ["finance"]}},

@@ -191,17 +191,17 @@ def test_unknown_collection_fails_loudly(kb):
 
 
 def test_ingest_flow_runs_as_a_job_over_a_directory(kb, tmp_path):
-    from operonx.app.jobs import Job
+    from operonx.app import JobOp
 
     from operonx_kb.graphs import ingest_flow
 
     (tmp_path / "in").mkdir()
     for name in ("meeting_notes.txt", "quy_trinh_vi.html"):
         (tmp_path / "in" / name).write_bytes((DOCS / name).read_bytes())
-    job = Job("ingest_docs", graph=ingest_flow, items=lambda: sorted((tmp_path / "in").iterdir()),
-              key=lambda path: path.name, record_dir=str(tmp_path / "jobs"),
-              inputs={"collection": "docs", "catalog": "kb_catalog:main",
-                      "blobs": "kb_blob:main"})  # fmt: skip
+    job = JobOp("ingest_docs", graph=ingest_flow, items=lambda: sorted((tmp_path / "in").iterdir()),
+                key=lambda path: path.name, record_dir=str(tmp_path / "jobs"),
+                inputs={"collection": "docs", "catalog": "kb_catalog:main",
+                        "blobs": "kb_blob:main"})  # fmt: skip
     record = run(job.run())
     assert record.status == "ok", record
     assert sorted(r["action"] for r in record.results.values()) == ["new", "new"]

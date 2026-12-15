@@ -85,11 +85,15 @@ one of the project's services:
 
 ```python
 import operonx
-from operonx.app import Service, asgi
+from operonx.app import ServiceOp, asgi, operon
 from operonx_kb.admin import kb_admin_app
 
 operonx.bootstrap()  # operonx serve loads no resources for an asgi service
-Service("kb_admin", asgi("/kb", port=8021), app=kb_admin_app(llm="assistant"))
+
+
+@operon
+def project():  # operonx.toml: [project] app = "main:project"
+    ServiceOp("kb_admin", asgi("/kb", port=8021), app=kb_admin_app(llm="assistant"))
 ```
 
 Outstanding work (K5 visual retrieval needs a GPU): [BACKLOG.md](BACKLOG.md).

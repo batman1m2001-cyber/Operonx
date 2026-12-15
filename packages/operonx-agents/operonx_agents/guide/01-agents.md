@@ -216,11 +216,11 @@ not retried unless the block asks (`retry=`). Recall by meaning (`embed:`,
 
 ## Serve it: `agent_service`
 
-`agent_service(agent, listener, store=...)` is an operonx `Service`:
-list it in the `Application` like any other, and `operonx serve` runs it.
+`agent_service(agent, listener, store=...)` is an operonx `ServiceOp`:
+make it in the project's `@operon` like any other, and `operonx serve` runs it.
 
 ```python file=shop.py
-from operonx.app import Application, http
+from operonx.app import http, operon
 from operonx.agents import Agent, InMemoryStateStore, Model, agent_service, tool
 
 
@@ -232,23 +232,24 @@ def refund(order_id: str, amount: int) -> str:
 
 cashier = Agent(name="cashier", model=Model("assistant"), tools=[refund])
 
-APP = Application(
-    "shop",
-    services=[agent_service(cashier, http("POST", "/cashier"), store=InMemoryStateStore())],
-)
+
+@operon
+def shop():
+    agent_service(cashier, http("POST", "/cashier"), store=InMemoryStateStore())
+```
+
+```toml file=operonx.toml
+[project]
+app = "shop:shop"
 ```
 
 ```python
 import json
 
-import operonx
-from operonx.app.serve.app import build_app
+from operonx.app import Application
 from starlette.testclient import TestClient
 
-from shop import APP
-
-operonx.bootstrap(resources="resources.yaml")
-with TestClient(build_app(APP.services)) as client:
+with TestClient(Application.find(".").asgi()) as client:
     parked = client.post("/cashier", json={"input": "Refund 900 on A1"}).json()
     assert parked["status"] == "interrupted"
     (asked,) = parked["interruptions"]
@@ -269,7 +270,7 @@ with TestClient(build_app(APP.services)) as client:
 - A run is `{"input": "...", "session_id"?: "..."}` (or a bare string); a
   resume is `{"run_id": ..., "approvals": {"<id>": "approve" | "deny" |
   {"deny": "<reason>"}}}`, sent to `POST <path>/resume` — the route
-  `Service(resume=)` adds to an http door.
+  `ServiceOp(resume=)` adds to an http door.
 - A JSON caller gets the result: `status`, `output`, `run_id`,
   `interruptions`, `usage`, `turns`, `error`. A caller sending `Accept:
   text/event-stream`, and every `websocket(...)` door, gets each event as

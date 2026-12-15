@@ -79,7 +79,7 @@ def plan_ingest(item: dict, collection: str, catalog: str, blobs: str) -> dict:
 
     Item keys: ``path`` or ``data``; optional ``key`` (default: the path),
     ``name``, ``mime``, ``title``, ``tags``, ``acl``, ``metadata``. A bare path
-    (``str`` or ``Path``, as ``Job(items=lambda: folder.glob("*.pdf"))``
+    (``str`` or ``Path``, as ``JobOp(items=lambda: folder.glob("*.pdf"))``
     yields) is ``{"path": ...}``.
 
     It also builds the document's index payload (PLAN R3), so a metadata value

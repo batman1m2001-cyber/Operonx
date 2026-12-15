@@ -174,22 +174,23 @@ async def ingest(project: Path, corpus: Path, llm_block: str) -> Dict[str, Any]:
 KBAPP = '''"""The K3 gate's knowledge base: its admin app and its search flow."""
 
 import operonx
-from operonx.app import Application, Service, asgi
+from operonx.app import ServiceOp, asgi, operon
 from operonx.kb.admin import kb_admin_app
 from operonx.kb.graphs import search_flow  # module level; mode etc. are the run's inputs
 
 operonx.bootstrap()  # ./resources.yaml: operonx serve loads none for an asgi service
 ADMIN = kb_admin_app(llm="{llm}")
-APP = Application(
-    "kb_k3",
-    services=[Service("kb_admin", asgi("/kb", port={port}, host="127.0.0.1"), app=ADMIN)],
-)
+
+
+@operon("kb_k3")
+def kb_k3():
+    ServiceOp("kb_admin", asgi("/kb", port={port}, host="127.0.0.1"), app=ADMIN)
 '''
 
 MANIFEST = """\
 [project]
 name = "kb_k3"
-app  = "kbapp:APP"
+app  = "kbapp:kb_k3"
 
 [tracing]
 sinks = ["local"]

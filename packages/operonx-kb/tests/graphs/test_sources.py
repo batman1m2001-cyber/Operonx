@@ -112,16 +112,16 @@ def test_drive_walks_folders_and_exports_google_docs(tmp_path):
 
 
 def test_an_s3_bucket_ingests_as_a_job_and_a_rerun_skips(kbx, tmp_path):
-    from operonx.app.jobs import Job
+    from operonx.app import JobOp
 
     from operonx_kb.graphs import ingest_flow
 
     s3 = FakeS3({"hr/policy.md": POLICY, "hr/travel.md": TRAVEL})
 
     def job(name):
-        return Job(name, graph=ingest_flow, items=S3Source("docs", prefix="hr/", cache=str(tmp_path / "c"), client=s3),
-                   key="key", record_dir=str(tmp_path / "jobs"),
-                   inputs={"collection": "docs", "catalog": "kb_catalog:main", "blobs": "kb_blob:main"})  # fmt: skip
+        return JobOp(name, graph=ingest_flow, items=S3Source("docs", prefix="hr/", cache=str(tmp_path / "c"), client=s3),
+                     key="key", record_dir=str(tmp_path / "jobs"),
+                     inputs={"collection": "docs", "catalog": "kb_catalog:main", "blobs": "kb_blob:main"})  # fmt: skip
 
     first = run(job("ingest_s3").run())
     assert first.status == "ok"

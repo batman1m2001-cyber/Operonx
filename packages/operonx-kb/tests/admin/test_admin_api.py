@@ -360,11 +360,11 @@ def test_an_eval_case_is_a_dataset_row_whose_labels_resolve(client, tmp_path):
 
 
 def test_the_app_answers_under_the_path_operonx_serve_mounts_it_at(loaded, llm):
-    """``Service("kb_admin", asgi("/kb", ...), app=kb_admin_app(...))``: operonx mounts it."""
-    from operonx.app import Service, asgi
+    """``ServiceOp("kb_admin", asgi("/kb", ...), app=kb_admin_app(...))``: operonx mounts it."""
+    from operonx.app import ServiceOp, asgi
     from operonx.app.serve.app import build_app
 
-    service = Service(
+    service = ServiceOp(
         "kb_admin", asgi("/kb", port=8021), app=kb_admin_app(llm="answerer", trace=loaded.recorder)
     )
     with TestClient(build_app((service,), startup=False)) as served:

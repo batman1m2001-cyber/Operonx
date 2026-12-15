@@ -108,18 +108,16 @@ res = await Runner.resume(
 ```
 
 ```python
-from operonx.app import Application, http, websocket
+from operonx.app import http, operon, websocket
 from operonx.agents import agent_service
 
-APP = Application(
-    "shop",
-    services=[
-        agent_service(support, http("POST", "/support"), store=store),  # + POST /support/resume
-        agent_service(
-            support, websocket("/support/ws"), store=store, max_inflight=64, name="support_ws"
-        ),
-    ],
-)
+
+@operon
+def shop():  # operonx.toml: [project] app = "main:shop"
+    agent_service(support, http("POST", "/support"), store=store)  # + POST /support/resume
+    agent_service(
+        support, websocket("/support/ws"), store=store, max_inflight=64, name="support_ws"
+    )
 # POST /support {"input": "..."}            -> {"status", "output", "run_id", "interruptions", ...}
 #   Accept: text/event-stream               -> one SSE frame per event, the last RunFinished
 # POST /support/resume {"run_id", "approvals": {"<id>": "approve" | "deny" | {"deny": "why"}}}
@@ -150,7 +148,7 @@ APP = Application(
 | `safety/redact.py` | `Redactor` (ported), `RunRedaction` (a run's records' export-time `redact`), `RedactToolOutput` |
 | `compose.py` | `Agent.as_tool` (a child run per call) and `AgentOp` (`AgentOp.of(agent=..., input=...)`: an agent as a graph step; `Agent.as_op` binds its options) |
 | `tools/mcp.py` | `MCPServer`, `MCPClient`, `MCPToolset`: stdio and streamable HTTP (ported) |
-| `serve.py` | `agent_service`: an agent as an operonx `Service` (http: JSON or SSE, `POST <path>/resume`; websocket) |
+| `serve.py` | `agent_service`: an agent as an operonx `ServiceOp` (http: JSON or SSE, `POST <path>/resume`; websocket) |
 | `evals.py` | `tool_called`, `tool_not_called`, `no_tool_errors`, `turns_at_most`, `output_valid`, `cost_at_most`, `dataset_from_runs` |
 | `testing.py` | `ScriptedLLM`, `asks`, `says`, `scripted(...)`: a project's own offline tests |
 
@@ -412,7 +410,7 @@ trip; a 20-case eval; Workflow-view screenshots (§2b).** All hold.
 |---|---|
 | `agent_service` over HTTP, approval round trip | `tests/test_serve.py::TestHttpJson::test_an_approval_round_trip` (refund 900 parks, nothing ran; `POST /cashier/resume` approves; it runs once, the parked turn is not asked again), `test_deny_tells_the_model_why`, invalid bodies answered `status: invalid` and run nothing (6 shapes), unknown approval ids refused, `session_id` continues a conversation |
 | SSE (K8) | `tests/test_serve.py::TestHttpEventStream::test_every_event_then_the_result_and_a_streamed_resume`; core: `operonx tests/internal/app/serve/test_stream_and_resume.py` (frames sent as the run sends them, over a real uvicorn server; a run that sends nothing is still a 500) |
-| `/resume` via K8 | core `Service(resume=)` → `POST <path>/resume` (`test_stream_and_resume.py::TestResumeRoute`: mounted, streams too, filed under `<name>.resume`, toml `resume =`, refused on a websocket / with variants); `agent_service` sets it |
+| `/resume` via K8 | core `ServiceOp(resume=)` → `POST <path>/resume` (`test_stream_and_resume.py::TestResumeRoute`: mounted, streams too, filed under `<name>.resume`, toml `resume =`, refused on a websocket / with variants); `agent_service` sets it |
 | websocket, approval round trip | `tests/test_serve.py::TestWebSocket` (one connection: run, `ApprovalRequired`, resume frame, `RunStarted(resumed)` … `completed`; two requests on one connection run in turn) |
 | the service run's trace is agent → turn → model/tool | `tests/test_serve.py::TestTheServiceRun::test_the_trace_is_agent_turn_model_and_tool` |
 | **live**: HTTP and WS on qwen3.7-plus | `tests/live/test_live_serve.py` (real uvicorn on a free local port; httpx SSE + `websockets`): `results/live_a5.txt` — HTTP parked in 5.1 s (`RunStarted, TurnStarted, ToolCallStarted, ToolCallFinished, TurnFinished, TurnStarted, ApprovalRequired, RunFinished`), resumed → completed, "Refunded 900 … R-0001" (3 turns, 1663 + 107 tokens); WS the same on one connection (refund 700) |
