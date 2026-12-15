@@ -228,6 +228,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   makes every warning fail. `operonx lint --rules` lists them.
   - **B1** an op class with no kind (no `kind_default` on a `BaseOp` subclass, or one
     that is not a kind).
+  - **B2** a transform or a check that does I/O, itself or through the project's plain
+    functions it calls: a database, network or subprocess module, open() and file reads,
+    the clock, unseeded randomness, the hub, the session.
 
 ### Changed
 

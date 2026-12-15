@@ -68,3 +68,71 @@ def test_the_b_rules_are_warnings_and_strict_makes_them_fail(tmp_path, capsys):
     assert lint_cli.main([str(root), "--no-manifest"]) == 0
     assert "[B1] (warning)" in capsys.readouterr().out
     assert lint_cli.main([str(root), "--no-manifest", "--strict"]) == 1
+
+
+# ── B2 ──────────────────────────────────────────────────────────────────────
+
+B2_GOOD = """
+import random
+
+from operonx.core import check, op, transform
+
+
+@transform
+def words(text: str = "") -> dict:
+    return {"n": len(text.split())}
+
+
+@check
+def long_enough(n: int = 0) -> bool:
+    return n > 3
+
+
+@op
+def pick(items: list = (), seed: int = 0) -> dict:
+    random.seed(seed)
+    return {"one": random.choice(items)}
+"""
+
+B2_BAD = """
+import time
+
+import httpx
+
+from operonx.core import check, op, transform
+
+
+def _load(path):
+    with open(path) as f:
+        return f.read()
+
+
+@transform
+def words(path: str = "") -> dict:
+    return {"n": len(_load(path).split())}
+
+
+@check
+def fresh(at: float = 0) -> bool:
+    return time.time() - at < 60
+
+
+@op
+def price(sku: str = "") -> dict:
+    return {"price": httpx.get(f"https://shop/{sku}").json()}
+
+
+@op(door="egress")
+def send(item=None) -> dict:
+    return {"sent": httpx.post("https://x", json=item).status_code}
+"""
+
+
+def test_b2_a_transform_or_a_check_doing_io_is_flagged_even_through_a_helper(tmp_path):
+    assert _found(tmp_path / "a", {"src/ops.py": B2_GOOD}, "B2") == []
+    found = _found(tmp_path / "b", {"src/ops.py": B2_BAD}, "B2")
+    assert [(f.line, f.message.split(":")[0]) for f in found] == [
+        (14, "words is a transform and opens a file through _load()"),
+        (21, "fresh is a check and reads the clock (time.time())"),
+        (26, "price is a transform and calls httpx.get() (the network)"),
+    ]  # the door may do its I/O

@@ -55,6 +55,7 @@ RULES = {
     "C23": "a flow and a store do not share a name",
     "C24": "@op(reads=, writes=) is kept by hand: declare a Store instead (warnings)",
     "B1": "every op has a kind from the closed set (`operonx blocks`) (warnings)",
+    "B2": "a transform or a check does no I/O: no database, network, file, subprocess, clock, unseeded randomness, hub or session read (warnings)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)

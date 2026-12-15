@@ -238,9 +238,125 @@ def _b1(ix: _Index) -> Iterator[Finding]:
             )
 
 
+# ── B2: a transform or a check does no I/O ──────────────────────────────────
+
+#: Modules whose use is I/O: a database, the network, a subprocess.
+_IO_MODULES = {
+    "sqlite3": "a database", "psycopg": "a database", "psycopg2": "a database",
+    "asyncpg": "a database", "redis": "a database", "httpx": "the network",
+    "requests": "the network", "urllib": "the network", "aiohttp": "the network",
+    "socket": "the network", "subprocess": "a subprocess",
+}  # fmt: skip
+_CLOCK = {("time", "time"), ("time", "time_ns"), ("time", "monotonic"), ("time", "perf_counter"),
+          ("datetime", "now"), ("datetime", "utcnow"), ("datetime", "today"), ("date", "today")}  # fmt: skip
+_RANDOM = {"random", "randint", "randrange", "choice", "choices", "shuffle", "sample", "uniform"}
+_FILE_METHODS = {"read_text", "write_text", "read_bytes", "write_bytes"}
+_SESSION_READS = {"current_session", "current_connection"}
+
+
+def _imports(tree: ast.AST) -> Dict[str, str]:
+    """local name → the top module it comes from (``AsyncClient`` → ``httpx``)."""
+    out: Dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                out[(a.asname or a.name).split(".")[0]] = a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                out[a.asname or a.name] = node.module.split(".")[0]
+    return out
+
+
+def _io_in(fn: ast.AST, imports: Dict[str, str]) -> Iterator[Tuple[int, str]]:
+    """Each I/O *fn*'s own body does: (line, what)."""
+    seeded = any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "seed"
+        for n in ast.walk(fn)
+    )
+    for n in ast.walk(fn):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
+            for name in names:
+                what = _IO_MODULES.get(name.split(".")[0])
+                if what:
+                    yield n.lineno, f"imports {name} ({what})"
+        if not isinstance(n, ast.Call):
+            continue
+        f = n.func
+        if isinstance(f, ast.Name):
+            if f.id == "open":
+                yield n.lineno, "opens a file"
+            elif f.id in _SESSION_READS:
+                yield n.lineno, f"reads the session ({f.id}())"
+            elif imports.get(f.id) in _IO_MODULES:
+                yield n.lineno, f"calls {f.id}() ({_IO_MODULES[imports[f.id]]})"
+            continue
+        if not isinstance(f, ast.Attribute):
+            continue
+        head = f.value
+        while isinstance(head, ast.Attribute):
+            head = head.value
+        base = head.id if isinstance(head, ast.Name) else ""
+        owner = f.value.attr if isinstance(f.value, ast.Attribute) else base
+        if imports.get(base, base) in _IO_MODULES and base in imports:
+            yield n.lineno, f"calls {base}.{f.attr}() ({_IO_MODULES[imports[base]]})"
+        elif (owner, f.attr) in _CLOCK:
+            yield n.lineno, f"reads the clock ({owner}.{f.attr}())"
+        elif base == "random" and f.attr in _RANDOM and not seeded:
+            yield n.lineno, f"draws unseeded randomness (random.{f.attr}())"
+        elif base == "uuid" and f.attr in ("uuid1", "uuid4"):
+            yield n.lineno, f"draws unseeded randomness (uuid.{f.attr}())"
+        elif f.attr in _FILE_METHODS:
+            yield n.lineno, f"touches a file (.{f.attr}())"
+        elif f.attr == "get" and base in ("hub", "ResourceHub"):
+            yield n.lineno, f"reads the hub ({base}.get())"
+        elif base == "ResourceHub":
+            yield n.lineno, f"reaches the hub (ResourceHub.{f.attr}())"
+
+
+def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str, str]],
+              seen: Set[str]) -> Optional[Tuple[Path, int, str, List[str]]]:  # fmt: skip
+    """The first I/O *fn* does, itself or through the project's plain functions it calls."""
+    if path not in imports:
+        tree = next(t for p, _r, _s, t in ix.files if p == path)
+        imports[path] = _imports(tree)
+    for line, what in _io_in(fn, imports[path]):
+        return path, line, what, []
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+            name = n.func.id
+            if name in ix.plain and name not in seen:
+                seen.add(name)
+                hpath, helper = ix.plain[name]
+                got = _first_io(ix, helper, hpath, imports, seen)
+                if got:
+                    return got[0], got[1], got[2], [name, *got[3]]
+    return None
+
+
+def _b2(ix: _Index) -> Iterator[Finding]:
+    imports: Dict[Path, Dict[str, str]] = {}
+    for block in ix.blocks.values():
+        if block.kind not in ("transform", "check"):
+            continue
+        got = _first_io(ix, block.fn, block.path, imports, {block.name})
+        if got is None:
+            continue
+        path, line, what, chain = got
+        through = f" through {' → '.join(f'{c}()' for c in chain)}" if chain else ""
+        yield Finding(
+            "B2",
+            block.path,
+            block.line if chain else line,
+            f"{block.name} is a {block.kind} and {what}{through}: a {block.kind} does no I/O; "
+            "do it in a block of its kind (a store operation, an http or fetch block, a session)",
+            severity="warning",
+        )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1,)
+_RULES = (_b1, _b2)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:
