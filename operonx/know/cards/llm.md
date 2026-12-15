@@ -31,8 +31,12 @@ from operonx.providers.ops import LLMOp
 
 @graph
 def intent(message):
-    ask = LLMOp.of(resource="assistant", prompt="Intent of: {message}, as <intent>x</intent>",
-                   fields=["intent: str"], message=message)  # output `intent`
+    ask = LLMOp.of(
+        resource="assistant",
+        prompt="Intent of: {message}, as <intent>x</intent>",
+        fields=["intent: str"],  # gives out["intent"]
+        message=message,
+    )
     START >> ask >> END
 
 
@@ -42,8 +46,8 @@ assert out["intent"] == "refund"
 ```
 
 ## Pitfalls
-- An answer that does not parse fails (`invalid`): `ask.on_error(h)`.
-- `stream=True` streams `content` to a `reply`.
+- An answer that does not parse fails (`invalid`): `on_error`.
+- `stream=True` streams `content`.
 - Retry is set on the resource (`retry:`).
 
 <!-- neighbours: decide, agent, check -->

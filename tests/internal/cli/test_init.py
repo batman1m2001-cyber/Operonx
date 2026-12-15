@@ -307,24 +307,19 @@ class TestForCodingAssistants:
         assert (root / "CLAUDE.md").read_text().strip() == "@AGENTS.md"
 
     @pytest.mark.parametrize("parts", [(), ("http", "web")])
-    def test_every_guide_reference_in_agents_md_names_a_page_and_a_heading(self, parts):
-        """AGENTS.md's recipes end in `Guide: 01-ops.md § LLMOp`: the way to
-        more than a recipe says. A renamed page or heading must fail here, not
-        send an assistant to a section that is not there."""
+    def test_agents_md_sends_a_model_to_operonx_know_not_to_the_guide(self, parts):
+        """AGENTS.md (operonx 2, step 8) holds no guide page reference: a model
+        looks things up with `operonx know`. Every `operonx know X` it names
+        exists."""
+        from operonx import know
         from operonx.cli.init import plan
 
-        text = " ".join(plan("hello", "p", parts=parts)["AGENTS.md"].decode().split())
-        page, seen = None, []
-        ref = r"`(\d\d-[\w-]+\.md)`|`Guide: (\d\d-[\w-]+\.md)`|§\s*([^,;(]+?)(?=\s*[,;(]|\.\s|\.$)"
-        for m in re.finditer(ref, text):
-            if m.group(1) or m.group(2):
-                page = guide.path() / (m.group(1) or m.group(2))
-                assert page.is_file(), page.name
-                continue
-            heads = re.findall(r"^## (.+)$", page.read_text(encoding="utf-8"), re.M)
-            assert any(h.startswith(m.group(3)) for h in heads), (page.name, m.group(3))
-            seen.append(m.group(3))
-        assert len(seen) >= 10  # the recipes are all referenced
+        text = plan("hello", "p", parts=parts)["AGENTS.md"].decode()
+        assert not re.search(r"\d\d-[\w-]+\.md", text)
+        named = re.findall(r"`operonx know ([a-z0-9 .]+)`", text)
+        assert named
+        for name in named:
+            assert know.lookup(name)[0], name
 
     def test_agents_md_block_names_the_installed_packages(self, project):
         _, root = project

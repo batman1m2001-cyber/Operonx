@@ -46,8 +46,7 @@ def order_report(order_id: str):
     START >> d >> END
 
 
-clerk = Agent(name="clerk", model=Model("assistant"),
-              tools=[tool(order_report, readonly=True)])
+clerk = Agent(name="clerk", model=Model("assistant"), tools=[tool(order_report, readonly=True)])
 
 
 @graph
@@ -57,8 +56,9 @@ def desk(question):
 
 
 bootstrap()
-out = asyncio.run(ExecOp(desk, params={"question": None})
-                  .run(inputs={"question": "The order report for A1"}))
+out = asyncio.run(
+    ExecOp(desk, params={"question": None}).run(inputs={"question": "The order report for A1"})
+)
 assert out["output"] == "Done: A1 is shipped"
 ```
 

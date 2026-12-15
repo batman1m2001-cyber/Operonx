@@ -49,8 +49,9 @@ def desk(question):
 
 
 bootstrap()
-out = asyncio.run(ExecOp(desk, params={"question": None})
-                  .run(inputs={"question": "Status of order A1?"}))
+out = asyncio.run(
+    ExecOp(desk, params={"question": None}).run(inputs={"question": "Status of order A1?"})
+)
 assert "A1 is shipped" in out["output"]
 ```
 

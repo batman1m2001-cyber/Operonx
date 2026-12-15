@@ -37,8 +37,9 @@ def paid(order):
 
 
 bootstrap()
-out = asyncio.run(ExecOp(paid, params={"order": None})
-                  .run(inputs={"order": {"id": 7, "status": "paid"}}))
+out = asyncio.run(
+    ExecOp(paid, params={"order": None}).run(inputs={"order": {"id": 7, "status": "paid"}})
+)
 assert out["sent"] is True
 ```
 

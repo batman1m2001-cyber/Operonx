@@ -30,8 +30,7 @@ from operonx.providers.ops import VectorSearchOp, VectorUpsertOp
 
 @graph
 def put_and_find(q):
-    put = VectorUpsertOp.of(resource="vector:docs", ids=[1, 2],
-                            vectors=[[1.0, 0.0], [0.0, 1.0]])
+    put = VectorUpsertOp.of(resource="vector:docs", ids=[1, 2], vectors=[[1.0, 0.0], [0.0, 1.0]])
     hits = VectorSearchOp.of(resource="vector:docs", query_vector=q, top_k=1)
     START >> put >> hits >> END
 

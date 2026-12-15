@@ -211,19 +211,23 @@ def toolchain_of(project: Union[str, Path]) -> str:
 
 
 def agents_block(guides: Optional[List[Guide]] = None, toolchain: str = "uv") -> str:
-    """The marked block :func:`sync` keeps in AGENTS.md, naming *toolchain*'s
-    commands."""
+    """The marked block :func:`sync` keeps in AGENTS.md: the map of
+    :mod:`operonx.know`, the installed packages, and *toolchain*'s upgrade commands."""
     from operonx.cli.init import TOOLCHAINS
 
     guides = installed() if guides is None else guides
     names = ", ".join(f"{g.dist} {g.version}" for g in guides)
     t = TOOLCHAINS[toolchain]
     refresh = f"`{t['run']}operonx guide`"
+    from operonx.know import render_map
+
+    # the map (operonx.know), its headings one level down, under "## operonx"
+    body = render_map().split("\n", 1)[1].strip("\n")
+    body = re.sub(r"^## ", "### ", body, flags=re.M)
     return (
         f"{AGENTS_BEGIN}\n"
-        f"Installed: {names}. `.operonx/guide/README.md` indexes every page of every\n"
-        "installed operonx package, each tested against that version; search them with\n"
-        '`grep -n "WORD" .operonx/guide/*/*.md`.\n'
+        f"{body}\n\n"
+        f"Installed: {names}. The long guide, for people: `.operonx/guide/README.md`.\n"
         f"Upgrade: `{t['upgrade']}`, then {refresh}\n"
         f"(after `{t['add']} operonx-agents` or `operonx-kb`, just {refresh}).\n"
         f"{AGENTS_END}"
@@ -264,7 +268,7 @@ def _sync_agents_md(project: Path, block: str, commands: Optional[str] = None) -
     if begin != -1 and end > begin:
         new = text[:begin] + block + text[end + len(AGENTS_END) :]
     else:
-        new = text.rstrip("\n") + "\n\n## operonx guides\n\n" + block + "\n"
+        new = text.rstrip("\n") + "\n\n## operonx\n\n" + block + "\n"
     if commands is not None:
         new = _sync_commands(new, commands)
     if new == text:

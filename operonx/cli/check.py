@@ -48,7 +48,7 @@ CALLED = ("POST", "PUT", "PATCH")
 ROUTE_LINES = 10
 PREFIX_HINT = (
     "asgi(path) mounts a prefix: it answers /x/, not /x. Make the route a Service with "
-    "http(...) (AGENTS.md, Recipes: A route)"
+    "http(...) (operonx know open an http endpoint)"
 )
 ROOT_HINT = "a mount at / answers every path: list it last in APP"
 

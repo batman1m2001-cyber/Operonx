@@ -31,10 +31,15 @@ from operonx.agents import MemoryOp
 
 @graph
 def note(person):
-    kept = MemoryOp.of(resource="memory:assistant", verb="keep", owner=person,
-                       item={"kind": "preference", "text": "Likes short reports"})
-    got = MemoryOp.of(resource="memory:assistant", verb="recall", owner=person,
-                      query="reports")  # out: items
+    kept = MemoryOp.of(
+        resource="memory:assistant",
+        verb="keep",
+        owner=person,
+        item={"kind": "preference", "text": "Likes short reports"},
+    )
+    got = MemoryOp.of(
+        resource="memory:assistant", verb="recall", owner=person, query="reports"
+    )  # out: items
     START >> kept >> got >> END
 
 

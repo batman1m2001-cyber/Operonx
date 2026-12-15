@@ -39,8 +39,11 @@ def read(name):
 
 
 bootstrap()
-asyncio.run(ExecOp(keep, params={"name": None, "photo": None})
-            .run(inputs={"name": "a.png", "photo": b"\x89PNG"}))
+asyncio.run(
+    ExecOp(keep, params={"name": None, "photo": None}).run(
+        inputs={"name": "a.png", "photo": b"\x89PNG"}
+    )
+)
 out = asyncio.run(ExecOp(read, params={"name": None}).run(inputs={"name": "a.png"}))
 assert out["data"] == b"\x89PNG"
 ```

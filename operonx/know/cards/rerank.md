@@ -27,8 +27,9 @@ from operonx.providers.ops import RerankOp
 
 @graph
 def best(query, documents):
-    ranked = RerankOp.of(resource="rerank:bge", query=query, documents=documents,
-                         top_k=3)  # out: reranks
+    ranked = RerankOp.of(
+        resource="rerank:bge", query=query, documents=documents, top_k=3
+    )  # out: reranks
     START >> ranked >> END
 ```
 

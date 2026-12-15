@@ -233,7 +233,7 @@ def lookup(words: str) -> Tuple[bool, str]:
     if recipe_path(query).is_file():
         return True, recipe(query)
     every = names()
-    hits = [r for r in every["recipes"] if all(w in r.lower() for w in query.split())]
+    hits = [r for r in every["recipes"] if set(query.split()) <= set(r.lower().split())]
     if len(hits) == 1:
         return True, recipe(hits[0])
     if hits:
