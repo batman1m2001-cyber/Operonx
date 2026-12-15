@@ -434,7 +434,7 @@ durability = "async"                     # optional
 ```
 
 - **A job item** is journalled as `<job run id>-<key hash>`. A failed item
-  retried by `Job(retry=)` continues from its failed op, and `operonx run
+  retried by `JobOp(retry=)` continues from its failed op, and `operonx run
   NAME --resume` finishes the items the last run left mid-way or failed, from
   where they stopped: a charge is not charged twice.
 - **A service run that asks a person** (an `InterruptOp`) replies

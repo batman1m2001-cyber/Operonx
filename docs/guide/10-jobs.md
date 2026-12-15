@@ -1,14 +1,14 @@
 # Jobs
 
-A served graph gets its work from a listener. A **Job** gives a graph its
+A served graph gets its work from a listener. A **JobOp** gives a graph its
 work from **items** — a list, a `.jsonl` file, or a function that yields
 them — one run per item, and keeps every result. That is the whole idea:
 
 ```
                       ┌───────────────────────────────┐
-   socket ─[Service]──►                               ├─► socket
+   socket ─[ServiceOp]►                               ├─► socket
                       │   graph  (ingress … egress)   │
-   items ──[Job]──────►                               ├─► results
+   items ──[JobOp]────►                               ├─► results
                       └───────────────────────────────┘
 ```
 
@@ -25,7 +25,7 @@ line per item saying what happened to it, keeps each result, and
 
 ```python
 from operonx.core import END, START, graph, op
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 from operonx.app.serve import egress, ingress
 
 
@@ -44,7 +44,7 @@ def score_call():
     START >> src >> scored >> out >> END
 
 
-score_calls = Job(
+score_calls = JobOp(
     "score_calls",
     graph=score_call,
     items="data/calls.jsonl",
@@ -61,15 +61,15 @@ for item in run.failed:
 ```
 
 From `async` code, `await score_calls.run()`. From a shell, by its name in
-the application or as `module:attr`:
+the project or as `module:attr`:
 
 ```bash
-operonx run score_calls                   # a job of the project's Application
-operonx run jobs:score_calls              # a Job object, as module:attr
+operonx run score_calls                   # a job of the project's @operon
+operonx run jobs:score_calls              # a JobOp object, as module:attr
 operonx run score_calls --resume          # only the keys the last run did not finish
 operonx run score_calls --show            # what would run, and exit
 operonx run score_calls --items today.jsonl --set day=2026-10-06
-operonx run --list                        # every job of the application
+operonx run --list                        # every job of the project
 ```
 
 The exit status is 0 only when every item finished cleanly, so a cron
@@ -93,7 +93,7 @@ def calls_today():
     for row in db.execute("SELECT * FROM calls WHERE day = current_date"):
         yield dict(row)
 
-Job("score_calls", graph=score_call, items=calls_today, key="call_id")
+JobOp("score_calls", graph=score_call, items=calls_today, key="call_id")
 ```
 
 A synchronous iterator is advanced in a worker thread, so a slow loader
@@ -114,8 +114,8 @@ def doubling(val):
     d = double(x=val)
     START >> d >> END
 
-Job("double", graph=doubling, items=[{"val": 1}, {"val": 2}])     # by name
-Job("double", graph=doubling, items=[1, 2, 3])                    # the only parameter
+JobOp("double", graph=doubling, items=[{"val": 1}, {"val": 2}])     # by name
+JobOp("double", graph=doubling, items=[1, 2, 3])                    # the only parameter
 ```
 
 ## Results, output and reduce
@@ -128,8 +128,8 @@ batch. `keep_results=False` keeps nothing, for results too big to store.
 `output=` also exports each result as it finishes:
 
 ```python
-Job(..., output="out/scores.jsonl")                 # {"key", "result"} lines
-Job(..., output=lambda key, result: db.save(key, result))   # sync or async
+JobOp(..., output="out/scores.jsonl")                 # {"key", "result"} lines
+JobOp(..., output=lambda key, result: db.save(key, result))   # sync or async
 ```
 
 `reduce=` runs one graph once, after the last item, over every result —
@@ -147,7 +147,7 @@ def report(results):
     START >> t >> END
 
 
-Job("score_calls", graph=score_call, items="data/calls.jsonl", key="call_id", reduce=report)
+JobOp("score_calls", graph=score_call, items="data/calls.jsonl", key="call_id", reduce=report)
 run = score_calls.run_sync()
 run.reduced                                         # {"report": {"calls": 98}}
 ```
@@ -177,7 +177,7 @@ polling every 5 seconds would leave 17,000 runs a day; any other job keeps
 every run, and `keep_runs=None` says so for a scheduled one:
 
 ```python
-Job("agent_worker", graph=worker, schedule=schedule(every="5s", port=8030), keep_runs=200)
+JobOp("agent_worker", graph=worker, schedule=schedule(every="5s", port=8030), keep_runs=200)
 ```
 
 Per-item statuses:
@@ -213,7 +213,7 @@ With `[durable]` in `operonx.toml` (see [Deployment](08-deployment.md#durable-ru
 each item's run is journalled, and resuming does more: an item that
 failed or was cut off mid-way continues **from the op where it stopped**,
 not from the start, so what ended before (a charge, an email) is not done
-again. `Job(retry=Retry(...))` retries a failed item the same way. In the
+again. `JobOp(retry=Retry(...))` retries a failed item the same way. In the
 studio, a failed item's run has **Retry from the failure**, which runs it
 again from its failed op with the code as it is now.
 
@@ -222,11 +222,11 @@ again from its failed op with the code as it is now.
 ```python
 from operonx import Retry
 
-Job(..., on_error="skip")                    # default: carry on; the run is `failed` if any item failed
-Job(..., on_error="stop")                    # start nothing new after a failure; the run is `stopped`
-Job(..., retry=Retry(max_attempts=3))        # a failed or timed-out item runs again, with backoff
-Job(..., timeout=30)                         # seconds per item; past it the run is cancelled → `timeout`
-Job(..., preflight=["llm:gpt"])              # these resources must answer before any item runs
+JobOp(..., on_error="skip")                    # default: carry on; the run is `failed` if any item failed
+JobOp(..., on_error="stop")                    # start nothing new after a failure; the run is `stopped`
+JobOp(..., retry=Retry(max_attempts=3))        # a failed or timed-out item runs again, with backoff
+JobOp(..., timeout=30)                         # seconds per item; past it the run is cancelled → `timeout`
+JobOp(..., preflight=["llm:gpt"])              # these resources must answer before any item runs
 ```
 
 `concurrency` (default 4) bounds items in flight; a slow item never
@@ -236,7 +236,7 @@ is recorded — progress lines, events for a host.
 ## Steps: jobs in order, as one command
 
 ```python
-nightly = Job("nightly", steps=[fetch, score_calls, report_job])
+nightly = JobOp("nightly", steps=[fetch, score_calls, report_job])
 ```
 
 ```bash
@@ -251,18 +251,22 @@ id. Hand-off between steps is by naming the same file — one step's
 over days) is a Python function calling `job.run()`. On a clock, cron or
 CI runs `operonx run nightly`.
 
-## In the application
+## In the project
 
-Jobs are declared in Python, beside the services, in the module
-`operonx.toml` points at (`app = "app.main:APP"`):
+A job of the project is made in its `@operon`, beside the services; it
+registers itself there, and `operonx.toml` names the function
+(`app = "app.main:scoring"`):
 
 ```python
-APP = Application(
-    "scoring",
-    services=[Service("score", http("POST", "/score", port=8017), graph=score_call)],
-    jobs=[score_calls, nightly],
-)
+@operon("scoring")
+def scoring():
+    ServiceOp("score", http("POST", "/score", port=8017), graph=score_call)
+    JobOp("score_calls", graph=score_call, items="data/calls.jsonl", key="call_id")
+    JobOp("nightly", steps=["score_calls"])   # a step by its address, or the JobOp itself
 ```
+
+A job made outside any `@operon`, as above, belongs to no project and runs
+directly (`score_calls.run_sync()`): a script, a test.
 
 A `[[job]]` block in `operonx.toml` is refused with a pointer here.
 

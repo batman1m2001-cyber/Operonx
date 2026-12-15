@@ -11,11 +11,9 @@ One route, one graph, one `ServiceOp`. Never one graph for many actions (lint B4
 4. [hard] Each action (create, update, delete) is its own route and graph.
 5. [easy] Test with `TestClient`, as below, then `operonx check`.
 
-```python
-from starlette.testclient import TestClient
-
+```python file=main.py
 from operonx import END, START, graph, transform
-from operonx.app import Application, ServiceOp, http
+from operonx.app import ServiceOp, http, operon
 
 TICKETS = {"T1": "printer is down"}
 
@@ -32,8 +30,22 @@ def find_ticket(id):
     START >> f >> END
 
 
-svc = ServiceOp("find_ticket", http("GET", "/tickets/{id}"), graph=find_ticket)
-with TestClient(Application("demo", services=[svc]).asgi()) as client:
+@operon
+def demo():
+    ServiceOp("find_ticket", http("GET", "/tickets/{id}"), graph=find_ticket)
+```
+
+```toml file=operonx.toml
+[project]
+app = "main:demo"
+```
+
+```python
+from starlette.testclient import TestClient
+
+from operonx.app import Application
+
+with TestClient(Application.find(".").asgi()) as client:
     assert client.get("/tickets/T1").json() == {"ticket": "printer is down"}
     assert client.get("/tickets/T9").status_code == 404
 ```

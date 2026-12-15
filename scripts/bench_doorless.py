@@ -19,8 +19,9 @@ import time
 from starlette.testclient import TestClient
 
 from operonx import END, START, graph, op
-from operonx.app import Application, Service, http
+from operonx.app import ServiceOp, http
 from operonx.app.serve import egress, ingress
+from operonx.app.serve.app import build_app
 
 
 @op
@@ -61,15 +62,15 @@ def main() -> None:
     parser.add_argument("--n", type=int, default=1000)
     parser.add_argument("--rounds", type=int, default=10)
     args = parser.parse_args()
-    app = Application(
-        "bench",
-        services=[
-            Service("door", http("POST", "/door", port=8990), graph=door_flow, trace=[]),
-            Service(
+    # Two services made outside any @operon: one listener's ASGI app, served in-process.
+    app = build_app(
+        (
+            ServiceOp("door", http("POST", "/door", port=8990), graph=door_flow, trace=[]),
+            ServiceOp(
                 "doorless", http("POST", "/doorless", port=8990), graph=doorless_flow, trace=[]
             ),
-        ],
-    ).asgi()
+        )
+    )
     times = {"door": [], "doorless": []}
     with TestClient(app) as client:
         for path in ("/door", "/doorless"):  # warm both

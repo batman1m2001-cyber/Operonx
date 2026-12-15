@@ -80,7 +80,7 @@ async def draft_for(user_id: str, document: str) -> str:
 
 Two people's calls run side by side as two processes on two accounts; they
 share no limit and no history. `use_account` follows the tasks started inside
-it. It does not cross into another process: a Job run by a separate worker
+it. It does not cross into another process: a job run by a separate worker
 runs on the shared sign-in.
 
 ## Signing in from a web page

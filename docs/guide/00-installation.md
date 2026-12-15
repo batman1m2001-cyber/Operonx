@@ -59,25 +59,25 @@ myapp/
 ├── .operonx/guide/      the operonx API guide, for the version installed here
 ├── src/greeting.py      the feature's logic: its ops and the graph that wires them
 ├── app/greeting.py      how it is exposed: its job (and its route, with --http)
-├── app/main.py          the map: every feature's jobs and services, in one Application
+├── app/main.py          the map: the project's @operon, every feature's jobs and services
 ├── tests/greeting/      the feature's tests; no test calls a real model
 ├── data/                what jobs run over (.jsonl); out/ is what they write
 ├── resources.yaml       models and stores, by key; secrets as ${VAR}
 ├── .env.example         the secrets resources.yaml names; copy to .env
-├── operonx.toml         points the operonx command at app.main:APP
+├── operonx.toml         names the @operon in app/main.py for the operonx command
 ├── pyproject.toml       works with uv and with pip
 └── web/                 with --web: the pages, served at / (routes under /api/)
 ```
 
-`src/` computes, `app/` exposes: nothing in `src/` declares a `Service` or a
-`Job` (`operonx lint` C20). A feature grows past ~300 lines into a folder,
+`src/` computes, `app/` exposes: nothing in `src/` declares a `ServiceOp` or a
+`JobOp` (`operonx lint` C20). A feature grows past ~300 lines into a folder,
 `src/greeting/` with `ops.py` and `graph.py` (`.operonx/guide/05-project-layout.md`
 in the project says how).
 
 ## What the assistant reads
 
 - **`AGENTS.md`**: the project's rules — the layout, the ladder (op → graph
-  → job or service → application), the commands, what never to do. It is
+  → job or service → the project's `@operon`), the commands, what never to do. It is
   yours to edit; only the block between the `<!-- operonx:guide -->`
   markers belongs to operonx.
 - **`.operonx/guide/`**: how each operonx API is used, copied from the

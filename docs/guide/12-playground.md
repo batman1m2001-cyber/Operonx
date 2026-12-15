@@ -59,11 +59,11 @@ class TelcoCodec(PlayCodec):
     def from_door(self, item):
         ...                      # what the egress op sent → a toy message
 
-Service("call", websocket("/ws/call"), graph=call_graph, playground=TelcoCodec)
+ServiceOp("call", websocket("/ws/call"), graph=call_graph, max_inflight=64, playground=TelcoCodec)
 ```
 
-A door with no codec offers no toy. A session hook can tell a playground
-session apart by `session.meta["playground"]`.
+A door with no codec offers no toy. An op can tell a playground session
+apart by `current_connection().meta["playground"]`.
 
 **Voice.** A codec with `audio` set offers the Voice toy: the toy sends
 16-bit mono PCM at that rate in short batches, and `to_door_items` cuts a
@@ -112,7 +112,7 @@ A playground session keeps what the toy sent, so it can be replayed. A
 real client's session can keep the same, when its service opts in:
 
 ```python
-Service("summary", http("/summary"), graph=summary_graph, replay=True)
+ServiceOp("summary", http("POST", "/summary"), graph=summary_graph, replay=True)
 ```
 
 Each run of that door then
@@ -141,7 +141,7 @@ recorded as a run of its own, with `rerun_of` pointing at the original.
 
 ## Key ops
 
-`Service(..., key_ops=["stt", "llm_classify", "synthesize"])` names the
+`ServiceOp(..., key_ops=["stt", "llm_classify", "synthesize"])` names the
 ops whose latency a team watches first — time to first audio, the LLM
 call. `describe_service` carries them, and a dashboard pins them above
 the rest.

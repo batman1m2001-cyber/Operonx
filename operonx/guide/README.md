@@ -6,15 +6,16 @@ against the version this guide ships with (`operonx --version`).
 
 operonx is an async graph engine. You write **ops** (Python functions), wire
 them into a **graph**, and run it with **`Operon`**. The same graph runs as
-a **Job** over a batch of items or as a **Service** behind HTTP or a
-websocket, and an **Application** bundles a product's jobs and services.
+a **JobOp** over a batch of items or as a **ServiceOp** behind HTTP or a
+websocket, and the project is one **`@operon`** function in which a
+product's jobs and services are made.
 
 ## Read in this order
 
 1. [Op types](01-ops.md): `@op`, generators, `@graph`, `LLMOp`, flow and
    retrieval ops.
-2. [The composition ladder](02-composition.md): op → operon → Job (with
-   `reduce` and `steps`) / Service → Application → `operonx.toml` and the CLIs.
+2. [The composition ladder](02-composition.md): op → operon → JobOp (with
+   `reduce` and `steps`) / ServiceOp → `@operon` → `operonx.toml` and the CLIs.
 3. [Control flow](03-control-flow.md): streaming, loops, if/else, `~`.
 4. [Gotchas](04-gotchas.md): the failures that raise nothing.
 5. [Project layout](05-project-layout.md): how to lay out a product.
@@ -74,8 +75,8 @@ and up to three flags: `--http` (a service), `--web` (pages in `web/static/`, br
 `--http`), `--deploy` (a Dockerfile and compose file). It writes the layout of
 [project layout](05-project-layout.md): `operonx.toml` (its `parts` say what
 was chosen), `resources.yaml`, `.env.example`, `app/main.py` with the
-`Application`, one feature in `src/<feature>.py` (its ops and graph) and
-`app/<feature>.py` (its `JOBS`, and its `SERVICES` with `--http`), its tests in
+project's `@operon`, one feature in `src/<feature>.py` (its ops and graph) and
+`app/<feature>.py` (its zone: its job, and its service with `--http`), its tests in
 `tests/<feature>/`, and `AGENTS.md` (with
 `CLAUDE.md` pointing at it). It also copies the guide of every installed
 operonx package into `myapp/.operonx/guide/`.
@@ -90,8 +91,8 @@ the lines to add. `--force` overwrites.
 from operonx import END, PARENT, SCRATCH, START, EmitOp, InterruptOp, Operon, bootstrap, graph, op
 from operonx import OpFailed, Retry, Timeout  # failure policies (page 6)
 from operonx import TaskFailed, TaskFinished, TaskStarted, child, run_context  # page 8
-from operonx.app import Application, Eval, Service, asgi, env, http, schedule, webhook, websocket
-from operonx.app.jobs import Job
+from operonx.app import Application, Eval, JobOp, ServiceOp, operon  # the project (page 2)
+from operonx.app import asgi, env, http, schedule, webhook, websocket
 from operonx.app.serve import current_connection, egress, ingress
 from operonx.core.ops import if_
 from operonx.providers.ops import (

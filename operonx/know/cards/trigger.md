@@ -17,32 +17,38 @@ What starts a run and hands it its input, or gives a running graph its items.
 None. The entry names the listener: `http`, `websocket`, `webhook`.
 
 ## Example
-```python
-from starlette.testclient import TestClient
-
-from operonx import END, START, graph, transform
-from operonx.app import Application, ServiceOp, websocket
+```python file=main.py
+from operonx import END, START, graph
+from operonx.app import ServiceOp, operon, websocket
 from operonx.app.serve import egress, ingress
-
-
-@transform
-def shout(text: str) -> dict:
-    return {"reply": text.upper()}
 
 
 @graph
 def echo():
     src = ingress()  # trigger: one item per frame
-    s = shout(text=src["item"])
-    out = egress(item=s["reply"])  # reply: one frame back
-    START >> src >> s >> out >> END
+    out = egress(item=src["item"])  # reply: one frame back
+    START >> src >> out >> END
 
 
-svc = ServiceOp("echo", websocket("/echo"), graph=echo, max_inflight=8)
-with TestClient(Application("demo", services=[svc]).asgi()) as client:
+@operon
+def demo():
+    ServiceOp("echo", websocket("/echo"), graph=echo, max_inflight=8)
+```
+
+```toml file=operonx.toml
+[project]
+app = "main:demo"
+```
+
+```python
+from starlette.testclient import TestClient
+
+from operonx.app import Application
+
+with TestClient(Application.find(".").asgi()) as client:
     with client.websocket_connect("/echo") as ws:
         ws.send_json("hi")
-        assert ws.receive_text() == "HI"
+        assert ws.receive_text() == "hi"
 ```
 
 ## Pitfalls

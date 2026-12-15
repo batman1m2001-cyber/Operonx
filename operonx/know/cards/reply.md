@@ -4,10 +4,10 @@ The answer to whoever started the run, whole or as a stream.
 
 ## Use when
 - A graph streams pieces to its caller: `egress(item=...)` per piece.
-- A per-packet block of your own: `@reply` with `transient=True` (hot).
+- Your own per-packet block: `@reply(transient=True)` (hot).
 
 ## Not when
-- One answer at the end: no door. The outputs wired to `END` are the answer.
+- One answer at the end: no door; what is wired to `END` is it.
 - Someone outside, one way: `notify`. Another graph: `queue`.
 
 <!-- facts -->
@@ -24,26 +24,35 @@ llm:assistant:
   model: gpt-4o-mini
 ```
 
-```python
-from starlette.testclient import TestClient
-
-from operonx import END, START, bootstrap, graph
-from operonx.app import Application, ServiceOp, http
+```python file=main.py
+from operonx import END, START, graph
+from operonx.app import ServiceOp, http, operon
 from operonx.app.serve import egress
 from operonx.providers.ops import LLMOp
 
-
 @graph
-def story(topic):
-    s = LLMOp.of(resource="assistant", prompt="A story about {topic}", stream=True, topic=topic)
-    out = egress(item=s["content"])  # each piece
+def story():
+    s = LLMOp.of(resource="assistant", prompt="A story", stream=True)
+    out = egress(item=s["content"])
     START >> s >> out >> END
 
+@operon
+def demo():
+    ServiceOp("story", http("GET", "/story", sse=True), graph=story)
+```
 
-bootstrap()
-svc = ServiceOp("story", http("GET", "/story/{topic}", sse=True), graph=story)
-with TestClient(Application("demo", services=[svc]).asgi()) as client:
-    assert "event: done" in client.get("/story/cats").text
+```toml file=operonx.toml
+[project]
+app = "main:demo"
+```
+
+```python
+from starlette.testclient import TestClient
+
+from operonx.app import Application
+
+with TestClient(Application.find().asgi()) as client:
+    assert "event: done" in client.get("/story").text
 ```
 
 ## Pitfalls

@@ -2,13 +2,13 @@
 
 A product built on operonx looks like this. The files below are a complete,
 working project. `operonx init` writes the same layout with a feature of its
-own (its ops and graph in `src/<feature>.py`; its `JOBS`, and its `SERVICES`
-with `--http`, in `app/<feature>.py`), `src/_shared/config.py`, `data/` for
+own (its ops and graph in `src/<feature>.py`; its zone, with its job and,
+with `--http`, its service, in `app/<feature>.py`), `src/_shared/config.py`, `data/` for
 what jobs read and `tests/<feature>/`.
 
 ```text
 scorer/
-├── operonx.toml          # where the application is; what the CLIs load
+├── operonx.toml          # names the project's @operon; what the CLIs load
 ├── resources.yaml        # models, stores, tracing — by key, secrets as ${VAR}
 ├── .env                  # the secrets themselves; never committed
 ├── pyproject.toml        # operonx[extras] as a dependency; pytest's paths
@@ -16,8 +16,8 @@ scorer/
 ├── .operonx/guide/       # this guide, copied by `operonx guide --sync`
 ├── app/
 │   ├── __init__.py
-│   └── main.py           # APP = Application(...): read this file first
-│                         # (a bigger app: app/<feature>.py per feature, collected here)
+│   └── main.py           # @operon scorer(): read this file first
+│                         # (a bigger app: app/<feature>.py per feature, a zone called here)
 ├── src/
 │   └── scoring.py        # one file per feature: its ops, then its graphs
 ├── tests/
@@ -70,7 +70,7 @@ A project made before `web/static/` has its pages in `web/` itself; lint and
 ## The rules
 
 - **`src/` computes, `app/` exposes.** Nothing in `src/` declares a
-  `Service` or a `Job`: a graph is importable and testable with nothing
+  `ServiceOp` or a `JobOp`: a graph is importable and testable with nothing
   serving it, and `app/` is the one place that says what the product
   exposes (`operonx lint` C20).
 - **A feature's data is its `store.py`.** The SQL (or the client of whatever
@@ -152,7 +152,7 @@ A project made before `web/static/` has its pages in `web/` itself; lint and
 [project]
 name = "scorer"
 src  = ["src", "."]     # import roots: `scoring` and `app` import from here
-app  = "app.main:APP"
+app  = "app.main:scorer"   # module:function of the @operon
 
 [resources]
 overlay = "resources.yaml"
@@ -211,24 +211,21 @@ POST /score:8017 ──► score_flow ──► {id, words, verdict}
 operonx run score_calls ──► score_flow per line of data/calls.jsonl ──► out/scored.jsonl
 """
 
-from operonx.app import Application, Service, env, http
-from operonx.app.jobs import Job
+from operonx.app import JobOp, ServiceOp, env, http, operon
 
 from scoring import score_flow
 
-APP = Application(
-    "scorer",
-    services=[Service("score", http("POST", "/score", port=env("PORT", 8017)), graph=score_flow)],
-    jobs=[
-        Job(
-            "score_calls",
-            graph=score_flow,
-            items="data/calls.jsonl",
-            output="out/scored.jsonl",
-            key="id",
-        )
-    ],
-)
+
+@operon("scorer")
+def scorer():
+    ServiceOp("score", http("POST", "/score", port=env("PORT", 8017)), graph=score_flow)
+    JobOp(
+        "score_calls",
+        graph=score_flow,
+        items="data/calls.jsonl",
+        output="out/scored.jsonl",
+        key="id",
+    )
 ```
 
 ```json file=data/calls.jsonl
@@ -240,7 +237,7 @@ APP = Application(
 import asyncio
 
 from operonx import Operon
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 
 from scoring import score, score_flow
 
@@ -250,8 +247,8 @@ def test_score_counts_words():
 
 
 def test_the_flow_scores_every_call():
-    run = asyncio.run(
-        Job(
+    run = asyncio.run(  # a JobOp made outside the @operon runs directly
+        JobOp(
             "t",
             graph=score_flow,
             items=[{"id": "a", "text": "hi"}],
@@ -273,11 +270,11 @@ operonx run score_calls
 `AGENTS.md` (no `print()`, no graph inside a function, no logic in a
 graph's body, the edges written out, every secret in `.env.example`, ...)
 and the project's shape: code in `src/` reaches another feature only through
-its top-level names (a split feature's `__init__` names) or its graph, every endpoint is a `Service`, the
+its top-level names (a split feature's `__init__` names) or its graph, every endpoint is a `ServiceOp`, the
 environment is read only in `src/_shared/config.py`, and the root holds only
 the folders and files above (plus `data/`, `out/`, `web/`, `deploy/`,
 `scripts/`). `operonx lint --rules` lists them, and `operonx lint --build`
-also loads the application and builds every graph with the network blocked.
+also loads the project and builds every graph with the network blocked.
 The B rules check a project's blocks against operonx 2's three rules (one kind
 per op and its I/O through a typed block, glue belongs to the block, one graph
 for each route); they are warnings, and `operonx lint --strict` makes them fail.
@@ -298,8 +295,8 @@ nothing.
 ## Growing it
 
 - **A second feature** is a second file under `src/` with its own ops and
-  graphs, its jobs and routes in `app/<feature>.py`, and one more import in
-  `app/main.py`.
+  graphs, and its jobs and routes in an `@operon` of its own in
+  `app/<feature>.py`: a zone, called in `app/main.py`'s `@operon`.
 - **A model** is an `llm:` entry in `resources.yaml` and an
   `LLMOp.of(resource=...)` in the feature's graph; its key goes in `.env`.
   Its provider's limits go on the entry, for the whole process:
@@ -311,12 +308,12 @@ nothing.
   `check(key, method, args, kwargs)` raising to refuse — the call is never
   made (an `LLMOp` reports the error, like a provider's).
 - **What every response passes through** — security headers, a request id —
-  is ASGI middleware: `Application(..., middleware=[SecurityHeaders])` (or
+  is ASGI middleware: `@operon(..., middleware=[SecurityHeaders])` (or
   `[project] middleware = ["app.http:SecurityHeaders"]`), outermost first,
   each called `entry(app=app)`. It wraps the whole listener: the services'
   routes, a mounted app, `/healthz`.
 - **An eval** is a `datasets/<name>.jsonl` and an `Eval(...)` (a kind of
-  job) in `app/main.py`; `operonx run <eval>` gates CI.
+  job) made in the `@operon`; `operonx run <eval>` gates CI.
 - **What a run opens and closes** (a call's per-call objects, its record) are
   ops of its graph: the first op opens, `END >> op` closes. Not hooks in `app/`.
 - **While developing:** `operonx serve --reload` restarts on a change;

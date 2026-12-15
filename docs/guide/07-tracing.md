@@ -66,8 +66,8 @@ and so does leaving `trace=` out.
 A script run from anywhere inside a project, with `trace="project"`,
 goes where the project's services and jobs go, and the studio lists it
 under **Ad hoc**, named after its graph. `"project"` reads
-`operonx.toml`, not an `Application(trace=...)` written in Python: it
-would have to import the application. Every resource key it names is
+`operonx.toml`, not an `@operon(trace=...)` written in Python: it
+would have to import the project. Every resource key it names is
 checked when the engine is built.
 
 A run started inside an op of a running engine — a helper graph a
@@ -75,16 +75,14 @@ service op runs per call — is part of that op's run. It records into its
 own `handle.trace`, and its consumers are not called, so it files no
 second trace.
 
-For a whole application, name them once. Every service and job that does
-not name its own inherits them:
+For a whole project, name them once on its `@operon`. Every service and job
+that does not name its own inherits them:
 
 ```python
-APP = Application(
-    "callbot",
-    services=[Service("call", websocket("/ws/call"), graph=call_graph)],
-    jobs=[Job("score_calls", graph=score_call, items="data/calls.jsonl")],
-    trace=["trace_local:default", "trace_langfuse:default"],
-)
+@operon("callbot", trace=["trace_local:default", "trace_langfuse:default"])
+def callbot():
+    ServiceOp("call", websocket("/ws/call"), graph=call_graph, max_inflight=64)
+    JobOp("score_calls", graph=score_call, items="data/calls.jsonl")
 ```
 
 A service or job with its own `trace=` keeps it; `trace=[]` on one of
@@ -118,9 +116,9 @@ The most specific setting wins:
 | Level | Where | |
 |---|---|---|
 | 1 | `[tracing.services.<name>]` / `[tracing.jobs.<name>]` | the operator, for one service or job |
-| 2 | `Service(trace=...)` / `Job(trace=...)` | the code, for one service or job |
+| 2 | `ServiceOp(trace=...)` / `JobOp(trace=...)` | the code, for one service or job |
 | 3 | `OPERONX_TRACE`, else `[tracing] sinks` | the machine (`.env` or the shell), else the operator, for the project |
-| 4 | `Application(trace=...)` (or `[project] trace`) | the code, for the project |
+| 4 | `@operon(trace=...)` (or `[project] trace`) | the code, for the project |
 | 5 | the built-in default | a job records locally; a service is not traced |
 
 An explicit `sinks = []` (or `trace=[]`) means "not traced" at its level;
@@ -135,13 +133,12 @@ empty, the file decides. It sits at level 3, so a per-name entry —
 or the shell; a test suite sets `OPERONX_TRACE=local` to keep its runs in
 its own folder.
 
-The file's `[tracing]` holds however the application starts: an
-`Application(...)` declared in Python reads the `operonx.toml` at its root
-when it is built, so importing `app.main:APP` in a test or script traces
-where `operonx serve` and `Application.load` do.
+The file's `[tracing]` holds however the project starts: the `@operon` is
+built from its `operonx.toml`, so `Application.find()` in a test or script
+traces where `operonx serve` does.
 
 `[project] trace` and `[tracing] sinks` cannot both be set: they sit at
-different levels (`Application(trace=...)` beats the first and loses to
+different levels (`@operon(trace=...)` beats the first and loses to
 the second), so one file holding both would leave a reader guessing which
 applies. Move the list to `[tracing] sinks`.
 
@@ -203,7 +200,7 @@ says which code produced it.
 
 The root is `root:` when set (a relative one resolves against the
 project), else `$OPERONX_RUNS_DIR`, else `<project>/.operonx/runs`, else
-`/tmp/operonx_traces`. The project is the one an `Application` bootstrapped,
+`/tmp/operonx_traces`. The project is the one loaded (`Application.find`, `operonx serve`),
 else the nearest `operonx.toml` at or above the working directory. Days are UTC. `layout: flat` keeps the pre-1.9
 shape, `<root>/<run>/`; any other string is a template over `{origin}`,
 `{name}`, `{group}`, `{day}`, `{trace_id}` and the run's metadata keys.

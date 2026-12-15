@@ -514,9 +514,9 @@ asyncio.run(main())
   `double(x=PARENT["x"])` beside a parameter `x` says the same thing twice.
   Keep `PARENT[...]` for what the graph does not declare: a loop cell
   (`PARENT.declare`) or a write-back (`op["n"] >> PARENT["n"]`).
-- A `Job` given a `@graph` builds it with every parameter as a runtime
+- A `JobOp` given a `@graph` builds it with every parameter as a runtime
   input (`params={name: None}`), so a default in the signature never
-  applies there. Give the value in `Job(inputs=...)`.
+  applies there. Give the value in `JobOp(inputs=...)`.
 - `run()` returns the outputs of the ops wired `>> END`, plus `"$state"`,
   plus `"$errors"` when an op raised. A key that got several values
   (streaming, loops) holds a list.

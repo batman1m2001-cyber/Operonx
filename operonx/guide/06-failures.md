@@ -166,7 +166,7 @@ asyncio.run(main())
   ```
 
   A stream door (a websocket call) does not take it: an item already sent
-  to the caller cannot be sent again. A job's own `Job(retry=)` is another
+  to the caller cannot be sent again. A job's own `JobOp(retry=)` is another
   thing: it runs a failed *item* again. An `Operon` given to a job as is
   keeps its own `retry=`.
 - **Only errors worth another try** are retried (`TRANSIENT`), so turning
@@ -288,7 +288,7 @@ asyncio.run(main())
   failure; take any of them. It runs once per failed run of the op, after
   the last `retry=` attempt.
 - The failure stays in `"$errors"`, marked `"handled": true`. A handled
-  failure does not end an `errors="raise"` run, fail a `Job`'s item or a
+  failure does not end an `errors="raise"` run, fail a `JobOp`'s item or a
   served request, or turn the trace's status to `error`.
 - On a per-item op the handler runs per failed item, in that item's
   context.
