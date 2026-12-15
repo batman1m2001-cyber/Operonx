@@ -63,9 +63,3 @@ __all__ = [
     "load_results",
     "runs_of",
 ]
-
-
-def __getattr__(name: str):  # `JobSession`, the 1.x name (`serve.protocol._RENAMED`)
-    from operonx.app.serve.protocol import _renamed
-
-    return _renamed(__name__, globals(), name)

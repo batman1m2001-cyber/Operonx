@@ -23,7 +23,7 @@ from operonx import END, START, graph, op
 from operonx.app import ServiceOp, http, webhook, websocket
 from operonx.app.doors import serve_inputs
 from operonx.app.manifest import ManifestError
-from operonx.app.serve import current_session, egress, ingress
+from operonx.app.serve import current_connection, egress, ingress
 from operonx.app.serve.app import build_app
 from operonx.core.runtime import run_context
 
@@ -65,7 +65,7 @@ def echo(item=None) -> dict:
 
 @op
 async def close_call(call_id: str = "") -> dict:
-    session = current_session()
+    session = current_connection()
     sent = await session.send({"event": "bye", "call_id": call_id}) if session else None
     SEEN.append(("close", call_id, sent))
     return {}
@@ -153,7 +153,7 @@ class TestTheRunEnds:
 
 @op(door="ingress")
 async def take_one(n: int = 1) -> dict:
-    session = current_session()
+    session = current_connection()
     async for item in session.recv():
         return {"item": item}
     return {"item": None}
@@ -271,7 +271,7 @@ async def never_ends(n: int = 1):
 
 @op
 async def check_open() -> dict:
-    session = current_session()
+    session = current_connection()
     SEEN.append(("open at end", not session._finished))
     return {}
 
@@ -286,11 +286,11 @@ def times_out():
 
 @pytest.mark.asyncio
 async def test_a_timed_out_run_runs_its_end_op_before_the_session_closes():
-    from operonx.app.serve import MemoryTransport, RunTimeout, serve_session
+    from operonx.app.serve import MemoryTransport, RunTimeout, serve_connection
     from operonx.core import Operon
 
     session = MemoryTransport().open()
     with pytest.raises(RunTimeout):
-        await serve_session(Operon(times_out), session, timeout=0.2)
+        await serve_connection(Operon(times_out), session, timeout=0.2)
     assert SEEN == [("open at end", True)]
     assert session._finished  # and closed after it

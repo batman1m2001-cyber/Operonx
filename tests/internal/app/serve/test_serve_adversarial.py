@@ -13,8 +13,8 @@ import pytest
 
 from operonx.app.manifest import ServeSpec
 from operonx.app.serve import (
-    BoundedSession,
-    MemorySession,
+    BoundedConnection,
+    MemoryConnection,
     MemoryTransport,
     ServeRunner,
     egress,
@@ -86,7 +86,7 @@ async def test_a_transport_that_dies_mid_accept_drains_what_it_started():
             self.sessions_made = []
 
         async def sessions(self):
-            s = MemorySession(max_inflight=8)
+            s = MemoryConnection(max_inflight=8)
             await s.feed("only")
             s.end_input()
             self.sessions_made.append(s)
@@ -120,7 +120,7 @@ async def test_the_bound_actually_blocks_the_producer():
     `feed` returned instead of waiting, the queue would grow until the box
     did.
     """
-    session = MemorySession(max_inflight=3)
+    session = MemoryConnection(max_inflight=3)
     for i in range(3):
         await asyncio.wait_for(session.feed(i), timeout=0.5)
 
@@ -132,7 +132,7 @@ async def test_the_bound_actually_blocks_the_producer():
 @pytest.mark.asyncio
 async def test_the_bound_releases_as_the_consumer_drains():
     """Backpressure, not a deadlock — the producer moves again."""
-    session = MemorySession(max_inflight=2)
+    session = MemoryConnection(max_inflight=2)
     await session.feed("a")
     await session.feed("b")
 
@@ -152,7 +152,7 @@ async def test_the_bound_releases_as_the_consumer_drains():
 @pytest.mark.asyncio
 async def test_an_unbounded_session_does_not_block():
     """No bound declared means no ceiling — which is why a manifest must set one."""
-    session = MemorySession(max_inflight=None)
+    session = MemoryConnection(max_inflight=None)
     for i in range(5000):
         await asyncio.wait_for(session.feed(i), timeout=0.5)
     assert session._queue.qsize() == 5000
@@ -190,7 +190,7 @@ def test_bounded_session_requires_a_send_implementation():
 
     async def check():
         with pytest.raises(NotImplementedError):
-            await BoundedSession().send("x")
+            await BoundedConnection().send("x")
 
     asyncio.run(check())
 
@@ -198,28 +198,28 @@ def test_bounded_session_requires_a_send_implementation():
 # -- sessions whose own methods misbehave --------------------------------
 
 
-class RecvExplodes(MemorySession):
+class RecvExplodes(MemoryConnection):
     async def recv(self):
         yield "first"
         raise RuntimeError("socket reset by peer")
 
 
-class SendExplodes(MemorySession):
+class SendExplodes(MemoryConnection):
     async def _send(self, item):
         raise RuntimeError("write to a closed socket")
 
 
-class CloseExplodes(MemorySession):
+class CloseExplodes(MemoryConnection):
     async def close(self):
         raise RuntimeError("close blew up")
 
 
 @pytest.mark.asyncio
 async def test_a_session_whose_recv_raises_does_not_hang_the_run():
-    from operonx.app.serve import serve_session
+    from operonx.app.serve import serve_connection
 
     session = RecvExplodes(max_inflight=8)
-    await asyncio.wait_for(serve_session(Operon(echo_graph), session), timeout=8)
+    await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
 
 
 @pytest.mark.asyncio
@@ -229,23 +229,23 @@ async def test_a_session_whose_send_raises_loses_the_item_not_the_run():
     A transport that breaks that promise should cost its item and nothing
     else — the run may still have a record to write.
     """
-    from operonx.app.serve import serve_session
+    from operonx.app.serve import serve_connection
 
     session = SendExplodes(max_inflight=8)
     await session.feed("x")
     session.end_input()
-    await asyncio.wait_for(serve_session(Operon(echo_graph), session), timeout=8)
+    await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
 
 
 @pytest.mark.asyncio
 async def test_a_close_that_raises_does_not_fail_a_completed_run():
     """Teardown failing must not rewrite the outcome of the work."""
-    from operonx.app.serve import serve_session
+    from operonx.app.serve import serve_connection
 
     session = CloseExplodes(max_inflight=8)
     await session.feed("x")
     session.end_input()
-    handle = await asyncio.wait_for(serve_session(Operon(echo_graph), session), timeout=8)
+    handle = await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
     assert handle is not None
     assert session.sent == ["x"]
 
@@ -258,13 +258,13 @@ async def test_a_drained_session_never_blocks_a_second_reader():
     an empty queue forever, with no error and no log — the worst way for
     anything to fail.
     """
-    from operonx.app.serve import serve_session
+    from operonx.app.serve import serve_connection
 
-    session = MemorySession(max_inflight=8)
+    session = MemoryConnection(max_inflight=8)
     await session.feed("x")
     session.end_input()
-    await serve_session(Operon(echo_graph), session)
-    await asyncio.wait_for(serve_session(Operon(echo_graph), session), timeout=8)
+    await serve_connection(Operon(echo_graph), session)
+    await asyncio.wait_for(serve_connection(Operon(echo_graph), session), timeout=8)
 
 
 # -- manifests that should be refused at parse ---------------------------

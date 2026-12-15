@@ -104,7 +104,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from operonx.core.loggings import LOGGER
 
 from .origin import ORIGIN_PLAYGROUND, origin_metadata
-from .serve.protocol import BoundedConnection, RunRequest, _renamed
+from .serve.protocol import BoundedConnection, RunRequest
 from .serve.registry import resolve_ref
 
 __all__ = [
@@ -1443,7 +1443,3 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
-    return _renamed(__name__, globals(), name)

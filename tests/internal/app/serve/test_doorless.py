@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 from operonx import END, START, Operon, graph, op
 from operonx.app import JobOp, ServiceOp, http, webhook, websocket
 from operonx.app.doors import BindError, bind_item, has_doors, serve_inputs
-from operonx.app.serve import RunRequest, current_session, egress, ingress
+from operonx.app.serve import RunRequest, current_connection, egress, ingress
 from operonx.app.serve.app import build_app
 
 pytestmark = pytest.mark.unit
@@ -437,7 +437,7 @@ def test_a_doorless_webhooks_outputs_reach_its_callback(tmp_path):
 @op(door="ingress")
 async def receive_audio():
     """A project's own door op, as the callbot's: reads its session."""
-    async for item in current_session().recv():
+    async for item in current_connection().recv():
         yield {"item": item}
 
 

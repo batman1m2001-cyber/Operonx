@@ -19,11 +19,11 @@ from operonx.app.serve import (
     MemoryTransport,
     RunRequest,
     ServeRunner,
-    current_session,
+    current_connection,
     egress,
     ingress,
     resolve_transport,
-    serve_session,
+    serve_connection,
 )
 from operonx.core import END, START, Operon, graph
 from operonx.core.ops import op
@@ -101,7 +101,7 @@ async def test_memory_transport_round_trip():
         await session.feed(word)
     session.end_input()
 
-    await serve_session(ENGINE, session)
+    await serve_connection(ENGINE, session)
     assert session.sent == ["a!", "b!", "c!"]
     assert session.closed
 
@@ -117,7 +117,7 @@ async def test_run_finishes_when_the_peer_vanishes():
     session = transport.open()
     await session.feed("only")
     session.end_input()  # peer hung up
-    await serve_session(ENGINE, session)
+    await serve_connection(ENGINE, session)
     assert session.sent == ["only!"]  # the item still went through
 
 

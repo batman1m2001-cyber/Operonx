@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, List, Mapping, Optional
 
-from operonx.app.serve.protocol import BoundedConnection, _renamed
+from operonx.app.serve.protocol import BoundedConnection
 
 __all__ = ["JobConnection"]
 
@@ -34,7 +34,3 @@ class JobConnection(BoundedConnection):
     async def _send(self, item: Any) -> bool:
         self.sent_items.append(item)
         return True
-
-
-def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
-    return _renamed(__name__, globals(), name)

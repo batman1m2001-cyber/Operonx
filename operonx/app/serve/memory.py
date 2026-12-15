@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, AsyncIterator, List, Mapping, Optional
 
-from .protocol import BoundedConnection, _renamed
+from .protocol import BoundedConnection
 
 __all__ = ["MemoryConnection", "MemoryTransport"]
 
@@ -65,7 +65,3 @@ class MemoryTransport:
 
     async def close(self) -> None:
         self.stop()
-
-
-def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
-    return _renamed(__name__, globals(), name)

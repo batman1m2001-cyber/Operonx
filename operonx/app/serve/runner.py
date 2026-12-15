@@ -31,7 +31,7 @@ from operonx.core.loggings import LOGGER
 from operonx.core.ops.graph.task_scheduler import FINAL_TIMEOUT_S
 from operonx.core.workflow_trace import unhandled
 
-from .protocol import CONNECTION_KEY, Connection, RunRequest, _renamed
+from .protocol import CONNECTION_KEY, Connection, RunRequest
 from .registry import resolve_ref, resolve_transport
 
 #: The outputs an http door's reply is shaped with, kept whatever the graph's
@@ -643,7 +643,3 @@ class _Recorded:
 
     async def close(self) -> None:
         await self._inner.close()
-
-
-def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
-    return _renamed(__name__, globals(), name)

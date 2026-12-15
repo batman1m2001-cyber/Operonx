@@ -327,7 +327,7 @@ def test_a_session_streams_its_ops_as_they_finish(project):
 
 def test_a_failing_on_start_never_stops_the_run():
     """serve_session's follower is a courtesy: if it raises, the run runs."""
-    from operonx.app.serve.runner import serve_session
+    from operonx.app.serve.runner import serve_connection
 
     class Handle:
         trace = None
@@ -349,7 +349,7 @@ def test_a_failing_on_start_never_stops_the_run():
     def boom(handle):
         raise RuntimeError("follower fell over")
 
-    got = asyncio.run(serve_session(Engine(), Session(), on_start=boom))
+    got = asyncio.run(serve_connection(Engine(), Session(), on_start=boom))
     assert isinstance(got, Handle)
 
 

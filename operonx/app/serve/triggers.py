@@ -62,7 +62,6 @@ from operonx.core.loggings import LOGGER
 from ..manifest import ManifestError
 from ..queue import LeaseLost, RunQueue, open_queue
 from .asgi import AsgiTransport, HttpConnection
-from .protocol import _renamed
 
 __all__ = ["MULTITASK", "Refused", "ScheduleTransport", "WebhookTransport", "parse_every"]
 
@@ -535,7 +534,3 @@ class JobClock:
 
     async def close(self) -> None:
         await self.transport.close()
-
-
-def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
-    return _renamed(__name__, globals(), name)

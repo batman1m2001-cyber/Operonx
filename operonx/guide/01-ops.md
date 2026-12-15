@@ -351,7 +351,7 @@ assert out["said"] == "1: hello"  # the next run starts again from 0
 ```
 
 A write is not retried unless it says `idempotent=True`, and no operation is
-memoised. `operonx.app.serve.Session` is still the old name of `Connection`.
+memoised.
 
 **A step that reads the step before it.** A report reads the record the score
 job left; the read is a block, so the picture shows the thread. `runs:<job>` is

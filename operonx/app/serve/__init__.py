@@ -61,9 +61,7 @@ def __getattr__(name):
         from . import app as _app
 
         return getattr(_app, name)
-    from .protocol import _renamed  # the 1.x names of the connection
-
-    return _renamed(__name__, globals(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # The built-ins register here rather than in their own module, so importing

@@ -20,7 +20,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
 from operonx.app.manifest import door_codec
 from operonx.core.loggings import LOGGER
 
-from .protocol import BoundedConnection, _renamed
+from .protocol import BoundedConnection
 
 __all__ = [
     "AsgiTransport",
@@ -350,7 +350,3 @@ class WebSocketTransport(AsgiTransport):
         self.offer(session)
         await session.pump_inbound()
         return session
-
-
-def __getattr__(name: str) -> Any:  # the 1.x names (`protocol._RENAMED`)
-    return _renamed(__name__, globals(), name)

@@ -188,7 +188,7 @@ class _Keep(Consumer):
 
 
 def test_a_door_graphs_input_and_output_are_its_items():
-    from operonx.app.serve import MemoryTransport, serve_session
+    from operonx.app.serve import MemoryTransport, serve_connection
 
     keep = _Keep()
     engine = Operon(_doors, trace=[keep])
@@ -198,7 +198,7 @@ def test_a_door_graphs_input_and_output_are_its_items():
         for word in ("a", "b"):
             await session.feed(word)
         session.end_input()
-        await serve_session(engine, session)
+        await serve_connection(engine, session)
 
     asyncio.run(go())
     (trace,) = keep.traces
