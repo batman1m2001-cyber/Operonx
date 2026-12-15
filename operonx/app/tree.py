@@ -462,6 +462,11 @@ def ServiceOp(  # noqa: N802 — reads as a declaration, as Service does
 
     label = f"ServiceOp({name!r})"
     _not_in_a_graph(label)
+    if getattr(listener, "kind", None) == "schedule":
+        raise ManifestError(
+            f"{label}: a clock is on a JobOp, not a service: "
+            f"JobOp({name!r}, graph=..., schedule=schedule(...))"
+        )
     gone = [k for k in ("session", "on_session", "on_close") if k in options]
     if gone:
         raise ManifestError(f"{label}: {gone[0]}= is gone in operonx 2.0 — {_HOOK_MOVES[gone[0]]}")

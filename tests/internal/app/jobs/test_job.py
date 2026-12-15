@@ -522,3 +522,26 @@ def test_a_copy_reads_its_own_items(tmp_path):
     clone = copy.copy(original)
     clone.n = 5
     assert _run(clone, tmp_path).results == {"5": {"sq": 25}}
+
+
+@op
+def greet(name: str) -> dict:
+    return {"said": f"hello {name}"}
+
+
+@graph
+def greet_one(name: str):
+    g = greet(name=name)
+    START >> g >> END
+
+
+def test_a_graph_with_a_parameter_called_name_is_a_job(tmp_path):
+    from operonx.app import JobOp
+    from operonx.app.doors import _graph_of
+    from operonx.ir.extract import _entry_graph
+
+    job = JobOp("greeting", graph=greet_one, items=[{"name": "ann"}, {"name": "bo"}], key="name")
+    run = job.run_sync(record_dir=tmp_path)
+    assert run.results == {"ann": {"said": "hello ann"}, "bo": {"said": "hello bo"}}
+    assert _graph_of(greet_one).name == "greet_one"  # the serve layer builds it too
+    assert _entry_graph(job).name == "greet_one"  # and the IR

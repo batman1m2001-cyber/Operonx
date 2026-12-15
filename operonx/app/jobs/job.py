@@ -104,8 +104,9 @@ def _compile(
         except (TypeError, ValueError):
             params = {}
         # Named after the graph explicitly: built inside `Operon(...)` it
-        # would take its name from the code around this call.
-        built = g(name=g.__name__, **params)
+        # would take its name from the code around this call. A setting, so
+        # a graph parameter called `name` stays an input.
+        built = g.configure(name=g.__name__)(**params)
         return ExecOp(built, params=params or None, trace=trace, retry=retry, **durable(built))
     raise TypeError(
         f"job {job!r}: {what} is a {type(g).__name__}, not an ExecOp, a GraphOp "

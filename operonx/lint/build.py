@@ -146,7 +146,7 @@ def _env_contract(root: Path) -> Iterator[List[str]]:
     if example.is_file():
         for name, value in re.findall(
             r"^\s*#?\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=[ \t]*([^\n#]*)",
-            example.read_text(),
+            example.read_text(encoding="utf-8"),
             re.M,
         ):
             if name not in os.environ:

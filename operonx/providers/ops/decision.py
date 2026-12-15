@@ -17,7 +17,7 @@ from operonx.providers.ops._utils import resolve_hub, resource_key
 
 
 class DecisionOp(BaseOp):
-    """Ask a ``decision:`` resource (TypeSafe Jev) typed questions about a state.
+    """Ask a ``decide:`` resource (TypeSafe Jev) typed questions about a state.
 
     Every question is answered in one request, in parallel, with
     probabilities — no text is generated. The questions are the System One

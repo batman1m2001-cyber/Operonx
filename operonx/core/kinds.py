@@ -247,7 +247,8 @@ KINDS: Tuple[Kind, ...] = (
         ("recall", "keep", "forget"),
         "What an agent keeps between runs.",
         resource_category="memory",
-        built_on=("store", "embed", "search"),
+        # `embed` and `search` join it when recall by meaning is built (refused today)
+        built_on=("store",),
         classes=(KindClass(f"{_AGENTS}.memory.op.MemoryOp"),),
     ),
     Kind(

@@ -1588,7 +1588,7 @@ def _entry_graph(obj: Any) -> Any:
     if callable(value) and getattr(value, "_operonx_graph", False):
         try:
             params = {p: None for p in inspect.signature(value).parameters}
-            return value(name=value.__name__, **params)
+            return value.configure(name=value.__name__)(**params)  # `name` may be a parameter
         except Exception:  # noqa: BLE001 — a graph that cannot be built costs its threads only
             return None
     return None

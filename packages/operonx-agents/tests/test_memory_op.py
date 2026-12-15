@@ -89,7 +89,7 @@ def test_the_memory_kind_is_built_and_says_what_it_stands_on():
         "built", "composite", "memory",
     )  # fmt: skip
     assert kind["verbs"] == ["recall", "keep", "forget"]
-    assert kind["built_on"] == ["store", "embed", "search"]
+    assert kind["built_on"] == ["store"]  # recall by meaning (embed, search) is not built
     (cls,) = kind["classes"]
     assert cls["name"] == "operonx_agents.memory.op.MemoryOp"
     assert list(cls["ports"]) == kind["verbs"]  # by verb

@@ -409,7 +409,7 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 | Not | what starts a run from a queue: that is a job whose list is the queue: `JobOp("orders", graph=…, items=ORDERS)`, which drains what is waiting and ends (§2.0). The trigger forms keep their 1.57 names (`http(…)`, `websocket(…)`, `webhook(…)`, `schedule(…)`); they are not the `http` and `queue` kinds |
 | From 1.57 | none for data; `RunQueue` queues runs |
 
-### `memory` · composite on `store`, and `embed` + `search`
+### `memory` · composite on `store` (and `embed` + `search` when recall by meaning is built)
 
 | | |
 |---|---|

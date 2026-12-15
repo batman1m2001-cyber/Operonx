@@ -351,6 +351,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Small defects found while writing the cards** (step 8b, `V2_SYSTEM_PLAN.md`
+  §10.9). A job's (or a service's, or the IR's) graph with a parameter called `name`
+  is built with `configure(name=...)` and no longer fails with "multiple values for
+  name". `memory` is built on `store` only (recall by meaning, `embed` and `search`, is
+  refused today, so the registry no longer says so). `DecisionOp`'s docstring names
+  `decide:`. `operonx add`, the log templates and lint C1's example read and write
+  their files as UTF-8 (22 `read_text()` and 8 `write_text()` had no encoding).
+  `ServiceOp(name, schedule(...))` is refused: a clock is on a `JobOp`.
 - **A pooled listener stopped on Windows took its workers with it.** `operonx serve`
   stopped a `workers=N` listener's process with `terminate()`, which on Windows ends
   that process alone: uvicorn's workers under it kept serving with no parent. The

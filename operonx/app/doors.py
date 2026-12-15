@@ -88,7 +88,7 @@ def _graph_of(target: Any) -> Any:
             params = {p: None for p in inspect.signature(target).parameters}
         except (TypeError, ValueError):
             params = {}
-        return target(name=target.__name__, **params)
+        return target.configure(name=target.__name__)(**params)  # `name` may be a parameter
     raise TypeError(f"{type(target).__name__} is not a graph")
 
 

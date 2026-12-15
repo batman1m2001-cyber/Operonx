@@ -84,7 +84,7 @@ llm:assistant:
 def fake_model(tmp_path_factory):
     """`llm:assistant` for every test, answered by the fake model."""
     path = tmp_path_factory.mktemp("resources") / "resources.yaml"
-    path.write_text(FAKE)
+    path.write_text(FAKE, encoding="utf-8")
     operonx.bootstrap(resources=path, env=False)
     yield path
 '''
@@ -215,12 +215,12 @@ def _append_to_list(src: str, node: ast.List, item: str, before: Optional[ast.AS
 def _write(path: Path, src: str, wrote: Dict[Path, str]) -> None:
     ast.parse(src)  # never leave a file that does not parse
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(src)
+    path.write_text(src, encoding="utf-8")
     wrote[path] = src
 
 
 def _module(path: Path, doc: str) -> str:
-    return path.read_text() if path.is_file() else f'"""{doc}"""\n'
+    return path.read_text(encoding="utf-8") if path.is_file() else f'"""{doc}"""\n'
 
 
 def _above_lists(src: str, code: str) -> str:
@@ -254,7 +254,11 @@ def _app_file(root: Path) -> Tuple[Path, str]:
         import tomllib  # type: ignore[import-not-found]
     except ModuleNotFoundError:  # pragma: no cover — Python 3.10
         import tomli as tomllib  # type: ignore[no-redef]
-    spec = tomllib.loads((root / "operonx.toml").read_text()).get("project", {}).get("app", "")
+    spec = (
+        tomllib.loads((root / "operonx.toml").read_text(encoding="utf-8"))
+        .get("project", {})
+        .get("app", "")
+    )
     module, _, attr = spec.partition(":")
     path = root.joinpath(*module.split(".")).with_suffix(".py")
     if not module or not path.is_file():
@@ -265,7 +269,7 @@ def _app_file(root: Path) -> Tuple[Path, str]:
 def _toolchain(root: Path) -> str:
     agents = root / "AGENTS.md"
     if agents.is_file():
-        return "uv" if "uv run " in agents.read_text() else "pip"
+        return "uv" if "uv run " in agents.read_text(encoding="utf-8") else "pip"
     return "uv"
 
 
@@ -297,7 +301,10 @@ def _list_home(root: Path, feature: str, part: str, list_name: str) -> Path:
         src / f"{part}.py" if src.is_dir() else src.with_suffix(".py"),
     ]
     for path in homes:
-        if path.is_file() and _list_value(ast.parse(path.read_text()), list_name) is not None:
+        if (
+            path.is_file()
+            and _list_value(ast.parse(path.read_text(encoding="utf-8")), list_name) is not None
+        ):
             return path
     return homes[0]
 
@@ -313,7 +320,7 @@ def _wire(root: Path, feature: str, kind: str, wrote: Dict[Path, str]) -> None:
     """``from <feature>.<kind> import <LIST>`` in the app module and the list in
     ``APP``'s ``services=`` / ``jobs=``. Already there: nothing to do."""
     path, attr = _app_file(root)
-    src = path.read_text()
+    src = path.read_text(encoding="utf-8")
     module = _module_of(root, _feature_files(root, feature)[kind])
     list_name = {"routes": "SERVICES", "jobs": "JOBS"}[kind]
     keyword = {"routes": "services", "jobs": "jobs"}[kind]
@@ -385,28 +392,33 @@ def _turn_on_llm(root: Path, wrote: Dict[Path, str]) -> List[str]:
     openai extra in pyproject.toml. Returns what the user still runs."""
     said = []
     res = root / "resources.yaml"
-    text = res.read_text() if res.is_file() else ""
+    text = res.read_text(encoding="utf-8") if res.is_file() else ""
     if not re.search(rf"^llm:{KEY}:", text, re.M):
-        res.write_text(text.rstrip("\n") + "\n" + LLM_YAML)
-        wrote[res] = res.read_text()
+        res.write_text(text.rstrip("\n") + "\n" + LLM_YAML, encoding="utf-8")
+        wrote[res] = res.read_text(encoding="utf-8")
     env = root / ".env.example"
-    text = env.read_text() if env.is_file() else ""
+    text = env.read_text(encoding="utf-8") if env.is_file() else ""
     if not re.search(r"^LLM_API_KEY=", text, re.M):
-        env.write_text(text.rstrip("\n") + ("\n" if text else "") + LLM_ENV)
-        wrote[env] = env.read_text()
+        env.write_text(text.rstrip("\n") + ("\n" if text else "") + LLM_ENV, encoding="utf-8")
+        wrote[env] = env.read_text(encoding="utf-8")
     py = root / "pyproject.toml"
-    text = py.read_text() if py.is_file() else ""
+    text = py.read_text(encoding="utf-8") if py.is_file() else ""
     dep = re.search(r'"operonx(\[([^\]]*)\])?(?=[<>=~! ;"])', text)
     if dep and "openai" not in (dep.group(2) or ""):
         extras = sorted({*filter(None, (dep.group(2) or "").split(",")), "openai"})
-        py.write_text(text[: dep.start()] + f'"operonx[{",".join(extras)}]' + text[dep.end() :])
-        wrote[py] = py.read_text()
+        py.write_text(
+            text[: dep.start()] + f'"operonx[{",".join(extras)}]' + text[dep.end() :],
+            encoding="utf-8",
+        )
+        wrote[py] = py.read_text(encoding="utf-8")
         said.append("uv sync" if _toolchain(root) == "uv" else 'pip install -e ".[test]"')
     conftest = root / "tests" / "conftest.py"
-    text = conftest.read_text() if conftest.is_file() else ""
+    text = conftest.read_text(encoding="utf-8") if conftest.is_file() else ""
     if "api_type: fake" not in text:  # the tests never call a real model
         _write(conftest, (text.rstrip("\n") + "\n\n\n" if text else "") + FAKE_CONFTEST, wrote)
-    if not (root / ".env").is_file() or "LLM_API_KEY=" not in (root / ".env").read_text():
+    if not (root / ".env").is_file() or "LLM_API_KEY=" not in (root / ".env").read_text(
+        encoding="utf-8"
+    ):
         said.append("put LLM_API_KEY (and LLM_BASE_URL / LLM_MODEL) in .env")
     return said
 
@@ -474,7 +486,7 @@ def _add_step(root: Path, feature: str, name: str, inputs: List[str], llm: bool,
     files = _feature_files(root, feature)
     for part in ("ops", "graph"):
         if files[part].is_file() and {name, f"{name}_flow"} & _imported(
-            ast.parse(files[part].read_text())
+            ast.parse(files[part].read_text(encoding="utf-8"))
         ):
             raise AddError(f"{name} is already in {files[part].relative_to(root)}")
     _start(root, feature, files, wrote)
@@ -506,7 +518,7 @@ def _add_llm_graph(
 ) -> None:
     files = _feature_files(root, feature)
     if files["graph"].is_file() and f"{name}_flow" in _imported(
-        ast.parse(files["graph"].read_text())
+        ast.parse(files["graph"].read_text(encoding="utf-8"))
     ):
         raise AddError(f"{name}_flow is already in {files['graph'].relative_to(root)}")
     _start(root, feature, files, wrote)
@@ -548,7 +560,7 @@ def add_route(root, name, method, path, inputs, llm, feature) -> Dict[Path, str]
     if not path.startswith("/"):
         raise AddError(f"{path}: a path starts with /")
     config = root / "src" / "_shared" / "config.py"
-    if not (config.is_file() and re.search(r"^PORT\b", config.read_text(), re.M)):
+    if not (config.is_file() and re.search(r"^PORT\b", config.read_text(encoding="utf-8"), re.M)):
         raise AddError("no PORT in src/_shared/config.py: `operonx init . --http` adds serving")
     params = _PARAM.findall(path)
     feature = feature or next((s for s in path.split("/") if s and not s.startswith("{")), "")
@@ -588,7 +600,9 @@ def add_job(root, name, inputs, llm, feature, every=None, at=None) -> Dict[Path,
         # on the routes' port: a clock on its own port is a second listener
         # (a second server for `operonx serve`, and `APP.asgi()` refuses two)
         config = root / "src" / "_shared" / "config.py"
-        served = config.is_file() and re.search(r"^PORT\b", config.read_text(), re.M)
+        served = config.is_file() and re.search(
+            r"^PORT\b", config.read_text(encoding="utf-8"), re.M
+        )
         port = ", port=PORT" if served else ""
         clock = f'    schedule=schedule({"every" if every else "at"}="{every or at}"{port}),\n'
         imports.append(("operonx.app", "schedule"))
@@ -678,19 +692,20 @@ def add_page(root, name, data) -> Dict[Path, str]:
         (web / "pages" / f"{name}.js", PAGE_JS.format(title=title, name=name, data=data)),
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         wrote[path] = text
     api = web / "lib" / "api.js"
-    text = api.read_text() if api.is_file() else ""
+    text = api.read_text(encoding="utf-8") if api.is_file() else ""
     if "function get(" not in text:
         api.parent.mkdir(parents=True, exist_ok=True)
         api.write_text(
-            text.rstrip("\n") + ("\n" if text else "") + GET_JS.lstrip("\n" if not text else "")
+            text.rstrip("\n") + ("\n" if text else "") + GET_JS.lstrip("\n" if not text else ""),
+            encoding="utf-8",
         )
-        wrote[api] = api.read_text()
+        wrote[api] = api.read_text(encoding="utf-8")
     home = web / "index.html"
     if home.is_file():
-        text = home.read_text()
+        text = home.read_text(encoding="utf-8")
         link = f'<a href="/{name}/">{title}</a>'
         if link not in text:
             if "<nav>" in text:
@@ -699,7 +714,7 @@ def add_page(root, name, data) -> Dict[Path, str]:
                 text = re.sub(
                     r"(<main[^>]*>)", rf"<nav>\n    {link}\n  </nav>\n  \1", text, count=1
                 )
-            home.write_text(text)
+            home.write_text(text, encoding="utf-8")
             wrote[home] = text
     return wrote
 

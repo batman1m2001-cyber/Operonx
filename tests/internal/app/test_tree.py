@@ -194,6 +194,13 @@ def test_a_service_op_has_no_session_hooks():
         ServiceOp("s", http("POST", "/s"), graph=lambda: None, on_close=print)
 
 
+def test_a_clock_is_a_job_not_a_service():
+    from operonx.app import schedule
+
+    with pytest.raises(ManifestError, match="a clock is on a JobOp"):
+        ServiceOp("sweep", schedule(every="1h"), graph=lambda: None)
+
+
 def test_a_zone_takes_only_its_name_and_description(load):
     with pytest.raises(ManifestError, match="sets on_startup"):
         load(
