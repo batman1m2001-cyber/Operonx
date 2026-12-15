@@ -819,9 +819,88 @@ def _b7(ix: _Index) -> Iterator[Finding]:
                 )
 
 
+# ── B8: an agent's tools are blocks; a composite names what it stands on ──
+
+
+def _entries(root: Path) -> Dict[str, dict]:
+    """Every resources file entry, ``category:name`` → its fields."""
+    import yaml
+
+    out: Dict[str, dict] = {}
+    for path in sorted(root.rglob("resources*.y*ml")):
+        if any(p in SKIP_DIRS for p in path.relative_to(root).parts):
+            continue
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            continue
+        for key, value in raw.items() if isinstance(raw, dict) else ():
+            if ":" in str(key):
+                out.setdefault(str(key), value if isinstance(value, dict) else {})
+            elif isinstance(value, dict):
+                for name, entry in value.items():
+                    if isinstance(entry, dict):
+                        out.setdefault(f"{key}:{name}", entry)
+    return out
+
+
+def _b8(ix: _Index) -> Iterator[Finding]:
+    from operonx.core.kinds import KINDS
+
+    for path, _rel, _source, tree in ix.files:
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and _call_name(node) in ("Agent", "AgentOp")):
+                continue
+            tools = _kwargs(node).get("tools")
+            for t in getattr(tools, "elts", []):
+                bad = "a lambda" if isinstance(t, ast.Lambda) else None
+                if isinstance(t, ast.Name) and t.id in ix.plain:
+                    bad = f"{t.id}, a plain function"
+                if bad:
+                    yield Finding(
+                        "B8",
+                        path,
+                        t.lineno,
+                        f"the agent's tool {bad}: a tool is a block of a known kind, a flow, or "
+                        "a @tool",
+                        severity="warning",
+                    )
+    categories = {k.name: k.resource_category for k in KINDS}
+    composites = {
+        k.resource_category: (k.name, {categories[b] for b in k.built_on if categories.get(b)})
+        for k in KINDS
+        if k.tier == "composite" and k.resource_category and k.built_on
+    }
+    entries = _entries(ix.root)
+    for key, (path, line) in sorted(ix.resources.items()):
+        category = _current(key.split(":", 1)[0])
+        if category not in composites or category in ("agent", "auth"):
+            continue  # an agent is built in code; an auth resource names its api_type
+        kind, on = composites[category]
+        entry = entries.get(key, {})
+        stands = entry.get("on", entry.get(True))
+        if not isinstance(stands, str):
+            yield Finding(
+                "B8",
+                path,
+                line,
+                f"{key} names no on: a {kind} is built on one of {', '.join(sorted(on))}: "
+                f"on: <{'|'.join(sorted(on))}>:<name>",
+                severity="warning",
+            )
+        elif _current(stands.split(":", 1)[0]) not in on:
+            yield Finding(
+                "B8",
+                path,
+                line,
+                f"{key} stands on {stands}: a {kind} is built on {', '.join(sorted(on))}",
+                severity="warning",
+            )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7)
+_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7, _b8)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:

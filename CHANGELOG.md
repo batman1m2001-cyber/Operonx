@@ -247,6 +247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **B7** a primitive whose resource or binding is named for the role of a composite
     kind: an http: or queue: one for a notify, a cache: one for a session, a store: one
     for a memory. Decided by name only.
+  - **B8** an agent's tool that is a plain function or a lambda; a memory:, notify: or
+    guard: resource with no on:, or on: a category its kind is not built on.
 
 ### Changed
 

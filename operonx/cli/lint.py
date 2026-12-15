@@ -61,6 +61,7 @@ RULES = {
     "B5": "no node only forwards a constant or a None (warnings)",
     "B6": "a graph's shape does not depend on config or environment read in its body; build parameters its ExecOp passes are fine (warnings)",
     "B7": "a primitive used for a role that has a composite kind (a warning, by name: http for a notify, cache for a session, store for a memory)",
+    "B8": "an agent's tool is a block of a known kind, a flow, or a tool; a composite names what it is built on (warnings)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)

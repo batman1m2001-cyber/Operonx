@@ -405,3 +405,52 @@ def test_b7_a_primitive_named_for_a_composite_role_is_a_warning(tmp_path):
         ("io.py", 6, "CacheOp here reads as a session"),
     ]
     assert found[0].message.startswith("http:slack-alerts reads as a notify")
+
+
+# ── B8 ──────────────────────────────────────────────────────────────────────
+
+B8_RESOURCES = """
+store:main:
+  backend: sqlite
+memory:assistant:
+  on: store:main
+memory:loose:
+  backend: sqlite
+notify:ops:
+  on: store:main
+"""
+
+B8_CODE = """
+from operonx.core import op
+from operonx_agents import Agent, tool
+
+
+@op
+def lookup(order: str = "") -> dict:
+    return {"order": order}
+
+
+@tool
+def refund(order: str) -> str:
+    return order
+
+
+def helper(order: str) -> str:
+    return order
+
+
+good = Agent(name="good", tools=[lookup, refund])
+bad = Agent(name="bad", tools=[helper, lambda x: x])
+"""
+
+
+def test_b8_an_agent_tool_is_a_block_and_a_composite_names_what_it_stands_on(tmp_path):
+    found = _found(tmp_path, {"resources.yaml": B8_RESOURCES, "src/agent.py": B8_CODE}, "B8")
+    assert [(f.file.name, f.line, f.message.split(":")[0]) for f in found] == [
+        ("agent.py", 21, "the agent's tool helper, a plain function"),
+        ("agent.py", 21, "the agent's tool a lambda"),
+        ("resources.yaml", 6, "memory"),
+        ("resources.yaml", 8, "notify"),
+    ]
+    assert "memory:loose names no on" in found[2].message
+    assert "notify:ops stands on store:main: a notify is built on http, queue" in found[3].message
