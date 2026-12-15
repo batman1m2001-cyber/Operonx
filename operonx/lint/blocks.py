@@ -2,11 +2,19 @@
 (``docs/V2_BLOCKS_PLAN.md`` §2). Warnings in 2.0, so a 1.57 project still loads;
 ``operonx lint --strict`` makes them fail.
 
-They are decided from the project's source, as the other rules are: a project-wide
-index of its ops, graphs, functions and classes by name, and the keys its
-``resources*.yaml`` declare. The project is never imported, so what only the built
-graph knows (a kind set at run time, an op reached through a name the index cannot
-follow) is not seen: a rule says nothing rather than guess.
+Two sources of facts, one per question:
+
+* **The built graph, the IR** (:func:`lint_ir`, run by ``operonx lint --build``,
+  which imports the project): the facts about nodes. Every node's kind (B1), the
+  transforms and checks (B2), each block's resource (B3), a flow's doors and what
+  streams in it (B9), the hot blocks and the edges between them (B10). A finding is
+  placed by the node's ``source`` in the IR.
+* **The project's source** (:func:`lint_blocks`, run by every ``operonx lint``): what
+  only source shows. How a body is written: B2's I/O calls, a store operation that
+  runs its query as SQL (B3), B4's fan on an input, B5, B6. How a thing is spelled:
+  an op class's removed ``type`` (B1), a ``Store``/``Outside``/``Queue`` declaration
+  and its operations (B3), the names B7 reads a role in, an agent's tool list and a
+  composite's ``on:`` (B8). The project is never imported here.
 """
 
 from __future__ import annotations
@@ -15,11 +23,11 @@ import ast
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple, Union
 
 from operonx.lint.rules import SKIP_DIRS, Finding, _allowed, _is_script, _is_test_file
 
-__all__ = ["lint_blocks"]
+__all__ = ["lint_blocks", "lint_ir"]
 
 #: The decorators that make a function a block, and the kind each gives.
 _BLOCK_DECORATORS = {"op": "transform", "transform": "transform", "check": "check",
@@ -65,7 +73,6 @@ class _Block:
     path: Path
     fn: ast.AST
     kind: str
-    options: Dict[str, ast.AST]
     line: int
 
 
@@ -94,7 +101,7 @@ def _block_of(fn: ast.AST, path: Path) -> Optional[_Block]:
         door = _const(options.get("door"))
         if name == "op" and door in _DOOR_KINDS:
             kind = _DOOR_KINDS[door]  # type: ignore[index]
-        return _Block(fn.name, path, fn, kind, options, dec.lineno)  # type: ignore[attr-defined]
+        return _Block(fn.name, path, fn, kind, dec.lineno)  # type: ignore[attr-defined]
     return None
 
 
@@ -168,45 +175,9 @@ def _index(root: Path, files: Iterable[Path]) -> _Index:
 # ── B1: every op has a kind ─────────────────────────────────────────────────
 
 
-def _library_kinds() -> Dict[str, str]:
-    """The library's op classes by their name, each with its kind."""
-    from operonx.core.kinds import KINDS
-
-    return {c.name.rsplit(".", 1)[-1]: k.name for k in KINDS for c in k.classes}
-
-
-def _class_kind(ix: _Index, name: str, seen: Set[str]) -> Optional[str]:
-    """The kind a project op class has: its own ``kind_default``, else its base's;
-    ``""`` when it has none, ``None`` when the index cannot say."""
-    from operonx.core.kinds import KINDS
-
-    if name in seen:
-        return None
-    seen.add(name)
-    found = ix.classes.get(name)
-    if found is None:
-        if name == "BaseOp":
-            return ""
-        return _library_kinds().get(name)
-    _, cls = found
-    for stmt in cls.body:
-        targets = stmt.targets if isinstance(stmt, ast.Assign) else [getattr(stmt, "target", None)]
-        if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and any(
-            isinstance(t, ast.Name) and t.id == "kind_default" for t in targets
-        ):
-            value = _const(stmt.value)
-            return value if isinstance(value, str) and value in {k.name for k in KINDS} else ""
-    kinds = []
-    for base in cls.bases:
-        b = base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", "")
-        if b.endswith("Op"):
-            kinds.append(_class_kind(ix, b, seen))
-    if any(kinds):
-        return next(k for k in kinds if k)
-    return "" if kinds and all(k == "" for k in kinds) else None
-
-
 def _b1(ix: _Index) -> Iterator[Finding]:
+    """The source half: an op class that spells a removed op ``type``. Whether a
+    node has a kind is the IR's (:func:`_ir_b1`)."""
     from operonx.core.kinds import REMOVED_OP_TYPES
 
     for name, (path, cls) in ix.classes.items():
@@ -228,14 +199,6 @@ def _b1(ix: _Index) -> Iterator[Finding]:
                         "set kind_default to one of `operonx blocks`",
                         severity="warning",
                     )
-        if _class_kind(ix, name, set()) == "":
-            yield Finding(
-                "B1",
-                path,
-                cls.lineno,
-                f"{name} has no kind: set kind_default to one of the kinds `operonx blocks` lists",
-                severity="warning",
-            )
 
 
 # ── B2: a transform or a check does no I/O ──────────────────────────────────
@@ -334,26 +297,6 @@ def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str,
     return None
 
 
-def _b2(ix: _Index) -> Iterator[Finding]:
-    imports: Dict[Path, Dict[str, str]] = {}
-    for block in ix.blocks.values():
-        if block.kind not in ("transform", "check"):
-            continue
-        got = _first_io(ix, block.fn, block.path, imports, {block.name})
-        if got is None:
-            continue
-        path, line, what, chain = got
-        through = f" through {', then '.join(f'{c}()' for c in chain)}" if chain else ""
-        yield Finding(
-            "B2",
-            block.path,
-            block.line if chain else line,
-            f"{block.name} is a {block.kind} and {what}{through}: a {block.kind} does no I/O; "
-            "do it in a block of its kind (a store operation, an http or fetch block, a session)",
-            severity="warning",
-        )
-
-
 # ── B3: an I/O block names a declared resource of its kind's category ──────
 
 #: The declarations that name a resource, and the category each takes.
@@ -431,41 +374,44 @@ def _operations(
                     yield f.value.id, f.attr, path, node
 
 
+def _b3_resource(
+    ix: _Index, name: str, kind: str, category: str, key: object, path: Path, line: int
+) -> Iterator[Finding]:
+    """*name* (a block's class, or a declaration) names *key*: of its category, declared."""
+    if not isinstance(key, str) or ":" not in key:
+        return  # none, or a parameter of the graph
+    given = _current(key.split(":", 1)[0])
+    if given != category:
+        yield Finding(
+            "B3",
+            path,
+            line,
+            f"{name}(resource={key!r}): a {kind} block takes a {category}: resource, "
+            f"not a {given}: one",
+            severity="warning",
+        )
+    elif ix.has_resources and category not in _GIVEN and not _declared(ix, key):
+        yield Finding(
+            "B3",
+            path,
+            line,
+            f"{name}(resource={key!r}): no resources file declares {key}: declare it, "
+            "so the block's resource is known before it runs",
+            severity="warning",
+        )
+
+
 def _b3(ix: _Index) -> Iterator[Finding]:
-    classes = _categories_of_classes()
+    """The source half: the ``Store``/``Outside``/``Queue`` declarations and a store's
+    operations as written. A block's own resource is the IR's (:func:`_ir_b3`)."""
     for path, _rel, _source, tree in ix.files:
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
+            if not isinstance(node, ast.Call) or _call_name(node) not in _DECLARED:
                 continue
             name = _call_name(node)
-            if name in classes:
-                kind, category = classes[name]
-            elif name in _DECLARED:
-                kind, category = _DECLARED[name], _DECLARED[name]
-            else:
-                continue
+            kind = _DECLARED[name]
             key = _const(_kwargs(node).get("resource"))
-            if not isinstance(key, str) or ":" not in key:
-                continue  # none, or a parameter of the graph: the built graph knows
-            given = _current(key.split(":", 1)[0])
-            if given != category:
-                yield Finding(
-                    "B3",
-                    path,
-                    node.lineno,
-                    f"{name}(resource={key!r}): a {kind} block takes a {category}: resource, "
-                    f"not a {given}: one",
-                    severity="warning",
-                )
-            elif ix.has_resources and category not in _GIVEN and not _declared(ix, key):
-                yield Finding(
-                    "B3",
-                    path,
-                    node.lineno,
-                    f"{name}(resource={key!r}): no resources file declares {key}: declare it, "
-                    "so the block's resource is known before it runs",
-                    severity="warning",
-                )
+            yield from _b3_resource(ix, name, kind, kind, key, path, node.lineno)
     stores = _stores(ix)
     marked: Dict[str, int] = {}
     queries: Dict[str, int] = {}
@@ -902,154 +848,251 @@ def _b8(ix: _Index) -> Iterator[Finding]:
             )
 
 
-# ── B9: doors (V2_BLOCK_CONTRACTS.md §2.0) ──────────────────────────────────
+# ── the rules that read the built graph (the IR) ────────────────────────────
 
-_LIBRARY_DOORS = {"ingress": "trigger", "egress": "reply", "EmitOp": "reply"}
-
-
-def _streams(fn: ast.AST) -> bool:
-    return any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
+_Function = Union[ast.FunctionDef, ast.AsyncFunctionDef]
 
 
-def _doors_of(ix: _Index, name: str, seen: Set[str]) -> Tuple[List[Tuple[str, Path, int]], bool]:
-    """A graph's door nodes at any depth, (kind, file, line), and whether anything in it streams."""
-    path, fn = ix.graphs[name]
-    doors: List[Tuple[str, Path, int]] = []
-    streams = False
-    for n in ast.walk(fn):
-        if not isinstance(n, ast.Call):
+class _Built:
+    """The project's IR, and the project files its nodes' ``source`` points into."""
+
+    def __init__(self, ir: dict, ix: _Index, src: Sequence[str]) -> None:
+        self.ir = ir
+        self.ix = ix
+        self.files = {p.resolve(): (p, tree) for p, _rel, _source, tree in ix.files}
+        # `defined_at` is relative to the project, `wired_at` to the import root of its module
+        self.bases = {"defined_at": [ix.root], "wired_at": [ix.root / s for s in src or (".",)]}
+
+    def _file(self, rel: str, which: str) -> Optional[Tuple[Path, ast.Module]]:
+        for base in self.bases[which]:
+            found = self.files.get((base / rel).resolve())
+            if found is not None:
+                return found
+        return None
+
+    def at(self, node: dict, which: str) -> Optional[Tuple[Path, int]]:
+        """The project file and line of a node's ``defined_at`` or ``wired_at``."""
+        where = (node.get("source") or {}).get(which) or {}
+        rel, line = where.get("file"), where.get("line")
+        found = self._file(rel, which) if isinstance(rel, str) and isinstance(line, int) else None
+        return (found[0], line) if found is not None else None
+
+    def function(self, path: Path, line: int) -> Optional[_Function]:
+        """The function defined at *line* of *path* (its first decorator's line)."""
+        for n in ast.walk(self.files[path.resolve()][1]):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and line in (
+                n.lineno,
+                n.decorator_list[0].lineno if n.decorator_list else n.lineno,
+            ):
+                return n
+        return None
+
+    def graph_at(self, graph: dict) -> Optional[Tuple[Path, int]]:
+        """The file and ``def`` line of the ``@graph`` a flow of the IR is (its ``entry``)."""
+        module, _, name = str(graph.get("entry") or "").rpartition(":")
+        found = self._file(module.replace(".", "/") + ".py", "wired_at") if module else None
+        for n in found[1].body if found is not None else ():
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name:
+                return found[0], n.lineno  # type: ignore[index]
+        return None
+
+
+def _flow_name(graph: dict) -> str:
+    """A flow of the IR by its ``@graph`` function's name, as the source names it."""
+    entry = str(graph.get("entry") or "")
+    return entry.rpartition(":")[2] if ":" in entry else str(graph.get("name"))
+
+
+def _levels(graph: dict, name: str) -> Iterator[Tuple[str, dict]]:
+    """*graph* and every graph its nodes hold, each with the name of the ``@graph`` that
+    built it; a ``with GraphOp(...)`` block goes by the name of the graph it is written in."""
+    yield name, graph
+    for node in graph.get("nodes") or []:
+        held = node.get("graph")
+        if isinstance(held, dict):
+            source = held.get("source")
+            yield from _levels(held, source.rpartition(":")[2] if isinstance(source, str) else name)
+
+
+def _nodes(built: _Built) -> Iterator[dict]:
+    """Every node of every flow, at any depth."""
+    for graph in built.ir.get("graphs") or []:
+        for _name, level in _levels(graph, _flow_name(graph)):
+            yield from level.get("nodes") or []
+
+
+def _ir_b1(built: _Built) -> Iterator[Finding]:
+    """B1: a node with no kind, placed at its op class."""
+    from operonx.core.kinds import KINDS
+
+    kinds = {k.name for k in KINDS}
+    seen: Set[str] = set()
+    for node in _nodes(built):
+        name = str(node.get("kind"))
+        if node.get("block_kind") in kinds or name in seen:
             continue
-        callee = _call_name(n)
-        if any(k.arg == "stream" and _const(k.value) is True for k in n.keywords):
-            streams = True
-        if callee in _LIBRARY_DOORS:
-            doors.append((_LIBRARY_DOORS[callee], path, n.lineno))
-            streams = streams or callee == "EmitOp"
-        elif callee in ix.blocks:
-            block = ix.blocks[callee]
-            if block.kind in ("trigger", "reply"):
-                doors.append((block.kind, path, n.lineno))
-            if _const(block.options.get("transient")) is True or _streams(block.fn):
-                streams = True
-        elif callee in ix.graphs and callee not in seen:
-            seen.add(callee)
-            more, s = _doors_of(ix, callee, seen)
-            doors += more
-            streams = streams or s
-    return doors, streams
+        where = built.at(node, "defined_at")
+        if where is None:
+            continue  # a class of the library's, or one outside the project
+        seen.add(name)
+        yield Finding(
+            "B1",
+            *where,
+            f"{name} has no kind: set kind_default to one of the kinds `operonx blocks` lists",
+            severity="warning",
+        )
 
 
-def _b9(ix: _Index) -> Iterator[Finding]:
-    called = {
-        n.func.id
-        for _path, fn in ix.graphs.values()
-        for n in ast.walk(fn)
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-    }
-    for name, (path, fn) in ix.graphs.items():
-        if name in called:
-            continue  # a part of a flow: judged with the flow
-        doors, streams = _doors_of(ix, name, {name})
-        kinds = {d[0] for d in doors}
+def _ir_b2(built: _Built) -> Iterator[Finding]:
+    """B2: the transforms and checks are the IR's; the I/O their bodies do is read in source."""
+    imports: Dict[Path, Dict[str, str]] = {}
+    seen: Set[Tuple[Path, int]] = set()
+    for node in _nodes(built):
+        kind = node.get("block_kind")
+        where = built.at(node, "defined_at") if kind in ("transform", "check") else None
+        if where is None or where in seen:
+            continue
+        seen.add(where)
+        path, at = where
+        fn = built.function(path, at)
+        got = _first_io(built.ix, fn, path, imports, {fn.name}) if fn is not None else None
+        if fn is None or got is None:
+            continue
+        _path, line, what, chain = got
+        through = f" through {', then '.join(f'{c}()' for c in chain)}" if chain else ""
+        yield Finding(
+            "B2",
+            path,
+            at if chain else line,
+            f"{fn.name} is a {kind} and {what}{through}: a {kind} does no I/O; "
+            "do it in a block of its kind (a store operation, an http or fetch block, a session)",
+            severity="warning",
+        )
+
+
+def _ir_b3(built: _Built) -> Iterator[Finding]:
+    """B3: each I/O block's resource, as the built graph holds it."""
+    classes = _categories_of_classes()
+    for node in _nodes(built):
+        name, key, agent = str(node.get("kind")), node.get("resource"), node.get("agent")
+        if name not in classes or (isinstance(agent, dict) and key == agent.get("model")):
+            continue  # an agent with no resource of its own is drawn with its model's
+        where = built.at(node, "wired_at")
+        if where is not None:
+            kind, category = classes[name]
+            yield from _b3_resource(built.ix, name, kind, category, key, *where)
+
+
+def _ir_b9(built: _Built) -> Iterator[Finding]:
+    """B9: a flow's doors at any depth, and whether anything in it streams."""
+    for graph in built.ir.get("graphs") or []:
+        name = _flow_name(graph)
+        nodes = [n for _name, level in _levels(graph, name) for n in level.get("nodes") or []]
+        doors = [n for n in nodes if n.get("block_kind") in ("trigger", "reply")]
+        kinds = {n["block_kind"] for n in doors}
+        streams = any(
+            n.get("is_gen") or n.get("transient") or n.get("kind") == "EmitOp" for n in nodes
+        )
         if "trigger" in kinds and "reply" not in kinds:
-            yield Finding(
-                "B9",
-                path,
-                fn.lineno,  # type: ignore[attr-defined]
-                f"{name} takes items in through a trigger and has no reply: a stream flow "
-                "has one reply for each kind of answer",
-                severity="warning",
-            )
-        elif kinds == {"reply"} and not streams:
-            for _kind, where, line in doors:
+            where = built.graph_at(graph)
+            if where is not None:
                 yield Finding(
                     "B9",
-                    where,
-                    line,
-                    f"{name} is one-shot (one input, one answer) and has a reply door: a "
-                    "one-shot flow has no door node; its outputs are the answer",
+                    *where,
+                    f"{name} takes items in through a trigger and has no reply: a stream flow "
+                    "has one reply for each kind of answer",
                     severity="warning",
                 )
-
-
-# ── B10: nothing between two hot blocks (V2_BLOCK_CONTRACTS.md §1.8) ────────
-
-
-def _hot_nodes(ix: _Index, fn: ast.AST) -> Tuple[Set[str], Dict[str, int]]:
-    """The names a graph binds to a hot block (``transient=True``; the library's
-    ``ingress``), and the line each name is bound on."""
-    hot: Set[str] = set()
-    lines: Dict[str, int] = {}
-    for n in ast.walk(fn):
-        if not (isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)):
-            continue
-        callee = _call_name(n.value)
-        block = ix.blocks.get(callee)
-        is_hot = (
-            callee == "ingress"
-            or _const(_kwargs(n.value).get("transient")) is True
-            or (block is not None and _const(block.options.get("transient")) is True)
-        )
-        for t in n.targets:
-            if isinstance(t, ast.Name):
-                lines.setdefault(t.id, n.lineno)
-                if is_hot:
-                    hot.add(t.id)
-    return hot, lines
-
-
-def _b10(ix: _Index) -> Iterator[Finding]:
-    for name, (path, fn) in ix.graphs.items():
-        hot, lines = _hot_nodes(ix, fn)
-        if len(hot) < 2:
-            continue
-        edges = _edges(fn)
-        succ: Dict[str, Set[str]] = {}
-        for a, b in edges:
-            succ.setdefault(a, set()).add(b)
-
-        def cold_reach(start: str) -> Set[str]:
-            """The cold nodes reached from *start* through cold nodes only."""
-            seen: Set[str] = set()
-            todo = [b for b in succ.get(start, ()) if b not in hot]
-            while todo:
-                here = todo.pop()
-                if here in seen or here in ("START", "END"):
-                    continue
-                seen.add(here)
-                todo += [b for b in succ.get(here, ()) if b not in hot]
-            return seen
-
-        flagged: Set[str] = set()
-        for a in sorted(hot):
-            for b in sorted(cold_reach(a)):
-                if b in flagged or b not in lines:
-                    continue
-                if any(c in hot for c in succ.get(b, ())) or any(
-                    c in hot for x in cold_reach(b) for c in succ.get(x, ())
-                ):
-                    flagged.add(b)
+        elif kinds == {"reply"} and not streams:
+            for door in doors:
+                where = built.at(door, "wired_at")
+                if where is not None:
                     yield Finding(
-                        "B10",
-                        path,
-                        lines[b],
-                        f"{b} sits between hot blocks in {name} (after {a}): nothing is put "
-                        "between two hot blocks; do its work inside one of them",
+                        "B9",
+                        *where,
+                        f"{name} is one-shot (one input, one answer) and has a reply door: a "
+                        "one-shot flow has no door node; its outputs are the answer",
                         severity="warning",
                     )
 
 
+def _ir_b10(built: _Built) -> Iterator[Finding]:
+    """B10: on each graph, a node an edge from a hot block (``transient=True``; the
+    library's ingress) reaches before another hot block."""
+    for graph in built.ir.get("graphs") or []:
+        for name, level in _levels(graph, _flow_name(graph)):
+            nodes = level.get("nodes") or []
+            hot = {n["name"] for n in nodes if n.get("transient")}
+            if len(hot) < 2:
+                continue
+            where = {n["name"]: built.at(n, "wired_at") for n in nodes}
+            edges = {(e["from"], e["to"]) for e in level.get("edges") or []}
+            edges |= {("START", n) for n in level.get("entries") or []}
+            edges |= {(n, "END") for n in level.get("exits") or []}
+            succ: Dict[str, Set[str]] = {}
+            for a, b in edges:
+                succ.setdefault(a, set()).add(b)
+
+            def cold_reach(start: str) -> Set[str]:
+                """The cold nodes reached from *start* through cold nodes only."""
+                seen: Set[str] = set()
+                todo = [b for b in succ.get(start, ()) if b not in hot]
+                while todo:
+                    here = todo.pop()
+                    if here in seen or here in ("START", "END"):
+                        continue
+                    seen.add(here)
+                    todo += [b for b in succ.get(here, ()) if b not in hot]
+                return seen
+
+            flagged: Set[str] = set()
+            for a in sorted(hot):
+                for b in sorted(cold_reach(a)):
+                    if b in flagged or where.get(b) is None:
+                        continue
+                    if any(c in hot for c in succ.get(b, ())) or any(
+                        c in hot for x in cold_reach(b) for c in succ.get(x, ())
+                    ):
+                        flagged.add(b)
+                        yield Finding(
+                            "B10",
+                            *where[b],  # type: ignore[misc]
+                            f"{b} sits between hot blocks in {name} (after {a}): nothing is put "
+                            "between two hot blocks; do its work inside one of them",
+                            severity="warning",
+                        )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3, _b4, _b5, _b6, _b7, _b8, _b9, _b10)
+_RULES = (_b1, _b3, _b4, _b5, _b6, _b7, _b8)
+_IR_RULES = (_ir_b1, _ir_b2, _ir_b3, _ir_b9, _ir_b10)
+
+
+def _unless_allowed(ix: _Index, found: List[Finding]) -> List[Finding]:
+    """*found*, less what an ``# operonx: allow`` comment opts out of on its line."""
+    allow = {path: _allowed(source) for path, _rel, source, _tree in ix.files}
+    return [f for f in found if f.rule not in allow.get(f.file, {}).get(f.line, ())]
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:
-    """The B rules for the project at *root*, over its Python *files*."""
+    """The B rules decided from source, for the project at *root*, over its Python *files*."""
     ix = _index(Path(root), files)
     found: List[Finding] = []
     for rule in _RULES:
         found.extend(rule(ix))
-    sources = {path: source for path, _rel, source, _tree in ix.files}
-    allow = {path: _allowed(source) for path, source in sources.items()}
-    return [f for f in found if f.rule not in allow.get(f.file, {}).get(f.line, ())]
+    return _unless_allowed(ix, found)
+
+
+def lint_ir(
+    ir: dict, root: Path, files: Iterable[Path], src: Sequence[str] = (".",)
+) -> List[Finding]:
+    """The B rules decided from the built graph: *ir* is the project's IR
+    (:func:`operonx.ir.extract.extract_project`), *files* its Python files and *src* its
+    import roots (``[project] src``), which a node's ``wired_at`` is relative to."""
+    ix = _index(Path(root), files)
+    built = _Built(ir, ix, src)
+    found: List[Finding] = []
+    for rule in _IR_RULES:
+        found.extend(sorted(set(rule(built)), key=lambda f: (str(f.file), f.line, f.message)))
+    return _unless_allowed(ix, found)

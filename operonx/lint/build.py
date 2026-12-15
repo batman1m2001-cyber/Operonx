@@ -10,6 +10,9 @@ The network is blocked outright rather than timed: a build that reaches the
 network on a fast connection looks cheap and is not. Blocking names the
 address, so the offending call is findable. Slowness is reported, never
 failed: a threshold that fails a build on a loaded CI box is a flaky test.
+
+The same import gives the B rules about nodes their facts: :func:`lint_built`
+extracts the project's IR and checks it (:mod:`operonx.lint.blocks`).
 """
 
 from __future__ import annotations
@@ -26,8 +29,16 @@ from typing import Any, Iterator, List, Optional, Tuple
 
 # what a name `.env.example` lists with no value, and the environment lacks, holds while building
 from operonx.app.declare import PLACEHOLDER
+from operonx.lint.rules import Finding
 
-__all__ = ["BuildReport", "NetworkAttempt", "SLOW_BUILD_SECONDS", "check_build", "no_network"]
+__all__ = [
+    "BuildReport",
+    "NetworkAttempt",
+    "SLOW_BUILD_SECONDS",
+    "check_build",
+    "lint_built",
+    "no_network",
+]
 
 SLOW_BUILD_SECONDS = 1.0
 
@@ -174,6 +185,29 @@ def check_build(root: Path) -> List[BuildReport]:
         sys.path.insert(0, str(root))
     with _env_contract(root):
         return _build_all(Application, root)
+
+
+def lint_built(root: Path) -> List[Finding]:
+    """The B rules that read the built graph (:func:`operonx.lint.blocks.lint_ir`): the
+    project at *root* extracted to its IR with the network blocked, as
+    :func:`check_build` builds it. Imports the project, so it runs where
+    ``check_build`` does. A project that does not extract gives none: C1 says why."""
+    from operonx.ir.extract import extract_project
+    from operonx.ir.manifest import Manifest
+    from operonx.lint.blocks import lint_ir
+    from operonx.lint.rules import python_files
+
+    root = Path(root).resolve()
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    with _env_contract(root):
+        try:
+            with no_network([]):
+                manifest = Manifest.load(root)
+                ir = extract_project(manifest)
+        except Exception:  # noqa: BLE001 — any project failure is C1's finding
+            return []
+    return lint_ir(ir, root, list(python_files(root)), manifest.src)
 
 
 def _build_all(Application: Any, root: Path) -> List[BuildReport]:

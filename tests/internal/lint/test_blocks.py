@@ -1,15 +1,25 @@
 """The B rules: a project's blocks against operonx 2's three rules
 (``V2_BLOCKS_PLAN.md`` §2). Each rule has a project that keeps it and one that
-breaks it; all are warnings, and ``operonx lint --strict`` fails on them."""
+breaks it; all are warnings, and ``operonx lint --strict`` fails on them.
+
+The rules about nodes read the built graph, the IR (``operonx lint --build``): their
+projects import, and an ``@operon`` serves each of their graphs. The others read
+source (``operonx lint``)."""
 
 from __future__ import annotations
 
+import re
+import sys
 import textwrap
+import uuid
 from pathlib import Path
 
 import pytest
 
 from operonx.cli import lint as lint_cli
+from operonx.ir.extract import extract_project
+from operonx.ir.manifest import Manifest
+from operonx.lint.build import lint_built
 from operonx.lint.rules import lint_path
 
 pytestmark = pytest.mark.unit
@@ -28,46 +38,149 @@ def _found(tmp_path: Path, files: dict, rule: str) -> list:
     return [f for f in lint_path(_project(tmp_path, files)) if f.rule == rule]
 
 
+def _line(source: str, text: str) -> int:
+    """The line of *source*'s first line holding *text*, as a finding numbers it."""
+    lines = textwrap.dedent(source).splitlines()
+    return next(i for i, line in enumerate(lines, 1) if text in line)
+
+
+@pytest.fixture
+def built(monkeypatch):
+    """A project that imports: *source* as one module under ``src/``, by a name no other
+    test has imported, and an ``@operon`` in ``app/`` that serves each of its graphs (or
+    *entries*)."""
+    modules = []
+
+    def project(where: Path, source: str, resources: str = "", entries=None) -> Path:
+        module = f"blocks_{uuid.uuid4().hex[:8]}"
+        text = textwrap.dedent(source)
+        names = (
+            re.findall(r"^@graph\ndef (\w+)\(", text, flags=re.M) if entries is None else entries
+        )
+        served = "".join(f'    ServiceOp("{n}", http("POST", "/{n}"), graph={n})\n' for n in names)
+        app = (
+            f"from operonx.app import ServiceOp, http, operon\n\nfrom {module} import "
+            f"{', '.join(names)}\n\n\n@operon\ndef shop():\n{served}"
+        )
+        files = {
+            f"src/{module}.py": text,
+            f"app/{module}_app.py": app,
+            "operonx.toml": f'[project]\nname = "shop"\nsrc = ["src", "app"]\n'
+            f'app = "{module}_app:shop"\n',
+        }
+        if resources:
+            files["resources.yaml"] = textwrap.dedent(resources)
+        root = where / "shop"
+        for rel, body in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(body, encoding="utf-8")
+        monkeypatch.syspath_prepend(str(root.resolve()))
+        for folder in ("src", "app"):
+            monkeypatch.syspath_prepend(str((root / folder).resolve()))
+        modules.extend([module, f"{module}_app"])
+        return root
+
+    yield project
+    for module in modules:
+        sys.modules.pop(module, None)
+
+
+def _found_built(built, where: Path, source: str, rule: str, **kwargs) -> list:
+    root = built(where, source, **kwargs)
+    extract_project(Manifest.load(root))  # raises if it has no IR, where lint_built is silent
+    return [f for f in lint_built(root) if f.rule == rule]
+
+
 # ── B1 ──────────────────────────────────────────────────────────────────────
 
 B1_GOOD = """
+from operonx.core import END, START, graph
 from operonx.core.ops.base import BaseOp
 from operonx.providers.ops import LLMOp
 
 
 class Lookup(BaseOp):
+    type = "code"
     kind_default = "fetch"
+
+    def _process(self, **kw):
+        return {}
 
 
 class Shout(LLMOp):
     pass
+
+
+@graph
+def flow():
+    a = Lookup()
+    b = Shout.of(resource="llm:main")
+    START >> a >> b >> END
 """
 
 B1_BAD = """
+from operonx.core import END, START, graph
 from operonx.core.ops.base import BaseOp
 
 
 class Lookup(BaseOp):
-    pass
+    type = "code"
+
+    def _process(self, **kw):
+        return {}
 
 
 class Typed(BaseOp):
+    type = "code"
     kind_default = "lambda"
+
+    def _process(self, **kw):
+        return {}
+
+
+@graph
+def flow():
+    a = Lookup()
+    b = Typed()
+    c = Lookup()
+    START >> a >> b >> c >> END
+"""
+
+B1_REMOVED = """
+from operonx.core.ops.base import BaseOp
+
+
+class Old(BaseOp):
+    type = "lambda"
+    kind_default = "transform"
 """
 
 
-def test_b1_an_op_class_with_a_kind_passes_and_one_without_is_flagged(tmp_path):
-    assert _found(tmp_path / "a", {"src/ops.py": B1_GOOD}, "B1") == []
-    found = _found(tmp_path / "b", {"src/ops.py": B1_BAD}, "B1")
-    assert [(f.line, f.severity) for f in found] == [(5, "warning"), (9, "warning")]
-    assert "Lookup has no kind" in found[0].message
+def test_b1_an_op_class_with_a_kind_passes_and_one_without_is_flagged(tmp_path, built):
+    assert _found_built(built, tmp_path / "a", B1_GOOD, "B1") == []
+    found = _found_built(built, tmp_path / "b", B1_BAD, "B1")
+    lines = [_line(B1_BAD, "class Lookup"), _line(B1_BAD, "class Typed")]
+    assert [(f.line, f.severity) for f in found] == [(lines[0], "warning"), (lines[1], "warning")]
+    assert "Lookup has no kind" in found[0].message  # once, though two nodes are Lookups
 
 
-def test_the_b_rules_are_warnings_and_strict_makes_them_fail(tmp_path, capsys):
-    root = _project(tmp_path, {"src/ops.py": B1_BAD})
+def test_b1_a_removed_op_type_is_read_where_it_is_written(tmp_path):
+    found = _found(tmp_path, {"src/ops.py": B1_REMOVED}, "B1")
+    assert [f.line for f in found] == [_line(B1_REMOVED, 'type = "lambda"')]
+    assert "the op type 'lambda' has no kind in operonx 2" in found[0].message
+
+
+def test_the_b_rules_are_warnings_and_strict_makes_them_fail(tmp_path, built, capsys):
+    root = _project(tmp_path / "a", {"src/flow.py": B5_GRAPH})
     assert lint_cli.main([str(root), "--no-manifest"]) == 0
-    assert "[B1] (warning)" in capsys.readouterr().out
+    assert "[B5] (warning)" in capsys.readouterr().out
     assert lint_cli.main([str(root), "--no-manifest", "--strict"]) == 1
+    root = built(tmp_path / "b", B1_BAD)  # a rule of the built graph: with --build
+    assert lint_cli.main([str(root), "--no-manifest"]) == 0
+    assert "[B1]" not in capsys.readouterr().out
+    assert lint_cli.main([str(root), "--no-manifest", "--build"]) == 0
+    assert "[B1] (warning)" in capsys.readouterr().out
+    assert lint_cli.main([str(root), "--no-manifest", "--build", "--strict"]) == 1
 
 
 # ── B2 ──────────────────────────────────────────────────────────────────────
@@ -75,7 +188,7 @@ def test_the_b_rules_are_warnings_and_strict_makes_them_fail(tmp_path, capsys):
 B2_GOOD = """
 import random
 
-from operonx.core import check, op, transform
+from operonx.core import END, START, check, graph, op, transform
 
 
 @transform
@@ -92,6 +205,14 @@ def long_enough(n: int = 0) -> bool:
 def pick(items: list = (), seed: int = 0) -> dict:
     random.seed(seed)
     return {"one": random.choice(items)}
+
+
+@graph
+def flow(text: str = ""):
+    w = words(text=text)
+    c = long_enough(n=w["n"])
+    p = pick(seed=1)
+    START >> w >> c >> p >> END
 """
 
 B2_BAD = """
@@ -99,7 +220,7 @@ import time
 
 import httpx
 
-from operonx.core import check, op, transform
+from operonx.core import END, START, check, graph, op, transform
 
 
 def _load(path):
@@ -125,16 +246,25 @@ def price(sku: str = "") -> dict:
 @op(door="egress")
 def send(item=None) -> dict:
     return {"sent": httpx.post("https://x", json=item).status_code}
+
+
+@graph
+def flow(path: str = ""):
+    w = words(path=path)
+    f = fresh(at=0.0)
+    p = price(sku=path)
+    s = send(item=p["price"])
+    START >> w >> f >> p >> s >> END
 """
 
 
-def test_b2_a_transform_or_a_check_doing_io_is_flagged_even_through_a_helper(tmp_path):
-    assert _found(tmp_path / "a", {"src/ops.py": B2_GOOD}, "B2") == []
-    found = _found(tmp_path / "b", {"src/ops.py": B2_BAD}, "B2")
+def test_b2_a_transform_or_a_check_doing_io_is_flagged_even_through_a_helper(tmp_path, built):
+    assert _found_built(built, tmp_path / "a", B2_GOOD, "B2") == []
+    found = _found_built(built, tmp_path / "b", B2_BAD, "B2")
     assert [(f.line, f.message.split(":")[0]) for f in found] == [
-        (14, "words is a transform and opens a file through _load()"),
-        (21, "fresh is a check and reads the clock (time.time())"),
-        (26, "price is a transform and calls httpx.get() (the network)"),
+        (_line(B2_BAD, "@transform"), "words is a transform and opens a file through _load()"),
+        (_line(B2_BAD, "time.time()"), "fresh is a check and reads the clock (time.time())"),
+        (_line(B2_BAD, "httpx.get"), "price is a transform and calls httpx.get() (the network)"),
     ]  # the door may do its I/O
 
 
@@ -197,7 +327,30 @@ def ask(q: str = ""):
 """
 
 
-def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path):
+B3_BLOCKS = """
+from operonx.app.jobs import RunsOp
+from operonx.core import END, START, graph
+from operonx.providers.ops import EmbeddingOp, LLMOp
+
+
+@graph
+def ask(q: str = "", model: str = "llm:main"):
+    a = LLMOp.of(resource="llm:main")
+    b = LLMOp.of(resource=model)
+    c = EmbeddingOp(resource="embed:bge")
+    r = RunsOp.of(resource="runs:score")
+    START >> a >> b >> c >> r >> END
+
+
+@graph
+def wrong(q: str = ""):
+    a = LLMOp.of(resource="llm:other")
+    b = LLMOp.of(resource="embed:bge")
+    START >> a >> b >> END
+"""
+
+
+def test_b3_a_store_and_its_operations_are_read_as_written(tmp_path):
     good = {"resources.yaml": B3_RESOURCES, "src/ops.py": B3_GOOD}
     assert _found(tmp_path / "a", good, "B3") == []
     found = _found(tmp_path / "b", {"resources.yaml": B3_RESOURCES, "src/ops.py": B3_BAD}, "B3")
@@ -205,22 +358,19 @@ def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path):
         (6, "the store ledger has 2 operation(s) and names no resource"),
         (10, "find runs its query as SQL text"),
         (15, "ledger has a second open query read (balance)"),
-        (21, "LLMOp(resource='llm"),
-        (22, "LLMOp(resource='embed"),
+    ]  # its LLMOps are blocks: the built graph judges them
+
+
+def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path, built):
+    """A job record (``runs:``) is a resource the project gives itself; a ``RunsOp`` on
+    another category is refused when the graph is built (C1)."""
+    found = _found_built(built, tmp_path, B3_BLOCKS, "B3", resources=B3_RESOURCES)
+    assert [(f.line, f.message.split(":")[0]) for f in found] == [
+        (_line(B3_BLOCKS, 'resource="llm:other"'), "LLMOp(resource='llm"),
+        (_line(B3_BLOCKS, 'b = LLMOp.of(resource="embed'), "LLMOp(resource='embed"),
     ]
-    assert "no resources file declares llm:other" in found[-2].message or any(
-        "no resources file declares llm:other" in f.message for f in found
-    )
-
-
-def test_b3_a_job_record_is_a_runs_resource_the_project_gives(tmp_path):
-    src = (
-        "from operonx.app.jobs import RunsOp\n"
-        "read = RunsOp.of(resource='runs:score')\n"
-        "wrong = RunsOp.of(resource='store:score')\n"
-    )
-    found = _found(tmp_path, {"resources.yaml": B3_RESOURCES, "src/ops.py": src}, "B3")
-    assert [(f.line, "not a store: one" in f.message) for f in found] == [(3, True)]
+    assert "no resources file declares llm:other" in found[0].message
+    assert "a llm block takes a llm: resource, not a embed: one" in found[1].message
 
 
 # ── B4 ──────────────────────────────────────────────────────────────────────
@@ -515,11 +665,11 @@ def deaf_call():
 """
 
 
-def test_b9_a_one_shot_flow_has_no_door_and_a_stream_flow_replies(tmp_path):
-    found = _found(tmp_path, {"src/flows.py": B9_FLOWS}, "B9")
+def test_b9_a_one_shot_flow_has_no_door_and_a_stream_flow_replies(tmp_path, built):
+    found = _found_built(built, tmp_path, B9_FLOWS, "B9")
     assert [(f.line, f.message.split(" ")[0]) for f in found] == [
-        (21, "one_shot_with_a_door"),
-        (41, "deaf_call"),
+        (_line(B9_FLOWS, 'out = egress(item=s["item"])'), "one_shot_with_a_door"),
+        (_line(B9_FLOWS, "def deaf_call"), "deaf_call"),
     ]
     assert "no reply" in found[1].message
 
@@ -569,8 +719,20 @@ def with_a_node_between():
 """
 
 
-def test_b10_no_node_sits_on_an_edge_between_two_hot_blocks(tmp_path):
-    found = _found(tmp_path, {"src/flows.py": B10_FLOWS}, "B10")
+def test_b10_no_node_sits_on_an_edge_between_two_hot_blocks(tmp_path, built):
+    found = _found_built(built, tmp_path, B10_FLOWS, "B10")
     assert [(f.line, f.message.split(" (")[0]) for f in found] == [
-        (37, "logged sits between hot blocks in with_a_node_between"),
+        (_line(B10_FLOWS, "logged = "), "logged sits between hot blocks in with_a_node_between"),
+    ]
+
+
+def test_b10_reads_a_graph_held_by_another_in_its_own_body(tmp_path, built):
+    """Only ``outer`` is served: the graph it holds is judged, placed in its own body."""
+    source = (
+        B10_FLOWS
+        + "\n\n@graph\ndef outer():\n    held = with_a_node_between()\n    START >> held >> END\n"
+    )
+    found = _found_built(built, tmp_path, source, "B10", entries=["outer"])
+    assert [(f.line, f.message.split(" (")[0]) for f in found] == [
+        (_line(B10_FLOWS, "logged = "), "logged sits between hot blocks in with_a_node_between"),
     ]

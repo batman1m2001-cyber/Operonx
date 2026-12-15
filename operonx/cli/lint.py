@@ -54,16 +54,16 @@ RULES = {
     "C22": "in a store.py, a function other code can call that holds SQL is marked",
     "C23": "a flow and a store do not share a name",
     "C24": "@op(reads=, writes=) is kept by hand: declare a Store instead (warnings)",
-    "B1": "every op has a kind from the closed set (`operonx blocks`) (warnings)",
-    "B2": "a transform or a check does no I/O: no database, network, file, subprocess, clock, unseeded randomness, hub or session read (warnings)",
-    "B3": "an I/O block names a declared resource of its kind's category; a store's one open read takes a typed query, never SQL text (warnings)",
+    "B1": "every op has a kind from the closed set (`operonx blocks`) (warnings; a node's kind with --build)",
+    "B2": "a transform or a check does no I/O: no database, network, file, subprocess, clock, unseeded randomness, hub or session read (warnings; with --build)",
+    "B3": "an I/O block names a declared resource of its kind's category; a store's one open read takes a typed query, never SQL text (warnings; a block's own resource with --build)",
     "B4": "a flow is not an action router (an if_ fan on one input over unrelated arms): one graph for each route (warnings)",
     "B5": "no node only forwards a constant or a None (warnings)",
     "B6": "a graph's shape does not depend on config or environment read in its body; build parameters its ExecOp passes are fine (warnings)",
     "B7": "a primitive used for a role that has a composite kind (a warning, by name: http for a notify, cache for a session, store for a memory)",
     "B8": "an agent's tool is a block of a known kind, a flow, or a tool; a composite names what it is built on (warnings)",
-    "B9": "a one-shot flow has no door node; a stream flow has a reply (warnings)",
-    "B10": "no node sits on an edge between two hot blocks (transient=True; the library's ingress) (warnings)",
+    "B9": "a one-shot flow has no door node; a stream flow has a reply (warnings; with --build)",
+    "B10": "no node sits on an edge between two hot blocks (transient=True; the library's ingress) (warnings; with --build)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)
@@ -189,7 +189,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--build",
         action="store_true",
-        help="load the application and build every graph with the network blocked (C1, C2); "
+        help="load the application and build every graph with the network blocked (C1, C2), "
+        "and check the built graphs (B1, B2, B3's blocks, B9, B10); "
         "runs the project's code, so use the project's environment",
     )
     parser.add_argument(
@@ -219,6 +220,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for p in problems:
         print(f"{root}: {p}")
     findings = lint_path(root)
+    if args.build and not problems and root.is_dir():
+        from operonx.lint.build import lint_built
+
+        findings += lint_built(root)  # the B rules about nodes, from the built graph
     if args.baseline:
         return _write_baseline(root, findings) if root.is_dir() else 2
     notes: List[str] = []
