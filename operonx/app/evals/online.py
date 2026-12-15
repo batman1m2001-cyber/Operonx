@@ -70,7 +70,7 @@ from operonx.core import END, START, ExecOp, graph, op
 from operonx.telemetry.runs.model import RunFilter, RunSummary
 from operonx.telemetry.scores import ScoreFilter, ScoreStore
 
-from ..jobs import Job
+from ..jobs.job import Job
 from ..jobs.record import ITEM_EMPTY, ITEM_OK
 from .evaluators import _name, judge_all, prepare
 from .fingerprint import evaluator_version

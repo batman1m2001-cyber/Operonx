@@ -6,7 +6,7 @@ capture sink, evaluators, verdict, summary) is as visible as it gets.
 Each round runs the same cases three ways, interleaved so drift hits all
 of them alike:
 
-* ``job``: a plain :class:`~operonx.app.jobs.Job` over the cases;
+* ``job``: a plain :class:`~operonx.app.jobs.job.Job` over the cases;
 * ``eval``: an :class:`~operonx.app.evals.Eval` with one ``exact`` check
   and no judge (``repeats=1``, the default);
 * ``eval+gate``: the same eval with a ``Gate`` (statistics, must-pass,
@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 
 from operonx.app.evals import Eval, exact
-from operonx.app.jobs import Job
+from operonx.app.jobs.job import Job
 from operonx.core import END, START, graph, op
 
 SIZES, ROUNDS, CONCURRENCY = (300, 1200), 7, 4

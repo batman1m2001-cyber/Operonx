@@ -7,7 +7,7 @@ inside the project's own interpreter, never the studio's).
 
 Today a manifest mostly points at the application (``[project] app``),
 whose services and jobs name the graphs; ``[[graph]]`` still lists graphs
-nothing serves. A served door's variants (``Service(variants=...)``) bind its graph's
+nothing serves. A served door's variants (``ServiceOp(variants=...)``) bind its graph's
 build-time parameters, one drawn graph per variant. Input ports come from
 each graph's signature, required env keys from ``${VAR}`` in
 ``resources.yaml``. (``[resources] base`` and ``[graph.bind]`` were the
@@ -213,7 +213,7 @@ class ServeSpec:
     route, which starts a run. That hop is not an op and cannot be made
     one, so it is written down instead.
 
-    It is declared in Python — ``Service(...)`` in the application that
+    It is declared in Python — ``ServiceOp(...)`` in the ``@operon`` that
     ``[project] app`` names (``[[serve]]`` in ``operonx.toml`` was removed
     in operonx 2) — and `graph` names its entry point directly.
 
@@ -235,7 +235,7 @@ class ServeSpec:
     path: str | None = None
     schedule: str | None = None
     description: str = ""
-    #: `Service(variants=...)` — one compiled graph per name, each binding the
+    #: `ServiceOp(variants=...)` — one compiled graph per name, each binding the
     #: graph's build-time parameters. The graphs are listed as
     #: ``<graph>[<variant>]``.
     variants: Tuple[str, ...] = ()

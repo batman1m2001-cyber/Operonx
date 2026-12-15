@@ -2,13 +2,12 @@
 
 An Operon is compute. An application is what puts work into one: the
 services that listen, the jobs that read a source, and the resources
-both reach. It is declared in Python (`Service`, `Job`) or in
-``operonx.toml``; this object is that declaration, with one method per
-thing production does::
+both reach. It is declared in Python, an ``@operon`` whose ``ServiceOp``
+and ``JobOp`` are its entries, and found through ``operonx.toml``; this
+object is that declaration, with one method per thing production does::
 
-    APP = Application("callbot", services=[...], jobs=[...])   # app/main.py
-    app = Application.find()            # the nearest operonx.toml — or the
-                                        # APP it points at with [project] app
+    app = Application.find()            # the nearest operonx.toml, and the
+                                        # @operon it names with [project] app
     app.serve(only=["call"])            # what operonx serve does
     app.run_sync("nightly")             # what operonx run does
     app.describe()                      # what --list and the studio read
@@ -23,7 +22,6 @@ has become a framework object, which is the thing it must not be.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,7 +34,6 @@ from .declare import (
     load_declared,
     manifest_from,
     options_of,
-    project_root,
     ref_name,
     settle_jobs,
 )
@@ -55,7 +52,7 @@ class GraphRef:
     name: str
     entry: str
     used_by: Tuple[str, ...] = field(default_factory=tuple)
-    #: A variant's bound parameters (see `Service(variants=...)`); empty otherwise.
+    #: A variant's bound parameters (see `ServiceOp(variants=...)`); empty otherwise.
     bind: Dict[str, Any] = field(default_factory=dict, compare=False)
     #: The graph object itself when the application was declared in Python.
     graph: Any = field(default=None, compare=False, repr=False)
@@ -70,28 +67,30 @@ class GraphRef:
 
 
 class Application:
-    """See the module docstring. Its options are ``declare._OPTIONS``."""
+    """See the module docstring. It comes from an ``operonx.toml``
+    (:meth:`find`, :meth:`load`) or from an ``@operon`` built
+    (:meth:`_of_tree`); its options are ``declare._OPTIONS``."""
 
-    def __init__(
-        self,
-        manifest: Union[Manifest, str],
-        *,
-        services: Sequence[ServeSpec] = (),
-        jobs: Sequence[Any] = (),
-        **options: Any,
-    ):
-        self.tree: Any = None  # the @operon tree it was built from: zones, addresses
-        if isinstance(manifest, Manifest):
-            self.manifest = manifest
-            self._jobs: Dict[str, Any] = {}
-        else:
-            opts = options_of(options, f"Application({manifest!r})")
-            here = Path(inspect.stack()[1].filename).resolve().parent
-            root = opts.pop("root")
-            base = Path(root).resolve() if root else project_root(here)
-            self.manifest = manifest_from(manifest, services=services, jobs=jobs, root=base, **opts)
-            self._jobs = {j.name: j for j in jobs}
+    def __init__(self, manifest: Manifest):
+        if not isinstance(manifest, Manifest):
+            raise TypeError(  # the 1.x form, Application(name, services=, jobs=)
+                "an Application comes from operonx.toml (Application.find) or an @operon "
+                "of ServiceOp(...) / JobOp(...) entries, not from " + type(manifest).__name__
+            )
+        self.manifest, self.tree, self._jobs = manifest, None, {}  # tree: the @operon's zones
         self._bootstrapped = False
+
+    @classmethod
+    def _of_tree(cls, name: str, tree: Any, *, services: Sequence[ServeSpec],
+                 jobs: Sequence[Any], options: Dict[str, Any]) -> "Application":  # fmt: skip
+        """What an ``@operon`` is built into (``operonx.app.tree._build``): its
+        entries, the root's options and the tree itself. Not a public way in."""
+        opts = options_of(options, f"@operon({name!r})")
+        root = Path(opts.pop("root")).resolve()
+        app = cls(manifest_from(name, services=services, jobs=jobs, root=root, **opts))
+        app._jobs = {j.name: j for j in jobs}
+        app.tree = tree
+        return app
 
     def _named(self, name: str) -> str:
         """An entry's address in the tree (``reports/weekly``, §2.4) as its name."""

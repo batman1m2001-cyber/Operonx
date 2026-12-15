@@ -21,8 +21,8 @@ same trace consumers as production — only the origin differs:
 them: :meth:`PlayCodec.to_door` turns a toy message into an ingress item,
 :meth:`PlayCodec.from_door` an egress item into a toy message. The built-ins
 cover plain transports (http JSON, websocket text); a service whose
-protocol is its own declares ``Service(..., playground=MyCodec)`` (or
-``Service(playground="module:attr")``). A door with no codec
+protocol is its own declares ``ServiceOp(..., playground=MyCodec)`` (or
+``ServiceOp(playground="module:attr")``). A door with no codec
 offers no toy. Session hooks can tell a playground session apart by
 ``session.meta["playground"]``.
 
@@ -203,7 +203,7 @@ class PlayCodec:
     def to_toy(self, item: Any) -> Dict[str, Any]:
         """What a client sent the door, as a toy message — the inverse of
         :meth:`to_door`, for recording a real session so it can be replayed
-        (``Service(replay=True)``). A door whose items carry audio inside
+        (``ServiceOp(replay=True)``). A door whose items carry audio inside
         JSON overrides this to say so (``{"kind": "audio", "size": …}``):
         audio is never kept."""
         if isinstance(item, (bytes, bytearray)):
@@ -226,7 +226,7 @@ class TextPlayCodec(PlayCodec):
 
 class PcmPlayCodec(PlayCodec):
     """A door that takes raw 16-bit mono PCM frames and sends them back —
-    the Voice toy. Declared, never guessed: ``Service(...,
+    the Voice toy. Declared, never guessed: ``ServiceOp(...,
     playground=PcmPlayCodec(rate=16000, frame_ms=20))``. What the door sends
     that is not audio (a transcript, an event) still reaches the toy."""
 
@@ -566,7 +566,7 @@ class Bridge:
         graph's name, and a job's first item as an example of its input."""
         if self._flow_doors is not None:
             return self._flow_doors
-        from .declare import Service, http, ref_name
+        from .declare import _service, http, ref_name
 
         served = {ref_name(s.graph) for s in self.app.services if s.graph}
         names = {s.name for s in self.app.services}
@@ -588,7 +588,7 @@ class Bridge:
             if entry in served or door in names or door in out:
                 continue
             try:
-                spec = Service(
+                spec = _service(
                     door,
                     http("POST", f"/flow/{name}"),
                     graph=graph,

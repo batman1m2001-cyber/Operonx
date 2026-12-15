@@ -4,7 +4,7 @@ Until now this file was written for other people's tools. `operonx-lint`,
 `operonx-extract` and `operonx-studio` read it; operonx did not. Nothing
 derived from a graph can say what puts work into it — uvicorn calls an
 ASGI route, which calls ``engine.start()``, and that hop is not an op — so
-it is declared: a ``Service`` in the application this file points at.
+it is declared: a ``ServiceOp`` in the ``@operon`` this file points at.
 
 Two files, two jobs, and the split is worth stating because it is the
 question people ask first:
@@ -18,8 +18,8 @@ question people ask first:
 
 Shape
 -----
-Services are declared in Python — ``Service(...)`` in the application
-(or ``ServiceOp`` in an ``@operon``), which ``[project] app`` points at.
+Services are declared in Python — ``ServiceOp(...)`` in the ``@operon``
+that ``[project] app`` points at.
 The ``[[serve]]`` block was removed in operonx 2: a file that still has
 one is refused with what to write instead (:data:`SERVE_REMOVED`).
 
@@ -76,10 +76,10 @@ SESSION_MODES = frozenset({"per_request", "per_connection", "per_message"})
 #: What a ``[[serve]]`` block (removed in operonx 2) is answered with.
 SERVE_REMOVED = (
     "[[serve]] was removed in operonx 2. Declare each service in Python — "
-    'Application(..., services=[Service("name", http("POST", "/path"), graph=...)]) in '
-    "app/main.py, or ServiceOp(...) in an @operon — and point this file at it with "
-    '[project] app = "app.main:APP". [project], [resources], [tracing], [studio] and '
-    "[[graph]] stay."
+    'ServiceOp("name", http("POST", "/path"), graph=...) in the project\'s @operon in '
+    "app/main.py — and point this file at the function with "
+    '[project] app = "app.main:<function>". [project], [resources], [tracing], [studio] '
+    "and [[graph]] stay."
 )
 
 
@@ -133,7 +133,7 @@ class GraphSpec:
 
     For graphs nothing serves — an example, an experiment, a subgraph
     worth linting on its own. Anything served names its own graph in its
-    ``Service``, and subgraphs are reachable by walking the
+    ``ServiceOp``, and subgraphs are reachable by walking the
     root, so a server project usually has none of these.
     """
 
@@ -183,7 +183,7 @@ class ServeSpec:
     name: str
     kind: str
     #: A ``module:attr`` string from the manifest, or the object itself
-    #: when the application is declared in Python (`operonx.app.Service`).
+    #: when the application is declared in Python (`operonx.app.ServiceOp`).
     #: Same for ``on_session``, ``on_close`` and ``app``.
     graph: Any = ""
     path: str = "/"
@@ -440,8 +440,8 @@ class Manifest:
 
         if raw.get("job"):
             raise ManifestError(
-                f"{where}: [[job]] blocks are gone (operonx 1.17): declare each Job or Eval "
-                "in Python, in app/main.py, and list it in Application(jobs=[...])"
+                f"{where}: [[job]] blocks are gone (operonx 1.17): declare each one in Python, "
+                "a JobOp(...) or an Eval(...) in the project's @operon in app/main.py"
             )
         if app_entry is None:
             # With `app =` the services are the object's, checked when it is

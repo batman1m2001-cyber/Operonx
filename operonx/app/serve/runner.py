@@ -49,7 +49,7 @@ __all__ = ["RunTimeout", "ServeRunner", "body_of", "serve_connection"]
 
 
 def body_of(spec: ServeSpec) -> Optional[Tuple[list, Dict[str, Any]]]:
-    """``Service(body=)``'s contract, ``(names, defaults)``; None without one."""
+    """``ServiceOp(body=)``'s contract, ``(names, defaults)``; None without one."""
     ref = spec.options.get("body")
     if ref is None:
         return None
@@ -345,7 +345,7 @@ class ServeRunner:
         return None
 
     def _declared_trace_id(self, request: RunRequest) -> None:
-        """``Service(trace_id="<param>")``: that parameter's value is the
+        """``ServiceOp(trace_id="<param>")``: that parameter's value is the
         run's id, over a ``?trace_id=`` (the studio finds a call by it)."""
         field = self.spec.options.get("trace_id")
         if field and request.inputs.get(field) not in (None, ""):
@@ -639,7 +639,7 @@ class ServeRunner:
             LOGGER.error(f"[serve:{self.spec.name}] run_failed failed: {type(exc).__name__}: {exc}")
 
     def _recorded(self, session: Connection, metadata: Dict[str, Any]) -> Connection:
-        """``Service(replay=True)``: what the client sends is written down
+        """``ServiceOp(replay=True)``: what the client sends is written down
         on the run — a script of toy messages and the connection's query,
         the same shape a playground session keeps — so a real session can
         be replayed later. Text and JSON are kept; audio and bytes counted."""

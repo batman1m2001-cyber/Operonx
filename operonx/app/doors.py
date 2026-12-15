@@ -50,7 +50,7 @@ class BindError(ValueError):
 
 
 def body_contract(fn: Any, where: str = "body=") -> tuple:
-    """``Service(body=fn)``: *fn*'s signature as one route's request
+    """``ServiceOp(body=fn)``: *fn*'s signature as one route's request
     contract — ``(names, defaults)``, the fields a caller may send and the
     values of those it may leave out. *fn* is never called; a route's old
     handler (an ``@op`` included) keeps its signature this way after it

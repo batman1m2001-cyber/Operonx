@@ -16,7 +16,7 @@ from operonx.core import GraphOp
 pytestmark = pytest.mark.unit
 
 FLOWS = """
-from operonx.app import Eval, Job, JobOp, Service, ServiceOp, asgi, http, operon, schedule
+from operonx.app import Eval, JobOp, ServiceOp, asgi, http, operon, schedule
 from operonx.core import END, START, ExecOp, GraphOp, graph, op
 
 
@@ -199,8 +199,8 @@ def test_the_project_options_are_one_list_and_the_tree_is_on_the_application(loa
 
     with pytest.raises(TypeError, match="not an option of the project"):
         operon(on_start=[print])
-    with pytest.raises(TypeError, match="not an option of the project"):
-        Application("x", tracing=[])
+    with pytest.raises(TypeError, match="comes from operonx.toml"):
+        Application("x")
     app, _ = load(
         """
         @operon("proj", description="One project.")

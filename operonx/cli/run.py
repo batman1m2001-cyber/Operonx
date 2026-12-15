@@ -221,7 +221,7 @@ def main(argv=None) -> int:
     _add_run_flags(parser)
     args = parser.parse_args(argv)
 
-    from operonx.app.jobs import Job
+    from operonx.app.jobs.job import Job
 
     _load_dotenv()
     try:

@@ -19,7 +19,7 @@ from operonx.core.workflow_trace import run_metadata
 from operonx.telemetry.runs.model import percentile
 from operonx.telemetry.scores import Experiment, ScoreStore, open_score_store
 
-from ..jobs import Job
+from ..jobs.job import Job
 from ..jobs.record import (
     ITEM_EMPTY,
     ITEM_OK,

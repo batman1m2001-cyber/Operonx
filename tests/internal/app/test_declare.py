@@ -19,8 +19,8 @@ import pytest
 
 from operonx.app import (
     Application,
+    JobOp,
     ManifestError,
-    Service,
     ServiceOp,
     asgi,
     env,
@@ -28,8 +28,7 @@ from operonx.app import (
     operon,
     websocket,
 )
-from operonx.app.jobs import Job
-from operonx.app.serve import RunRequest, egress, ingress
+from operonx.app.serve import egress, ingress
 from operonx.core import END, PARENT, START, Operon, graph
 from operonx.core.ops import op
 
@@ -84,44 +83,36 @@ def warm_greet():
     STARTED.append("greet")
 
 
-def pick(session) -> RunRequest:
-    return RunRequest(variant=session.meta["query"].get("v"))
+def build_app_object():
+    @operon("demo", on_startup=[warm])
+    def demo():
+        ServiceOp(
+            "greet",
+            http("POST", "/greet", port=8130),
+            graph=styled,
+            variants={
+                "loud": dict(style=LOUD, suffix="!"),
+                "quiet": dict(style=QUIET, suffix="."),
+            },
+            on_startup=[warm_greet],
+            description="one door, two styles",
+        )
+        ServiceOp(
+            "echo",
+            http("POST", "/echo", port=8130),
+            graph=scored,
+            variants={"a": dict(threshold=1)},
+        )
+        JobOp("score_two", graph=styled, items=[{"item": "x"}])
+
+    return demo._application()
 
 
-def build_app_object(**overrides):
-    kwargs = dict(
-        services=[
-            Service(
-                "greet",
-                http("POST", "/greet", port=8130),
-                graph=styled,
-                variants={
-                    "loud": dict(style=LOUD, suffix="!"),
-                    "quiet": dict(style=QUIET, suffix="."),
-                },
-                on_session=pick,
-                on_startup=[warm_greet],
-                description="one door, two styles",
-            ),
-            Service(
-                "echo",
-                http("POST", "/echo", port=8130),
-                graph=scored,
-                variants={"a": dict(threshold=1)},
-            ),
-        ],
-        on_startup=[warm],
-        jobs=[Job("score_two", graph=styled, items=[{"item": "x"}])],
-    )
-    kwargs.update(overrides)
-    return Application("demo", **kwargs)
-
-
-def test_a_service_is_the_same_record_a_manifest_block_parses_to():
+def test_a_service_op_is_the_record_the_serve_layer_reads():
     app = build_app_object()
     spec = app.service("greet")
     assert spec.kind == "http" and spec.path == "/greet" and spec.port == 8130
-    assert spec.graph is styled and spec.on_session is pick
+    assert spec.graph is styled
     assert spec.variants["loud"]["style"] is LOUD
     assert spec.on_startup == (warm_greet,) and spec.workers == 1
     assert app.manifest.on_startup == (warm,)
@@ -132,7 +123,6 @@ def test_describe_names_objects_the_way_a_manifest_would():
     d = build_app_object().describe()
     greet = next(s for s in d["services"] if s["name"] == "greet")
     assert greet["graph"] == f"{__name__}:styled"
-    assert greet["on_session"] == f"{__name__}:pick"
     assert greet["variants"] == ["loud", "quiet"]
     assert greet["on_startup"] == [f"{__name__}:warm_greet"] and greet["workers"] == 1
     assert [g["name"] for g in d["graphs"]] == ["styled[loud]", "styled[quiet]", "scored[a]"]
@@ -176,8 +166,8 @@ def test_the_declared_app_serves_and_runs_its_startup_hooks():
     app = build_app_object()
     with TestClient(app.asgi(port=8130)) as client:
         assert STARTED == ["warm", "greet"]
-        assert client.post("/greet?v=loud", json="hey").json() == "HEY!"
-        assert client.post("/greet?v=quiet", json="HEY").json() == "hey."
+        assert client.post("/greet?variant=loud", json="hey").json() == "HEY!"
+        assert client.post("/greet?variant=quiet", json="HEY").json() == "hey."
 
 
 def test_declaration_errors_name_the_service():
@@ -219,29 +209,6 @@ def test_a_door_op_says_what_it_is():
     assert shout().door is None
     with pytest.raises(ValueError, match="door"):
         op(door="side")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "built, refused",
-    [
-        ({"item": "a", "tag": "!"}, False),  # exactly the graph's parameters
-        ({"item": "a"}, True),  # forgot `tag`
-        ({"item": "a", "tag": "!", "x": 1}, True),  # `x` is not a parameter
-    ],
-)
-async def test_the_hook_must_build_the_graphs_parameters(built, refused):
-    from operonx.app.serve import MemoryTransport, ServeRunner
-    from operonx.app.serve.app import engines_for
-
-    hook = lambda s: RunRequest(inputs=dict(built))  # noqa: E731
-    spec = Service("flat", websocket("/flat"), max_inflight=4, graph=flat, on_session=hook)
-    engine = engines_for(spec)["flat"]
-    assert set(engine.inputs_expected) == {"item", "tag"}
-    transport = MemoryTransport()
-    runner = ServeRunner(engine, spec, transport=transport)
-    runner._on_session = hook
-    assert (runner._request_for(object()) is None) is refused
 
 
 # -- the process: workers and startup hooks --------------------------------
@@ -314,19 +281,19 @@ def test_a_services_startup_hooks_run_only_where_it_is_served():
     from starlette.testclient import TestClient
 
     STARTED.clear()
-    app = build_app_object(
-        services=[
-            Service(
-                "greet",
-                http("POST", "/greet", port=8150),
-                graph=styled,
-                variants={"loud": dict(style=LOUD, suffix="!")},
-                on_session=pick,
-                on_startup=[warm_greet],
-            ),
-            Service("admin", asgi("/", port=8151), app=_tiny_asgi),
-        ]
-    )
+
+    @operon("demo", on_startup=[warm])
+    def demo():
+        ServiceOp(
+            "greet",
+            http("POST", "/greet", port=8150),
+            graph=styled,
+            variants={"loud": dict(style=LOUD, suffix="!")},
+            on_startup=[warm_greet],
+        )
+        ServiceOp("admin", asgi("/", port=8151), app=_tiny_asgi)
+
+    app = demo._application()
     with TestClient(app.asgi(port=8151)):
         assert STARTED == ["warm"]  # the application's hook, not greet's
     STARTED.clear()
@@ -417,7 +384,7 @@ def test_a_pointer_to_something_else_is_a_manifest_error(pointed, tmp_path):
     (root / "operonx.toml").write_text(
         f'[project]\nname = "pointed"\nsrc = ["src"]\napp = "{name}:echo"\n', encoding="utf-8"
     )
-    with pytest.raises(ManifestError, match="not an Application"):
+    with pytest.raises(ManifestError, match="not an @operon"):
         Application.find(root)
 
 

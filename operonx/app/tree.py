@@ -17,15 +17,14 @@ Decorating records the function and nothing else. The tree is built when
 the project is loaded: ``[project] app = "main:educa_reminder_agent"`` in
 ``operonx.toml`` names the root as it names an ``Application``, and the
 CLI, the server and ``operonx extract`` build it once. Inside, a
-``ServiceOp`` or ``JobOp`` (and a ``Service``, ``Job`` or ``Eval``)
-registers itself where it is made, as a block does in a ``@graph``; the
+``ServiceOp`` or ``JobOp`` (and an ``Eval``) registers itself where it is made, as a block does in a ``@graph``; the
 call still gives the entry, so ``steps=[preflight, score]`` works. An
 entry of another zone may be named by its address, ``"zone/name"``,
 looked up when the tree is built. An entry made outside any ``@operon``
 belongs to no project and runs directly, as it always has.
 
-The tree is built into an ``Application``, so ``operonx run``, ``--list``
-and ``operonx serve`` treat it as one declared by hand.
+The tree is built into an ``Application`` (``Application._of_tree``), which
+``operonx run``, ``--list`` and ``operonx serve`` read.
 
 The build refuses, with the file and line: ``>>``, START or END in an
 ``@operon``; a block or a ``@graph`` called directly in one; an entry made
@@ -283,8 +282,9 @@ def _given(entries: Sequence[_Entry]) -> set:
 
 
 def register(obj: Any) -> None:
-    """Called by ``Service()`` and ``Job.__init__``: an entry made while an
-    ``@operon`` is built belongs to it. Outside a build: nothing."""
+    """Called by ``ServiceOp`` and ``Job.__init__`` (``JobOp``, ``Eval``): an
+    entry made while an ``@operon`` is built belongs to it. Outside a build:
+    nothing."""
     build = _current_operon.get()
     if build is not None:
         build.register(obj)
@@ -339,14 +339,13 @@ def _build(op: _Operon) -> Any:
     opts = dict(op._options)
     if opts.get("root") is None:
         opts["root"] = project_root(Path(op.__wrapped__.__code__.co_filename).resolve().parent)
-    app = Application(
+    return Application._of_tree(
         op._name,
+        build,
         services=[e.obj for e in build.entries if isinstance(e.obj, ServeSpec)],
         jobs=[e.obj for e in build.entries if isinstance(e.obj, Job)],
-        **opts,
+        options=opts,
     )
-    app.tree = build
-    return app
 
 
 def operon(name: Any = None, **options: Any) -> Any:
@@ -380,7 +379,7 @@ def _not_in_a_graph(label: str) -> None:
         )
 
 
-def ServiceOp(  # noqa: N802 — reads as a declaration, as Service does
+def ServiceOp(  # noqa: N802 — reads as a declaration
     name: str,
     listener: Any,
     *,
@@ -389,15 +388,16 @@ def ServiceOp(  # noqa: N802 — reads as a declaration, as Service does
 ) -> ServeSpec:
     """An entry that waits for callers, up while ``operonx serve`` runs.
 
-    Takes what :func:`operonx.app.Service` takes (``graph=``, ``app=``,
-    ``max_inflight=``, ``on_startup=``, ``variants=`` …) and gives the same
-    :class:`ServeSpec`, except ``session=``, ``on_session=`` and
-    ``on_close=``, removed in 2.0. ``uses=[…]`` names what the service
+    Takes ``graph=``, ``app=``, ``max_inflight=``, ``on_startup=``,
+    ``variants=`` … (``operonx.app.declare._service`` says each) and gives
+    the :class:`ServeSpec` the serve layer reads. ``session=``,
+    ``on_session=`` and ``on_close=`` are gone in 2.0 and refused, naming
+    what to write instead. ``uses=[…]`` names what the service
     reaches outside its graph — the store operations, graphs or entries an
     ``asgi`` app or a middleware calls (an entry of another zone by its
     address) — so the picture can show it. It is kept and exported, never
     run."""
-    from .declare import _HOOK_MOVES, Service
+    from .declare import _HOOK_MOVES, _service
 
     label = f"ServiceOp({name!r})"
     _not_in_a_graph(label)
@@ -413,13 +413,16 @@ def ServiceOp(  # noqa: N802 — reads as a declaration, as Service does
         if isinstance(uses, (str, bytes)) or not isinstance(uses, (list, tuple)):
             raise ManifestError(f"{label}: uses= is a list, not {type(uses).__name__}")
         options["uses"] = list(uses)
-    return Service(name, listener, **options)
+    spec = _service(name, listener, **options)
+    register(spec)  # made while an @operon is built: an entry of that project
+    return spec
 
 
 class JobOp(Job):
     """An entry that runs when it is started: by hand (``operonx run``) or by
-    its clock (``schedule=``). Takes what :class:`operonx.app.Job` takes;
-    in an ``@operon`` a step may also be named by its address
+    its clock (``schedule=``). Takes what the base
+    :class:`operonx.app.jobs.job.Job` takes; in an ``@operon`` a step may
+    also be named by its address
     (``steps=["eval/qc_eval", report]``)."""
 
     def __init__(self, name: str, *, steps: Optional[Sequence[Any]] = None, **kwargs: Any):

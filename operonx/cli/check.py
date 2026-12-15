@@ -47,7 +47,7 @@ CALLED = ("POST", "PUT", "PATCH")
 #: shown in full up to this many route lines; past it only the ones not ok
 ROUTE_LINES = 10
 PREFIX_HINT = (
-    "asgi(path) mounts a prefix: it answers /x/, not /x. Make the route a Service with "
+    "asgi(path) mounts a prefix: it answers /x/, not /x. Make the route a ServiceOp with "
     "http(...) (operonx know open an http endpoint)"
 )
 ROOT_HINT = "a mount at / answers every path: list it last in the root @operon"

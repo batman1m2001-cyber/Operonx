@@ -1,13 +1,13 @@
 """Jobs: running Operons over data that does not talk back.
 
-A service puts work into a graph from a listener. A :class:`Job` puts it in
-from its ``items`` — a list, a function that yields them, a ``.jsonl`` file
-— one run per item, keeps every result, and leaves a record saying what
-happened to each item::
+A service puts work into a graph from a listener. A job (``JobOp``; its base
+is :class:`operonx.app.jobs.job.Job`) puts it in from its ``items`` — a list,
+a function that yields them, a ``.jsonl`` file — one run per item, keeps every
+result, and leaves a record saying what happened to each item::
 
-    from operonx.app.jobs import Job
+    from operonx.app import JobOp
 
-    greet = Job("greet", graph=greet_flow, items="people.jsonl", key="id")
+    greet = JobOp("greet", graph=greet_flow, items="people.jsonl", key="id")
     run = greet.run_sync()
     print(run.summary())        # greet 2026…  ok=98 failed=2 empty=0 skipped=0
     run.results                 # {key: result}
@@ -17,7 +17,7 @@ order as one command. Design: ``docs/JOBS_AND_GUIDES_PLAN.md``.
 """
 
 from .items import iter_items
-from .job import ON_ERROR, Job, default_record_dir
+from .job import ON_ERROR, default_record_dir
 from .record import (
     ITEM_EMPTY,
     ITEM_FAILED,
@@ -40,7 +40,6 @@ from .runs import RunsOp
 from .session import JobConnection
 
 __all__ = [
-    "Job",
     "JobRun",
     "JobConnection",
     "ItemResult",
