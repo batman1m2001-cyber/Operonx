@@ -74,13 +74,6 @@ def test_the_operonx_command_lists_every_subcommand():
         assert f"    {name} " in got.stdout, got.stdout
 
 
-@pytest.mark.parametrize("command", ALIASES)
-def test_each_old_script_is_a_deprecated_alias(command: str):
-    """`operonx-<command>` stays for one release, pointing at the alias
-    that warns and then calls the subcommand's own main."""
-    assert _scripts()[f"operonx-{command}"] == f"operonx.cli.aliases:{command}"
-
-
 @pytest.fixture(scope="module")
 def sample_project(tmp_path_factory):
     """A project with a service and a job: what `--list` has to show."""
@@ -98,27 +91,19 @@ def _cli(argv, cwd) -> subprocess.CompletedProcess:
 
 
 @pytest.mark.parametrize("command", ["run", "serve"])
-def test_list_is_the_same_both_ways(command: str, sample_project: Path):
+def test_list_shows_the_project(command: str, sample_project: Path):
     new = _cli([str(BIN / "operonx"), command, "--list"], sample_project)
-    old = _cli([str(BIN / f"operonx-{command}"), "--list"], sample_project)
-    assert new.returncode == old.returncode == 0, new.stderr + old.stderr
-    assert new.stdout == old.stdout
+    assert new.returncode == 0, new.stderr
     assert "sample" in new.stdout and ("greet" in new.stdout)
     assert new.stderr == ""
 
 
-@pytest.mark.parametrize("command", ALIASES)
-def test_each_alias_warns_once_and_behaves_the_same(command: str, tmp_path: Path):
-    new = _cli([str(BIN / "operonx"), command, "--help"], tmp_path)
-    old = _cli([str(BIN / f"operonx-{command}"), "--help"], tmp_path)
-    assert new.returncode == old.returncode == 0, new.stderr + old.stderr
-    assert new.stdout == old.stdout  # one parser: same usage, same flags
-    assert f"usage: operonx {command}" in new.stdout
-    warning = old.stderr.strip().splitlines()
-    assert len(warning) == 1, old.stderr
-    assert warning[0].startswith("DeprecationWarning:")
-    assert f"use `operonx {command}`" in warning[0]
-    assert new.stderr == ""
+def test_the_1x_scripts_are_gone():
+    """`operonx-run` / `-serve` / `-play` were the 1.x spellings of the subcommands."""
+    for command in ALIASES:
+        assert f"operonx-{command}" not in _scripts()
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("operonx.cli.aliases")
 
 
 class TestToolsNamespaceMoved:

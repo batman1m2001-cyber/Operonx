@@ -19,9 +19,8 @@
 
 ``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude``,
 ``extract``, ``edit``, ``doctor`` and ``blocks`` are handed the rest of the
-command line untouched: each is its module's own ``main(argv)`` (for the
-first three, the one the deprecated ``operonx-<name>`` alias calls too),
-so there is one parser per command and two spellings cannot differ.
+command line untouched: each is its module's own ``main(argv)``, so there
+is one parser per command.
 
 No command but ``init`` and ``guide`` writes ``.operonx/guide/`` or the
 marked AGENTS.md blocks; ``operonx check`` says in one line when that copy

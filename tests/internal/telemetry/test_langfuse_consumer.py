@@ -379,14 +379,3 @@ class TestBatch:
             LangfuseConsumer(config={"client": client}).consume(_anchored([], "t-lin"))
             == "https://langfuse.test/trace/t-lin"
         )
-
-    def test_parent_strategy_is_accepted_and_ignored(self, client):
-        run = _run(ExecOp(nested, params={"n": 1}), "ps")
-        LangfuseConsumer(config={"client": client, "parent_strategy": "root_only"}).consume(run)
-        bodies = {
-            e["body"]["id"]: e["body"] for e in client.calls[0] if e["type"] != "trace-create"
-        }
-        assert (
-            _get(bodies, ".t#main.[0].[0]")["parentObservationId"]
-            == _get(bodies, ".c#main.[0]")["id"]
-        )

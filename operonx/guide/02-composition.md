@@ -533,7 +533,7 @@ sinks = []                                  # this job is not traced
 from operonx.app import Application
 
 APP = Application.find(".")
-d = APP.describe()  # what `operonx-serve --list` / `operonx-run --list` print
+d = APP.describe()  # what `operonx serve --list` / `operonx run --list` print
 score = next(s for s in d["services"] if s["name"] == "score")
 assert (score["sinks"], score["sinks_from"]) == (["local", "trace_local:default"], "[tracing]")
 job = next(j for j in d["jobs"] if j["name"] == "score_calls")
@@ -541,8 +541,8 @@ assert (job["sinks"], job["sinks_from"]) == ([], "[tracing.jobs.score_calls]")
 ```
 
 ```bash run
-operonx-serve --list        # each service with "sinks: ...  (<where they came from>)"
-operonx-run --list          # each job, the same
+operonx serve --list        # each service with "sinks: ...  (<where they came from>)"
+operonx run --list          # each job, the same
 ```
 
 Most specific wins: `[tracing.<services|jobs>.<name>]`, then the service's or

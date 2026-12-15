@@ -313,28 +313,6 @@ def test_the_graph_ref_compiles_like_a_served_graph(project):
     # after its graph function, not the variable that compiled it
 
 
-def test_the_old_import_paths_still_work_and_warn():
-    for old in ("operonx.core.serve", "operonx.core.manifest"):
-        sys.modules.pop(old, None)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        import importlib
-
-        core_serve = importlib.import_module("operonx.core.serve")
-        from operonx.core.manifest import Manifest as OldManifest
-        from operonx.core.serve.protocol import RunRequest as OldRunRequest
-    from operonx.app.manifest import Manifest
-    from operonx.app.serve.protocol import RunRequest
-
-    assert OldManifest is Manifest and OldRunRequest is RunRequest
-    assert (
-        core_serve.current_session is importlib.import_module("operonx.app.serve").current_session
-    )
-    assert {
-        str(x.message).split("`")[1] for x in w if issubclass(x.category, DeprecationWarning)
-    } >= {"operonx.core.serve", "operonx.core.manifest"}
-
-
 def test_application_stays_small():
     """The acceptance test for the object's reason to exist."""
     source = (Path(__file__).resolve().parents[3] / "operonx" / "app" / "application.py").read_text(

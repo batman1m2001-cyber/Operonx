@@ -53,19 +53,14 @@ class OpenAIEmbedding(BaseEmbedder):
         self.client = self._client(self._root(config.base_url))
 
     def _root(self, base_url: str) -> str:
-        """``base_url`` as an API root. A URL naming the endpoint itself
-        (``…/v1/embeddings`` — the only form 1.11.1 accepted) still works,
-        with a warning."""
+        """``base_url`` as an API root; a URL naming the endpoint itself
+        (``…/v1/embeddings``) is refused."""
         url = base_url.rstrip("/")
         if url.endswith(_ENDPOINT):
-            root = url[: -len(_ENDPOINT)]
-            warnings.warn(
+            raise ValueError(
                 f"embedding base_url {base_url!r} names the endpoint; give the API root "
-                f"{root!r} — the client adds {_ENDPOINT}",
-                DeprecationWarning,
-                stacklevel=4,
+                f"{url[: -len(_ENDPOINT)]!r} — the client adds {_ENDPOINT}"
             )
-            return root
         return url
 
     def _client(self, root: str) -> AsyncOpenAI:

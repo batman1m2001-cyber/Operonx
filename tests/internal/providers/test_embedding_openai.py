@@ -118,11 +118,9 @@ class TestOpenAI:
         await create_embedding(_openai(base_url="https://api.openai.com/v1/")).run("a")
         assert wire["requests"][-1]["url"] == "https://api.openai.com/v1/embeddings"
 
-    async def test_the_old_full_endpoint_url_still_works_and_says_so(self, wire):
-        with pytest.warns(DeprecationWarning, match="API root"):
-            emb = create_embedding(_openai(base_url="https://api.openai.com/v1/embeddings"))
-        await emb.run("a")
-        assert wire["requests"][-1]["url"] == "https://api.openai.com/v1/embeddings"
+    def test_a_url_naming_the_endpoint_is_refused(self):
+        with pytest.raises(ValueError, match="API root"):
+            create_embedding(_openai(base_url="https://api.openai.com/v1/embeddings"))
 
     async def test_the_api_root_raises_no_warning(self, wire):
         with warnings.catch_warnings():

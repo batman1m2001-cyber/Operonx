@@ -686,10 +686,9 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
     # draws as one. A project's own door op keeps its code below; the
     # built-in ingress/egress are recognised by identity on older operonx.
     door = _slot(op, "door")
-    builtin_door = getattr(code_fn, "__module__", None) in (
-        "operonx.app.serve.ops",
-        "operonx.core.serve.ops",
-    ) and getattr(code_fn, "__name__", "") in ("ingress", "egress")
+    builtin_door = getattr(code_fn, "__module__", None) == "operonx.app.serve.ops" and getattr(
+        code_fn, "__name__", ""
+    ) in ("ingress", "egress")
     if door in ("ingress", "egress"):
         node["serve_role"] = door
     elif builtin_door:
