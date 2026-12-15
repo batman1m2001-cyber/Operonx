@@ -202,6 +202,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The IR shows a resource's bare `on:` key as `on` (YAML 1.1 reads it as `true`), so
     `memory:assistant` shows `on: store:main`.
 
+- **What a model needs, short** (operonx 2, step 8; `operonx.know`). One card per kind
+  (`operonx/know/cards/<kind>.md`, 28): what it is, use it when, not when (the neighbour
+  to use), ports, config, one example, pitfalls, neighbours. Its tier, verbs, resource
+  category, built-on and ports are written in from the kind registry when it is shown,
+  never typed. 14 recipes (`operonx/know/recipes/`), each a numbered list of steps
+  marked `[easy]` or `[hard]`. The map (`operonx/know/map.md`): every kind in one line
+  from the registry, the three rules, the tree, how a block fails, how to look up.
+  `operonx know` prints the map, `operonx know KIND` a card, `operonx know RECIPE` a
+  recipe, `--list` what there is; an unknown name gets the nearest and exit 1. Every
+  example runs in the tests (`tests/guide/test_know_snippets.py`, by the guide's
+  harness), a card is at most 400 tokens and the map 1,500 (characters / 4).
+
 - **Routes without a router graph** (operonx 2, step 7). Each route of a REST
   controller is its own `ServiceOp` with its own graph; six http routes on one port,
   each with its graph, are served together and answer as the one-graph router did
@@ -258,6 +270,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     §1.8).
 
 ### Changed
+
+- **`AGENTS.md` sends a model to `operonx know`** (operonx 2, step 8). The template
+  `operonx init` writes loses its recipes and its order to read the guide; its marked
+  block (`<!-- operonx:guide -->`, kept by `operonx guide`) now holds the map, under
+  `## operonx`. The guide stays, for people. `operonx check`'s mount hint names
+  `operonx know open an http endpoint`.
 
 - **The evals review queue is a review list** (operonx 2, `V2_SYSTEM_PLAN.md` §6 row
   10: the word queue is the queue kind's and `RunQueue`'s). `operonx.app.evals.queues`
