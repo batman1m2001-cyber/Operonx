@@ -515,9 +515,125 @@ def _b3(ix: _Index) -> Iterator[Finding]:
             )
 
 
+# ── the graph's wiring ──────────────────────────────────────────────────────
+
+
+def _branch_chain(call: ast.Call) -> Optional[List[Tuple[Optional[ast.AST], ast.AST]]]:
+    """``if_(c1, a).if_(c2, b).else_(d)`` as [(c1, a), (c2, b), (None, d)]; None when not one."""
+    arms: List[Tuple[Optional[ast.AST], ast.AST]] = []
+    node: ast.AST = call
+    while isinstance(node, ast.Call):
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+        if name == "else_" and len(node.args) == 1:
+            arms.insert(0, (None, node.args[0]))
+        elif name == "if_" and len(node.args) == 2:
+            arms.insert(0, (node.args[0], node.args[1]))
+        else:
+            return None
+        if isinstance(f, ast.Name):
+            return arms
+        node = f.value  # type: ignore[union-attr]
+    return None
+
+
+def _ends(node: ast.AST) -> List[str]:
+    """The names one element of a ``>>`` chain stands for."""
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return [n for e in node.elts for n in _ends(e)]
+    if isinstance(node, ast.Call) and _branch_chain(node):
+        return [f"<branch:{node.lineno}:{node.col_offset}>"]
+    if isinstance(node, ast.Subscript):
+        return _ends(node.value)
+    return []
+
+
+def _chain(node: ast.AST) -> List[ast.AST]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.RShift):
+        return _chain(node.left) + _chain(node.right)
+    return [node]
+
+
+def _edges(fn: ast.AST) -> Set[Tuple[str, str]]:
+    """Every edge a graph's body wires, between the names it binds (and START, END);
+    a branch is a node of its own, with an edge to each arm."""
+    edges: Set[Tuple[str, str]] = set()
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call):
+            arms = _branch_chain(n)
+            if arms:
+                me = f"<branch:{n.lineno}:{n.col_offset}>"
+                edges |= {(me, t) for _c, target in arms for t in _ends(target)}
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.BinOp):
+            parts = _chain(n.value)
+            for a, b in zip(parts, parts[1:]):
+                edges |= {(x, y) for x in _ends(a) for y in _ends(b)}
+    return edges
+
+
+def _reach(edges: Set[Tuple[str, str]], start: str) -> Set[str]:
+    seen, todo = {start}, [start]
+    while todo:
+        here = todo.pop()
+        for a, b in edges:
+            if a == here and b not in seen:
+                seen.add(b)
+                todo.append(b)
+    return seen
+
+
+# ── B4: a flow is not an action router ──────────────────────────────────────
+
+
+def _keyed_on(cond: Optional[ast.AST]) -> Optional[Tuple[str, object]]:
+    """``action == "x"`` (either side) as ("action", "x")."""
+    if not (
+        isinstance(cond, ast.Compare) and len(cond.ops) == 1 and isinstance(cond.ops[0], ast.Eq)
+    ):
+        return None
+    left, right = cond.left, cond.comparators[0]
+    if isinstance(left, ast.Name) and isinstance(right, ast.Constant):
+        return left.id, right.value
+    if isinstance(right, ast.Name) and isinstance(left, ast.Constant):
+        return right.id, left.value
+    return None
+
+
+def _b4(ix: _Index) -> Iterator[Finding]:
+    for name, (path, fn) in ix.graphs.items():
+        params = {a.arg for a in fn.args.args + fn.args.kwonlyargs}  # type: ignore[attr-defined]
+        edges = _edges(fn)
+        for n in ast.walk(fn):
+            if not isinstance(n, ast.Call):
+                continue
+            arms = _branch_chain(n)
+            if not arms or len(arms) < 3:
+                continue
+            keys = [_keyed_on(c) for c, _t in arms if c is not None]
+            inputs = {k[0] for k in keys if k}
+            if len(inputs) != 1 or None in keys or not inputs <= params:
+                continue
+            reach = [_reach(edges, t) - {t, "END"} for _c, target in arms for t in _ends(target)]
+            if any(a & b for i, a in enumerate(reach) for b in reach[i + 1 :]):
+                continue  # the arms meet again: one piece of work with a choice in it
+            key = inputs.pop()
+            yield Finding(
+                "B4",
+                path,
+                n.lineno,
+                f"{name} is an action router: a fan on {key} over {len(arms)} unrelated arms. "
+                "A REST controller is not a flow: give each route its own ServiceOp and its "
+                "own graph",
+                severity="warning",
+            )
+            break
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
-_RULES = (_b1, _b2, _b3)
+_RULES = (_b1, _b2, _b3, _b4)
 
 
 def lint_blocks(root: Path, files: Iterable[Path]) -> List[Finding]:

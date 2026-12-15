@@ -211,3 +211,80 @@ def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path):
     assert "no resources file declares llm:other" in found[-2].message or any(
         "no resources file declares llm:other" in f.message for f in found
     )
+
+
+# ── B4 ──────────────────────────────────────────────────────────────────────
+
+B4_OPS = """
+from operonx.core import op
+
+
+@op
+def book(owner=None) -> dict:
+    return {"book": owner}
+
+
+@op
+def proof(id=None) -> dict:
+    return {"proof": id}
+
+
+@op
+def remove(id=None) -> dict:
+    return {"removed": id}
+
+
+@op
+def answer(text=None) -> dict:
+    return {"text": text}
+"""
+
+B4_ROUTER = """
+from operonx.core import END, START, graph
+from operonx.core.ops import if_
+
+from ops import book, proof, remove
+
+
+@graph
+def keep_ledger_flow(action="book", owner=None, id=None):
+    read = book(owner=owner)
+    shown = proof(id=id)
+    gone = remove(id=id)
+    START >> (if_(action == "proof", shown).if_(action == "remove", gone).else_(read))
+    read >> END
+    shown >> END
+    gone >> END
+"""
+
+B4_GOOD = """
+from operonx.core import END, START, graph
+from operonx.core.ops import if_
+
+from ops import answer, book, proof, remove
+
+
+@graph
+def read_ledger(owner=None):
+    read = book(owner=owner)
+    START >> read >> END
+
+
+@graph
+def triage(mode="short", id=None):
+    a = proof(id=id)
+    b = remove(id=id)
+    c = book(owner=id)
+    said = answer(text=id)
+    START >> (if_(mode == "a", a).if_(mode == "b", b).else_(c))
+    [a, b, c] >> said >> END
+"""
+
+
+def test_b4_a_router_graph_is_flagged_and_a_branch_that_joins_is_not(tmp_path):
+    good = {"src/ops.py": B4_OPS, "src/graph.py": B4_GOOD}
+    assert _found(tmp_path / "a", good, "B4") == []
+    found = _found(tmp_path / "b", {"src/ops.py": B4_OPS, "src/graph.py": B4_ROUTER}, "B4")
+    assert [(f.file.name, f.line) for f in found] == [("graph.py", 13)]
+    assert "keep_ledger_flow is an action router: a fan on action over 3" in found[0].message
+    assert "its own ServiceOp" in found[0].message

@@ -235,6 +235,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     or that no resources file declares; a Store with operations and no resource=; a
     store read that runs a str parameter as SQL, and a second open query read
     (V2_SYSTEM_PLAN.md §9.3).
+  - **B4** a graph whose if_ fan compares one of its inputs with constants over three or
+    more arms that never meet again: an action router. Each route is its own ServiceOp
+    with its own graph (rule 3).
 
 ### Changed
 
