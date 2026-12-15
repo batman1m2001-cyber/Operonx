@@ -208,6 +208,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`tests/internal/app/serve/test_routes_without_a_router.py`, in the shape of
   mr-finance's ledger). The library needed no change for it.
 
+- **`operonx migrate`** (operonx 2, step 6). `operonx migrate [PATH]` lists what a
+  1.57 project must change, each with file:line; `--write` makes the mechanical
+  renames only, each found with a parser and edited at its exact span (comments,
+  formatting and line endings survive): `Operon(...)` to `ExecOp(...)` and its
+  import, `@op(door="ingress" | "egress")` to `@trigger` / `@reply`, the resource
+  categories of `RENAMED_CATEGORIES` in `resources.yaml` (an old `keycloak:` /
+  `oauth2:` entry gains its `api_type:`) and in resource strings in code, the
+  transport's session names to connection names, `[[queue]]` to `[[review]]` and the
+  review list's names, `Codec` to `PlayCodec`. It reports, never rewrites,
+  `[[serve]]`, `Application(services=, jobs=)`, `LLMOp(on_failure=)` and reads of an
+  llm's `error`, `.reads` / `.writes` on a `Store` with no `resource=`, ops with
+  `reads=` / `writes=` (a door with one among them), and the B lint findings. It reads
+  files only; a second run changes nothing.
+
 ### Changed
 
 - **The evals review queue is a review list** (operonx 2, `V2_SYSTEM_PLAN.md` §6 row

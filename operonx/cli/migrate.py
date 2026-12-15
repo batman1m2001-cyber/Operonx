@@ -1,0 +1,709 @@
+"""``operonx migrate``: what a 1.57 project must change for operonx 2.
+
+    operonx migrate [PATH]           report: every rewrite it would make and every change
+                                     to make by hand, each with file:line
+    operonx migrate --write [PATH]   apply the mechanical rewrites; report the rest
+
+It reads the project's files and never imports them. The rewrites are renames only
+(``V2_BLOCKS_PLAN.md`` §4), each found with a parser and edited at its exact span, so
+formatting and comments survive:
+
+- ``Operon(graph, ...)`` is ``ExecOp(graph, ...)``, and its import;
+- ``@op(door="ingress" | "egress")`` is ``@trigger`` / ``@reply``;
+- the resource categories renamed in 2 (``operonx.core.registry.config_registry.RENAMED_CATEGORIES``),
+  in ``resources.yaml`` and in a resource string in code;
+- the transport's session names are connection names (``operonx.app.serve.protocol._RENAMED``);
+- ``[[queue]]`` is ``[[review]]`` and the review list's names (``operonx.app.evals.reviews``);
+- the playground's ``Codec`` names are ``PlayCodec`` names.
+
+Everything else is reported with what to write instead: ``[[serve]]`` blocks,
+``Application(services=, jobs=)``, ``LLMOp(on_failure=)`` and reads of an llm's ``error``,
+``@<store>.reads`` / ``.writes`` on a ``Store`` with no ``resource=``, ops with ``reads=`` /
+``writes=``, and every finding of the B lint rules (``operonx lint``). Running it twice
+changes nothing the second time.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib
+import re
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
+
+__all__ = ["Change", "main", "migrate"]
+
+#: The playground's codecs, renamed in 2 (no old name is kept).
+_PLAY_CODECS = {
+    "Codec": "PlayCodec",
+    "JsonCodec": "JsonPlayCodec",
+    "TextCodec": "TextPlayCodec",
+    "PcmCodec": "PcmPlayCodec",
+}
+#: The review list's names (``operonx.app.evals.queues`` is ``.reviews``).
+_REVIEW_NAMES = {
+    "QueueSpec": "ReviewSpec",
+    "QueueItem": "ReviewItem",
+    "queue_items": "review_items",
+    "queue_agreement": "review_agreement",
+}
+_OLD_REVIEW_MODULE = "operonx.app.evals.queues"
+_DOORS = {"ingress": "trigger", "egress": "reply"}
+
+
+@dataclass(frozen=True)
+class Change:
+    """One thing to change: a rewrite ``--write`` makes, or a report to act on by hand."""
+
+    kind: str
+    file: Path
+    line: int
+    message: str
+    rewrite: bool
+
+
+def _is_module(*names: str) -> Callable[[str], bool]:
+    def match(module: str) -> bool:
+        return any(module == n or module.startswith(n + ".") for n in names)
+
+    return match
+
+
+# ── exact spans ─────────────────────────────────────────────────────────────
+
+
+class _Source:
+    """A file's bytes, with the edits made to it at exact spans."""
+
+    def __init__(self, path: Path, data: bytes) -> None:
+        self.path = path
+        self.data = data
+        self.starts = [0]
+        for i, b in enumerate(data):
+            if b == 0x0A:
+                self.starts.append(i + 1)
+        self.edits: Dict[Tuple[int, int], bytes] = {}
+        self.newline = b"\r\n" if b"\r\n" in data else b"\n"
+
+    def at(self, line: int, col: int) -> int:
+        return self.starts[line - 1] + col
+
+    def span(self, node: ast.AST) -> Tuple[int, int]:
+        return (
+            self.at(node.lineno, node.col_offset),  # type: ignore[attr-defined]
+            self.at(node.end_lineno, node.end_col_offset),  # type: ignore[attr-defined]
+        )
+
+    def text(self, start: int, end: int) -> str:
+        return self.data[start:end].decode("utf-8")
+
+    def edit(self, start: int, end: int, new: str) -> None:
+        self.edits[(start, end)] = new.encode("utf-8")
+
+    def result(self) -> bytes:
+        out, last = [], 0
+        for (start, end), new in sorted(self.edits.items()):
+            if start < last:  # overlapping: the first edit wins
+                continue
+            out.append(self.data[last:start])
+            out.append(new)
+            last = end
+        out.append(self.data[last:])
+        return b"".join(out)
+
+
+def _dotted(node: ast.AST) -> Optional[str]:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return f"{head}.{node.attr}" if head else None
+    return None
+
+
+def _call_name(call: ast.Call) -> str:
+    f = call.func
+    if isinstance(f, ast.Attribute) and f.attr == "of":
+        f = f.value
+    if isinstance(f, ast.Name):
+        return f.id
+    if isinstance(f, ast.Attribute):
+        return f.attr
+    return ""
+
+
+def _remove_alias(src: _Source, stmt: ast.ImportFrom, alias: ast.alias) -> None:
+    """Take one name out of a ``from ... import`` that keeps others."""
+    i = stmt.names.index(alias)
+    start, end = src.span(alias)
+    if i + 1 < len(stmt.names):
+        end = src.span(stmt.names[i + 1])[0]
+    else:
+        start = src.span(stmt.names[i - 1])[1]
+    src.edit(start, end, "")
+
+
+# ── renames of imported names ───────────────────────────────────────────────
+
+
+def _rename_imported(
+    tree: ast.AST,
+    src: _Source,
+    modules: Callable[[str], bool],
+    table: Dict[str, str],
+    kind: str,
+    out: List[Change],
+) -> None:
+    """Rename *table*'s names imported from *modules*: the import, each use, and
+    ``module.Name`` where ``module`` is one of them."""
+    bound: Dict[str, str] = {}
+    module_names: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            here = {a.name for a in node.names}
+            for a in node.names:
+                if modules(node.module) and a.name in table:
+                    new = table[a.name]
+                    if new in here and a.asname is None:
+                        _remove_alias(src, node, a)
+                    else:
+                        start, _ = src.span(a)
+                        src.edit(start, start + len(a.name.encode()), new)
+                    if a.asname is None:
+                        bound[a.name] = new
+                    out.append(Change(kind, src.path, a.lineno, f"{a.name} is {new}", True))
+                elif modules(f"{node.module}.{a.name}"):
+                    module_names.add(a.asname or a.name)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if modules(a.name):
+                    module_names.add(a.asname or a.name)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in bound:
+            start, end = src.span(node)
+            src.edit(start, end, bound[node.id])
+            out.append(Change(kind, src.path, node.lineno, f"{node.id} is {bound[node.id]}", True))
+        elif (
+            isinstance(node, ast.Attribute)
+            and node.attr in table
+            and _dotted(node.value) in module_names
+        ):
+            _, end = src.span(node)
+            src.edit(end - len(node.attr.encode()), end, table[node.attr])
+            out.append(
+                Change(kind, src.path, node.lineno, f"{node.attr} is {table[node.attr]}", True)
+            )
+
+
+def _review_module(tree: ast.AST, src: _Source, out: List[Change]) -> None:
+    """``from operonx.app.evals.queues import ...`` reads from ``.reviews``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == _OLD_REVIEW_MODULE:
+            start, end = src.span(node)
+            m = re.match(
+                rb"from\s+(operonx\s*\.\s*app\s*\.\s*evals\s*\.\s*queues)\b", src.data[start:end]
+            )
+            if m:
+                src.edit(start + m.start(1), start + m.end(1), "operonx.app.evals.reviews")
+                out.append(
+                    Change(
+                        "review",
+                        src.path,
+                        node.lineno,
+                        "operonx.app.evals.queues is .reviews",
+                        True,
+                    )
+                )
+
+
+# ── doors ───────────────────────────────────────────────────────────────────
+
+
+def _doors(tree: ast.AST, src: _Source, out: List[Change]) -> None:
+    """``@op(door="ingress")`` is ``@trigger``; ``door="egress"`` is ``@reply``."""
+    op_imports: List[Tuple[ast.ImportFrom, ast.alias]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            if _is_module("operonx")(node.module):
+                op_imports += [(node, a) for a in node.names if a.name == "op" and a.asname is None]
+    if not op_imports:
+        return
+    rewritten: Set[int] = set()
+    needed: List[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for dec in node.decorator_list:
+            if not (
+                isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name) and dec.func.id == "op"
+            ):
+                continue
+            door = next((k for k in dec.keywords if k.arg == "door"), None)
+            if door is None or not isinstance(door.value, ast.Constant):
+                continue
+            new = _DOORS.get(door.value.value)
+            if new is None:
+                continue
+            taken = [k.arg for k in dec.keywords if k.arg in ("reads", "writes", "session")]
+            if taken:
+                out.append(
+                    Change(
+                        "door",
+                        src.path,
+                        dec.lineno,
+                        f'@op(door="{door.value.value}", {taken[0]}=...) on {node.name}: a door '
+                        f"names no store; when it is the caller's connection write @{new}, else "
+                        "it is a store operation (@<store>.writes)",
+                        False,
+                    )
+                )
+                continue
+            rest = [*dec.args, *[k for k in dec.keywords if k is not door]]
+            if not rest:
+                start, end = src.span(dec)
+                src.edit(start, end, new)
+            else:
+                start, end = src.span(dec.func)
+                src.edit(start, end, new)
+                d_start, d_end = src.span(door)
+                after = [src.span(n)[0] for n in rest if src.span(n)[0] > d_start]
+                if after:
+                    src.edit(d_start, min(after), "")
+                else:
+                    src.edit(max(src.span(n)[1] for n in rest), d_end, "")
+            rewritten.add(id(dec.func))
+            if new not in needed:
+                needed.append(new)
+            out.append(
+                Change(
+                    "door", src.path, dec.lineno, f'@op(door="{door.value.value}") is @{new}', True
+                )
+            )
+    if not needed:
+        return
+    have = {
+        a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names
+    }
+    needed = [n for n in needed if n not in have]
+    if not needed:
+        return
+    stmt, alias = op_imports[0]
+    still = any(
+        isinstance(n, ast.Name) and n.id == "op" and id(n) not in rewritten for n in ast.walk(tree)
+    )
+    try:
+        exports = importlib.import_module(stmt.module or "")
+        here = all(hasattr(exports, n) for n in needed)
+    except Exception:  # noqa: BLE001 — an operonx module this version lacks
+        here = False
+    start, end = src.span(alias)
+    if here:
+        src.edit(start, end, ", ".join((["op"] if still else []) + needed))
+    else:
+        if not still and len(stmt.names) > 1:
+            _remove_alias(src, stmt, alias)
+        line_end = src.span(stmt)[1]
+        nl = src.newline.decode()
+        src.edit(line_end, line_end, f"{nl}from operonx import {', '.join(needed)}")
+
+
+# ── resource categories ─────────────────────────────────────────────────────
+
+
+def _categories() -> Dict[str, str]:
+    from operonx.core.registry.config_registry import RENAMED_CATEGORIES
+
+    return dict(RENAMED_CATEGORIES)
+
+
+def _renamed_key(value: str, renamed: Dict[str, str]) -> Optional[str]:
+    category, sep, name = value.partition(":")
+    if sep and category in renamed and name and not re.search(r"\s", name):
+        return f"{renamed[category]}:{name}"
+    return None
+
+
+def _code_categories(
+    tree: ast.AST, src: _Source, declared: Set[str], renamed: Dict[str, str], out: List[Change]
+) -> None:
+    """A resource string with an old category: the value of ``resource=``, or a string
+    that is a key the project's resources.yaml declares under its old category."""
+    named: Set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            named |= {
+                id(k.value)
+                for k in node.keywords
+                if k.arg == "resource" and isinstance(k.value, ast.Constant)
+            }
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        if id(node) not in named and node.value not in declared:
+            continue
+        new = _renamed_key(node.value, renamed)
+        if new is None:
+            continue
+        start, end = src.span(node)
+        text = src.text(start, end)
+        if len(text) < 2 or text[0] not in "'\"" or text[1:-1] != node.value:
+            continue  # a prefixed, escaped or concatenated literal: leave it
+        src.edit(start, end, text[0] + new + text[-1])
+        out.append(Change("category", src.path, node.lineno, f"{node.value!r} is {new!r}", True))
+
+
+_AUTH_OLD = {"keycloak", "oauth2"}
+
+
+def _yaml_keys(text: str) -> Tuple[Set[str], Set[str], Dict[str, dict]]:
+    """The flat ``category:name`` keys, the nested categories, and each flat entry."""
+    import yaml
+
+    try:
+        raw = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
+        return set(), set(), {}
+    if not isinstance(raw, dict):
+        return set(), set(), {}
+    flat, nested, entries = set(), set(), {}
+    for key, value in raw.items():
+        key = str(key)
+        if ":" in key:
+            flat.add(key)
+            entries[key] = value if isinstance(value, dict) else {}
+        elif isinstance(value, dict):
+            nested.add(key)
+            for name in value:
+                flat.add(f"{key}:{name}")
+    return flat, nested, entries
+
+
+def _yaml(path: Path, renamed: Dict[str, str], out: List[Change]) -> Tuple[bytes, bytes]:
+    data = path.read_bytes()
+    text = data.decode("utf-8")
+    flat, nested, entries = _yaml_keys(text)
+    lines = text.splitlines(keepends=True)
+    top = {str(k).split(":", 1)[0] for k in flat if ":" in str(k)} | nested
+    result: List[str] = []
+    for i, line in enumerate(lines, 1):
+        body = line.rstrip("\r\n")
+        ending = line[len(body) :]
+        m = re.match(r"^([A-Za-z_][\w-]*):([^\s:#][^\s#]*?)(\s*:.*)$", body)
+        if m and f"{m.group(1)}:{m.group(2)}" in flat and m.group(1) in renamed:
+            old = f"{m.group(1)}:{m.group(2)}"
+            new = _renamed_key(old, renamed)
+            result.append(f"{new}{m.group(3)}{ending}")
+            out.append(Change("category", path, i, f"{old} is {new}", True))
+            if m.group(1) in _AUTH_OLD and "api_type" not in entries.get(old, {}):
+                nxt = next(
+                    (x for x in lines[i:] if x.strip() and not x.lstrip().startswith("#")), ""
+                )
+                indent = re.match(r"^([ \t]*)", nxt).group(1)  # type: ignore[union-attr]
+                if indent and m.group(3).strip() == ":":
+                    result.append(f"{indent}api_type: {m.group(1)}{ending or chr(10)}")
+                else:
+                    out.append(
+                        Change(
+                            "category",
+                            path,
+                            i,
+                            f"{new} names api_type: {m.group(1)}; add it",
+                            False,
+                        )
+                    )
+            continue
+        m = re.match(r"^([A-Za-z_][\w-]*):(\s*(#.*)?)$", body)
+        if m and m.group(1) in nested and m.group(1) in renamed:
+            new_cat = renamed[m.group(1)]
+            if m.group(1) in _AUTH_OLD or new_cat in top:
+                out.append(
+                    Change(
+                        "category",
+                        path,
+                        i,
+                        f"{m.group(1)}: is {new_cat}: in operonx 2; rename it by hand"
+                        + (
+                            f" (an auth: entry names api_type: {m.group(1)})"
+                            if m.group(1) in _AUTH_OLD
+                            else f" ({new_cat}: is here too)"
+                        ),
+                        False,
+                    )
+                )
+                result.append(line)
+                continue
+            result.append(f"{new_cat}:{m.group(2)}{ending}")
+            out.append(Change("category", path, i, f"{m.group(1)}: is {new_cat}:", True))
+            continue
+        m = re.match(r"^(.*?(?::|-)\s+)(['\"]?)([A-Za-z_][\w-]*:[^\s'\"#]+)\2(\s*(#.*)?)$", body)
+        if m and m.group(3) in flat:
+            new = _renamed_key(m.group(3), renamed)
+            if new:
+                result.append(f"{m.group(1)}{m.group(2)}{new}{m.group(2)}{m.group(4)}{ending}")
+                out.append(Change("category", path, i, f"{m.group(3)} is {new}", True))
+                continue
+        result.append(line)
+    return data, "".join(result).encode("utf-8")
+
+
+# ── operonx.toml ────────────────────────────────────────────────────────────
+
+
+def _toml(path: Path, out: List[Change]) -> Tuple[bytes, bytes]:
+    data = path.read_bytes()
+    lines = data.decode("utf-8").splitlines(keepends=True)
+    result = []
+    for i, line in enumerate(lines, 1):
+        m = re.match(r"^(\s*)\[\[queue\]\]", line)
+        if m:
+            line = line[: m.end(1)] + "[[review]]" + line[m.end() :]
+            out.append(Change("review", path, i, "[[queue]] is [[review]]", True))
+        elif re.match(r"^\s*\[\[serve\]\]", line):
+            out.append(
+                Change(
+                    "serve-block",
+                    path,
+                    i,
+                    "[[serve]] is gone: declare the service in Python, ServiceOp(name, trigger, "
+                    "graph=...) in the project's @operon",
+                    False,
+                )
+            )
+        result.append(line)
+    return data, "".join(result).encode("utf-8")
+
+
+# ── reports ─────────────────────────────────────────────────────────────────
+
+
+def _reports(tree: ast.AST, path: Path, out: List[Change]) -> None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = _call_name(node)
+            kws = {k.arg for k in node.keywords}
+            if name == "Application" and kws & {"services", "jobs"}:
+                out.append(
+                    Change(
+                        "application",
+                        path,
+                        node.lineno,
+                        "Application(services=, jobs=): declare the project with @operon, each "
+                        "service a ServiceOp(...) and each job a JobOp(...), and name the "
+                        "function in operonx.toml [project] app",
+                        False,
+                    )
+                )
+            if name == "LLMOp" and "on_failure" in kws:
+                out.append(
+                    Change(
+                        "llm-on-failure",
+                        path,
+                        node.lineno,
+                        "LLMOp(on_failure=) is gone: wire llm.on_error(handler) and read its "
+                        "`failed`, or let the run's errors= setting take it",
+                        False,
+                    )
+                )
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                if isinstance(dec, ast.Call) and _call_name(dec) in (
+                    "op",
+                    "trigger",
+                    "reply",
+                    "transform",
+                ):
+                    taken = [k.arg for k in dec.keywords if k.arg in ("reads", "writes")]
+                    if taken:
+                        out.append(
+                            Change(
+                                "op-reads-writes",
+                                path,
+                                dec.lineno,
+                                f"{node.name} has {'= / '.join(taken)}=: declare a Store "
+                                f'(Store(name, resource="store:<name>")) and make it one of its '
+                                "operations, @<store>.reads / @<store>.writes",
+                                False,
+                            )
+                        )
+            llms: Set[str] = set()
+            for n in ast.walk(node):
+                if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
+                    if _call_name(n.value) == "LLMOp":
+                        llms |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+            for n in ast.walk(node):
+                if (
+                    isinstance(n, ast.Subscript)
+                    and isinstance(n.value, ast.Name)
+                    and n.value.id in llms
+                    and isinstance(n.slice, ast.Constant)
+                    and n.slice.value == "error"
+                ):
+                    out.append(
+                        Change(
+                            "llm-error-output",
+                            path,
+                            n.lineno,
+                            f"{n.value.id}['error']: an llm has no error output in operonx 2; "
+                            "its failure goes to llm.on_error(handler) (`failed`)",
+                            False,
+                        )
+                    )
+
+
+def _stores(trees: Dict[Path, ast.AST], out: List[Change]) -> None:
+    """A ``Store`` with no ``resource=`` whose functions are marked ``.reads`` / ``.writes``."""
+    bare: Dict[str, Tuple[Path, int]] = {}
+    for path, tree in trees.items():
+        for node in getattr(tree, "body", []):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Call)
+                and _call_name(node.value) == "Store"
+                and "resource" not in {k.arg for k in node.value.keywords}
+            ):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        bare[t.id] = (path, node.lineno)
+    marks: Counter = Counter()
+    for tree in trees.values():
+        for node in ast.walk(tree):
+            for dec in getattr(node, "decorator_list", []):
+                f = dec.func if isinstance(dec, ast.Call) else dec
+                if isinstance(f, ast.Attribute) and f.attr in ("reads", "writes"):
+                    if isinstance(f.value, ast.Name) and f.value.id in bare:
+                        marks[f.value.id] += 1
+    for name, n in sorted(marks.items()):
+        path, line = bare[name]
+        out.append(
+            Change(
+                "store-no-resource",
+                path,
+                line,
+                f"{name} marks {n} function(s) .reads / .writes and names no resource: give it "
+                f'resource="store:<name>" (and tables=), so each is an operation of the store',
+                False,
+            )
+        )
+
+
+def _lint(root: Path, out: List[Change]) -> None:
+    from operonx.lint.rules import lint_path
+
+    for f in lint_path(root):
+        if f.rule.startswith("B"):
+            out.append(Change(f"lint {f.rule}", f.file, f.line, f.message, False))
+
+
+# ── the run ─────────────────────────────────────────────────────────────────
+
+
+def _files(root: Path, pattern: str) -> Iterator[Path]:
+    from operonx.lint.rules import SKIP_DIRS
+
+    for path in sorted(root.rglob(pattern)):
+        if not any(p in SKIP_DIRS for p in path.relative_to(root).parts):
+            yield path
+
+
+def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
+    """Every change *root* needs for operonx 2; with *write*, the rewrites made."""
+    from operonx.app.serve.protocol import _RENAMED as connection_names
+
+    root = Path(root)
+    out: List[Change] = []
+    renamed = _categories()
+    results: Dict[Path, Tuple[bytes, bytes]] = {}
+    declared: Set[str] = set()
+    for pattern in ("resources*.yaml", "resources*.yml"):
+        for path in _files(root, pattern):
+            declared |= {k for k in _yaml_keys(path.read_text(encoding="utf-8"))[0]}
+            results[path] = _yaml(path, renamed, out)
+    for path in _files(root, "operonx.toml"):
+        results[path] = _toml(path, out)
+    trees: Dict[Path, ast.AST] = {}
+    for path in _files(root, "*.py"):
+        data = path.read_bytes()
+        try:
+            tree = ast.parse(data)
+        except SyntaxError:
+            continue
+        trees[path] = tree
+        src = _Source(path, data)
+        _rename_imported(
+            tree, src, _is_module("operonx", "operonx.core"), {"Operon": "ExecOp"}, "exec-op", out
+        )
+        _doors(tree, src, out)
+        _code_categories(tree, src, declared, renamed, out)
+        _rename_imported(
+            tree,
+            src,
+            _is_module("operonx.app.serve", "operonx.app.jobs", "operonx.app.play"),
+            connection_names,
+            "connection",
+            out,
+        )
+        _review_module(tree, src, out)
+        _rename_imported(tree, src, _is_module("operonx.app.evals"), _REVIEW_NAMES, "review", out)
+        _rename_imported(tree, src, _is_module("operonx.app.play"), _PLAY_CODECS, "play-codec", out)
+        _reports(tree, path, out)
+        if src.edits:
+            results[path] = (data, src.result())
+    _stores(trees, out)
+    if lint:
+        _lint(root, out)
+    if write:
+        for path, (old, new) in results.items():
+            if new != old:
+                path.write_bytes(new)
+    return sorted(set(out), key=lambda c: (str(c.file), c.line, c.kind, c.message))
+
+
+def _shown(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="operonx migrate",
+        description="What a 1.57 project must change for operonx 2: the mechanical renames "
+        "(made with --write) and the changes to make by hand.",
+    )
+    parser.add_argument("path", nargs="?", default=".", help="the project (default: here)")
+    parser.add_argument(
+        "--write", action="store_true", help="apply the mechanical rewrites; report the rest"
+    )
+    args = parser.parse_args(argv)
+    root = Path(args.path)
+    if not root.is_dir():
+        print(f"operonx migrate: {root} is not a directory", file=sys.stderr)
+        return 2
+    changes = migrate(root, write=args.write)
+    rewrites = [c for c in changes if c.rewrite]
+    reports = [c for c in changes if not c.rewrite]
+    verb = "rewrote" if args.write else "rewrite"
+    for c in rewrites:
+        print(f"{_shown(c.file, root)}:{c.line}: {verb} [{c.kind}] {c.message}")
+    for c in reports:
+        print(f"{_shown(c.file, root)}:{c.line}: by hand [{c.kind}] {c.message}")
+    counts = Counter(c.kind for c in changes)
+    if not changes:
+        print(f"operonx migrate: {root}: nothing to change")
+        return 0
+    files = len({c.file for c in rewrites})
+    done = "rewritten" if args.write else "to rewrite (--write)"
+    print(
+        f"\n{len(rewrites)} rename(s) {done} in {files} file(s), {len(reports)} change(s) by hand"
+    )
+    print("by kind: " + ", ".join(f"{k} {n}" for k, n in sorted(counts.items())))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

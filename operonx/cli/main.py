@@ -79,6 +79,10 @@ DELEGATED = {
         "operonx.cli.blocks",
         "the kinds of block: verbs, resource categories, classes and their ports",
     ),
+    "migrate": (
+        "operonx.cli.migrate",
+        "what a 1.57 project must change for operonx 2; --write makes the mechanical renames",
+    ),
 }
 
 

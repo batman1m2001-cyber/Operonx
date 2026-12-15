@@ -178,7 +178,9 @@ def _project(root, body, attr):
     name = f"ledger_{uuid.uuid4().hex[:8]}"
     root.mkdir()
     (root / f"{name}.py").write_text(textwrap.dedent(OPS) + textwrap.dedent(body), encoding="utf-8")
-    (root / "operonx.toml").write_text(f'[project]\nname = "ledger"\napp = "{name}:{attr}"\n', encoding="utf-8")
+    (root / "operonx.toml").write_text(
+        f'[project]\nname = "ledger"\napp = "{name}:{attr}"\n', encoding="utf-8"
+    )
     return name
 
 
@@ -215,7 +217,12 @@ def test_each_route_runs_its_own_graph_and_answers_as_the_router_did(answers):
     assert len(ok) == 9  # every route answered, the refused ones refused alike
     assert ok[2] == ("/api/ledger/proof", 200, {"id": 7, "proofs": ["receipt-7"]})
     assert [s.name for s in app.services] == [
-        "ledger", "ledger_proof", "ledger_remove", "ledger_setup", "ledger_check", "ledger_apply"
+        "ledger",
+        "ledger_proof",
+        "ledger_remove",
+        "ledger_setup",
+        "ledger_check",
+        "ledger_apply",
     ]
     # one graph for each route, and no action input left
     graphs = {s.name: s.graph for s in app.services}
