@@ -643,6 +643,12 @@ use.
 **Size** medium. **When** during step 9: the first project's report, read by hand, shows which of
 the six miss something; those move to the IR, the others stay.
 
+**Settled on 2026-12-15.** B1, B2's kind half, B3's blocks, B9 and B10 read the built graph, in the
+pass beside C1 (`operonx lint --build`); B4 to B8 and the declaration halves of B1, B2 and B3 stay
+on source, since they judge how something is written or sit in `resources.yaml`. Open: plain
+`lint`, `check` and `migrate` do not build, so they no longer show the moved findings; step 9
+decides whether `lint` builds by default.
+
 ### 10.5 `@X.reads` / `@X.writes` have two meanings
 
 **What was built.** With `resource=` on the `Store`, the decorator makes an operation; without it,
