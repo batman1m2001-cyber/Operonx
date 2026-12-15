@@ -362,7 +362,7 @@ _EXECUTES = {"execute", "executemany", "executescript", "query", "sql", "fetch",
 
 
 def _current(category: str) -> str:
-    from operonx.core.registry.config_registry import RENAMED_CATEGORIES
+    from operonx.cli.migrate import RENAMED_CATEGORIES
 
     return RENAMED_CATEGORIES.get(category, category)
 
@@ -393,7 +393,7 @@ def _declared(ix: _Index, key: str) -> bool:
 
 
 def _renamed() -> Dict[str, str]:
-    from operonx.core.registry.config_registry import RENAMED_CATEGORIES
+    from operonx.cli.migrate import RENAMED_CATEGORIES
 
     return dict(RENAMED_CATEGORIES)
 

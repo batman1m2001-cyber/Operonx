@@ -10,9 +10,9 @@ formatting and comments survive:
 
 - ``Operon(graph, ...)`` is ``ExecOp(graph, ...)``, and its import;
 - ``@op(door="ingress" | "egress")`` is ``@trigger`` / ``@reply``;
-- the resource categories renamed in 2 (``operonx.core.registry.config_registry.RENAMED_CATEGORIES``),
-  in ``resources.yaml`` and in a resource string in code;
-- the transport's session names are connection names (``operonx.app.serve.protocol._RENAMED``);
+- the resource categories renamed in 2 (:data:`RENAMED_CATEGORIES`), in ``resources.yaml``
+  and in a resource string in code;
+- the transport's session names are connection names (:data:`_CONNECTION_NAMES`);
 - ``[[queue]]`` is ``[[review]]`` and the review list's names (``operonx.app.evals.reviews``);
 - the playground's ``Codec`` names are ``PlayCodec`` names;
 - ``Service(`` is ``ServiceOp(`` and ``Job(`` is ``JobOp(``, from ``operonx.app``, in a file
@@ -56,6 +56,31 @@ _REVIEW_NAMES = {
     "queue_agreement": "review_agreement",
 }
 _OLD_REVIEW_MODULE = "operonx.app.evals.queues"
+#: The resource categories of 1.57 and their 2.0 names. Kept here only: operonx 2 reads
+#: none of the old names, so this file is what knows them.
+RENAMED_CATEGORIES: Dict[str, str] = {
+    "embedding": "embed",
+    "reranking": "rerank",
+    "decision": "decide",
+    "vector_store": "vector",
+    "doc_store": "doc",
+    "keycloak": "auth",
+    "oauth2": "auth",
+}
+#: The transport's 1.57 "session" names, "connection" in operonx 2 (``V2_SYSTEM_PLAN.md`` §9.9).
+_CONNECTION_NAMES = {
+    "Session": "Connection",
+    "BoundedSession": "BoundedConnection",
+    "HttpSession": "HttpConnection",
+    "WebSocketSession": "WebSocketConnection",
+    "MemorySession": "MemoryConnection",
+    "QueuedSession": "QueuedConnection",
+    "JobSession": "JobConnection",
+    "PlaySession": "PlayConnection",
+    "current_session": "current_connection",
+    "serve_session": "serve_connection",
+    "SESSION_KEY": "CONNECTION_KEY",
+}
 _DOORS = {"ingress": "trigger", "egress": "reply"}
 
 
@@ -427,8 +452,6 @@ def _entries(tree: ast.AST, src: _Source, out: List[Change]) -> None:
 
 
 def _categories() -> Dict[str, str]:
-    from operonx.core.registry.config_registry import RENAMED_CATEGORIES
-
     return dict(RENAMED_CATEGORIES)
 
 
@@ -724,8 +747,6 @@ def _files(root: Path, pattern: str) -> Iterator[Path]:
 
 def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
     """Every change *root* needs for operonx 2; with *write*, the rewrites made."""
-    from operonx.app.serve.protocol import _RENAMED as connection_names
-
     root = Path(root)
     out: List[Change] = []
     renamed = _categories()
@@ -755,7 +776,7 @@ def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
             tree,
             src,
             _is_module("operonx.app.serve", "operonx.app.jobs", "operonx.app.play"),
-            connection_names,
+            _CONNECTION_NAMES,
             "connection",
             out,
         )
