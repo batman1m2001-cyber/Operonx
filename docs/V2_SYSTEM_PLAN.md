@@ -669,7 +669,7 @@ still start on them until they move at step 9; `operonx migrate` rewrites each. 
 run on the new names, one pull request deletes `_RENAMED` and its `__getattr__`, `Operon` and its
 metaclass, and the hub's and the guards' `other_names` lookups. The map stays only in
 `cli/migrate.py:318`, which needs it to rewrite. Removing `Operon` changes §9.1 (agreed: "stays
-through 2.x"); the owner decides that change.
+through 2.x"); the owner agreed to it on 2026-12-15.
 
 **Size** small. **When** after step 9; trigger: the three projects' branches pass on the new names.
 Before step 11.
