@@ -17,18 +17,26 @@ pytestmark = pytest.mark.unit
 _SEQ = itertools.count(1000)
 
 
-def test_a_decorator_marks_and_returns_the_same_function():
-    ledger = Store("t_ledger", "What  we\n own.")
+def test_an_operation_is_marked_and_an_outside_decorator_returns_the_same_function():
+    ledger = Store("t_ledger", "What  we\n own.", resource="store:t")
+    api = Outside("t_api", "An API.")
 
-    def balance():
+    def balance(db):
         return 1
 
-    assert ledger.reads(balance) is balance
-    assert ledger.writes(balance) is balance
-    assert ledger.reads(balance) is balance  # twice is once
+    ledger.reads(balance)
+    ledger.writes(balance)
+    ledger.reads(balance)  # twice is once
     assert touched_by(balance) == [("store", "t_ledger", "reads"), ("store", "t_ledger", "writes")]
     assert ledger.description == "What we own."
-    assert {"name": "t_ledger", "description": "What we own."} in declared()["stores"]
+    (listed,) = [s for s in declared()["stores"] if s["name"] == "t_ledger"]
+    assert listed["description"] == "What we own." and listed["resource"] == "store:t"
+
+    def fetch():
+        return []
+
+    assert api.calls(fetch) is fetch
+    assert touched_by(fetch) == [("outside", "t_api", "calls")]
 
 
 def test_a_name_is_needed():
@@ -37,27 +45,27 @@ def test_a_name_is_needed():
     with pytest.raises(TypeError):
         Outside("api", description=3)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        Store("x").reads(3)  # type: ignore[type-var]
+        Store("x", resource="store:x").reads(3)  # type: ignore[type-var]
 
 
 STORE = """
 from operonx import Outside, Store
 
-ledger = Store("ledger", "What we own and every change to it.")
-prices = Store("prices")
-unused = Store("unused", "Nothing touches it yet.")
+ledger = Store("ledger", "What we own and every change to it.", resource="store:main")
+prices = Store("prices", resource="store:main")
+unused = Store("unused", "Nothing touches it yet.", resource="store:main")
 binance = Outside("binance", "The exchange's API.")
 
 @ledger.reads
-def balance(account):
+def balance(db, account):
     return 0
 
 @ledger.writes
-def add_transaction(row):
+def add_transaction(db, row):
     return None
 
 @prices.reads
-async def latest(symbol):
+async def latest(db, symbol):
     return 1.0
 
 @binance.calls
@@ -65,13 +73,13 @@ def fetch_balances():
     return []
 
 class Book:
-    @ledger.writes
     def close(self):
-        return None
+        # a method that reaches the store through an operation it calls
+        return add_transaction(row=None)
 
 def helper(account):
     # not marked itself: it reaches the store through what it calls
-    return balance(account)
+    return balance(account=account)
 """
 
 FLOWS = """
@@ -83,7 +91,7 @@ from operonx.core import END, START, graph, op
 def sync():
     rows = fetch_balances()
     for row in rows:
-        add_transaction(row)
+        add_transaction(row=row)
     return {"n": len(rows)}
 
 @op
@@ -97,7 +105,7 @@ class Bag:
 @op
 async def quote(symbol: str):
     Bag().add_transaction(symbol)  # another thing's method of the same name: not the store's
-    return {"price": await STOREMOD.latest(symbol)}
+    return {"price": await STOREMOD.latest(symbol=symbol)}
 
 @op
 def close_books():

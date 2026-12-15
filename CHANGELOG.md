@@ -331,9 +331,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The 1.57 resource categories** `embedding:`, `reranking:`, `decision:`,
   `vector_store:`, `doc_store:`, `keycloak:`, `oauth2:`: read through 2.x, one
   warning per name.
-- **`@X.reads` / `@X.writes` on a `Store` with no `resource=`**, the 1.x mark: it
-  still returns the function unchanged, and `touched_by`, the IR's threads and lint C21
-  read it as before. One `DeprecationWarning` for each such store. Kept through 2.x.
 - **`Operon`, the engine's 1.x name.** `Operon(graph, ...)` still builds the engine
   (a subclass of `ExecOp`) and warns once per process with a `DeprecationWarning`;
   `isinstance(x, Operon)` stays true of every `ExecOp`. Kept through 2.x.
@@ -352,6 +349,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`@X.reads` / `@X.writes` on a `Store` with no `resource=`**, the 1.x mark (step
+  8b, `V2_SYSTEM_PLAN.md` §10.5). It raises a `TypeError` that names `resource=` and
+  `operonx migrate`; the decorators have one meaning, the operation. **A store
+  operation takes keywords only**: a positional argument (a handle passed by hand)
+  raises. An operation called inside another of the same store, outside a graph or
+  inside a store node, runs on that one's handle (a context variable of the store),
+  in its transaction; a write inside a read is refused, its handle reading only.
 - **`LLMOp(on_failure=...)` and the llm's `error` output.** A hard failure, a reply
   that does not parse and a validator rejection are failures of the op like any
   other (typed `invalid`, `timeout`, ... by `operonx.core.policy`): the handler wired

@@ -584,7 +584,8 @@ def _stores(trees: Dict[Path, ast.AST], out: List[Change]) -> None:
                 path,
                 line,
                 f"{name} marks {n} function(s) .reads / .writes and names no resource: give it "
-                f'resource="store:<name>" (and tables=), so each is an operation of the store',
+                f'resource="store:<name>" (and tables=), so each is an operation of the store: '
+                f"its first parameter is the handle, and it is called with keywords only",
                 False,
             )
         )

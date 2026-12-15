@@ -13,7 +13,7 @@ pytestmark = pytest.mark.unit
 STORE = '''
 from operonx import Store
 
-ledger = Store("ledger", "What we own.")
+ledger = Store("ledger", "What we own.", resource="store:main")
 
 @ledger.reads
 def balance(db, account):
@@ -36,7 +36,7 @@ from ledger.store import add, balance
 
 @op
 def keep(row: dict):
-    add(None, row)
+    add(row=row)
     return {"ok": True}
 
 @graph
@@ -103,7 +103,7 @@ def test_sql_outside_a_store_is_found(tmp_path):
 def test_a_marked_function_may_hold_sql_anywhere(tmp_path):
     one_file = (
         "from operonx import Store\n"
-        'notes = Store("notes")\n'
+        'notes = Store("notes", resource="store:main")\n'
         'SCHEMA = "create table if not exists notes (text)"\n'  # a module that declares a Store is a store's module
         "@notes.writes\n"
         "def keep(db, text):\n"

@@ -19,7 +19,8 @@ Called in a ``@graph``, ``transactions(until=...)`` is a ``StoreOp``: verb ``rea
 ``write``), its resource the store's. Its inputs are the function's parameters after the
 first, its one output ``value`` is what the function returns. The first parameter, the
 backend's handle, is given by the library when the node runs: a write runs in one database
-transaction.
+transaction, and an operation the function calls on the same store (with keywords) runs on
+that handle.
 
 Policies: a read may take ``retry=`` and ``cache=``. A write is never retried (not even by
 the run's default retry) unless it is declared ``idempotent=True``, and is never memoised.
@@ -149,21 +150,22 @@ class StoreOp(FuncOp):
         self._ensure_backend()
 
     def _core_of(self, fn: Callable) -> Callable:
-        """The op's core: open the handle, run the operation on it, give ``value``."""
-        write = self.verb == "write"
+        """The op's core: open the handle, run the operation on it, give ``value``. An
+        operation the function calls on the same store runs on that handle."""
+        write, name = self.verb == "write", fn.__name__
 
         if inspect.iscoroutinefunction(fn):
 
             @wraps(fn)
             async def run_async(**inputs: Any) -> Dict[str, Any]:
-                with self._ensure_backend().handle(write) as db:
+                with self.store._handle(write, name, self._ensure_backend()) as db:
                     return {SCALAR_OUTPUT: await fn(db, **inputs)}
 
             return run_async
 
         @wraps(fn)
         def run(**inputs: Any) -> Dict[str, Any]:
-            with self._ensure_backend().handle(write) as db:
+            with self.store._handle(write, name, self._ensure_backend()) as db:
                 return {SCALAR_OUTPUT: fn(db, **inputs)}
 
         return run

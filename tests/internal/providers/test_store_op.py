@@ -3,15 +3,15 @@ the sqlite backend against a real file.
 
 What a store operation is: ``@LEDGER.reads`` / ``@LEDGER.writes`` on a ``Store`` declared with
 ``resource=`` make the function the operation; its first parameter is the backend's handle.
-In a graph it is a node of kind ``store`` (``StoreOp``); elsewhere it runs at once. A 1.x
-mark (a store with no resource) keeps working, with one deprecation warning.
+In a graph it is a node of kind ``store`` (``StoreOp``); elsewhere it runs at once. It takes
+keywords only, and one called inside another of the same store runs on its handle. A store
+with no resource has no operations.
 """
 
 from __future__ import annotations
 
 import sqlite3
 import textwrap
-import warnings
 from typing import List, Optional
 
 import pytest
@@ -42,7 +42,7 @@ def make_tables(db) -> None:
 @NOTES.writes
 def add(db, text: str, at: Optional[float] = None) -> int:
     """One note; its id."""
-    make_tables(db)  # another operation of the store, on the same handle
+    make_tables()  # another operation of the store: on the same handle
     return db.execute("insert into notes (text, at) values (?, ?)", (text, at)).lastrowid
 
 
@@ -175,6 +175,23 @@ def test_a_resource_is_a_store_resource_and_tables_go_with_it():
         Store("t5a_bad").writes(idempotent=True)
 
 
+def test_a_store_with_no_resource_has_no_operations():
+    bare = Store("t5a_bare", "A store with no resource.")
+    for how in (bare.reads, bare.writes):
+        with pytest.raises(TypeError, match="operonx migrate"):
+
+            @how
+            def balance(db) -> int:
+                return 1
+
+
+def test_an_operation_takes_keywords_only():
+    with pytest.raises(TypeError, match="keywords only"):
+        texts("a%")
+    with pytest.raises(TypeError, match="keywords only"):
+        texts(object(), like="a%")  # a handle passed by hand
+
+
 # ─── the sqlite backend, on a real file ─────────────────────────────────
 
 
@@ -196,6 +213,50 @@ async def test_outside_a_graph_an_operation_runs_on_its_own_handle(hub):
     assert add(text="a") == 1
     assert texts() == ["a"]
     assert texts(like="b%") == []
+
+
+async def test_an_operation_inside_another_runs_on_its_handle(hub):
+    seen = []
+
+    @NOTES.writes
+    def add_two(db, first: str, second: str) -> List[int]:
+        seen.append(db)
+        ids = [add(text=first), add(text=second)]  # each on this handle: one transaction
+        seen.append(texts())  # a read inside the write sees what it wrote
+        return ids
+
+    assert add_two(first="a", second="b") == [1, 2]
+    assert seen[1] == ["a", "b"]
+
+    @NOTES.writes
+    def add_then_fail(db, text: str) -> None:
+        add(text=text)
+        raise RuntimeError("after the inner write")
+
+    with pytest.raises(RuntimeError):
+        add_then_fail(text="c")
+    assert texts() == ["a", "b"]  # the inner write was in the outer transaction: undone
+
+
+async def test_a_write_inside_a_read_is_refused(hub):
+    make_tables()
+
+    @NOTES.reads
+    def read_then_write(db) -> None:
+        add(text="x")
+
+    with pytest.raises(TypeError, match="reads only"):
+        read_then_write()
+
+
+async def test_a_node_runs_the_operations_it_calls_on_its_handle(hub):
+    @graph
+    def g(text: str):
+        a = add(text=text)  # add calls make_tables() inside: same handle
+        START >> a >> END
+
+    assert (await _run(g, text="n"))["value"] == 1
+    assert texts() == ["n"]
 
 
 async def test_a_write_that_raises_keeps_nothing(hub):
@@ -268,30 +329,6 @@ def test_the_config_and_the_backends_not_built_yet(tmp_path):
         db.execute("create table t (a)")
     with store.handle(write=False) as db:
         assert db.execute("select count(*) from t").fetchone()[0] == 0
-
-
-# ─── the 1.x marks keep working ─────────────────────────────────────────
-
-
-def test_a_store_with_no_resource_keeps_the_1x_mark_and_warns_once():
-    old = Store("t5a_old", "A 1.x store.")
-    with warnings.catch_warnings(record=True) as got:
-        warnings.simplefilter("always")
-
-        @old.reads
-        def balance():
-            return 1
-
-        @old.writes
-        def keep(con, row):  # a function that already took a connection, as mr-finance's do
-            return row
-
-    assert balance() == 1 and keep("con", 2) == 2  # not wrapped: the same functions
-    assert touched_by(balance) == [("store", "t5a_old", "reads")]
-    assert touched_by(keep) == [("store", "t5a_old", "writes")]
-    deprecations = [w for w in got if issubclass(w.category, DeprecationWarning)]
-    assert len(deprecations) == 1 and "resource=" in str(deprecations[0].message)
-    assert deprecations[0].filename == __file__
 
 
 def test_an_operation_keeps_the_mark_the_ir_threads_read():

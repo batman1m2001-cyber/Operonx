@@ -92,34 +92,19 @@ frames, a long stream) frees each item once it is consumed, so memory stays
 flat. A transient output may have only one consumer, cannot feed a
 `PARENT.declare` cell, and cannot be `.collect()`ed.
 
-**Stores:** the project's own data (a group of tables, a queue, a folder) is
+**Stores:** the project's own data (a group of tables on one resource) is
 declared once, in the module that holds the code touching it, and each function
-there says whether it reads or writes:
-
-```python
-# src/ledger/store.py
-from operonx import Store
-
-ledger = Store("ledger", "What we own and every change to it.")
-
-
-@ledger.reads
-def balance(account: str) -> float: ...  # the SQL is here, and only here
-
-
-@ledger.writes
-def add_transaction(row: dict) -> None: ...
-```
-
-An op declares nothing: it calls `balance()` or `add_transaction()`, and
-`operonx extract` follows the calls from the op's function to the marked
-functions it reaches. The studio's project picture draws a thread between a
-flow and a store from that, which is how two flows that never call each other
-are seen to work together. The decorators return the function unchanged:
-nothing is wrapped and nothing costs at run time.
+there is one of its operations, a read or a write (below, "A store's
+operations"). An op declares nothing: it calls an operation, and `operonx
+extract` follows the calls from the op's function to the operations it reaches.
+The studio's project picture draws a thread between a flow and a store from
+that, which is how two flows that never call each other are seen to work
+together.
 
 Something outside the project (another company's API, a service you do not
-own) is declared the same way, with one verb:
+own) is declared with `Outside`; `@binance.calls` marks a function that calls
+it, and with an `http:` resource it makes `http` nodes (below, "An API
+outside"):
 
 ```python
 # src/binance/source.py
@@ -151,8 +136,8 @@ backend's handle (for `sqlite`, a `sqlite3.Connection` with `sqlite3.Row`
 rows), given by the library. In a `@graph` an operation is a node of kind
 `store` with one output, `value`; anywhere else it runs at once. A write runs in
 one database transaction, and is never retried unless it says
-`idempotent=True`. A `Store` with no `resource=` keeps the marks above and warns
-once that they are deprecated.
+`idempotent=True`. An operation takes keywords only. A `Store` with no
+`resource=` has no operations: `@X.reads` refuses it.
 
 ```yaml file=stores.yaml
 store:main:
@@ -197,8 +182,9 @@ async def main():
 asyncio.run(main())
 ```
 
-An operation may call another of its store with the handle first
-(`keep(db, text)`), in the same transaction. A unique key that is taken fails
+An operation may call another of its store, with keywords (`keep(text=text)`):
+it runs on the caller's handle, in the same transaction; a write called inside a
+read is refused, since a read's handle reads only. A unique key that is taken fails
 with type `conflict`, a lock not given in time `timeout`, and a read that tries
 to write `denied` (guide 06, "`op.on_error(handler)`"). `operonx extract` writes
 each store node's `operation` (store, name, verb, tables, parameters, return).

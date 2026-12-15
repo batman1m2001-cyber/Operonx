@@ -1,42 +1,12 @@
 """A project's stores and the things it reaches outside itself, declared where their code is.
 
-A store is the project's own data under one name: a group of tables, a queue, a
-folder. It is declared once, in the module that holds the code touching it, and
-each function there says whether it reads or writes::
+A store is the project's own data under one name: a group of tables on one
+resource (``docs/V2_BLOCK_CONTRACTS.md``, ``store``). It is declared once, in the
+module that holds the code touching it, and each function there is one of its
+operations, a read or a write::
 
     # src/ledger/store.py
     from operonx import Store
-
-    ledger = Store("ledger", "What we own and every change to it.")
-
-    @ledger.reads
-    def balance(account: str) -> float: ...
-
-    @ledger.writes
-    def add_transaction(row: dict) -> None: ...
-
-Something outside the project (another company's API, a service the project
-does not own) is declared the same way, with one verb::
-
-    # src/binance/source.py
-    from operonx import Outside
-
-    binance = Outside("binance", "The exchange's API: balances and trades.")
-
-    @binance.calls
-    def fetch_balances() -> list[dict]: ...
-
-An op declares nothing. It calls ``balance()`` or ``fetch_balances()``, and
-``operonx extract`` follows the calls from the op's function to the marked
-functions it reaches (``touched_by``). The studio's project picture draws a
-thread between a flow and a store, or a thing outside, from that.
-
-The decorators return the function they are given, with a mark on it: nothing
-is wrapped, so nothing costs at run time, and the engine does nothing with a
-store.
-
-**operonx 2** (``docs/V2_BLOCK_CONTRACTS.md``, ``store`` and ``http``). A store
-declared with its resource makes the marked function the operation itself::
 
     LEDGER = Store("ledger", "Every transaction.", resource="store:main",
                    tables=["transactions", "accounts"])
@@ -47,17 +17,30 @@ declared with its resource makes the marked function the operation itself::
     @LEDGER.writes(idempotent=True)
     def change(db, added: list[dict] = ()) -> list[int]: ...
 
-Its first parameter is the backend's handle, given by the library. Called in a
-``@graph``, ``change(added=...)`` is a node of kind ``store``
-(:class:`operonx.providers.ops.store.StoreOp`); called anywhere else with
-keywords only, it runs at once on a handle of its own (a write in one database
-transaction); called with the handle first (``transactions(db)``, from another
-operation of the same store), it runs on that handle. A store with no
-``resource=`` keeps the 1.x marks above, with a deprecation warning.
+Its first parameter is the backend's handle, given by the library; it is called
+with keywords only. Called in a ``@graph``, ``change(added=...)`` is a node of
+kind ``store`` (:class:`operonx.providers.ops.store.StoreOp`). Called anywhere
+else, it runs at once on a handle of its own (a write in one database
+transaction), and an operation it calls on the same store runs on that handle.
+A store with no ``resource=`` has no operations: ``@X.reads`` refuses it.
 
-Something outside declared with its resource (``Outside("binance", "...",
-resource="http:binance")``) makes its nodes with ``binance.call(method=...,
-path=...)``: an ``http`` block (:class:`operonx.providers.ops.http.HttpOp`).
+Something outside the project (another company's API, a service the project
+does not own) is declared the same way::
+
+    # src/binance/source.py
+    from operonx import Outside
+
+    binance = Outside("binance", "The exchange's API: balances and trades.",
+                      resource="http:binance")
+
+``binance.call(method=..., path=...)`` makes an ``http`` block
+(:class:`operonx.providers.ops.http.HttpOp`); ``@binance.calls`` marks a
+function that calls it.
+
+An op declares nothing. ``operonx extract`` follows the calls from an op's
+function to the operations and marked functions it reaches (``touched_by``), and
+the studio's project picture draws a thread between a flow and a store, or a
+thing outside, from that.
 
 A queue (``ORDERS = Queue("orders", "...", resource="queue:main")``) makes its
 nodes with ``ORDERS.publish(message=...)`` and ``ORDERS.consume(max=...)``: a
@@ -67,14 +50,15 @@ with ``JobOp("orders", graph=..., items=ORDERS)``.
 
 from __future__ import annotations
 
+import contextlib
 import dis
 import functools
 import inspect
 import sys
 import types
-import warnings
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, TypeVar
 
 from operonx.core.utils.auto_name import register_skip
 
@@ -149,7 +133,7 @@ class Store(_Declared):
     operations, and ``tables=`` names the tables they touch, for the IR."""
 
     kind = "store"
-    __slots__ = ("resource", "tables")
+    __slots__ = ("resource", "tables", "_open")
 
     def __init__(
         self,
@@ -169,28 +153,34 @@ class Store(_Declared):
         if tables and self.resource is None:
             raise TypeError(f'Store({self.name!r}): tables= goes with resource="store:<name>"')
         self.tables: Tuple[str, ...] = tuple(tables)
+        #: The handle open in this context, and whether it writes: what an operation
+        #: called inside another of this store runs on.
+        self._open: ContextVar[Optional[Tuple[Any, bool]]] = ContextVar(
+            f"operonx.store.{self.name}", default=None
+        )
 
     def reads(self, fn: F) -> F:
-        """The function is an operation that reads this store (a 1.x mark when the store
-        has no ``resource=``)."""
-        if self.resource is None:
-            return self._mark(_warn_1x(self, fn, "reads"), "reads")
+        """The function is an operation that reads this store."""
+        self._needs_resource("reads")
         return self._operation(fn, "reads", idempotent=False)
 
     def writes(self, fn: Optional[F] = None, *, idempotent: bool = False) -> Any:
         """The function is an operation that writes this store: ``@LEDGER.writes`` or
         ``@LEDGER.writes(idempotent=True)``, when the same call twice is one change (only
-        then is it retried). A 1.x mark when the store has no ``resource=``."""
+        then is it retried)."""
+        self._needs_resource("writes")
         if fn is None:
-            if self.resource is None:
-                raise TypeError(
-                    f"@{self.name}.writes(idempotent=...) needs Store({self.name!r}, ..., "
-                    f'resource="store:<name>")'
-                )
             return lambda f: self._operation(f, "writes", idempotent=idempotent)
-        if self.resource is None:
-            return self._mark(_warn_1x(self, fn, "writes"), "writes")
         return self._operation(fn, "writes", idempotent=idempotent)
+
+    def _needs_resource(self, how: str) -> None:
+        """An operation runs on the store's backend: a store with no ``resource=`` has none."""
+        if self.resource is None:
+            raise TypeError(
+                f"@{self.name}.{how} needs Store({self.name!r}, ..., "
+                f'resource="store:<name>"), and the operation takes the backend\'s handle '
+                f"first: def op(db, ...). `operonx migrate` lists each such store"
+            )
 
     def _operation(
         self, fn: Callable[..., Any], how: str, *, idempotent: bool
@@ -232,8 +222,12 @@ class Store(_Declared):
 
         @functools.wraps(fn)
         def operation(*args: Any, **kwargs: Any) -> Any:
-            if args:  # the handle given: another operation of this store, in its own transaction
-                return fn(*args, **kwargs)
+            if args:
+                raise TypeError(
+                    f"store operation {fn.__name__}() takes keywords only "
+                    f"({fn.__name__}(name=value, ...)): the handle is the library's, and an "
+                    f"operation called inside another of {store.name!r} runs on its handle"
+                )
             from operonx.core.ops.graph.graph_op import GraphOp
 
             if GraphOp.get_current_graph() is not None:
@@ -244,38 +238,44 @@ class Store(_Declared):
         register_skip(node)
         return operation
 
-    def _run(self, fn: Callable[..., Any], write: bool, kwargs: Dict[str, Any]) -> Any:
-        """Run an operation outside a graph, on a handle of its own."""
-        from operonx.providers.ops._utils import resolve_hub
+    @contextlib.contextmanager
+    def _handle(self, write: bool, name: str, backend: Any = None) -> Iterator[Any]:
+        """The handle an operation runs on: the one already open in this context (an
+        operation called inside another of this store), else a new one, kept open here
+        until the operation ends. A write inside a read is refused: its handle reads only."""
+        open_ = self._open.get()
+        if open_ is not None:
+            db, writable = open_
+            if write and not writable:
+                raise TypeError(
+                    f"store operation {name}() writes {self.name!r} and is called inside a read "
+                    f"of it, whose handle reads only: call it from a write"
+                )
+            yield db
+            return
+        if backend is None:
+            from operonx.providers.ops._utils import resolve_hub
 
-        backend = resolve_hub().get(self.resource)
+            backend = resolve_hub().get(self.resource)
+        with backend.handle(write) as db:
+            token = self._open.set((db, write))
+            try:
+                yield db
+            finally:
+                self._open.reset(token)
+
+    def _run(self, fn: Callable[..., Any], write: bool, kwargs: Dict[str, Any]) -> Any:
+        """Run an operation outside a graph: on the handle open in this context, else on
+        one of its own (a write in one database transaction)."""
         if inspect.iscoroutinefunction(fn):
 
             async def run() -> Any:
-                with backend.handle(write) as db:
+                with self._handle(write, fn.__name__) as db:
                     return await fn(db, **kwargs)
 
             return run()
-        with backend.handle(write) as db:
+        with self._handle(write, fn.__name__) as db:
             return fn(db, **kwargs)
-
-
-#: The stores already warned about: one warning for each, not one for each function.
-_WARNED: set = set()
-
-
-def _warn_1x(store: Store, fn: F, how: str) -> F:
-    """A 1.x mark (a store with no ``resource=``): it keeps working through 2.x, and says so once."""
-    if store.name not in _WARNED:
-        _WARNED.add(store.name)
-        warnings.warn(
-            f"@{store.name}.{how} on a Store with no resource= is the 1.x mark, deprecated in 2.0. "
-            f'Declare Store({store.name!r}, ..., resource="store:<name>") and give each operation '
-            f"the backend's handle as its first parameter (docs/V2_BLOCK_CONTRACTS.md, store)",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-    return fn
 
 
 class Outside(_Declared):
@@ -507,4 +507,3 @@ def touched_by(fn: Any, root: Optional[Path] = None) -> List[Tuple[str, str, str
 def _reset_for_tests() -> None:
     for table in _DECLARED.values():
         table.clear()
-    _WARNED.clear()
