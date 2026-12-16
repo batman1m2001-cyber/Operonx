@@ -1332,6 +1332,9 @@ carrying its own guards; one graph per route.
   `show_proof_flow` (`proofs_of`:read → blob get → `proof`), `remove_flow`, `setup_flow`,
   `check_flow` (`review`:read), `apply_flow` (`apply_changes`:write, which reviews on the write
   handle, so check and write are one transaction).
+  *Corrected after the work:* the inbox is **not** one transaction. As on `main` it keeps the
+  message first and reads it after, two steps; and a photo is kept only for a change that was
+  accepted. An agent had changed both; they were put back, with tests.
 - **Views**: `book_rows`:read [LEDGER, PRICES] → its transform, for overview, holdings, returns,
   lots; `flow_rows`; `allocation_rows` [+TARGETS]; `goal_rows` [+GOALS]; `put_targets`, `save`,
   `drop` as writes.
@@ -1392,3 +1395,53 @@ static-category rule of G). Order: the llm handler; the `CALL` session; the kind
 backfill. Proof of each: the 407 tests, the offline parity replay on the four bots
 (`tests/oracles/test_parity.py`), the egress and VAD oracles; and the 100-call end-to-end bench
 before and after every step that touches the call pipeline.
+
+### 13.6 What came out (2026-12-17)
+
+All of it is local: nothing is pushed, released or merged.
+
+| Project | Suite before -> after (my runs) | Nodes | Generic transforms | Lint |
+|---|---|---|---|---|
+| qc-snatcher | 2507 -> 2521 passed, 4 skipped, 3 xfailed | 232 -> 191 | 120 -> 66; check 0 -> 28; branch 35 -> 12 | B6 17 -> 0, C11 6 -> 0, B2 16 -> 14 |
+| mr-finance | 239 passed, 2 failed -> 247 passed, 1 old failure (`test_tidy_page`) | 16 graphs / 71 -> 34 graphs / 87 | 47 -> 18; store 0 -> 41; blob 0 -> 11; map 0 -> 7; branch 12 -> 5 | B4 6 -> 0, B2 11 -> 3 |
+| call bot (call pipeline) | 396 passed, 2 skipped -> 412 passed, 1 skipped | 50 -> 37 | 29 -> 10; per packet 2 -> 2; per segment about 12 -> 5; per TTS frame 3 -> 2 | C10 4 -> 0, B2 23 -> 7 |
+
+mr-finance has more nodes than before because 41 store calls that were hidden in transforms are
+now blocks. Its real data file was never opened; its size and time are the same after every run.
+
+**Library**, at `a4e4bf72`: 4606 passed and 51 failed on Windows, which is the 49 failures that
+only Windows has and two timing tests that pass alone. On Linux at `5aee95ec`: 4631 passed, 1
+failed (`test_the_examples_print_the_saved_ir`), fixed after in `e26c3465`; the whole Linux suite
+was not run again after that.
+
+**Found and fixed on the way.** `MF_DATA` and `MF_STATE` put the data where `main` did, in all
+four combinations; `MF_FILES` is removed. For that the library's `${VAR:default}` now reads a
+default that holds references of its own; a value from the environment is never expanded again.
+
+**The call bot under load, new head against 1.56 and against 2.0 before this section** (100
+calls end to end, 4 workers, two runs each, alternating order):
+
+| Version | Calls | Reply p50 / p95 / max, ms | Errors, no reply | Client late, ms |
+|---|---|---|---|---|
+| new head (942eda1, library 9f206751) | 437, 438 | 944 / 1249 / 1811 and 939 / 1339 / 1687 | 0, 0 | 115, 69 |
+| 1.56 | 435, 435 | 971 / 1305 / 1728 and 980 / 1295 / 1576 | 0, 0 | 99, 123 |
+| 2.0 before (75b5ae5, library c0b82951) | 432, 437 | 968 / 1326 / 1697 and 968 / 1299 / 1654 | 0, 0 | 35, 173 |
+
+By the rule of 12.5 only one of these six runs is valid (client late under 50 ms), so this shows
+no difference between the three; it does not prove a gain. The 20-call run of the new head is
+valid: 826 / 887 / 1136 ms. Worker CPU is 80 to 82 % in every version. The new head's traces are
+about 7 % bigger on disk (500 MB against 467 and 474 MB per run).
+
+**Open, not accepted yet.**
+
+- Call bot: a failed STT is now a recorded error, so that call's trace has status error; a trace
+  holds one more `.npy` per utterance (the 7 % above); `play` waits the 500 ms tail before the
+  next frame; a dry run of the backfill fails its preflight in file-only mode.
+- The staging redis was not checked for the three test records of 12.3; the agent that wrote
+  them reports deleting them.
+- mr-finance: `apply_flow` reviews twice; a disk failure while writing Ong's picture gives 500.
+- qc-snatcher: the stage file is still written by `finalize_row`; the live postgres path was
+  not run.
+- Second wave, not started: qc-snatcher l4, ingest, preflight, reports on `runs:`; mr-finance
+  memory composite, `auth` and `http` for Binance and prices; call bot `DenoiseClassifier` on
+  an ONNX `decide`, the stream input port.
