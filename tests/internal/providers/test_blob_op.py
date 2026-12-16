@@ -75,6 +75,22 @@ def test_no_default_retry_and_a_write_is_never_memoised():
 # ─── the local backend, in a temporary folder ───────────────────────────
 
 
+async def test_a_hub_change_reaches_a_blob_op_that_already_ran(hub, tmp_path):
+    @graph
+    def g(raw: bytes):
+        kept = BlobOp.of(resource="blob:t5b", verb="put", key="a.png", data=raw)
+        START >> kept >> END
+
+    engine = ExecOp(g, params={"raw": None})
+    await engine.invoke({"raw": PNG})
+    assert (hub / "a.png").read_bytes() == PNG
+    other = tmp_path / "other"
+    ResourceHub.instance().register(BlobConfig(root=str(other)), "blob:t5b", persist=False)
+    await engine.invoke({"raw": PNG + b"2"})  # the same built op, the new folder
+    assert (other / "a.png").read_bytes() == PNG + b"2"
+    assert (hub / "a.png").read_bytes() == PNG
+
+
 async def test_put_get_list_drop_in_a_graph(hub, tmp_path):
     source = tmp_path / "scan.pdf"
     source.write_bytes(b"%PDF-1.4 a statement")

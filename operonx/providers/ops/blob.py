@@ -31,6 +31,7 @@ from typing import Any, Dict, Optional
 from operonx.core.configs import OpType
 from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, split_shorthand_kwargs
+from operonx.core.registry.resource_hub import ResourceHub
 from operonx.core.utils.common import Param
 from operonx.providers.ops._runtime_resource import RESOURCE_PARAM, per_call, take_resource
 from operonx.providers.ops._utils import resolve_hub
@@ -48,7 +49,7 @@ class BlobOp(BaseOp):
     verb.
     """
 
-    __slots__ = ["resource", "backend", "verb", "_initialized", "_dynamic", "_bound"]
+    __slots__ = ["resource", "backend", "verb", "_initialized", "_dynamic", "_bound", "_hub_revision"]
 
     type: OpType = "blob"
     kind_default = "blob"
@@ -155,6 +156,7 @@ class BlobOp(BaseOp):
 
         self.backend = None
         self._initialized = False
+        self._hub_revision = None  # the hub's revision when the backend was taken from it
         method = f"_{verb}"
         self._set_core(per_call(self, method) if self._dynamic else getattr(self, method))
 
@@ -165,11 +167,15 @@ class BlobOp(BaseOp):
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> None:
-        if self._initialized:
+        """The backend from the hub at the first call, and again after the hub changed (a resource
+        registered again: a test's own folder), as a store's and a model's are."""
+        if self._initialized and self._hub_revision == ResourceHub.revision:
             return
+        revision = ResourceHub.revision
         key = self.resource if ":" in (self.resource or "") else f"blob:{self.resource}"
         self.backend = resolve_hub().get(key)
         self._initialized = True
+        self._hub_revision = revision
 
     async def _put(
         self,
