@@ -161,6 +161,16 @@ def test_the_config_and_s3_not_built_yet(tmp_path):
         create_blob(BlobConfig(api_type="s3"))
 
 
+def test_a_relative_root_is_read_from_the_resources_folder(tmp_path, monkeypatch):
+    (tmp_path / "conf").mkdir()
+    (tmp_path / "conf" / "resources.yaml").write_text(
+        "blob:rel:\n  api_type: local\n  root: data/files\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)  # not the working directory's
+    hub = ResourceHub.from_yaml(tmp_path / "conf" / "resources.yaml")
+    assert hub.get_config("blob:rel").root == str(tmp_path / "conf" / "data" / "files")
+
+
 # ─── failing ────────────────────────────────────────────────────────────
 
 
