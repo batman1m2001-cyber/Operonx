@@ -404,6 +404,129 @@ def test_the_backend_is_looked_up_when_a_handle_opens_not_when_the_engine_is_mad
         ResourceHub.revision += 1
 
 
+# ─── schema=: the library makes a store's tables at the first open ─────
+
+EVENTS = Store("t5b_events", "Events, their table made by the library.", resource="store:t5b",
+               tables=["events"],
+               schema="create table if not exists events (id integer primary key, what text);")  # fmt: skip
+
+
+@EVENTS.reads
+def events(db) -> List[str]:
+    """Every event, oldest first."""
+    return [r["what"] for r in db.execute("select what from events order by id")]
+
+
+@EVENTS.writes
+def happen(db, what: str) -> int:
+    """One event; its id."""
+    return db.execute("insert into events (what) values (?)", (what,)).lastrowid
+
+
+BARE = Store("t5b_bare", "Rows whose table a job makes.", resource="store:t5c", tables=["rows"])
+
+
+@BARE.reads
+def row_count(db) -> int:
+    """How many rows."""
+    return db.execute("select count(*) from rows").fetchone()[0]
+
+
+@pytest.fixture
+def new_files(tmp_path):
+    (tmp_path / "resources.yaml").write_text(
+        "store:t5b:\n  api_type: sqlite\n  path: new/events.db\n"
+        "store:t5c:\n  api_type: sqlite\n  path: none/rows.db\n",
+        encoding="utf-8",
+    )
+    before = ResourceHub._instance
+    ResourceHub.set_instance(ResourceHub.from_yaml(tmp_path / "resources.yaml"))
+    try:
+        yield tmp_path
+    finally:
+        ResourceHub._instance = before
+        ResourceHub.revision += 1
+
+
+async def test_the_first_read_on_a_new_file_is_empty(new_files):
+    assert events() == []  # the schema ran on a write connection before the read opened
+    assert (new_files / "new" / "events.db").is_file()
+
+    @graph
+    def g(what: str):
+        h = happen(what=what)
+        e = events()
+        START >> h >> e >> END
+
+    assert (await _run(g, what="born"))["value"] == ["born"]
+
+
+def test_two_threads_run_the_schema_once(new_files, monkeypatch):
+    from operonx.providers.stores.sqlite import SqliteStore
+
+    calls = []
+    real = SqliteStore.prepare
+
+    def slow_prepare(self, schemas):
+        calls.append(list(schemas))
+        threading.Event().wait(0.1)  # the other thread arrives meanwhile
+        real(self, schemas)
+
+    monkeypatch.setattr(SqliteStore, "prepare", slow_prepare)
+    gate = threading.Barrier(2)
+    got = []
+
+    def first_read():
+        gate.wait()
+        got.append(events())
+
+    threads = [threading.Thread(target=first_read) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert got == [[], []]
+    assert calls == [[EVENTS.schema]]  # once, for the one store with a schema on store:t5b
+
+
+def test_a_store_declared_later_runs_its_schema_at_the_next_handle(new_files):
+    assert events() == []
+    later = Store("t5b_later", "Declared after the backend opened.", resource="store:t5b",
+                  schema="create table if not exists later (x);")  # fmt: skip
+
+    @later.reads
+    def count_later(db) -> int:
+        return db.execute("select count(*) from later").fetchone()[0]
+
+    assert count_later() == 0
+
+
+async def test_no_schema_and_no_file_fails_transport(new_files):
+    seen = []
+
+    @op
+    def handler(failed: dict = None):
+        seen.append(failed)
+        return {"ok": True}
+
+    @graph
+    def g():
+        r = row_count()
+        r.on_error(handler())
+        START >> r >> END
+
+    await _run(g)
+    assert [f["type"] for f in seen] == ["transport"]
+    assert not (new_files / "none").exists()  # a read makes nothing
+
+
+def test_schema_is_text_and_goes_with_a_resource():
+    with pytest.raises(TypeError, match="schema= is the DDL"):
+        Store("t5b_bad", resource="store:t5b", schema=["create table x (a)"])
+    with pytest.raises(TypeError, match="schema= goes with"):
+        Store("t5b_bad", schema="create table if not exists x (a);")
+
+
 async def test_a_node_runs_the_operations_it_calls_on_its_handle(hub):
     @graph
     def g(text: str):

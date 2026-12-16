@@ -7,7 +7,7 @@ import contextlib
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import AsyncIterator, Iterator
+from typing import AsyncIterator, Iterator, Sequence
 
 from operonx.providers.stores.config import StoreConfig
 
@@ -28,6 +28,8 @@ class SqliteStore:
       so a write that calls it is no longer one transaction: tables are the store's
       ``schema=``.
     - The async handle is the same connection, opened and committed in a worker thread.
+    - :meth:`prepare` runs the stores' ``schema=`` on a write connection, each in one
+      transaction.
     """
 
     __slots__ = ("config", "path")
@@ -68,6 +70,22 @@ class SqliteStore:
                 else:
                     with contextlib.suppress(sqlite3.Error):  # the operation's own error is raised
                         con.execute("rollback")
+        finally:
+            con.close()
+
+    def prepare(self, schemas: Sequence[str]) -> None:
+        """Run each store's ``schema=`` (DDL safe to run twice), each in one transaction.
+        The library calls it once for each backend, before the first handle."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(self.path), timeout=self.config.timeout, isolation_level=None)
+        try:
+            for schema in schemas:
+                try:
+                    con.executescript(f"begin immediate;\n{schema}\n;\ncommit;")
+                except BaseException:
+                    if con.in_transaction:
+                        con.execute("rollback")
+                    raise
         finally:
             con.close()
 

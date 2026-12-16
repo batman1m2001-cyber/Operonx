@@ -29,8 +29,11 @@ The resource says where, the ``Store`` says what, the library opens
 (``docs/V2_SYSTEM_PLAN.md`` §11.2). The location is only in the resources file;
 the backend is looked up when a handle is first opened, and again after the hub
 changed (``ResourceHub.revision``), so a test points a store elsewhere by
-registering its resource again. An ``async def`` operation gets the backend's
-async handle (``ahandle``), a plain one the sync handle.
+registering its resource again. ``schema=`` is the store's DDL, safe to run
+twice (``create table if not exists``): at the first handle a backend opens, the
+library runs the ``schema`` of every store declared on that resource, once, so a
+read on a new file finds its tables, empty. An ``async def`` operation gets the
+backend's async handle (``ahandle``), a plain one the sync handle.
 
 Something outside the project (another company's API, a service the project
 does not own) is declared the same way::
@@ -78,6 +81,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
     TypeVar,
 )
@@ -153,10 +157,13 @@ class Store(_Declared):
     """The project's own data under one name: ``ledger = Store("ledger", "What we own.")``.
 
     With ``resource="store:<name>"`` (operonx 2) the functions it marks are its
-    operations, and ``tables=`` names the tables they touch, for the IR."""
+    operations, ``tables=`` names the tables they touch, for the IR, and ``schema=`` is
+    the DDL that makes them, safe to run twice: the library runs it on the resource's
+    backend at the first handle it opens, once. A store with no ``schema=`` (its tables
+    made by a job with DDL rights) is not touched."""
 
     kind = "store"
-    __slots__ = ("resource", "tables")
+    __slots__ = ("resource", "tables", "schema")
 
     def __init__(
         self,
@@ -165,17 +172,28 @@ class Store(_Declared):
         *,
         resource: Optional[str] = None,
         tables: Sequence[str] = (),
+        schema: Optional[str] = None,
     ) -> None:
-        super().__init__(name, description)
-        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
-        self.resource = _resource_of(f"Store({self.name!r})", resource, "store")
+        global _SCHEMA_REVISION
+        owner = f"Store({name!r})"
+        self.resource = _resource_of(owner, resource, "store")
         if isinstance(tables, str) or not all(isinstance(t, str) and t for t in tables):
-            raise TypeError(
-                f"Store({self.name!r}): tables= is a list of table names, got {tables!r}"
-            )
+            raise TypeError(f"{owner}: tables= is a list of table names, got {tables!r}")
         if tables and self.resource is None:
-            raise TypeError(f'Store({self.name!r}): tables= goes with resource="store:<name>"')
+            raise TypeError(f'{owner}: tables= goes with resource="store:<name>"')
         self.tables: Tuple[str, ...] = tuple(tables)
+        if schema is not None and (not isinstance(schema, str) or not schema.strip()):
+            raise TypeError(
+                f"{owner}: schema= is the DDL text that makes its tables, safe to run twice "
+                f"(create table if not exists ...), got {schema!r}"
+            )
+        if schema is not None and self.resource is None:
+            raise TypeError(f'{owner}: schema= goes with resource="store:<name>"')
+        self.schema: Optional[str] = schema
+        super().__init__(name, description)  # declared once it is whole
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        if schema is not None:
+            _SCHEMA_REVISION += 1  # a backend already open runs it at its next handle
 
     def reads(self, fn: F) -> F:
         """The function is an operation that reads this store."""
@@ -282,49 +300,76 @@ _OPEN: ContextVar[Mapping[str, Tuple[Any, bool, bool]]] = ContextVar(
 
 
 class _Backend:
-    """A ``store:`` resource's backend as the operations see it, and the hub revision it
-    was looked up at."""
+    """A ``store:`` resource's backend as the operations see it: the hub revision it was
+    looked up at, and the stores' ``schema=`` already run on it."""
 
-    __slots__ = ("backend", "revision")
+    __slots__ = ("backend", "revision", "ran", "done")
 
     def __init__(self, backend: Any, revision: int) -> None:
         self.backend = backend
         self.revision = revision
+        self.ran = -1  # the _SCHEMA_REVISION its schemas were run at
+        self.done: Set[str] = set()
 
 
 #: The backend of each ``store:`` resource an operation opened, by key.
 _BACKENDS: Dict[str, _Backend] = {}
-#: Held while a backend is looked up.
+#: Held while a backend is looked up and its schemas run: two threads run them once.
 _LOCK = threading.Lock()
+#: Goes up when a ``Store`` with ``schema=`` is declared.
+_SCHEMA_REVISION = 0
 
 
 def _backend(resource: str) -> Any:
-    """The backend of *resource*: a dict lookup and a number on the hot path; looked up in
-    the hub again when the hub changed (``ResourceHub.revision``), so a resource registered
-    again reaches operations that already ran."""
+    """The backend of *resource*: a dict lookup and two numbers on the hot path; looked up
+    in the hub again when the hub changed (``ResourceHub.revision``), so a resource
+    registered again reaches operations that already ran."""
     entry = _BACKENDS.get(resource)
-    if entry is not None and entry.revision == ResourceHub.revision:
+    if (
+        entry is not None
+        and entry.revision == ResourceHub.revision
+        and entry.ran == _SCHEMA_REVISION
+    ):
         return entry.backend
     return _look_up(resource)
 
 
 def _look_up(resource: str) -> Any:
+    """The backend, from the hub, with the ``schema=`` of every store declared on
+    *resource* run on it, once for each backend (a write connection, under the lock)."""
     from operonx.providers.ops._utils import resolve_hub
 
     with _LOCK:
-        revision = ResourceHub.revision
+        revision, ran = ResourceHub.revision, _SCHEMA_REVISION
         entry = _BACKENDS.get(resource)
         if entry is None or entry.revision != revision:
-            entry = _Backend(resolve_hub().get(resource), revision)
+            backend = resolve_hub().get(resource)
+            if entry is None or entry.backend is not backend:
+                entry = _Backend(backend, revision)
+            entry.revision = revision
             _BACKENDS[resource] = entry
+        if entry.ran != ran:
+            todo = [
+                s.schema
+                for s in list(_DECLARED["store"].values())
+                if s.resource == resource and s.schema and s.schema not in entry.done
+            ]
+            if todo:
+                entry.backend.prepare(todo)  # a raise leaves them to run at the next handle
+                entry.done.update(todo)
+            entry.ran = ran
         return entry.backend
 
 
 async def _abackend(resource: str) -> Any:
-    """:func:`_backend` for an async operation: a lookup that goes to the hub runs in a
-    worker thread, never on the loop."""
+    """:func:`_backend` for an async operation: a lookup that goes to the hub, or runs the
+    schemas, runs in a worker thread, never on the loop."""
     entry = _BACKENDS.get(resource)
-    if entry is not None and entry.revision == ResourceHub.revision:
+    if (
+        entry is not None
+        and entry.revision == ResourceHub.revision
+        and entry.ran == _SCHEMA_REVISION
+    ):
         return entry.backend
     return await asyncio.to_thread(_look_up, resource)
 
