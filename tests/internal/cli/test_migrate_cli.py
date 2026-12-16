@@ -383,6 +383,34 @@ def test_an_entry_is_renamed_only_where_every_use_is_a_call(tmp_path):
     assert read["d.py"].startswith("from operonx.app import JobOp\nZ = [JobOp('z'")
 
 
+def test_a_renamed_entry_keeps_its_arguments_aligned_on_the_parenthesis(tmp_path):
+    text = (
+        "from operonx.app import Job, Service, http\n"
+        "main = Job('main', steps=[a, b],\n"
+        "           description='one '\n"
+        "                       'two')\n"
+        "web = Service('w', http('GET', '/'), graph='m:g',\n"
+        "              description='''a\n"
+        "              b''')\n"
+        "job = Job(\n"
+        "    'x', graph='m:g')\n"
+    )
+    (tmp_path / "app.py").write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+    migrate(tmp_path, write=True, lint=False)
+    out = (tmp_path / "app.py").read_bytes().decode("utf-8")
+    assert out == (
+        "from operonx.app import JobOp, ServiceOp, http\n"
+        "main = JobOp('main', steps=[a, b],\n"
+        "             description='one '\n"
+        "                         'two')\n"
+        "web = ServiceOp('w', http('GET', '/'), graph='m:g',\n"
+        "                description='''a\n"
+        "              b''')\n"  # inside a string: left as it is
+        "job = JobOp(\n"
+        "    'x', graph='m:g')\n"  # not aligned on the parenthesis: left
+    ).replace("\n", "\r\n")
+
+
 def test_an_fstring_that_builds_a_resource_key_gets_the_new_category(tmp_path):
     text = (
         "def stores(hub, name, pos):\n"

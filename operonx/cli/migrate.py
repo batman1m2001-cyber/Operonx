@@ -411,6 +411,51 @@ _HOOKS = {
 }
 
 
+def _in_strings(src: _Source) -> Set[int]:
+    """The lines that continue one string token (a triple-quoted string): its text, not code."""
+    import io
+    import tokenize
+
+    lines: Set[int] = set()
+    opened: List[int] = []
+    try:
+        for tok in tokenize.tokenize(io.BytesIO(src.data).readline):
+            name = tokenize.tok_name[tok.type]
+            if name == "FSTRING_START":
+                opened.append(tok.start[0])
+            elif name == "FSTRING_END" and opened:
+                lines.update(range(opened.pop() + 1, tok.end[0] + 1))
+            elif tok.type == tokenize.STRING and tok.end[0] > tok.start[0]:
+                lines.update(range(tok.start[0] + 1, tok.end[0] + 1))
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return lines
+
+
+def _realign(src: _Source, call: ast.Call, delta: int) -> None:
+    """The lines of *call* aligned on its open parenthesis move with it when its name
+    grows by *delta* (``Job(`` to ``JobOp(``). Only when the first line after the name's
+    is aligned there; a line inside a multi-line string is never touched."""
+    first = call.func.end_lineno + 1  # type: ignore[attr-defined]
+    if delta <= 0 or call.end_lineno < first:  # type: ignore[attr-defined]
+        return
+    col = call.func.end_col_offset + 1  # type: ignore[attr-defined]
+
+    def indent(line: int) -> int:
+        start = src.starts[line - 1]
+        end = src.starts[line] if line < len(src.starts) else len(src.data)
+        text = src.data[start:end]
+        return len(text) - len(text.lstrip(b" ")) if text.strip() else -1
+
+    if indent(first) != col:
+        return
+    inside = _in_strings(src)
+    for line in range(first, call.end_lineno + 1):  # type: ignore[attr-defined]
+        if line not in inside and indent(line) >= col:
+            at = src.starts[line - 1]
+            src.edit(at, at, " " * delta)
+
+
 def _entries(tree: ast.AST, src: _Source, out: List[Change]) -> None:
     """``Service(`` is ``ServiceOp(`` and ``Job(`` is ``JobOp(``, imported from
     ``operonx.app``: a rename when every use of the name in the file is a call
@@ -482,6 +527,7 @@ def _entries(tree: ast.AST, src: _Source, out: List[Change]) -> None:
                 continue  # ``Service as S``: the import is renamed, ``S(`` stays
             start, end = src.span(use)
             src.edit(end - len(old.encode()), end, new)
+            _realign(src, call_of[id(use)], len(new) - len(old))
             out.append(Change("entry", src.path, use.lineno, f"{old}( is {new}(", True))
         nl = src.newline.decode()
         for stmt, alias in imports.get(old, []):
