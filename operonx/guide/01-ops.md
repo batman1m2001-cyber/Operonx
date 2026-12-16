@@ -121,8 +121,8 @@ A model in `resources.yaml` is already an outside thing and needs nothing more.
 
 What `operonx lint` holds: SQL lives in a `store.py` or a marked function, and
 the project opens no database connection of its own (C21); a function of a
-`store.py` that other code calls and that holds SQL is marked, and an operation
-opens no connection (C22); a flow and a store do not share a name, since a store
+`store.py` that other code calls and that holds SQL is marked, an operation
+opens no connection, and its SQL names only its stores' tables (C22); a flow and a store do not share a name, since a store
 is a noun (`ledger`) and a flow says what it does (`keep_ledger`) (C23). Only
 calls made by name are followed: a function handed in as a value is not seen, so
 mark the function that touches the store.
@@ -200,7 +200,14 @@ A unique key that is taken fails with type `conflict`, a missing table
 `not_found`, a lock not given in time `timeout`, a read that tries to write
 `denied`, and a database that cannot be reached `transport` (guide 06,
 "`op.on_error(handler)`"). `operonx extract` writes each store node's
-`operation` (store, name, verb, tables, parameters, return).
+`operation` (stores, name, verb, tables, parameters, return).
+
+A read of several stores on one resource carries each one's mark:
+`@LEDGER.reads` over `@PRICES.reads` over `def worth(db)` is one operation of
+both, on one handle, and the picture draws a thread to each. The marks share
+one verb, one `idempotent=` and one resource, or the definition is refused at
+its line. Lint C22 warns when an operation's SQL names a table that none of its
+stores lists in `tables=`.
 
 **An API outside (operonx 2).** An `Outside` with an `http:` resource makes
 `http` nodes, `HttpOp`: the resource holds the base URL, the headers every call

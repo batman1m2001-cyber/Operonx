@@ -16,7 +16,8 @@ store (``docs/V2_BLOCK_CONTRACTS.md``, ``store``)::
         ...
 
 Called in a ``@graph``, ``transactions(until=...)`` is a ``StoreOp``: verb ``read`` (or
-``write``), its resource the store's. Its inputs are the function's parameters after the
+``write``), its resource the store's. A function marked by several stores on one resource
+(``@LEDGER.reads @INBOX.reads``) is one operation of each, on one handle. Its inputs are the function's parameters after the
 first, its one output ``value`` is what the function returns. The first parameter, the
 backend's handle, is given by the library when the node runs: a write runs in one database
 transaction, and an operation the function calls on the same resource (with keywords) runs on
@@ -32,7 +33,7 @@ from __future__ import annotations
 
 import inspect
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from operonx.core.configs import OpType
 from operonx.core.ops.base import SCALAR_OUTPUT
@@ -86,12 +87,12 @@ class StoreOp(FuncOp):
     type: OpType = "code"
     kind_default = "store"
 
-    __slots__ = ["store", "verb", "resource", "idempotent"]
+    __slots__ = ["stores", "verb", "resource", "idempotent"]
 
     def __init__(
         self,
         code_fn: Callable,
-        store: Any,
+        stores: Tuple[Any, ...],
         verb: str,
         idempotent: bool = False,
         **kwargs: Any,
@@ -99,21 +100,22 @@ class StoreOp(FuncOp):
         if verb not in VERBS:
             raise ValueError(f"a store operation's verb is 'read' or 'write', got {verb!r}")
         name = getattr(code_fn, "__name__", "operation")
+        store, names = stores[0], " and ".join(repr(s.name) for s in stores)
         if verb == "write":
             if kwargs.get("cache"):
                 raise ValueError(
-                    f"store operation {name}() writes {store.name!r}: a write is never memoised; "
+                    f"store operation {name}() writes {names}: a write is never memoised; "
                     f"cache= is for a read"
                 )
             if not idempotent:
                 if kwargs.get("retry") not in (None, False):
                     raise ValueError(
-                        f"store operation {name}() writes {store.name!r} and is not idempotent: it is "
+                        f"store operation {name}() writes {names} and is not idempotent: it is "
                         f"never retried. Declare it @{store.name}.writes(idempotent=True) if the same "
                         f"call twice is one change"
                     )
                 kwargs["retry"] = False
-        self.store = store
+        self.stores = tuple(stores)
         self.verb = verb
         self.resource = store.resource
         self.idempotent = bool(idempotent)
@@ -168,16 +170,21 @@ class StoreOp(FuncOp):
 
     @property
     def operation(self) -> Dict[str, Any]:
-        """What the IR says of the operation: its store, name, verb, tables, parameters, return."""
+        """What the IR says of the operation: its stores, name, verb, tables (the stores'
+        together), parameters, return."""
         return {
-            "store": self.store.name,
+            "stores": [s.name for s in self.stores],
             "name": self.code_fn.__name__,
             "verb": self.verb,
-            "tables": list(self.store.tables),
+            "tables": list(dict.fromkeys(t for s in self.stores for t in s.tables)),
             "idempotent": self.idempotent,
             **operation_signature(self.code_fn),
         }
 
     @property
     def specific_metadata(self) -> Dict[str, Any]:
-        return {**super().specific_metadata, "store": self.store.name, "verb": self.verb}
+        return {
+            **super().specific_metadata,
+            "stores": [s.name for s in self.stores],
+            "verb": self.verb,
+        }

@@ -360,7 +360,8 @@ def _stores(ix: _Index) -> Dict[str, Tuple[Path, ast.Call]]:
 def _operations(
     ix: _Index, stores: Dict[str, Tuple[Path, ast.Call]]
 ) -> Iterator[Tuple[str, str, Path, ast.AST]]:
-    """Each function marked ``@<store>.reads`` / ``.writes``: (store, verb, file, function)."""
+    """Each function marked ``@<store>.reads`` / ``.writes``: (store, verb, file, function).
+    A function marked by several stores is an operation of each, given once for each."""
     for path, _rel, _source, tree in ix.files:
         for node in ast.walk(tree):
             for dec in getattr(node, "decorator_list", []):
@@ -415,6 +416,7 @@ def _b3(ix: _Index) -> Iterator[Finding]:
     stores = _stores(ix)
     marked: Dict[str, int] = {}
     queries: Dict[str, int] = {}
+    told: Set[int] = set()  # a function marked by several stores is warned of once
     for store, verb, path, fn in _operations(ix, stores):
         marked[store] = marked.get(store, 0) + 1
         args = getattr(fn, "args", None)
@@ -443,7 +445,8 @@ def _b3(ix: _Index) -> Iterator[Finding]:
                 and n.args[0].id == pname
                 for n in ast.walk(fn)
             )
-            if runs:
+            if runs and id(fn) not in told:
+                told.add(id(fn))
                 yield Finding(
                     "B3",
                     path,

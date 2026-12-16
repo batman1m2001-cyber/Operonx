@@ -28,7 +28,7 @@ NOTES = Store("notes", "What we were told.", resource="store:main", tables=["not
               schema="create table if not exists notes (text text primary key);")
 
 
-@NOTES.writes(idempotent=True)  # the same call twice is one change
+@NOTES.writes(idempotent=True)  # twice is one change
 def keep(db, text: str) -> int:
     db.execute("insert or ignore into notes values (?)", (text,))
     return db.execute("select count(*) from notes").fetchone()[0]
@@ -36,7 +36,7 @@ def keep(db, text: str) -> int:
 
 @graph
 def remember(text):
-    k = keep(text=text)  # store node, verb write, out value
+    k = keep(text=text)  # a store node, out value
     START >> k >> END
 
 
@@ -49,5 +49,6 @@ assert out["value"] == 1
 - SQL lives only in operations; a new question is a new operation.
 - `db` is the library's: never connect. One transaction per resource.
 - `schema=` runs once, at the first open.
+- Two stores, one read: stack marks.
 
 <!-- neighbours: cache, blob, session, memory -->

@@ -787,7 +787,9 @@
         }
        ],
        "returns": "int",
-       "store": "inbox",
+       "stores": [
+        "inbox"
+       ],
        "tables": [],
        "verb": "write"
       },

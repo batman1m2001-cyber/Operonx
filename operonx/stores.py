@@ -153,6 +153,23 @@ def _resource_of(owner: str, resource: Any, category: str) -> Optional[str]:
     return resource
 
 
+#: Where an operation keeps what it is: on the function its mark returned.
+_OPERATION = "__operonx_operation__"
+
+
+class _Operation:
+    """An operation as its marks made it: its function, its stores (the top mark's first),
+    its verb and whether it is idempotent."""
+
+    __slots__ = ("fn", "stores", "verb", "idempotent")
+
+    def __init__(self, fn: Callable[..., Any], store: Store, verb: str, idempotent: bool) -> None:
+        self.fn = fn
+        self.stores: Tuple[Store, ...] = (store,)
+        self.verb = verb
+        self.idempotent = bool(idempotent)
+
+
 class Store(_Declared):
     """The project's own data under one name: ``ledger = Store("ledger", "What we own.")``.
 
@@ -221,10 +238,15 @@ class Store(_Declared):
     def _operation(
         self, fn: Callable[..., Any], how: str, *, idempotent: bool
     ) -> Callable[..., Any]:
-        """The operation ``fn`` is: a node in a graph, a call on a handle of its own elsewhere."""
+        """The operation ``fn`` is: a node in a graph, a call on a handle of its own elsewhere.
+        A mark on an operation already made adds this store to its stores."""
         from operonx.core.ops._shortcuts import split_shorthand_kwargs
         from operonx.core.ops.transform.func_op import _snapshot_source
 
+        verb = "read" if how == "reads" else "write"
+        made = getattr(fn, _OPERATION, None)
+        if isinstance(made, _Operation):
+            return self._also(fn, made, how, verb, idempotent)
         if not isinstance(fn, types.FunctionType):
             raise TypeError(f"@{self.name}.{how} takes a function, got {fn!r}")
         params = list(inspect.signature(fn).parameters.values())
@@ -241,7 +263,7 @@ class Store(_Declared):
         own = frozenset(
             p.name for p in params[1:] if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
         )
-        store, verb = self, ("read" if how == "reads" else "write")
+        store, made = self, _Operation(fn, self, verb, idempotent)
 
         def node(kwargs: Dict[str, Any]) -> Any:
             from operonx.providers.ops.store import StoreOp
@@ -249,7 +271,7 @@ class Store(_Declared):
             mappings, settings = split_shorthand_kwargs(kwargs, None, own=own)
             return StoreOp(
                 code_fn=fn,
-                store=store,
+                stores=made.stores,
                 verb=verb,
                 idempotent=idempotent,
                 _mappings=mappings or None,
@@ -270,8 +292,47 @@ class Store(_Declared):
                 return node(kwargs)
             return store._run(fn, verb == "write", kwargs)
 
+        setattr(operation, _OPERATION, made)
         register_skip(operation)
         register_skip(node)
+        return operation
+
+    def _also(
+        self,
+        operation: Callable[..., Any],
+        made: "_Operation",
+        how: str,
+        verb: str,
+        idempotent: bool,
+    ) -> Callable[..., Any]:
+        """A second mark on an operation (``@LEDGER.reads @INBOX.reads def household(db)``):
+        one operation of several stores, on one handle. Its stores share one resource and its
+        marks one verb (and one ``idempotent=``); anything else is refused here, at its line."""
+        fn, first = made.fn, made.stores[0]
+        code = fn.__code__
+        at = f"{code.co_filename}:{code.co_firstlineno}: store operation {fn.__name__}()"
+        theirs = f"@{first.name}.{'reads' if made.verb == 'read' else 'writes'}"
+        if self in made.stores:
+            raise TypeError(f"{at} is marked @{self.name}.{how} twice")
+        if self.resource != first.resource:
+            raise TypeError(
+                f"{at} is marked {theirs} on {first.resource} and @{self.name}.{how} on "
+                f"{self.resource}: an operation runs on one handle, so the stores it marks share "
+                f"one resource"
+            )
+        if verb != made.verb:
+            raise TypeError(
+                f"{at} is marked {theirs} and @{self.name}.{how}: an operation has one verb; one "
+                f"that writes a store and reads another is a write, @<store>.writes on each"
+            )
+        if bool(idempotent) != made.idempotent:
+            raise TypeError(
+                f"{at} is marked {theirs} and @{self.name}.{how} with different idempotent=: "
+                f"the operation is one change or not, give the same on each mark"
+            )
+        made.stores = (self,) + made.stores  # the marks read top-down
+        self._mark(fn, how)
+        setattr(operation, _MARK, getattr(fn, _MARK))
         return operation
 
     def _run(self, fn: Callable[..., Any], write: bool, kwargs: Dict[str, Any]) -> Any:

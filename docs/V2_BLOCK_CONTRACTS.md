@@ -389,6 +389,12 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
   the whole store.
 - The operation's name, parameters, return and tables go to the IR, so the picture and the knowledge
   graph know which node touches which table.
+- Marks stack: `@LEDGER.reads @PRICES.reads def worth(db)` is one operation of each store, on one
+  handle and in one transaction. The stores share one resource and the marks one verb and one
+  `idempotent=`; anything else is refused where the function is defined, with its file and line.
+  The IR record gives `stores` (top mark first) and the union of their `tables`; the picture draws a
+  thread to each store, which lists the node among its readers or writers. Lint C22 warns of a table
+  an operation's SQL names outside that union.
 
 ### `cache`
 

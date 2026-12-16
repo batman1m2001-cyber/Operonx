@@ -51,7 +51,7 @@ RULES = {
     "C19": "prompts are objects in prompts/ that load; linked, never a variable's value or prose in code (warnings)",
     "C20": "src/ declares no ServiceOp or JobOp: what a feature exposes is app/<feature>.py",
     "C21": "SQL lives in a store's own code: a store.py, or a function marked @<store>.reads / .writes; the project opens no database connection (sqlite3.connect, psycopg.connect, a pool)",
-    "C22": "in a store.py, a function other code can call that holds SQL is marked; an operation opens no connection of its own",
+    "C22": "in a store.py, a function other code can call that holds SQL is marked; an operation opens no connection of its own; its SQL names only its stores' tables= (stacked marks: their union; a warning)",
     "C23": "a flow and a store do not share a name",
     "B1": "every op has a kind from the closed set (`operonx blocks`) (warnings; a node's kind with --build)",
     "B2": "a transform or a check does no I/O: no database, network, file, subprocess, clock, unseeded randomness, hub or session read (warnings; with --build)",

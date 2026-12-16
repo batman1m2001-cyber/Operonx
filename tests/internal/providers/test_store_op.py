@@ -134,7 +134,7 @@ def test_the_ir_record_of_an_operation():
         START >> r >> END
 
     assert g()._ops["r"].operation == {
-        "store": "t5a_notes",
+        "stores": ["t5a_notes"],
         "name": "texts",
         "verb": "read",
         "tables": ["notes"],
@@ -681,7 +681,7 @@ def test_the_ir_shows_each_operation_and_the_store_its_resource_and_tables(tmp_p
     assert (k["block_kind"], k["resource"], k["writes"]) == ("store", "store:t5a", ["t5a_book"])
     assert (e["block_kind"], e["reads"]) == ("store", ["t5a_book"])
     assert k["operation"] == {
-        "store": "t5a_book",
+        "stores": ["t5a_book"],
         "name": "keep",
         "verb": "write",
         "tables": ["entries"],
@@ -693,3 +693,114 @@ def test_the_ir_shows_each_operation_and_the_store_its_resource_and_tables(tmp_p
     assert (book["resource"], book["tables"]) == ("store:t5a", ["entries"])
     assert [w["op"] for w in book["writers"]] == ["keep_book.k"]
     assert [r["op"] for r in book["readers"]] == ["keep_book.e"]
+
+
+# ─── marks stack: one operation of several stores on one resource (§11.5 point 1) ───
+
+
+@NOTES.reads
+@TAGS.reads
+def everything(db) -> List[str]:
+    """Every note's text, then every tag's: one read of two stores."""
+    rows = db.execute("select text from notes order by id").fetchall()
+    return [r["text"] for r in rows] + tags()
+
+
+def test_marks_stack_into_one_operation_of_each_store():
+    @graph
+    def g():
+        e = everything()
+        START >> e >> END
+
+    node = g()._ops["e"]
+    assert [s.name for s in node.stores] == ["t5a_notes", "t5a_tags"]  # the marks, top-down
+    assert (node.verb, node.resource) == ("read", "store:t5a")
+    assert node.operation["stores"] == ["t5a_notes", "t5a_tags"]
+    assert node.operation["tables"] == ["notes", "tags"]  # the stores' together
+    assert node.specific_metadata["stores"] == ["t5a_notes", "t5a_tags"]
+    assert touched_by(everything) == [
+        ("store", "t5a_notes", "reads"),
+        ("store", "t5a_tags", "reads"),
+    ]
+
+
+def test_a_stacked_operation_runs_on_one_handle(hub, monkeypatch):
+    add(text="n1")
+    tag(text="t1")
+    opened = []
+    kind = type(_BACKENDS["store:t5a"].backend)
+    real = kind.handle
+
+    def counting(self, write):
+        opened.append(write)
+        return real(self, write)
+
+    monkeypatch.setattr(kind, "handle", counting)
+    assert everything() == ["n1", "t1"]  # tags() inside runs on the same handle
+    assert opened == [False]
+
+
+def _stack(top, bottom):
+    def two(db) -> None:
+        """Marked twice."""
+
+    return top(bottom(two))
+
+
+def test_marks_that_cannot_stack_are_refused_at_the_line_of_the_function():
+    line = _stack.__code__.co_firstlineno + 1  # `def two`
+    where = rf"test_store_op\.py:{line}: store operation two\(\)"
+    with pytest.raises(TypeError, match=where + r" .*store:t5a and @t5b_events\.reads on store:t5b"):
+        _stack(EVENTS.reads, NOTES.reads)
+    with pytest.raises(TypeError, match=where + r" .*one verb"):
+        _stack(NOTES.writes, TAGS.reads)
+    with pytest.raises(TypeError, match=where + r" .*different idempotent="):
+        _stack(NOTES.writes(idempotent=True), TAGS.writes)
+    with pytest.raises(TypeError, match=where + r" is marked @t5a_notes\.reads twice"):
+        _stack(NOTES.reads, NOTES.reads)
+    # the same verb, resource and idempotent= stack
+    both = _stack(NOTES.writes(idempotent=True), TAGS.writes(idempotent=True))
+    assert touched_by(both) == [("store", "t5a_notes", "writes"), ("store", "t5a_tags", "writes")]
+
+
+IR2_STORE = """
+from typing import List
+from operonx import Store
+
+BOOK = Store("t5d_book", "Every entry.", resource="store:t5d", tables=["entries"])
+NAMES = Store("t5d_names", "Who is who.", resource="store:t5d", tables=["names"])
+
+@BOOK.reads
+@NAMES.reads
+def entries_by_name(db, owner: str) -> List[dict]:
+    return []
+"""
+
+IR2_FLOW = """
+from operonx import END, START, graph
+from t5d_ir_store import entries_by_name
+
+@graph
+def look(owner):
+    r = entries_by_name(owner=owner)
+    START >> r >> END
+"""
+
+
+def test_the_ir_draws_a_thread_to_each_store_of_a_stacked_operation(tmp_path):
+    from operonx.ir.extract import extract_project
+    from operonx.ir.manifest import Manifest
+
+    (tmp_path / "t5d_ir_store.py").write_text(IR2_STORE, encoding="utf-8")
+    (tmp_path / "t5d_ir_flow.py").write_text(IR2_FLOW, encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        '[project]\nname="d"\n[[graph]]\nname="look"\nentry="t5d_ir_flow:look"\n',
+        encoding="utf-8",
+    )
+    ir = extract_project(Manifest.load(tmp_path))
+    (r,) = [n for g in ir["graphs"] for n in g["nodes"] if n["name"] == "r"]
+    assert r["reads"] == ["t5d_book", "t5d_names"]
+    assert r["operation"]["stores"] == ["t5d_book", "t5d_names"]
+    assert r["operation"]["tables"] == ["entries", "names"]
+    readers = {s["name"]: [x["op"] for x in s["readers"]] for s in ir["stores"]}
+    assert readers["t5d_book"] == readers["t5d_names"] == ["look.r"]  # listed under each

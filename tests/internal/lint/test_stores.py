@@ -250,3 +250,49 @@ def test_a_store_operation_with_options_is_marked(tmp_path):
     assert _found(_project(tmp_path / "b", {**files, "src/notes/ops.py": bare})) == [
         ("C21", "ops.py", "error")
     ]
+
+
+TABLES = """
+from operonx import Store
+
+LEDGER = Store("ledger", "What we own.", resource="store:main", tables=["transactions"])
+PRICES = Store("prices", "Public prices.", resource="store:main", tables=["prices"])
+
+@LEDGER.reads
+def worth(db):
+    return db.execute(
+        "with last as (select max(day) d from prices) "
+        "select sum(t.amount * p.close) from transactions t join prices p on p.ticker = t.ticker "
+        "where p.day = (select d from last) and extract(year from t.at) = 2026"
+    ).fetchone()
+
+@LEDGER.reads
+@PRICES.reads
+def worth_stacked(db):
+    return db.execute(
+        "select sum(t.amount * p.close) from transactions t join prices p on p.ticker = t.ticker"
+    ).fetchone()
+
+@PRICES.writes
+def keep(db, rows):
+    db.executemany(
+        "insert into prices (ticker, day, close) values (?, ?, ?) "
+        "on conflict (ticker, day) do update set close = excluded.close", rows
+    )
+
+@LEDGER.reads
+def schema_of(db):
+    return db.execute("select name from sqlite_master where type = 'table'").fetchall()
+"""
+
+
+def test_c22_reads_the_union_of_the_tables_of_an_operations_stores(tmp_path):
+    """An operation's SQL names the tables of its stores: the union of their tables= when
+    marks stack (V2_SYSTEM_PLAN §11.5 point 1); a table outside them is a missing thread."""
+    root = _project(tmp_path, {"src/ledger/store.py": TABLES})
+    found = [f for f in lint_path(root) if f.rule == "C22"]
+    assert [(f.severity, f.message.split(":")[0]) for f in found] == [
+        ("warning", "worth() names the table prices, which the tables= of LEDGER do not list")
+    ]
+    assert "@<store>.reads / .writes, stacked" in found[0].message
+

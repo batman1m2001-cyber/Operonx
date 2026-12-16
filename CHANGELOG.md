@@ -253,6 +253,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and checks `tables=` against what `schema=` makes. **`operonx migrate`** rewrites a
     positional call of a store operation into keywords and lists every function that
     opens a connection.
+  - **Marks stack** (`V2_SYSTEM_PLAN.md` §11.5): `@LEDGER.reads` over `@PRICES.reads`
+    is one operation of both stores, on one handle. They share one resource, one verb
+    and one `idempotent=`, or the definition is refused with its file and line. The
+    IR's `operation` gives `stores` (a list; it was `store`) and the union of their
+    `tables`; `StoreOp.stores` replaces `StoreOp.store`. Lint C22 warns of a table an
+    operation's SQL names outside its stores' `tables=`.
 
 - **`operonx migrate`** (operonx 2, step 6). `operonx migrate [PATH]` lists what a
   1.57 project must change, each with file:line; `--write` makes the mechanical

@@ -10,7 +10,10 @@
 - **C22** in a store's module, a function other code can call (its name does not
   start with ``_``) that holds SQL is marked: an op that calls an unmarked one
   shows no thread to the store. And an operation opens no connection: its
-  handle is the first parameter, given by the library.
+  handle is the first parameter, given by the library. And the tables its SQL
+  names are among its stores' ``tables=`` (the union, for a function marked by
+  several stores): a table outside them is a thread the picture misses
+  (a warning).
 - **C23** a flow and a store do not share a name: a ``@graph`` function named as
   a ``Store`` is (``ledger``, or ``ledger_flow``). A store is a noun; a flow
   says what it does (``keep_ledger``).
@@ -38,6 +41,24 @@ _SQL = re.compile(
     re.I | re.S,
 )
 _MARKS = {"reads", "writes"}
+
+#: The tables a SQL statement names: after from / join / into / update / table, a schema dropped.
+#: A name straight before "(" is a function (``json_each(x)``), not a table.
+_NAMED = re.compile(
+    r"(?<!distinct\s)\b(?:from|join|into|update|table(?:\s+if\s+(?:not\s+)?exists)?)\s+"
+    r"(?:[\"`\[]?(\w+)[\"`\]]?\.)?[\"`\[]?(\w+)\b[\"`\]]?(?!\()",
+    re.I,
+)
+#: ``extract(year from at)``, ``substring(x from 2)``: a ``from`` inside a call names no table.
+_CALL_FROM = re.compile(r"\(\s*\w+\s+from\b", re.I)
+#: The names a statement makes for itself: ``with recent as (...)``.
+_CTE = re.compile(r"(?:\bwith(?:\s+recursive)?|,)\s+(\w+)\s+as\s*\(", re.I)
+#: Words the pattern above can catch that are no table (``do update set``, ``for update skip``).
+_NOT_TABLES = frozenset(
+    {"set", "select", "values", "lateral", "only", "unnest", "skip", "nowait", "of", "x"}
+)
+#: The catalogue a statement may read: no store's table.
+_CATALOGUE = frozenset({"information_schema", "pg_catalog", "sqlite_master", "sqlite_schema"})
 
 #: The calls that open a database connection or a pool, by the module they come from.
 _CONNECTS = frozenset(
@@ -172,6 +193,71 @@ def _sql_lines(fn_or_module: ast.AST, docstrings: Set[int], own_only: bool) -> I
     yield from walk(fn_or_module)
 
 
+def _tables_named(fn: ast.AST, docstrings: Set[int]) -> Iterator[Tuple[int, str]]:
+    """The tables the SQL strings of a function's own body name: (line, table), lower case."""
+
+    def walk(node: ast.AST) -> Iterator[Tuple[int, str]]:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(child, (ast.Constant, ast.JoinedStr)) and id(child) not in docstrings:
+                text = _text_of(child)
+                if text and _SQL.search(text):
+                    text = _CALL_FROM.sub("(", text)
+                    own = {m.group(1).lower() for m in _CTE.finditer(text)}
+                    for m in _NAMED.finditer(text):
+                        schema, table = (m.group(1) or "").lower(), m.group(2).lower()
+                        if (
+                            table in own
+                            or table in _NOT_TABLES
+                            or schema in _CATALOGUE
+                            or table in _CATALOGUE
+                            or table.startswith(("sqlite_", "pg_"))
+                        ):
+                            continue
+                        yield child.lineno, table
+                if isinstance(child, ast.JoinedStr):
+                    continue
+            yield from walk(child)
+
+    yield from walk(fn)
+
+
+def _owners(fn: ast.AST) -> List[str]:
+    """The names of the stores whose marks a function carries, top mark first."""
+    out: List[str] = []
+    for dec in getattr(fn, "decorator_list", ()):
+        f = dec.func if isinstance(dec, ast.Call) else dec
+        if isinstance(f, ast.Attribute) and f.attr in _MARKS and isinstance(f.value, ast.Name):
+            out.append(f.value.id)
+    return out
+
+
+def _store_tables(tree: ast.AST) -> Iterator[Tuple[str, Optional[List[str]]]]:
+    """Each name bound to a ``Store(...)`` here, with its ``tables=`` (None when it lists none
+    as written text)."""
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)):
+            continue
+        call = node.value
+        callee = (
+            call.func.attr
+            if isinstance(call.func, ast.Attribute)
+            else getattr(call.func, "id", None)
+        )
+        if callee != "Store":
+            continue
+        listed = next((k.value for k in call.keywords if k.arg == "tables"), None)
+        tables: Optional[List[str]] = None
+        if isinstance(listed, (ast.List, ast.Tuple)) and all(
+            isinstance(e, ast.Constant) and isinstance(e.value, str) for e in listed.elts
+        ):
+            tables = [str(e.value).lower() for e in listed.elts]  # type: ignore[attr-defined]
+        for t in node.targets:
+            if isinstance(t, ast.Name):
+                yield t.id, tables
+
+
 def _functions(tree: ast.AST) -> Iterator[Tuple[ast.AST, bool]]:
     """Every function, with whether it or a function round it is marked."""
 
@@ -245,8 +331,11 @@ def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
             continue  # E00 is reported by the module rules
 
     stores: Dict[str, None] = {}
+    tables_of: Dict[str, Optional[List[str]]] = {}  # a Store's bound name -> its tables=
     for _path, _rel, _source, tree in parsed:
         stores.update(dict.fromkeys(_store_names(tree)))
+        for bound, tables in _store_tables(tree):
+            tables_of.setdefault(bound, tables)
 
     out: List[Finding] = []
     for path, rel, source, tree in parsed:
@@ -284,6 +373,28 @@ def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
                         )
                     )
             for fn, marked in _functions(tree):
+                owners = _owners(fn)
+                listed = [tables_of.get(o) for o in owners]
+                if owners and all(listed):
+                    union = {t for tables in listed for t in tables or ()}
+                    told: Set[str] = set()
+                    for line, table in _tables_named(fn, docstrings):
+                        if table in union or table in told:
+                            continue
+                        told.add(table)
+                        found.append(
+                            Finding(
+                                "C22",
+                                path,
+                                line,
+                                f"{fn.name}() names the table {table}, which the tables= of "  # type: ignore[attr-defined]
+                                f"{' and '.join(owners)} do not list: the picture draws no thread "
+                                "to the store that holds it. Mark the function with that store "
+                                "too (@<store>.reads / .writes, stacked, on one resource), or "
+                                "list the table in tables=",
+                                severity="warning",
+                            )
+                        )
                 lines = list(_sql_lines(fn, docstrings, own_only=True))
                 covered.update(lines)
                 if not lines or marked:

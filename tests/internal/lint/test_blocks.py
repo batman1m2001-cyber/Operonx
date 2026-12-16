@@ -361,6 +361,33 @@ def test_b3_a_store_and_its_operations_are_read_as_written(tmp_path):
     ]  # its LLMOps are blocks: the built graph judges them
 
 
+B3_STACKED = """
+from operonx import Store
+
+ledger = Store("ledger", resource="store:main")
+prices = Store("prices", resource="store:main")
+
+
+@ledger.reads
+@prices.reads
+def find(db, query: str):
+    return db.execute(query).fetchall()
+
+
+@prices.reads
+def close(db, query=None):
+    return db.run(query)
+"""
+
+
+def test_b3_an_operation_of_several_stores_is_each_ones_and_warned_of_once(tmp_path):
+    found = _found(tmp_path, {"src/ops.py": B3_STACKED}, "B3")
+    assert sorted((f.line, f.message.split(":")[0]) for f in found) == [
+        (10, "find runs its query as SQL text"),  # once, not once for each store
+        (15, "prices has a second open query read (close)"),  # find is a read of prices too
+    ]
+
+
 B3_SCHEMA = """
 from operonx import Store
 

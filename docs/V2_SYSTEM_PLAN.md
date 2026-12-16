@@ -940,6 +940,20 @@ Moving them showed three more points.
    made directly, so a refusal or an unknown host fails as `transport` at once, and only a silent
    host waits for the timeout.
 
+**Built.**
+
+- Point 1, as written. A second mark on an operation adds its store (`stores.py`, `Store._also`);
+  the operation keeps one `_Operation` record (function, stores top mark first, verb, idempotent).
+  Refused at the definition, with `file:line`: another resource, another verb, another
+  `idempotent=`, the same store twice. Two things the point did not say: the IR's `operation` gives
+  `stores` (a list) for the former `store`, and `StoreOp.stores` replaces `StoreOp.store`; and C22
+  had no table check to widen, so the check is new: a table an operation's SQL names outside the
+  union of its stores' `tables=` (a warning; a store with no literal `tables=` is not judged). B3
+  counts an operation under each of its stores (its "has N operations", a second open query read)
+  and warns once per function of SQL text it runs. `operonx migrate`, `operonx know store` and the
+  IR's store list needed nothing: they read per function, and the store list names the node under
+  each store. No count in the library totals operations across stores.
+
 **Open, the owner's choice (qc-snatcher).** The seed no longer holds a transaction while the model
 embeds. The price: on a cold deploy every pod that finds the corpus stale embeds it, and only the
 first one to take the lock writes. Results are the same; the embedding is paid once per pod. The
