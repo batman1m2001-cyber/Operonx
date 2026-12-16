@@ -26,7 +26,13 @@ from operonx.core.loggings import LOGGER, format_event, format_log_data
 from operonx.core.media import Media
 from operonx.core.ops import _cache
 from operonx.core.ops._events import Failure, HandOff, Interrupt
-from operonx.core.ops._params import merge_params, normalize_params, resolve_value
+from operonx.core.ops._params import (
+    Packed,
+    merge_params,
+    normalize_params,
+    parts_of,
+    resolve_value,
+)
 from operonx.core.policy import _Deadline, _handed_off, backoff, fail_fast, failed_of, op_policy
 from operonx.core.runtime import (
     TaskFailed,
@@ -972,10 +978,15 @@ class BaseOp(ABC):
                 value = fallback
             if isinstance(value, ScratchRef):
                 ref = value
-                value = state._scratch.get(ref.key)
-                if value is None and ref.make is not None:
-                    # a session (`session=CALL`): made the first time the run reads it
-                    value = state._scratch[ref.key] = ref.make()
+                if ref.key is None:  # a literal holding references (`_params.Packed`)
+                    value = ref.fill(state, self.full_name, ctx)
+                    if idx >= 0:  # kept: the blocks inside a graph read it from its cell
+                        cells[idx].contexts[ctx] = value
+                else:
+                    value = state._scratch.get(ref.key)
+                    if value is None and ref.make is not None:
+                        # a session (`session=CALL`): made the first time the run reads it
+                        value = state._scratch[ref.key] = ref.make()
             if isinstance(value, Media):
                 # Only the op body gets the raw value; the wrapper is kept
                 # beside it for the trace. Nested Media (inside a dict or
@@ -994,7 +1005,10 @@ class BaseOp(ABC):
         """Resolve each input's cell index and literal fallback for *schema*."""
         full_name = self.full_name
         entries = []
+        parts = parts_of(self.inputs)  # read into their literal, never handed over alone
         for var_name, param in self.inputs.items():
+            if var_name in parts:
+                continue
             fallback = None
             if param.value is not None and not isinstance(param.value, Ref):
                 fallback = param.value
@@ -2038,6 +2052,8 @@ class BaseOp(ABC):
             }
             if isinstance(param.value, Ref):
                 entry["ref"] = param.value.serialize()
+            elif isinstance(param.value, Packed):
+                entry["literal"] = repr(param.value)  # its references are inputs of their own
             elif isinstance(param.value, ScratchRef):
                 entry["scratch"] = {"key": param.value.key}
             elif param.value is not None:
@@ -2057,6 +2073,8 @@ class BaseOp(ABC):
         def get_connect_key(param: Param):
             if isinstance(param.value, Ref):
                 return {param.value.source: param.value.var}
+            if isinstance(param.value, Packed):
+                return repr(param.value)
             if isinstance(param.value, ScratchRef):
                 return {"$scratch": param.value.key}
             return param.value

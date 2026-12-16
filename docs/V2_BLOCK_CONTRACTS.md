@@ -259,7 +259,7 @@ backend reports them, and `failed`.
 
 ### `embed` · `rerank`
 
-As today (`EmbeddingOp`: `texts` → `embeddings`; `RerankOp`: `query`, `documents`, `top_k`, `threshold` →
+As today (`EmbeddingOp`: `texts` → `embeddings`, or one `text` → one `embedding` (wave L); `RerankOp`: `query`, `documents`, `top_k`, `threshold` →
 `reranks`). Category names become `embed:` and `rerank:`. They gain `failed` and `fallback=`.
 
 ### `decide`

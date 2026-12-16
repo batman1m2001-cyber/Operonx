@@ -1229,6 +1229,19 @@ where the code decided what the item did not say:
   a card shows a class whose verbs are another's plus the same inputs as `BlobOp's put, get, list
   + in record_dir, run_id`. Cost: none outside a job; one context variable set per job run.
 
+- *F, built.* `core/ops/_params.py` (`pack`, `Packed`), `BaseOp.get_inputs`,
+  `providers/ops/embedding.py`; `test_nested_refs.py` (was `test_nested_ref_rejection.py`),
+  `test_embedding_op.py`. The refusal is gone: each reference in a list, tuple or dict literal
+  becomes an input of its own, named by its place (`v[0]`, `v['k']`), so it is wired, ordered,
+  scope-checked and drawn as any input; the op is handed the literal rebuilt with the values in
+  place, never the parts. A graph given one keeps the literal filled in its own cell, so its
+  blocks read it (and `PARENT["v"][1]`) as any input. Two references combined into one value are
+  still refused, inside a literal too. `EmbeddingOp` takes `texts` or one `text` (both given is
+  refused at build); `text` gives `embedding` and `embeddings` (a list of that one). `texts` is
+  no longer marked required in the ports. Cost: none for an input without such a literal (the
+  literal is a `SCRATCH` marker with no key, so it rides the existing marker test); the parts
+  are skipped once per schema when the input cache is built.
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).

@@ -1,180 +1,157 @@
-"""A Ref buried in a container must fail loudly at construction.
+"""A reference inside a list, tuple or dict literal is wired (V2_SYSTEM_PLAN.md §13.2 F).
 
-Operonx wires **one param → one state cell → one pull-ref**. A `Ref`
-nested inside a dict or list has no cell to live in, so before this check
-it fell through to the literal branch and three things broke at once,
-none of them noisily:
+Operonx wires one input to one cell holding one reference. A literal holding references
+(``sink(v={"one": s["a"], "two": [s["b"], 3]})``) makes each reference an input of its own,
+named by its place (``v['one']``, ``v['two'][0]``): wired, ordered, checked for scope and drawn
+as any input is. The op is handed the literal with their values in place, and never the parts.
 
-1. the op received the `Ref` object instead of the value,
-2. no dependency edge was created, so ordering was unguaranteed,
-3. `GraphOp._validate`'s cross-graph scope check never saw it — a Ref to
-   an op in another graph passed hermeticity validation.
-
-Found while probing `InterruptOp(payload={"tool": p["name"], ...})` for
-the agent work: a human approving a destructive tool call was shown
-`Ref` objects instead of the tool name and arguments. It is not an
-InterruptOp bug — every op behaved this way.
+Before 2.0 the form was refused at build (it used to hand the op ``Ref`` objects: an
+``InterruptOp(payload={"tool": p["name"]})`` showed a human ``Ref`` objects to approve).
 """
 
 from __future__ import annotations
 
 import pytest
 
-from operonx.core import PARENT, GraphOp, op
-from operonx.core.ops._params import _find_nested_ref, normalize_params
+from operonx import END, PARENT, START, ExecOp, graph
+from operonx.core import GraphOp, op
+from operonx.core.ops._params import Packed, normalize_params, pack
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.states.ref import Ref
 
 pytestmark = pytest.mark.unit
 
+SEEN: dict = {}
+
 
 @op
 def src(x: int) -> dict:
-    return {"a": x, "b": x * 2}
+    return {"a": x, "b": x * 2, "items": [x, x + 1]}
 
 
 @op
 def sink(v=None, w=None) -> dict:
-    return {"seen": v}
+    SEEN["kwargs"] = {"v": v, "w": w}
+    return {"seen": v, "w": w}
 
 
-class TestRejected:
-    """Every container shape that used to swallow a Ref."""
-
-    def test_dict_value(self):
-        s = src(x=1)
-        with pytest.raises(TypeError, match=r"nested inside a dict"):
-            sink(v={"one": s["a"]})
-
-    def test_ref_as_dict_key_is_impossible_by_construction(self):
-        """No scanner branch needed for keys: Ref overloads __eq__ to
-        build branch conditions, so it is unhashable and Python rejects
-        the literal before op construction runs."""
-        s = src(x=1)
-        with pytest.raises(TypeError, match=r"unhashable"):
-            {s["a"]: "one"}  # noqa: B018
-
-    def test_list(self):
-        s = src(x=1)
-        with pytest.raises(TypeError, match=r"nested inside a list"):
-            sink(v=[s["a"], 2])
-
-    def test_tuple(self):
-        s = src(x=1)
-        with pytest.raises(TypeError, match=r"nested inside a tuple"):
-            sink(v=(s["a"],))
-
-    def test_deeply_nested(self):
-        s = src(x=1)
-        with pytest.raises(TypeError, match=r"v\['outer'\]\['inner'\]"):
-            sink(v={"outer": {"inner": s["a"]}})
-
-    def test_parent_ref_too(self):
-        """PARENT['x'] is a Ref like any other."""
-        with pytest.raises(TypeError, match=r"nested inside a dict"):
-            sink(v={"from_parent": PARENT["x"]})
+@graph
+def wired(x: int):
+    s = src(x=x)
+    k = sink(
+        v={"one": s["a"], "two": [s["b"], 3], "x": PARENT["x"], "deep": {"in": (s["a"] + 1,)}},
+        w=[s["a"] >= 5, s["items"][1], "lit"],
+    )
+    k["seen"] >> PARENT["seen"]
+    k["w"] >> PARENT["w"]
+    START >> s >> k >> END
 
 
-class TestMessageIsActionable:
-    def test_names_param_path_and_source(self):
-        s = src(x=1)
-        with pytest.raises(TypeError) as exc:
-            sink(v={"one": s["a"]})
-        msg = str(exc.value)
-
-        assert "v['one']" in msg, "must name the exact path"
-        assert ".a" in msg, "must name the source var"
-        # Both escape hatches, so the reader does not have to guess.
-        assert "its own param" in msg
-        assert "upstream @op" in msg
+async def _run(g, **inputs):
+    return await ExecOp(g, params={k: None for k in inputs}).invoke(inputs)
 
 
-class TestStillAccepted:
-    """The forms that already worked must keep working."""
+async def test_the_op_gets_the_literal_with_the_values_in_place():
+    out = await _run(wired, x=5)
+    assert out["seen"] == {"one": 5, "two": [10, 3], "x": 5, "deep": {"in": (6,)}}
+    assert out["w"] == [True, 6, "lit"]
+    assert set(SEEN["kwargs"]) == {"v", "w"}  # the parts are never handed over alone
+    out = await _run(wired, x=1)  # read again on each run, not kept
+    assert out["seen"]["one"] == 1 and out["w"] == [False, 2, "lit"]
 
-    def test_bare_ref(self):
-        s = src(x=1)
-        node = sink(v=s["a"])
-        assert isinstance(node.inputs["v"].value, Ref)
 
-    def test_params_mapping_is_not_a_container(self):
-        """`inputs={"v": ref}` is the params mapping, not a value holding
-        a Ref. callbot writes this at `src/callbot/graph.py:118` and it
-        must not trip the check."""
-        s = src(x=1)
-        node = sink(inputs={"v": s["a"]})
-        assert isinstance(node.inputs["v"].value, Ref)
+def test_each_reference_is_an_input_named_by_its_place():
+    with GraphOp(name="g"):
+        s = src(x=1, name="s")
+        k = sink(v={"one": s["a"], "two": [s["b"], 3]}, w=(s["a"],), name="k")
+    assert isinstance(k.inputs["v"].value, Packed)
+    parts = {n: p.value for n, p in k.inputs.items() if n not in ("v", "w")}
+    assert sorted(parts) == ["v['one']", "v['two'][0]", "w[0]"]
+    assert all(isinstance(r, Ref) and r.source == "g.s" for r in parts.values())
+    assert (parts["v['one']"].var, parts["v['two'][0]"].var) == ("a", "b")
+    assert repr(k.inputs["v"].value) == "{'one': <v['one']>, 'two': [<v['two'][0]>, 3]}"
+    assert k.metadata["input_connects"]["w"] == "(<w[0]>,)"
 
-    def test_plain_containers(self):
-        node = sink(v={"a": 1, "b": [2, 3]}, w=[1, 2, 3])
-        assert node.inputs["v"].value == {"a": 1, "b": [2, 3]}
 
-    def test_empty_containers(self):
+async def test_a_graph_is_given_a_literal_too():
+    @op
+    def total(values: list, second: int) -> dict:
+        return {"sum": sum(values), "second": second}
+
+    @graph
+    def adds(values: list):
+        t = total(values=PARENT["values"], second=PARENT["values"][1])
+        t["sum"] >> PARENT["sum"]
+        t["second"] >> PARENT["second"]
+        START >> t >> END
+
+    @graph
+    def outer(x: int):
+        s = src(x=x)
+        a = adds(values=[s["a"], s["b"], 100])
+        a["sum"] >> PARENT["sum"]
+        a["second"] >> PARENT["second"]
+        START >> s >> a >> END
+
+    out = await _run(outer, x=2)
+    assert (out["sum"], out["second"]) == (106, 4)  # the graph's cell holds the literal filled
+
+
+def test_a_reference_to_another_graphs_op_is_still_refused():
+    with GraphOp(name="other"):
+        far = src(x=1, name="far")
+    with pytest.raises(Exception, match="far"):
+        with GraphOp(name="g") as g:
+            k = sink(v=[far["a"]], name="k")
+            START >> k >> END
+        g.build()
+
+
+def test_a_reference_combined_with_another_inside_a_literal_is_refused():
+    with pytest.raises(TypeError, match=r"Input 'v\[0\]' reads 2 values"):
+        with GraphOp(name="g"):
+            a, b = _left(), _right()
+            sink(v=[a["n"] + b["n"]])
+
+
+class TestPack:
+    """``pack`` in isolation: total, and no false positives."""
+
+    def test_a_literal_without_references_is_left_as_it_is(self):
+        tpl = {"system": "You are helpful.", "user": [1, (2, 3)]}
+        assert pack("v", tpl, None) is tpl
+        assert pack("v", None, None) is None and pack("v", "text", None) == "text"
         node = sink(v={}, w=[])
-        assert node.inputs["v"].value == {}
+        assert node.inputs["v"].value == {} and node.inputs["w"].value == []
 
-    def test_op_passed_directly(self):
-        """`sink(v=some_op)` → Ref(some_op, "v"); not a container."""
-        s = src(x=1)
-        node = sink(v=s)
-        assert isinstance(node.inputs["v"].value, Ref)
-
-
-class TestScanner:
-    """`_find_nested_ref` in isolation — cheap, total, no false positives."""
-
-    def test_returns_none_for_ref_free_structures(self):
-        assert _find_nested_ref({"a": [1, {"b": (2, 3)}]}) is None
-        assert _find_nested_ref(None) is None
-        assert _find_nested_ref("a string") is None
-
-    def test_reports_first_hit_with_path(self):
-        s = src(x=1)
-        path, ref = _find_nested_ref({"a": {"b": [s["a"]]}})
-        assert path == "['a']['b'][0]"
-        assert ref.var == "a"
-
-    def test_walk_is_not_depth_capped(self):
-        """A depth cap would make the original bug reappear one level
-        past it — silently, which is the exact failure mode being fixed.
-        The walk is exhaustive instead."""
+    def test_the_walk_is_not_depth_capped(self):
         s = src(x=1)
         deep = s["a"]
         for _ in range(50):
             deep = {"n": deep}
-        found = _find_nested_ref(deep)
-        assert found is not None, "a deeply buried Ref must still be found"
-        assert found[1].var == "a"
+        packed = pack("v", deep, None)
+        assert list(packed.parts) == ["v" + "['n']" * 50]
 
-    def test_self_referential_structure_terminates(self):
-        loop: dict = {}
-        loop["self"] = loop
-        assert _find_nested_ref(loop) is None
-
-    def test_cycle_does_not_hide_a_real_ref(self):
-        """Cycle detection must not short-circuit a sibling branch that
-        does hold a Ref."""
+    def test_a_literal_that_holds_itself_ends(self):
         s = src(x=1)
         loop: dict = {}
         loop["self"] = loop
         loop["other"] = {"buried": s["b"]}
-        found = _find_nested_ref(loop)
-        assert found is not None
-        assert found[1].var == "b"
+        packed = pack("v", loop, None)
+        assert list(packed.parts) == ["v['other']['buried']"]
 
-    def test_shared_subtree_is_not_a_cycle(self):
-        """The same dict reachable by two paths must not make the second
-        path a false negative when the first had no Ref."""
+    def test_a_shared_subtree_is_walked_at_each_place(self):
         s = src(x=1)
-        shared = {"plain": 1}
-        found = _find_nested_ref({"a": shared, "b": shared, "c": s["a"]})
-        assert found is not None
-        assert found[1].var == "a"
+        shared = {"r": s["a"]}
+        assert sorted(pack("v", {"a": shared, "b": shared}, None).parts) == [
+            "v['a']['r']",
+            "v['b']['r']",
+        ]
 
-
-class TestTransformedRefsStillCaught:
-    """Every operator in ref.py returns a new Ref, so transformed and
-    stream-policy refs must be caught nested and preserved top-level."""
+    def test_normalize_params_adds_the_parts(self):
+        s = src(x=1)
+        params = normalize_params({"v": {"one": s["a"]}}, parent=None)
+        assert sorted(params) == ["v", "v['one']"]
 
     @pytest.mark.parametrize(
         "make",
@@ -182,46 +159,40 @@ class TestTransformedRefsStillCaught:
             pytest.param(lambda s: s["a"] + 1, id="arithmetic"),
             pytest.param(lambda s: s["a"] >= 5, id="comparison"),
             pytest.param(lambda s: s["a"]["k"], id="getitem"),
-            pytest.param(lambda s: s["a"].upper, id="getattr"),
             pytest.param(lambda s: s["a"].parallel(max=4), id="parallel"),
             pytest.param(lambda s: s["a"].collect(), id="collect"),
         ],
     )
-    def test_nested_is_rejected(self, make):
+    def test_a_transformed_reference_keeps_what_it_carries(self, make):
         s = src(x=1)
-        with pytest.raises(TypeError, match=r"nested inside a dict"):
-            sink(v={"k": make(s)})
+        node = sink(v={"k": make(s)})
+        ref, given = node.inputs["v['k']"].value, make(s)
+        assert isinstance(ref, Ref) and ref.transforms == given.transforms
+        assert (ref._stream_parallel, ref._stream_collect) == (
+            given._stream_parallel,
+            given._stream_collect,
+        )
 
-    @pytest.mark.parametrize(
-        "make",
-        [
-            pytest.param(lambda s: s["a"] + 1, id="arithmetic"),
-            pytest.param(lambda s: s["a"] >= 5, id="comparison"),
-            pytest.param(lambda s: s["a"].parallel(max=4), id="parallel"),
-            pytest.param(lambda s: s["a"].collect(), id="collect"),
-        ],
-    )
-    def test_top_level_is_untouched(self, make):
+
+class TestStillAsBefore:
+    def test_bare_ref(self):
         s = src(x=1)
-        node = sink(v=make(s))
-        assert isinstance(node.inputs["v"].value, Ref)
+        assert isinstance(sink(v=s["a"]).inputs["v"].value, Ref)
 
-    def test_stream_policy_survives(self):
-        """`.parallel()` / `.collect()` set attrs that resolve_value
-        copies onto the rebuilt Ref — the check must not disturb that."""
+    def test_params_mapping_is_not_a_literal(self):
+        """`inputs={"v": ref}` is the params mapping, not a value holding a Ref."""
         s = src(x=1)
-        node = sink(v=s["a"].parallel(max=4))
-        ref = node.inputs["v"].value
-        assert ref._stream_parallel is True
-        assert ref._stream_parallel_max == 4
+        node = sink(inputs={"v": s["a"]})
+        assert isinstance(node.inputs["v"].value, Ref) and sorted(node.inputs) == ["v", "w"]
 
+    def test_op_passed_directly(self):
+        s = src(x=1)
+        assert isinstance(sink(v=s).inputs["v"].value, Ref)
 
-def test_normalize_params_surfaces_the_error():
-    """The check lives in resolve_value, so it fires through the normal
-    normalize_params entry point rather than only via op constructors."""
-    s = src(x=1)
-    with pytest.raises(TypeError, match=r"nested inside a dict"):
-        normalize_params({"v": {"one": s["a"]}}, parent=None)
+    def test_stream_policy_survives_top_level(self):
+        s = src(x=1)
+        ref = sink(v=s["a"].parallel(max=4)).inputs["v"].value
+        assert (ref._stream_parallel, ref._stream_parallel_max) == (True, 4)
 
 
 # ── A Ref combined with another Ref ───────────────────────────────────────

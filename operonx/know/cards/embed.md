@@ -36,5 +36,6 @@ def index(ids, texts):
 ## Pitfalls
 - Index and query with the same `embed:` resource: vectors of two models do not mix.
 - `texts` is a list; `embeddings` has one vector per text, in order.
+- One text (a query): `text=` gives one `embedding`.
 
 <!-- neighbours: search, rerank -->

@@ -43,8 +43,10 @@ asyncio.run(main())
 - **`bound=`:** `def` runs inline (`"sync"`), `async def` runs as a task
   (`"io"`), and `bound="cpu"` sends a blocking `def` to a thread. Never put
   `bound="io"` on a `def`.
-- **Calls are keyword-only**, and a Ref cannot sit inside a dict or list
-  argument; pass each value as its own input.
+- **Calls are keyword-only.** A Ref may sit inside a list, tuple or dict
+  argument (`texts=[q["text"], "fixed"]`): each Ref becomes an input of its
+  own, named by its place (`texts[0]`), and the op gets the literal with the
+  values in place.
 - **Unit test an op** by calling it: `add(a=2)()` returns `{"total": 3}`.
 - **`@transform`** (operonx 2) is the name for an op that only computes: no
   database, network, file, clock or unseeded randomness. It takes what `@op`
