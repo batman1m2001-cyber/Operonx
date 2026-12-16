@@ -45,7 +45,7 @@ graph and the store lists on both sides go only once the studio reads the new on
 | `serves` | always empty since operonx 2 (`[[serve]]` was removed; see `services`) |
 | `application`, `services`, `jobs` | `operonx.app.Application.describe()`: what the project serves and runs |
 | `resources` | `keys` (declared resource names), `details` (per resource: category and non-secret fields, `${VAR}` references kept as written), `env` (`required` names, `optional` names with their defaults) |
-| `stores` | every store an op reads or writes, and every `Store` the project declares: `name`, `description`, `readers`, `writers` (each `{graph or job, op}`) |
+| `stores` | every store an op reads or writes, and every `Store` the project declares: `name`, `description`, `readers`, `writers` (each `{graph or job, op}`; an operation named by `uses=`: `{entry, op}` or `{operon, op}`) |
 | `zones` | the groups of flows `operonx.toml` names under `[zones]` (operonx ≥ 1.57): `name`, `flows` (graph names, each in one zone at most). Empty when the file names none: nothing is grouped by folder |
 | `outside` | what the project reaches outside itself (`Outside`, operonx ≥ 1.56): `name`, `description`, `callers` (each `{graph or job, op}`) |
 | `dependencies` | from `pyproject.toml` `[project]`: `declared`, `name`, `requires_python`, `dependencies`, `extras`; declarations only, never what is installed |

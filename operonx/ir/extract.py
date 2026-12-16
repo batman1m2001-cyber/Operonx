@@ -1068,7 +1068,11 @@ def extract_graph(
     return out
 
 
-def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def extract_stores(
+    manifest: Manifest,
+    graphs: List[Dict[str, Any]],
+    used: Sequence[Tuple[Dict[str, str], Any]] = (),
+) -> List[Dict[str, Any]]:
     """The project's stores: every name an op reads or writes, with who
     does, and its description when ``operonx.toml`` gives one::
 
@@ -1077,7 +1081,13 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
 
     A store is one name across the project, so a flow that writes it and a
     flow that reads it are seen to work together, though neither calls the
-    other. A store described and used by no op is listed with no users."""
+    other. A store described and used by no op is listed with no users.
+
+    ``used`` is what the project declares it reaches outside any graph
+    (``uses=`` on an entry or on the ``@operon``, :func:`_used`): each named
+    operation counts as a reader or writer of the stores it touches, its caller
+    the entry (``{"entry": path, "op": name}``) or the project
+    (``{"operon": path, "op": name}``)."""
     described: Dict[str, str] = {}
     source = getattr(manifest, "source", None) or Path(manifest.root) / "operonx.toml"
     if source and Path(source).is_file():
@@ -1122,7 +1132,44 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
         walk({"graph": str(g.get("name"))}, g.get("nodes") or [])
     for jobs, runs, nodes in _job_nodes(manifest, {str(g.get("entry")) for g in graphs}):
         walk({"job": jobs[0], "jobs": jobs, "runs": runs}, nodes)
+    # what `uses=` names: read as a node's function is (`touched_by`), the declarer its caller
+    for who, obj in used:
+        try:
+            touched = touched_by(obj, manifest.root)
+        except Exception:  # noqa: BLE001 — a function that cannot be read costs its threads only
+            continue
+        node: Dict[str, Any] = {"id": _use_name(obj)}
+        for _kind, name, how in touched:
+            if how in ("reads", "writes"):
+                node.setdefault(how, []).append(name)
+        walk(who, [node])
     return [stores[name] for name in sorted(stores)]
+
+
+def _use_name(obj: Any) -> str:
+    """A ``uses=`` item by name: an entry's path as given, a function as ``module:qualname``."""
+    if isinstance(obj, str):
+        return obj
+    from operonx.app.declare import ref_name
+
+    return ref_name(obj)
+
+
+def _used(app: Any) -> List[Tuple[Dict[str, str], Any]]:
+    """What a project declares it reaches outside any graph (``uses=``), each with who
+    declares it: ``({"entry": path}, obj)`` for a service's, ``({"operon": path}, obj)``
+    for the ``@operon``'s own (its middleware's). Nothing for a project without a tree."""
+    from operonx.app.manifest import ServeSpec
+
+    tree = getattr(app, "tree", None)
+    if tree is None:
+        return []
+    out: List[Tuple[Dict[str, str], Any]] = []
+    for e in tree.entries:
+        if isinstance(e.obj, ServeSpec):
+            out += [({"entry": e.path}, u) for u in e.obj.options.get("uses") or []]
+    out += [({"operon": tree.root.path}, u) for u in tree.uses or []]
+    return out
 
 
 def extract_zones(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1475,11 +1522,17 @@ def extract_application(manifest: Manifest) -> Dict[str, Any]:
         system = extract_system(app)
     except Exception as exc:  # noqa: BLE001 — reported, never fatal
         system = {"error": f"{type(exc).__name__}: {exc}"}
+    try:
+        used = _used(app)
+    except Exception:  # noqa: BLE001 — the stores keep their graphs' readers and writers
+        used = []
     return {
         "application": True,
         "services": described["services"],
         "jobs": jobs,
         "system": system,
+        # not in the IR: the objects `uses=` names, for the stores' readers and writers
+        "used": used,
     }
 
 
@@ -1868,7 +1921,7 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
         # The system zoom (IR 2): entries and zones, from the @operon tree.
         "system": application["system"],
         "resources": extract_resources(manifest),
-        "stores": extract_stores(manifest, graphs),
+        "stores": extract_stores(manifest, graphs, application.get("used") or ()),
         "outside": extract_outside(manifest, graphs),
         "zones": extract_zones(manifest, graphs),
         "dependencies": extract_dependencies(manifest.root),

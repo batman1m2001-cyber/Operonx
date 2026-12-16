@@ -216,3 +216,49 @@ def test_zones_are_what_the_manifest_names(tmp_path):
         {"name": "eval", "flows": ["ask_scan"]},
         {"name": "empty", "flows": []},
     ]
+
+
+USES = """
+import STOREMOD
+from STOREMOD import add_transaction, balance, helper
+from operonx.app import ServiceOp, asgi, operon
+
+
+class Gate:  # a middleware that writes the ledger on each request: outside any graph
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        add_transaction(row=None)
+        await self.app(scope, receive, send)
+
+
+async def web(scope, receive, send):
+    pass
+
+
+@operon("shop", middleware=[Gate], uses=[add_transaction])
+def shop():
+    ServiceOp("web", asgi("/", port=8502), app=web, uses=[helper, STOREMOD.latest])
+"""
+
+
+def test_what_uses_names_reads_and_writes_its_stores_the_declarer_the_caller(tmp_path):
+    """`uses=` on the @operon and on an entry: each named operation a reader or writer of
+    the stores it touches (followed as a node's function is), its caller the declarer."""
+    n = next(_SEQ)
+    store, app = f"st_{n}", f"ap_{n}"
+    (tmp_path / f"{store}.py").write_text(STORE, encoding="utf-8")
+    (tmp_path / f"{app}.py").write_text(USES.replace("STOREMOD", store), encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname="shop"\napp="{app}:shop"\n', encoding="utf-8"
+    )
+    ir = extract_project(Manifest.load(tmp_path))
+    stores = {s["name"]: s for s in ir["stores"]}
+    assert stores["ledger"]["writers"] == [{"operon": "shop", "op": f"{store}:add_transaction"}]
+    assert stores["ledger"]["readers"] == [
+        {"entry": "shop/web", "op": f"{store}:helper"}  # through what it calls
+    ]
+    assert stores["prices"]["readers"] == [{"entry": "shop/web", "op": f"{store}:latest"}]
+    assert stores["unused"]["readers"] == [] and stores["unused"]["writers"] == []
+    assert ir["system"]["uses"] == [f"{store}:add_transaction"]  # the system zoom unchanged
