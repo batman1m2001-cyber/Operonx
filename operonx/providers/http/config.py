@@ -33,6 +33,8 @@ class HttpConfig(YamlModel):
         verify_ssl: Check the server's TLS certificate (the default). ``false`` for a host
             whose certificate the image cannot check (a private CA, an inspecting proxy):
             the calls are then open to whoever sits on the path, headers and keys included.
+        keepalive: How many connections stay open between calls (httpx keeps 20 when unset):
+            more for an API many runs call at once, so a call does not open a new one.
 
     ``rate_limit:`` is the hub's, as on any resource.
     """
@@ -44,6 +46,7 @@ class HttpConfig(YamlModel):
     timeout: float = 30.0
     auth: Optional[str] = None
     verify_ssl: bool = True
+    keepalive: Optional[int] = None
 
     @field_validator("auth")
     @classmethod

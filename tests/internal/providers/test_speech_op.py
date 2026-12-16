@@ -552,3 +552,50 @@ async def test_verify_ssl_reaches_the_speech_client_and_checks_by_default(
                           model="asr", **given)  # fmt: skip
     create_speech(config)._client()
     assert made == [{"timeout": 30.0, "verify": verify}]
+
+
+@pytest.mark.parametrize("ask", [True, False])
+async def test_ask_embedding_false_asks_the_model_for_the_text_alone(monkeypatch, ask):
+    """The call bot's ``STT_NEED_EMBEDDING=false``: the request lists the text output only."""
+    sent = []
+
+    class Answer:
+        headers = {}
+        content = json.dumps({"outputs": [
+            {"name": TEXT_NAME, "datatype": "BYTES", "shape": [1], "data": ["vâng"]},
+        ]}).encode()  # fmt: skip
+
+        def raise_for_status(self):
+            return None
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def post(self, url, content=b"", headers=None):
+            sent.append((content, headers))
+            return Answer()
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+    config = SpeechConfig(api_type=SpeechType.KSERVE, base_url="https://asr.internal",
+                          model="asr", ask_embedding=ask)  # fmt: skip
+    heard = await create_speech(config).stt(UTTERANCE)
+    body, headers = sent[0]
+    head = json.loads(body[: int(headers["inference-header-content-length"])])
+    assert [o["name"] for o in head["outputs"]] == ([TEXT_NAME, EMB_NAME] if ask else [TEXT_NAME])
+    assert (heard["text"], heard["embedding"]) == ("vâng", None)
+
+
+async def test_keepalive_reaches_the_speech_client(monkeypatch):
+    made = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            made.append(kwargs)
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+    config = SpeechConfig(api_type=SpeechType.KSERVE, base_url="https://asr.internal",
+                          model="asr", keepalive=50)  # fmt: skip
+    create_speech(config)._client()
+    limits = made[0]["limits"]
+    assert (limits.max_connections, limits.max_keepalive_connections) == (100, 50)

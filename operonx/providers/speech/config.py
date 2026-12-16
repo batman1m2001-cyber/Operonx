@@ -51,9 +51,13 @@ class SpeechConfig(YamlModel):
         timeout: Seconds one call may take before it fails with type ``timeout``.
         verify_ssl: kserve and openai: check the server's TLS certificate (the default);
             ``false`` for a host whose certificate the image cannot check.
+        keepalive: kserve and openai: how many connections stay open between calls (httpx
+            keeps 20 when unset); more for a recogniser many calls use at once.
         model: kserve: the model's name; openai: the model asked for.
         version: kserve: the model's version, when the server has several.
         tensors: kserve: the names of the audio input and of the text and embedding outputs.
+        ask_embedding: kserve: ask the model for its embedding output too (the default);
+            ``false`` asks for the text alone, and ``embedding`` is None.
         voice: tts: the voice when the block gives none.
         language: stt: the language when the block gives none.
         sample_rate: Of the PCM audio in and out.
@@ -75,6 +79,7 @@ class SpeechConfig(YamlModel):
     headers: Dict[str, str] = {}
     timeout: float = 30.0
     verify_ssl: bool = True
+    keepalive: Optional[int] = None
     model: Optional[str] = None
     version: Optional[str] = None
     tensors: Dict[str, str] = {
@@ -82,6 +87,7 @@ class SpeechConfig(YamlModel):
         "text": "TRANSCRIPT",
         "embedding": "EMBEDDING",
     }
+    ask_embedding: bool = True
     voice: Optional[str] = None
     language: Optional[str] = None
     sample_rate: int = 16000

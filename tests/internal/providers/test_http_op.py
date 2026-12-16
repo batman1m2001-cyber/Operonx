@@ -291,3 +291,44 @@ async def test_verify_ssl_reaches_the_client_and_checks_by_default(monkeypatch, 
     monkeypatch.setattr("httpx.AsyncClient", Client)
     HttpClient(HttpConfig(base_url="https://tts.internal", **given))._client()
     assert made == [{"base_url": "https://tts.internal", "timeout": 30.0, "verify": verify}]
+
+
+async def test_an_empty_path_is_the_base_url_as_written(server, tmp_path):
+    """An API whose one endpoint is its URL (the call bot's TTS, ``.../tts``): httpx would
+    call ``.../tts/``, which such a server answers with a redirect or a 404."""
+    (tmp_path / "resources.yaml").write_text(
+        f"http:t5a_one:\n  base_url: {server}/echo/one\n", encoding="utf-8"
+    )
+    before = ResourceHub._instance
+    ResourceHub.set_instance(ResourceHub.from_yaml(str(tmp_path / "resources.yaml")))
+    try:
+
+        @graph
+        def g(note: dict):
+            c = HttpOp.of(resource="http:t5a_one", method="POST", json=note)
+            START >> c >> END
+
+        out = await _run(g, note={"text": "xin chào"})
+        assert out["body"]["path"] == "/echo/one"
+        assert json.loads(out["body"]["body"]) == {"text": "xin chào"}
+    finally:
+        ResourceHub._instance = before
+        ResourceHub.revision += 1
+
+
+@pytest.mark.parametrize("given, limits", [({}, None), ({"keepalive": 50}, (100, 50))])
+async def test_keepalive_reaches_the_client(monkeypatch, given, limits):
+    """``keepalive``: the connections kept open between calls; unset, httpx's own."""
+    from operonx.providers.http.client import HttpClient
+    from operonx.providers.http.config import HttpConfig
+
+    made = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            made.append(kwargs)
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+    HttpClient(HttpConfig(base_url="https://tts.internal", **given))._client()
+    got = made[0].get("limits")
+    assert (None if got is None else (got.max_connections, got.max_keepalive_connections)) == limits

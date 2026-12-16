@@ -65,7 +65,15 @@ class _Http:
         loop = asyncio.get_running_loop()
         client = self._clients.get(id(loop))
         if client is None:
-            client = httpx.AsyncClient(timeout=self.config.timeout, verify=self.config.verify_ssl)
+            limits = {}
+            if self.config.keepalive is not None:
+                limits["limits"] = httpx.Limits(
+                    max_connections=max(100, self.config.keepalive),
+                    max_keepalive_connections=self.config.keepalive,
+                )
+            client = httpx.AsyncClient(
+                timeout=self.config.timeout, verify=self.config.verify_ssl, **limits
+            )
             self._clients[id(loop)] = client
         return client
 
@@ -117,7 +125,7 @@ class KServeSpeech(_Http):
                 "outputs": [
                     {"name": names[k], "parameters": {"binary_data": True}}
                     for k in ("text", "embedding")
-                    if names.get(k)
+                    if names.get(k) and (k != "embedding" or c.ask_embedding)
                 ],
             }
         ).encode()

@@ -40,10 +40,17 @@ class HttpClient:
         loop = asyncio.get_running_loop()
         client = self._clients.get(loop)
         if client is None:
+            limits = {}
+            if self.config.keepalive is not None:
+                limits["limits"] = httpx.Limits(
+                    max_connections=max(100, self.config.keepalive),
+                    max_keepalive_connections=self.config.keepalive,
+                )
             client = httpx.AsyncClient(
                 base_url=self.config.base_url,
                 timeout=self.config.timeout,
                 verify=self.config.verify_ssl,
+                **limits,
             )
             self._clients[loop] = client
         return client
@@ -64,10 +71,13 @@ class HttpClient:
         """One call: ``{"status", "body", "headers"}``.
 
         ``params`` fill the ``{name}`` places of ``path`` (each value quoted); ``query`` is the
-        query string; ``json`` or ``body`` the request's body."""
+        query string; ``json`` or ``body`` the request's body. An empty ``path`` is ``base_url``
+        itself, as written (httpx would add a ``/`` to it)."""
         import httpx
 
         url = path.format_map({k: quote(str(v), safe="") for k, v in (params or {}).items()})
+        if not url:
+            url = self.config.base_url
         response = await self._client().request(
             method.upper(),
             url,
