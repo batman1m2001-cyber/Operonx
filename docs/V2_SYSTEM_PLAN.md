@@ -1093,12 +1093,25 @@ server under `nice -n 19`, server on 10 pinned cores, one run per cell.
 | 100 | 2.0 (P1, 70d8040) | 435 | 0 | 0 | 933 / 1308 / 1850 | 14 / 354 | 82% |
 | 100 | 2.0 (P3, 75b5ae5) | 436 | 0 | 0 | 939 / 1333 / 1888 | 13 / 340 | 82% |
 
-The medians are equal. At 100 calls the p95 of both 2.0 builds is 5 to 7% above 1.56 and the worst
-reply about 0.3 s above; with one run per cell that is not yet a finding, and it is not yet noise
-either. The last row is not valid by the bench's own rule (the client sent up to 68 ms late; the
-limit is 50). Open: a second pass at 100 in reverse order, with the client on more cores, before
-the scheduler half of §10.1 is judged. The October reference (100 calls, 482 placed) was
+**Second and third passes (2026-12-17, 01:30 to 03:00), 100 calls, reply p95 in ms.**
+
+| version | pass 1 | pass 2 | repeat | pass 3 | mean |
+|---|---|---|---|---|---|
+| 1.56 | 1250 | 1298 | 1324 | 1306 | about 1295 |
+| 2.0 (P1) | 1308 | 1291 | 1328 | 1272 | about 1300 |
+| 2.0 (P3) | 1333 | 1377 | 1290 | 1326 | about 1330 |
+
+One version's own p95 moves 55 to 90 ms between runs, as much as the gap of the first pass: 2.0 is
+not slower than 1.56 at 100 calls. Every run placed 428 to 440 calls, all greeted, no error, no
+missed reply; worker CPU 80 to 82%. The later passes are not valid by the bench's own rule (the
+client sent 76 to 181 ms late): the client is one Python process at about 86% of a core under
+`nice -n 19`, and more cores do not help. A valid number needs the client at normal priority or
+split in two, which is the owner's choice. The October reference (100 calls, 482 placed) was
 0.92 / 1.18 / 1.44 s.
+
+**The library's suite on Linux** (the server, c0b82951): 4588 passed, 1 failed
+(`tests/internal/ir/test_example_ir.py::test_the_examples_print_the_saved_ir`). The 49 failures on
+the Windows machine are all Windows-only.
 
 ## 13. The projects' flows on the 2.0 components (step 9c)
 
@@ -1367,7 +1380,8 @@ declared as speech / vad. What shrinks is the work per speech segment and per tu
 - `heartbeat` is a `@reply` that keeps its 3 s timer inside, and `bot_prompts` a
   `@trigger(verb="schedule")` with its timer inside: a dispatch per tick buys nothing here.
 - Call log: `keep_call`:store write `.on_error(to_file)`:blob put, `to_file >> END`; the Python
-  `if` on redis becomes the build parameter `redis`. Summary: `stored.on_error(reply)`, the file
+  `if` on redis becomes the build parameter `redis`. Summary: `stored` fails to its own handler, merged with the normal path before `reply` (one op
+  may not be both a block's successor and its handler), the file
   lookup a blob list (E). qc: one branch, `case_kind` goes. Backfill: `JobOp(preflight=[...])`.
 - `CALL_LOG_TTL_DAYS` is read again, once, where the operations are defined, with a test on the
   write's `EX`.
