@@ -84,6 +84,8 @@ def instance_kinds(cls: type) -> set:
             return x > 0
 
         return {f(x=1, door=door).kind for door in (None, "ingress", "egress")} | {ok(x=1).kind}
+    if cls.__name__ == "RunsOp":  # a job's record (store), and a run's files (blob)
+        return {cls(resource="runs:j", verb=verb).kind for verb in ("read", "put")}
     return {cls.kind_default}
 
 
