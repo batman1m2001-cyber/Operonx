@@ -960,6 +960,12 @@ Moving them showed three more points.
   `PostgresStore.where`, by `psycopg.conninfo.conninfo_to_dict`: several hosts by commas, IPv6 in
   brackets, a DSN that does not parse refused without being shown), and `Store.where` hands it out
   from the hub's backend, without `_look_up`: nothing connects and no `schema=` runs.
+- Point 3, as written, in the store's backend only (`PostgresStore`): when its pool is still shut,
+  one connection is made directly (`psycopg.connect`, or `AsyncConnection.connect` for the async
+  pool, `connect_timeout` the resource's `timeout` in whole seconds, 2 at least as libpq has it),
+  closed, and then the pool opens. A refusal leaves the pool shut, so the next operation tries
+  directly again. pgvector and the doc store share `_pg`'s pools and are not changed: a pool one of
+  them opened first is not tried. Tested on fakes only.
 
 **Open, the owner's choice (qc-snatcher).** The seed no longer holds a transaction while the model
 embeds. The price: on a cold deploy every pod that finds the corpus stale embeds it, and only the

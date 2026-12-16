@@ -103,6 +103,21 @@ class _AConn(_Conn):
         self.log.append("COMMIT")
 
 
+class _Direct:
+    """A connection made straight to the database (``postgres._connect``): it only closes."""
+
+    def __init__(self, log: List[str]) -> None:
+        self.log = log
+
+    def close(self) -> None:
+        self.log.append("closed")
+
+
+class _ADirect(_Direct):
+    async def close(self) -> None:
+        self.log.append("closed")
+
+
 class _APool(_Pool):
     async def open(self) -> None:
         self.log.append("aopen")
@@ -123,8 +138,18 @@ def fake(tmp_path, monkeypatch):
         assert dsn == "postgresql://fake/db" and loop is asyncio.get_running_loop()
         return loops.setdefault(loop, _APool(log))
 
+    def connect(dsn, connect_timeout):
+        log.append("connect")
+        return _Direct(log)
+
+    async def aconnect(dsn, connect_timeout):
+        log.append("aconnect")
+        return _ADirect(log)
+
     monkeypatch.setattr("operonx.providers.stores.postgres.get_sync_pool", lambda dsn: sync)
     monkeypatch.setattr("operonx.providers.stores.postgres.get_pool", get_pool)
+    monkeypatch.setattr("operonx.providers.stores.postgres._connect", connect)
+    monkeypatch.setattr("operonx.providers.stores.postgres._aconnect", aconnect)
     monkeypatch.setenv("T9P_DSN", "postgresql://fake/db")
     (tmp_path / "resources.yaml").write_text(
         "store:t9p:\n  api_type: postgres\n  dsn: ${T9P_DSN}\n", encoding="utf-8"
@@ -149,7 +174,8 @@ def test_the_factory_builds_postgres_and_clickhouse_is_no_store():
 def test_a_read_runs_read_only_a_write_commits_and_a_raise_rolls_back(fake):
     assert names() == ["n"]
     schema = PG.schema
-    assert fake == ["open", "BEGIN", schema, "COMMIT",  # the schema, once, at the first open
+    assert fake == ["connect", "closed", "open",  # the pool's first connection, made directly
+                    "BEGIN", schema, "COMMIT",  # the schema, once, at the first open
                     "BEGIN", "SET TRANSACTION READ ONLY", "select name from items", "COMMIT"]  # fmt: skip
     fake.clear()
     put(name="x")
@@ -212,6 +238,48 @@ def test_the_store_hands_out_where_its_backend_is_and_connects_to_nothing(fake):
     assert fake == []  # no pool opened, no schema run
     with pytest.raises(TypeError, match="names no resource"):
         Store("t9p_bare", "Nowhere.").where
+
+
+def _refused(log: List[str]):
+    import psycopg
+
+    def connect(dsn, connect_timeout):
+        log.append(f"connect {connect_timeout}")
+        raise psycopg.OperationalError('connection to server at "10.0.0.9", port 5432 failed: '
+                                       "Connection refused")  # fmt: skip
+
+    async def aconnect(dsn, connect_timeout):
+        connect(dsn, connect_timeout)
+
+    return connect, aconnect
+
+
+def test_a_host_that_refuses_fails_as_transport_at_once_and_the_pool_stays_shut(fake, monkeypatch):
+    """The pool would retry a refused host in the background until its whole timeout (30 s
+    here) passed; its first connection is made directly, so the refusal is the answer."""
+    connect, _ = _refused(fake)
+    monkeypatch.setattr("operonx.providers.stores.postgres._connect", connect)
+    with pytest.raises(Exception) as e:
+        names()
+    assert failure_type(e.value) == "transport"
+    assert fake == ["connect 30"]  # libpq's connect_timeout: the resource's timeout
+    with pytest.raises(Exception):
+        names()
+    assert fake == ["connect 30", "connect 30"]  # the pool never opened: tried again, directly
+
+
+async def test_an_async_operation_on_a_refusing_host_fails_at_once_too(fake, monkeypatch):
+    _, aconnect = _refused(fake)
+    monkeypatch.setattr("operonx.providers.stores.postgres._aconnect", aconnect)
+    ResourceHub.instance().register(
+        StoreConfig(api_type="postgres", dsn="postgresql://fake/db", timeout=0.5),
+        "store:t9p",
+        persist=False,
+    )
+    with pytest.raises(Exception) as e:
+        await aput(name="x")
+    assert failure_type(e.value) == "transport"
+    assert "aopen" not in fake and "connect 2" in fake  # libpq waits 2 s at least
 
 
 def test_each_failure_type_a_postgres_store_gives():

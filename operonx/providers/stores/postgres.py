@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, AsyncIterator, Iterator, Sequence
 
@@ -27,7 +28,9 @@ class PostgresStore:
       ``denied``. A write runs in ``conn.transaction()``: committed when the operation
       returns, rolled back when it raises.
     - ``timeout`` is how long an operation waits for a connection; a database that does not
-      answer in that time fails with type ``transport``.
+      answer in that time fails with type ``transport``. A pool's first connection is made
+      directly, before the pool opens: a host that refuses, or a name that does not resolve,
+      fails with type ``transport`` at once; only a host that does not answer waits.
     - :meth:`prepare` runs the stores' ``schema=``, each in one transaction. Nothing connects
       before the first handle: a project whose tests never open the store needs no DSN.
     - :attr:`where` is ``host:port/database``, for a message: never the user or the password.
@@ -59,9 +62,17 @@ class PostgresStore:
         database = info.get("dbname")
         return f"{at}/{database}" if database else at
 
+    def _connect_timeout(self) -> int:
+        """``timeout`` as libpq's ``connect_timeout``: whole seconds, 2 at least (libpq's own
+        floor)."""
+        return max(2, math.ceil(self.config.timeout))
+
     def _sync_pool(self) -> Any:
         pool = get_sync_pool(self.config.dsn)
         if pool.closed:
+            # the first connection, made directly: a pool retries a refused host in the
+            # background until its whole timeout has passed
+            _connect(self.config.dsn, self._connect_timeout()).close()
             pool.open()
         return pool
 
@@ -87,9 +98,25 @@ class PostgresStore:
         """The handle an ``async def`` operation is given, from the running loop's pool."""
         pool = get_pool(self.config.dsn, loop=asyncio.get_running_loop())
         if pool.closed:
+            conn = await _aconnect(self.config.dsn, self._connect_timeout())  # as _sync_pool
+            await conn.close()
             await pool.open()
         async with pool.connection(timeout=self.config.timeout) as conn:
             async with conn.transaction():
                 if not write:
                     await conn.execute("SET TRANSACTION READ ONLY")
                 yield conn
+
+
+def _connect(dsn: str, connect_timeout: int) -> Any:
+    """One connection, straight to the database (not from a pool)."""
+    import psycopg
+
+    return psycopg.connect(dsn, connect_timeout=connect_timeout)
+
+
+async def _aconnect(dsn: str, connect_timeout: int) -> Any:
+    """:func:`_connect`, async."""
+    import psycopg
+
+    return await psycopg.AsyncConnection.connect(dsn, connect_timeout=connect_timeout)

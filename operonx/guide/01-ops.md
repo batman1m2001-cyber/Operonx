@@ -198,7 +198,9 @@ worker thread, never on the event loop. Do not call `executescript` in a write:
 Python's `sqlite3` commits first, and the write is no longer one transaction.
 A unique key that is taken fails with type `conflict`, a missing table
 `not_found`, a lock not given in time `timeout`, a read that tries to write
-`denied`, and a database that cannot be reached `transport` (guide 06,
+`denied`, and a database that cannot be reached `transport`: at once for a
+postgres host that refuses or a name that does not resolve, after `timeout`
+for one that does not answer (guide 06,
 "`op.on_error(handler)`"). `operonx extract` writes each store node's
 `operation` (stores, name, verb, tables, parameters, return).
 

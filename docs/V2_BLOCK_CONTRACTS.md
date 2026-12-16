@@ -379,7 +379,9 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
   clear error: a write inside a read; a plain operation inside an async one or the reverse. sqlite: one
   connection per outermost operation, a read `mode=ro` and `query_only`, a write `BEGIN IMMEDIATE`,
   committed on return, rolled back on a raise. postgres: one sync pool per DSN and one async pool per
-  DSN and loop; a read in a `READ ONLY` transaction, a write in `conn.transaction()`. A plain `def`
+  DSN and loop; a read in a `READ ONLY` transaction, a write in `conn.transaction()`. A pool's first
+  connection is made directly, so a host that refuses or a name that does not resolve fails as
+  `transport` at once; only a host that does not answer waits for `timeout`. A plain `def`
   store node runs in a worker thread, never on the loop.
 - An operation's body is the only place SQL (or a Redis call) may be, and the project opens no
   connection of its own (lint C21, C22). A graph has none; there is no free `query` verb.

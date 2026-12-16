@@ -262,6 +262,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`Store.where`**: where a store is, for a message, with no secret (sqlite: the
     file's path; postgres: `host:port/database`, read by libpq's parser, so a URL with a
     query and a `key=value` DSN give the same). Nothing connects.
+  - **A postgres host that refuses fails at once**: a pool's first connection is made
+    directly (`connect_timeout` from the resource's `timeout`), so a refusal or a name
+    that does not resolve is `transport` at once, not after the pool's whole timeout.
 
 - **`operonx migrate`** (operonx 2, step 6). `operonx migrate [PATH]` lists what a
   1.57 project must change, each with file:line; `--write` makes the mechanical
