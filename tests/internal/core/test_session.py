@@ -97,6 +97,46 @@ def test_an_operation_is_a_session_node_with_its_ports():
     }
 
 
+@TALLY.writes
+async def claim(s, word: str = "") -> dict:
+    """Count a word; the count and whether it was the first."""
+    s.counter.n += 1
+    s.seen.items.append(word)
+    if s.counter.n == 1:
+        return {"n": s.counter.n, "first": True}
+    return {"n": s.counter.n, "first": False}
+
+
+@TALLY.reads
+def peek(s) -> dict:
+    if s.counter.n:
+        return {"n": s.counter.n}
+    return {"n": 0, "empty": True}
+
+
+async def test_an_operation_that_returns_dict_literals_gives_named_outputs():
+    """As a store operation: every return a dict literal with constant keys gives those keys
+    as outputs; any other return gives ``value``."""
+
+    @graph
+    def twice(word):
+        a = claim(word=word, name="a")
+        b = claim(word=word, name="b")
+        p = peek(name="p")
+        a["n"] >> PARENT["a_n"]
+        b["first"] >> PARENT["b_first"]
+        p["empty"] >> PARENT["empty"]
+        START >> a >> b >> p >> END
+
+    with GraphOp(name="g"):
+        c, p = claim(), peek()
+    assert sorted(c.outputs) == ["first", "n"] and sorted(p.outputs) == ["empty", "n"]
+    with GraphOp(name="g2"):
+        assert list(bump().outputs) == ["value"]
+    out = await _run(twice, word="hi")
+    assert (out["a_n"], out["b_first"], out.get("empty")) == (1, False, None)
+
+
 def test_a_write_is_never_retried_unless_idempotent_and_nothing_is_memoised():
     with GraphOp(name="g"):
         b = bump()

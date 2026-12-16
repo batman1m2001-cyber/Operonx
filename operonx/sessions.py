@@ -14,8 +14,9 @@ operation; its first parameter is the session's live object (``s.clock``, ``s.ga
         ...
 
 In a ``@graph``, ``claim_turn(transcript=...)`` is a node of kind ``session`` (verb ``get`` for a
-read, ``set`` for a write, :class:`SessionOp`) with one output, ``value``. One operation is one
-node: it may wait, read again and write. Called with the live object first, it runs on it;
+read, ``set`` for a write, :class:`SessionOp`). Its outputs are a store operation's: the keys of
+the dict literals it returns when its every ``return`` is one, else one output, ``value``. One
+operation is one node: it may wait, read again and write. Called with the live object first, it runs on it;
 called with keywords only inside a run (from an op's body), on that run's session.
 
 **By reference.** A block that declares ``session=CALL`` (``@op``, ``@trigger`` or ``@reply``,
@@ -30,6 +31,7 @@ no session.
 
 from __future__ import annotations
 
+import copy
 import functools
 import inspect
 import sys
@@ -196,7 +198,7 @@ class SessionOp(FuncOp):
     type: OpType = "code"
     kind_default = "session"
 
-    __slots__ = ["session", "idempotent"]  # `verb`: FuncOp's
+    __slots__ = ["session", "idempotent", "_named"]  # `verb`: FuncOp's
 
     def __init__(
         self,
@@ -231,20 +233,45 @@ class SessionOp(FuncOp):
     def _parse_function(
         self, code_fn: Optional[Callable], return_keys: Optional[List[str]]
     ) -> Tuple[Dict[str, Param], Dict[str, Param], frozenset]:
-        """The function's parameters after the live object are the inputs; its return is
-        ``value``."""
+        """The function's parameters after the live object are the inputs; its outputs are the
+        keys of the dict literals it returns, when its every return is one, else ``value``
+        (a store operation's rule, ``providers/ops/store.py``)."""
         shape = _shape_of(code_fn)
         inputs = {
             name: Param(type=ann, required=required, default=default)
             for name, ann, required, default in shape.inputs[1:]
         }
+        # read where the code is, before `__init__` sets the rest: the core needs it
+        self._named = bool(shape.static_outputs)
+        if self._named:
+            outputs = {
+                key: copy.copy(shape.outputs[key]) if key in shape.outputs else Param()
+                for key in sorted(shape.static_outputs)
+            }
+            return inputs, outputs, shape.static_outputs
         ret = _return_annotation(code_fn)
         outputs = {SCALAR_OUTPUT: Param(type=None if ret is inspect.Signature.empty else ret)}
         return inputs, outputs, frozenset({SCALAR_OUTPUT})
 
     def _core_of(self, fn: Callable) -> Callable:
-        """The op's core: the run's live object, the operation on it, ``value``."""
+        """The op's core: the run's live object, the operation on it, its dict (named
+        outputs) or ``value``."""
         session = self.session
+
+        if self._named:
+            if inspect.iscoroutinefunction(fn):
+
+                @wraps(fn)
+                async def named_async(**inputs: Any) -> Dict[str, Any]:
+                    return await fn(session._current(), **inputs) or {}
+
+                return named_async
+
+            @wraps(fn)
+            def named(**inputs: Any) -> Dict[str, Any]:
+                return fn(session._current(), **inputs) or {}
+
+            return named
 
         if inspect.iscoroutinefunction(fn):
 
