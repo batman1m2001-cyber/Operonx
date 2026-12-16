@@ -473,7 +473,7 @@
       ],
       "source": {
        "defined_at": {
-        "file": "src\\greet\\ops.py",
+        "file": "src/greet/ops.py",
         "line": 6
        },
        "wired_at": {

@@ -274,9 +274,10 @@ def _source_of(
     out: Dict[str, Any] = {}
     code_fn = _slot(op, "code_fn")
     code = getattr(code_fn, "__code__", None) if code_fn is not None else None
+    # a project file is written with `/` on every platform, as `wired_at` is
     if code is not None:
         try:
-            rel = str(Path(code.co_filename).resolve().relative_to(root))
+            rel = Path(code.co_filename).resolve().relative_to(root).as_posix()
         except ValueError:
             rel = code.co_filename
         out["defined_at"] = {"file": rel, "line": code.co_firstlineno}
@@ -284,7 +285,7 @@ def _source_of(
         try:  # the file first: only a class under the project is parsed for its line
             file = inspect.getsourcefile(type(op))
             if file:
-                rel = str(Path(file).resolve().relative_to(root))
+                rel = Path(file).resolve().relative_to(root).as_posix()
                 out["defined_at"] = {"file": rel, "line": inspect.getsourcelines(type(op))[1]}
         except (TypeError, OSError, ValueError):
             pass
@@ -374,7 +375,7 @@ def _code_of(fn: Any, root: Path) -> Dict[str, Any]:
     code = getattr(fn, "__code__", None)
     if code is not None:
         try:
-            rel = str(Path(code.co_filename).resolve().relative_to(root))
+            rel = Path(code.co_filename).resolve().relative_to(root).as_posix()
         except ValueError:
             rel = code.co_filename
         out["source"] = {"defined_at": {"file": rel, "line": code.co_firstlineno}}
