@@ -972,3 +972,71 @@ embeds. The price: on a cold deploy every pod that finds the corpus stale embeds
 first one to take the lock writes. Results are the same; the embedding is paid once per pod. The
 other way is a claim row with an expiry (one more table, made by `create_schema`), so one pod
 embeds and the others wait. Proposal: keep it as it is until a cold deploy is measured.
+
+## 12. The call bot moves (step 9b)
+
+Surveyed read-only on `origin/staging` (1ff0375, operonx 1.56.0). The bot is one `Application`
+with three services (`call` websocket, `call_summary` http, `admin` asgi) and two jobs (`qc`,
+`backfill_call_logs`). It is the hot project: nothing in this section adds work per audio packet.
+
+### 12.1 What it needs from the library
+
+1. **A redis store backend.** The call log is a `store`, not a `cache`: the telco reads it later,
+   it has two indexes, and it must not be dropped. `store:calls: {api_type: redis, dsn:
+   redis://h:p,h:p, cluster: true}`. `dsn` and `timeout` are the fields postgres already has;
+   `cluster` is the one new field (a cluster with one seed node is valid, so it cannot be read from
+   the DSN). `ahandle` gives a `redis.asyncio` client kept per DSN and loop, as the postgres pools
+   are; `handle` a sync client per process. There is no `schema=` (refused) and no transaction: the
+   contract says a redis write is several commands, and is retried only when `idempotent=True`.
+   `where` gives hosts and database, never the password. Failures: cannot connect and cluster down
+   are `transport`, a command past its time is `timeout`, a refused login is `denied`. Lint C21
+   flags a redis client made in the project. The retention time and the key layout stay in the
+   operation, which is where a store's commands live.
+2. **The file fallback is the project's graph, not a library feature.** A failed write takes its
+   typed error edge to a `blob` put on `blob:call_logs` (the layout of today:
+   `{agent}/{day}/call_{id}.jsonl`); the summary reads redis, then the blob for the ids it missed;
+   the backfill job's items are a blob list. If a block after `END` cannot carry an error edge, that
+   is a library defect and is fixed there.
+3. **`http:` is the library's category.** The project registers its own `http` config class, and
+   the registry refuses two classes for one category. STT moves to `speech:stt` (`api_type: kserve`,
+   built); TTS to `http:tts` on the library's config. Both configs get `verify_ssl`, the one field
+   the project has and the library lacks.
+4. **`record_call` runs for every TTS frame** and nearly always returns at once. As a store node it
+   would take a handle each time, so the test that says "nothing to record" stays a plain branch
+   before the store node.
+5. **`agent:`** is the project's category for its four bots and collides with the `agent` kind. §9.11
+   proposed `script:`, which is already a field on two configs. The owner names it; until then this
+   part waits (it also touches two files the owner has open).
+
+### 12.2 How the library reaches the server
+
+A `git bundle` of `0f905838..v2-step9-fixes`, copied in checked pieces, fetched into a new clone
+`/home/thanglq/operonx-v2` (the existing `/home/thanglq/Operon` is left alone). Nothing is
+published. The project's worktree installs it editable over the locked 1.56 and runs with
+`uv run --no-sync`; `pyproject.toml` and `uv.lock` change only at release, because the image is
+built from PyPI.
+
+### 12.3 Order of work
+
+| # | Where | Part | Proof |
+|---|---|---|---|
+| L1 | library | redis store backend, failure types, C21, card and contract | unit tests on a fake client; a live test skipped without `REDIS_DSN` |
+| L2 | library | `verify_ssl` on the speech and http configs | unit tests |
+| P0 | server | a worktree on a new branch from `origin/staging`; the suite's count and time on 1.56; `operonx migrate` and `lint` as reports | the numbers |
+| P1 | server | the automatic rewrites; one root `@operon`; `current_session` to the connection name | the suite as P0 but the store tests; `serve --list` and `run --list` unchanged |
+| P2 | server | `store:calls` and `blob:call_logs`; the three `CallStore` classes go | the summary's JSON identical; the fallback test goes through the error edge |
+| P3 | server | `speech:stt`, `http:tts` | the STT and TTS tests |
+| P4 | server | `agent:` renamed, the console too | waits for the name |
+| P5 | server | lint against the 1.56 baseline; parity on the four bots | 0 differences |
+| M | server | load: 1.56 against 2.0 with `bench/ccu_real.py` on a local port, then the scheduler half of §10.1 | reply p50/p95, VAD lag, loop lag |
+
+Everything on the server runs under `nice -n 19`, in the worktree, on a branch that is never pushed
+to `staging`. Tests there use a fake redis; nothing writes to the cluster, and no bench calls the
+speech hosts (staging and production share them) until the owner allows it.
+
+### 12.4 The owner's questions
+
+1. May tests write to the redis cluster under a test prefix with a short TTL, or only a fake?
+2. May a bench window load the shared STT, TTS and LLM hosts, or stubs only?
+3. The name that replaces `agent:`.
+4. A release candidate on PyPI, without which staging cannot build an image of the moved branch.
