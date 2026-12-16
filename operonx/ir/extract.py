@@ -651,10 +651,8 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         session = _slot(session, "name")
     if isinstance(session, str):
         node["session"] = session
-    # The project's stores the op says it reads and writes (`@op(reads=,
-    # writes=)`, operonx ≥ 1.39): names, declared and not checked.
-    # And what its function reaches (`operonx.stores`, operonx ≥ 1.56): the
-    # stores behind the marked functions it calls, and the things outside.
+    # What its function reaches (`operonx.stores`): the stores behind the
+    # operations it is or calls, and the things outside.
     touched: Dict[str, List[str]] = {"reads": [], "writes": [], "calls": []}
     # an `http` block calls the Outside declared with its resource (`binance.call(...)`)
     if _slot(op, "kind") == "http" and _slot(op, "resource") is not None:
@@ -670,8 +668,7 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         except Exception:  # noqa: BLE001 — a function that cannot be read costs its threads, not the extraction
             pass
     for extra in ("reads", "writes", "calls"):
-        declared_names = [str(n) for n in (_slot(op, extra) or ())] if extra != "calls" else []
-        names = list(dict.fromkeys(declared_names + touched[extra]))
+        names = list(dict.fromkeys(touched[extra]))
         if names:
             node[extra] = names
     # The prompts the op asked for by name (`prompt("intake.system")`, operonx ≥ 1.40):

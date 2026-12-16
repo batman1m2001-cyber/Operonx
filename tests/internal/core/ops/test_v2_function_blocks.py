@@ -93,9 +93,11 @@ async def test_a_transform_takes_ops_options_and_fails_internal():
 
 
 def test_a_transform_takes_no_door_and_no_store_names():
-    for option in ("door", "reads", "writes"):
-        with pytest.raises(TypeError, match=f"no {option}="):
-            transform(**{option: "ingress" if option == "door" else "ledger"})
+    with pytest.raises(TypeError, match="no door="):
+        transform(door="ingress")
+    for option in ("reads", "writes"):  # gone from @op too: a store has its own operations
+        with pytest.raises(TypeError, match=option):
+            transform(**{option: "ledger"})
 
 
 def test_op_is_unchanged_and_says_nothing():
@@ -195,9 +197,9 @@ def test_trigger_and_reply_are_the_1x_doors_by_their_v2_names():
     assert (r.kind, r.door) == ("reply", "egress")
     assert door_of(t) == "trigger" and door_of(r) == "reply"
     for option in ("door", "reads", "writes"):
-        with pytest.raises(TypeError, match=f"no {option}="):
+        with pytest.raises(TypeError, match=option):
             trigger(**{option: "x"})
-        with pytest.raises(TypeError, match=f"no {option}="):
+        with pytest.raises(TypeError, match=option):
             reply(**{option: "x"})
 
 

@@ -112,7 +112,7 @@ def close_books():
     Book().close()
     return {"ok": True}
 
-@op(writes="notes")
+@op
 def plain(x: int):
     return {"y": [v for v in range(x)]}
 
@@ -154,12 +154,10 @@ def test_an_op_declares_nothing_and_the_ir_knows_what_it_touches(tmp_path):
     assert nodes["q"]["reads"] == ["prices"]  # `module.function`, and an async one
     assert "writes" not in nodes["q"]  # a method that only shares a marked function's name
     assert nodes["c"]["writes"] == ["ledger"]  # a method of a class the op names
-    assert (
-        nodes["p"]["writes"] == ["notes"] and "calls" not in nodes["p"]
-    )  # the old keyword is still read
+    assert not {"reads", "writes", "calls"} & set(nodes["p"])  # an op that touches nothing
 
     stores = {s["name"]: s for s in ir["stores"]}
-    assert sorted(stores) == ["ledger", "notes", "prices", "unused"]
+    assert sorted(stores) == ["ledger", "prices", "unused"]
     assert stores["ledger"]["description"] == "What we own and every change to it."
     assert [w["graph"] for w in stores["ledger"]["writers"]] == ["sync_binance", "show"]
     assert [r["op"] for r in stores["ledger"]["readers"]] == ["show.r"]

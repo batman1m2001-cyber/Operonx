@@ -525,3 +525,64 @@ def test_the_removed_1x_leftovers_are_rewritten_or_listed(tmp_path):
     assert resources.startswith("embed:openai:\n") and "parent_strategy" in resources
     again = migrate(tmp_path, write=True, lint=False)
     assert [c for c in again if c.rewrite] == []
+
+
+OPS_STORE = """\
+from operonx import Store
+
+LEDGER = Store("ledger", "What we own.", resource="store:main")
+OLD = Store("old", "Not moved yet.")
+
+
+@LEDGER.reads
+def transactions(db, owner=None, month=None): ...
+
+
+@OLD.reads
+def balance(account, day=None): ...
+
+
+def _db():
+    import sqlite3
+
+    return sqlite3.connect("data/state.db")
+"""
+
+OPS_CALLER = """\
+from ledger import store
+from ledger.store import balance, transactions
+
+
+def report(args, x):
+    a = transactions("bruce", month="2026-01")
+    b = store.transactions("bruce", "2026-01")
+    c = balance("cash")
+    d = transactions(*args)
+    e = transactions((x), "2026-02")
+    f = transactions(owner="bruce")
+    return a, b, c, d, e, f
+"""
+
+
+def test_a_positional_call_of_an_operation_is_rewritten_and_a_connection_is_listed(tmp_path):
+    files = {"src/ledger/__init__.py": "", "src/ledger/store.py": OPS_STORE,
+             "src/ledger/report.py": OPS_CALLER}  # fmt: skip
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    changes = migrate(tmp_path, write=True, lint=False)
+    found = sorted((c.kind, c.file.name, c.line, c.rewrite) for c in changes
+                   if c.kind in ("operation-keywords", "store-connection"))  # fmt: skip
+    assert found == [
+        ("operation-keywords", "report.py", 6, True),
+        ("operation-keywords", "report.py", 7, True),
+        ("operation-keywords", "report.py", 8, True),
+        ("store-connection", "store.py", 18, False),
+    ]
+    report = (tmp_path / "src/ledger/report.py").read_text(encoding="utf-8")
+    assert 'a = transactions(owner="bruce", month="2026-01")' in report  # the handle is not one
+    assert 'b = store.transactions(owner="bruce", month="2026-01")' in report
+    assert 'c = balance(account="cash")' in report  # no resource: every parameter is its own
+    assert "d = transactions(*args)" in report and 'e = transactions((x), "2026-02")' in report
+    again = migrate(tmp_path, write=True, lint=False)
+    assert [c for c in again if c.rewrite] == []

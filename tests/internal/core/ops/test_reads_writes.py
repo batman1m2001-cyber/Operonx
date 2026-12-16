@@ -1,53 +1,23 @@
-"""`@op(reads=, writes=)`: the stores an op declares it reads and writes."""
+"""`@op(reads=, writes=)` is gone in operonx 2 (V2_SYSTEM_PLAN §5, §11.2): a store is read
+and written by its own operations, `@<store>.reads` / `@<store>.writes`."""
 
 import pytest
 
-from operonx import END, START, graph, op
+from operonx import op, transform
 
 
-@op(writes="inbox")
-def keep(rows: list):
-    return {"kept": len(rows)}
+def test_an_op_takes_no_store_names():
+    for name in ("reads", "writes"):
+        with pytest.raises(TypeError, match=name):
+            op(**{name: "inbox"})(lambda x: {"y": x})
+        with pytest.raises(TypeError, match=name):
+            transform(**{name: "inbox"})(lambda x: {"y": x})
 
 
-@op(reads=["inbox", "events", "inbox"])
-def feed(n: int):
-    return {"items": n}
-
-
-@op
-def plain(x: int):
-    return {"y": x}
-
-
-@graph
-def declared_flow(rows=None):
-    kept = keep(rows=rows)
-    shown = feed(n=kept["kept"])
-    late = plain(x=shown["items"], writes=" audit ")
-    START >> kept >> shown >> late >> END
-
-
-def test_declared_on_the_decorator_and_at_the_call():
-    g = declared_flow(rows=[1, 2])
-    g.build()
-    by = dict(g._ops)
-    assert by["kept"].writes == ("inbox",) and by["kept"].reads == ()
-    assert by["shown"].reads == ("inbox", "events")  # in order, once each
-    assert by["late"].writes == ("audit",) and by["late"].reads == ()
-
-
-def test_a_store_name_is_a_string():
-    with pytest.raises(TypeError, match="reads takes a store name"):
-        plain(x=1, reads=[3])
-    with pytest.raises(TypeError, match="writes takes a store name"):
-        plain(x=1, writes="")
-
-
-def test_a_parameter_of_that_name_stays_an_input():
+def test_a_parameter_of_that_name_is_an_input():
     @op
     def takes(reads: int):
         return {"n": reads}
 
     o = takes(reads=4)
-    assert o.reads == ()
+    assert "reads" in o.inputs and not hasattr(o, "writes")

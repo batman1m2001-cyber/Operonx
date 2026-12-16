@@ -361,6 +361,60 @@ def test_b3_a_store_and_its_operations_are_read_as_written(tmp_path):
     ]  # its LLMOps are blocks: the built graph judges them
 
 
+B3_SCHEMA = """
+from operonx import Store
+
+SCHEMA = \"\"\"
+create table if not exists tx (id integer primary key);
+create table if not exists "Proofs" (id integer primary key);
+create index if not exists tx_id on tx (id);
+\"\"\"
+
+ledger = Store("ledger", resource="store:books", tables=["tx", "proofs"], schema=SCHEMA)
+goals = Store("goals", resource="store:books", tables=["goals", "tx"],
+              schema="create table if not exists goals (id); create table if not exists kept (x);")
+corpus = Store("corpus", resource="store:pg", tables=["policy"])
+"""
+
+B3_BACKENDS = """
+store:books:
+  api_type: sqlite
+  path: data/state.db
+store:pg:
+  api_type: postgres
+  dsn: ${PG_DSN}
+store:
+  old:
+    api_type: clickhouse
+"""
+
+
+def test_b3_a_stores_tables_are_what_its_schema_makes(tmp_path):
+    found = _found(tmp_path, {"resources.yaml": B3_BACKENDS, "src/store.py": B3_SCHEMA}, "B3")
+    assert sorted((f.line, f.message, f.severity) for f in found if f.file.name == "store.py") == [
+        (
+            _line(B3_SCHEMA, "goals = Store"),
+            "the store goals's schema= makes the table kept, which its tables= does not "
+            "list: the picture shows a store's tables from tables=",
+            "warning",
+        ),
+    ]  # tx is made by ledger's schema; corpus has no schema: its tables are made elsewhere
+
+
+def test_b3_a_store_resource_names_a_built_backend(tmp_path):
+    found = _found(tmp_path, {"resources.yaml": B3_BACKENDS, "src/store.py": B3_SCHEMA}, "B3")
+    assert [
+        (f.file.name, f.line, f.message, f.severity) for f in found if f.file.suffix == ".yaml"
+    ] == [
+        (
+            "resources.yaml",
+            _line(B3_BACKENDS, "  old:"),
+            "store:old names api_type 'clickhouse', which is not a store backend: sqlite or postgres",
+            "error",
+        )
+    ]
+
+
 def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path, built):
     """A job record (``runs:``) is a resource the project gives itself; a ``RunsOp`` on
     another category is refused when the graph is built (C1)."""

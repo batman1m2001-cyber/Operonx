@@ -463,6 +463,115 @@ def _b3(ix: _Index) -> Iterator[Finding]:
                 'resource="store:<name>", a store: resource declared in resources.yaml',
                 severity="warning",
             )
+    yield from _b3_tables(ix, stores)
+    yield from _b3_backends(ix)
+
+
+#: A table a schema makes: ``create [temp] table [if not exists] <name>``.
+_CREATES = re.compile(
+    r"\bcreate\s+(?:temp(?:orary)?\s+)?(?:virtual\s+)?table\s+(?:if\s+not\s+exists\s+)?"
+    r"([\w\"`\[\].]+)",
+    re.I,
+)
+
+
+def _made(schema: str) -> List[str]:
+    """The tables a schema's DDL makes, lower case, without quotes or a schema name."""
+    return [
+        m.group(1).strip('"`[]').split(".")[-1].strip('"`[]').lower()
+        for m in _CREATES.finditer(schema)
+    ]
+
+
+def _text_at(node: Optional[ast.AST], tree: ast.AST) -> Optional[str]:
+    """A string literal, or a module-level name bound to one (``schema=SCHEMA``)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        for stmt in getattr(tree, "body", []):
+            if (
+                isinstance(stmt, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == node.id for t in stmt.targets)
+                and isinstance(stmt.value, ast.Constant)
+                and isinstance(stmt.value.value, str)
+            ):
+                return stmt.value.value
+    return None
+
+
+def _b3_tables(ix: _Index, stores: Dict[str, Tuple[Path, ast.Call]]) -> Iterator[Finding]:
+    """A store's ``tables=`` are the tables its ``schema=`` makes: the picture shows a
+    store's tables from ``tables=``, and the library makes them from ``schema=``."""
+    trees = {path: tree for path, _rel, _source, tree in ix.files}
+    found: Dict[str, Tuple[Path, ast.Call, Optional[List[str]], List[str]]] = {}
+    for store, (path, call) in stores.items():
+        options = _kwargs(call)
+        schema = _text_at(options.get("schema"), trees[path])
+        if schema is None:
+            continue
+        listed = options.get("tables")
+        tables = None
+        if listed is None:
+            tables = []
+        elif isinstance(listed, (ast.List, ast.Tuple)) and all(
+            isinstance(_const(e), str) for e in listed.elts
+        ):
+            tables = [str(_const(e)) for e in listed.elts]
+        found[store] = (path, call, tables, _made(schema))
+    everywhere = {t for _p, _c, _t, made in found.values() for t in made}
+    for store, (path, call, tables, made) in sorted(found.items()):
+        if tables is None:
+            continue  # not a literal list
+        lower = {t.lower() for t in tables}
+        for table in made:
+            if table not in lower:
+                yield Finding(
+                    "B3",
+                    path,
+                    call.lineno,
+                    f"the store {store}'s schema= makes the table {table}, which its tables= "
+                    "does not list: the picture shows a store's tables from tables=",
+                    severity="warning",
+                )
+        for table in tables:
+            if table.lower() not in everywhere:
+                yield Finding(
+                    "B3",
+                    path,
+                    call.lineno,
+                    f"the store {store} lists the table {table}, which no store's schema= "
+                    "makes: add it to the schema, or drop it from tables=",
+                    severity="warning",
+                )
+
+
+def _b3_backends(ix: _Index) -> Iterator[Finding]:
+    """A ``store:`` resource names a backend that is built: the hub refuses any other."""
+    import yaml
+
+    from operonx.core.registry.storage.yaml import flatten_resources
+    from operonx.providers.stores.config import StoreType
+
+    built = [t.value for t in StoreType]
+    configs: Dict[Path, Dict[str, object]] = {}
+    for key, (path, line) in sorted(ix.resources.items()):
+        if not key.startswith("store:"):
+            continue
+        if path not in configs:
+            try:
+                configs[path] = flatten_resources(yaml.safe_load(path.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                configs[path] = {}
+        config = configs[path].get(key)
+        api_type = config.get("api_type", "sqlite") if isinstance(config, dict) else None
+        if isinstance(api_type, str) and "${" not in api_type and api_type not in built:
+            yield Finding(
+                "B3",
+                path,
+                line,
+                f"{key} names api_type {api_type!r}, which is not a store backend: "
+                f"{' or '.join(built)}",
+            )
 
 
 # ── the graph's wiring ──────────────────────────────────────────────────────

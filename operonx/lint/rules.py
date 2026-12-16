@@ -685,7 +685,7 @@ def lint_path(root, skip: Iterable[str] = ()) -> List[Finding]:
     """Check every module under *root* (skipping venvs and caches), the
     project's environment contract (C12) when *root* is a directory, and its
     shape (C13–C17, C20, :mod:`operonx.lint.shape`), its prompts (C19,
-    :mod:`operonx.lint.prompts`), its stores (C21–C24,
+    :mod:`operonx.lint.prompts`), its stores (C21–C23,
     :mod:`operonx.lint.stores`) and its blocks (the B rules,
     :mod:`operonx.lint.blocks`) when it is a project."""
     root = Path(root)

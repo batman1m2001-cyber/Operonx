@@ -83,16 +83,12 @@ def _values(r: Dict[str, Any]) -> List[Any]:
     return [_ZERO.get(f) if r.get(f) is None else r.get(f) for f in TX_FIELDS]
 
 
-# The store names its resource and tables; each operation takes the handle.
+# The store names its resource, its tables and the schema that makes them (run by the library
+# at the first handle); each operation takes the handle.
 
 LEDGER = Store("t5a_ledger", "What we own and every change to it.", resource="store:ledger",
-               tables=["accounts", "assets", "transactions", "synced", "proofs", "held"])  # fmt: skip
-
-
-@LEDGER.writes(idempotent=True)
-def _ready(db) -> None:
-    """The tables, made if they are not there."""
-    db.executescript(SCHEMA)
+               tables=["accounts", "assets", "transactions", "synced", "proofs", "held"],
+               schema=SCHEMA)  # fmt: skip
 
 
 @LEDGER.writes
@@ -177,8 +173,7 @@ def change(
 ) -> List[int]:
     """Accounts and assets set, transactions removed, changed in place and added, held rows answered; in one
     database transaction: all of it is kept or none. The ids added."""
-    _ready()  # the other operations of the store run on this handle: one transaction
-    _put_accounts(rows=accounts)
+    _put_accounts(rows=accounts)  # the other operations of the store run on this handle
     _put_assets(rows=assets)
     _remove(ids=removed)
     db.executemany(

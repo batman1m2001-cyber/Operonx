@@ -1,6 +1,6 @@
 """``operonx lint``: check a project against the operonx conventions.
 
-    operonx lint [PATH]             the static rules (C3, C5–C24) and the manifest (C1)
+    operonx lint [PATH]             the static rules (C3, C5–C23) and the manifest (C1)
     operonx lint --build [PATH]     also load the application and build every graph offline (C1, C2)
     operonx lint --baseline [PATH]  record today's count per rule in operonx.toml
     operonx lint --all [PATH]       every finding, the baseline ignored
@@ -50,13 +50,12 @@ RULES = {
     "C17": "in web/static/, only web/static/lib/ calls fetch(): pages reach the server through web/static/lib/api.js",
     "C19": "prompts are objects in prompts/ that load; linked, never a variable's value or prose in code (warnings)",
     "C20": "src/ declares no ServiceOp or JobOp: what a feature exposes is app/<feature>.py",
-    "C21": "SQL lives in a store's own code: a store.py, or a function marked @<store>.reads / .writes",
-    "C22": "in a store.py, a function other code can call that holds SQL is marked",
+    "C21": "SQL lives in a store's own code: a store.py, or a function marked @<store>.reads / .writes; the project opens no database connection (sqlite3.connect, psycopg.connect, a pool)",
+    "C22": "in a store.py, a function other code can call that holds SQL is marked; an operation opens no connection of its own",
     "C23": "a flow and a store do not share a name",
-    "C24": "@op(reads=, writes=) is kept by hand: declare a Store instead (warnings)",
     "B1": "every op has a kind from the closed set (`operonx blocks`) (warnings; a node's kind with --build)",
     "B2": "a transform or a check does no I/O: no database, network, file, subprocess, clock, unseeded randomness, hub or session read (warnings; with --build)",
-    "B3": "an I/O block names a declared resource of its kind's category; a store's one open read takes a typed query, never SQL text (warnings; a block's own resource with --build)",
+    "B3": "an I/O block names a declared resource of its kind's category; a store resource names a built backend (sqlite, postgres); a store's tables= are what its schema= makes; a store's one open read takes a typed query, never SQL text (warnings; a block's own resource with --build)",
     "B4": "a flow is not an action router (an if_ fan on one input over unrelated arms): one graph for each route (warnings)",
     "B5": "no node only forwards a constant or a None (warnings)",
     "B6": "a graph's shape does not depend on config or environment read in its body; build parameters its ExecOp passes are fine (warnings)",

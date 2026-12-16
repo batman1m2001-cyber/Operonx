@@ -743,9 +743,9 @@
     ],
     "exports": [
      {
-      "as": "kept",
+      "as": "value",
       "from": "k",
-      "output": "kept"
+      "output": "value"
      }
     ],
     "finals": [],
@@ -753,9 +753,9 @@
     "name": "ingest",
     "nodes": [
      {
-      "block_kind": "transform",
-      "bound": "sync",
-      "code": "@op(writes=\"inbox\")\ndef keep(rows: list):\n    \"\"\"Keep the new rows.\"\"\"\n    return {\"kept\": len(rows)}\n",
+      "block_kind": "store",
+      "bound": "cpu",
+      "code": "@INBOX.writes\ndef keep(db, rows: list) -> int:\n    \"\"\"Keep the new rows.\"\"\"\n    return len(rows)\n",
       "description": "Keep the new rows.",
       "end": true,
       "id": "ingest.k",
@@ -773,27 +773,44 @@
        }
       ],
       "is_gen": false,
-      "kind": "FuncOp",
+      "kind": "StoreOp",
       "name": "k",
       "op_type": "code",
+      "operation": {
+       "idempotent": false,
+       "name": "keep",
+       "parameters": [
+        {
+         "name": "rows",
+         "required": true,
+         "type": "list"
+        }
+       ],
+       "returns": "int",
+       "store": "inbox",
+       "tables": [],
+       "verb": "write"
+      },
       "outputs": [
-       "kept"
+       "value"
       ],
+      "resource": "store:main",
       "show_keys": [
-       "kept"
+       "value"
       ],
       "source": {
        "defined_at": {
         "file": "irshape_stores.py",
-        "line": 4
+        "line": 8
        },
        "wired_at": {
         "file": "irshape_stores.py",
-        "line": 18
+        "line": 30
        }
       },
       "start": true,
       "transient": false,
+      "verb": "write",
       "writes": [
        "inbox"
       ]
@@ -823,7 +840,7 @@
      {
       "block_kind": "transform",
       "bound": "sync",
-      "code": "@op(reads=[\"inbox\", \"events\"])\ndef feed(tick: int):\n    return {\"items\": tick}\n",
+      "code": "@op\ndef feed(tick: int):\n    return {\"items\": waiting() + happened()}\n",
       "end": true,
       "id": "pages.f",
       "inputs": [
@@ -847,8 +864,8 @@
        "items"
       ],
       "reads": [
-       "inbox",
-       "events"
+       "events",
+       "inbox"
       ],
       "show_keys": [
        "items"
@@ -856,11 +873,11 @@
       "source": {
        "defined_at": {
         "file": "irshape_stores.py",
-        "line": 9
+        "line": 21
        },
        "wired_at": {
         "file": "irshape_stores.py",
-        "line": 23
+        "line": 35
        }
       },
       "start": true,
@@ -899,6 +916,8 @@
       "op": "pages.f"
      }
     ],
+    "resource": "store:main",
+    "tables": [],
     "writers": []
    },
    {
@@ -910,6 +929,8 @@
       "op": "pages.f"
      }
     ],
+    "resource": "store:main",
+    "tables": [],
     "writers": [
      {
       "graph": "ingest",

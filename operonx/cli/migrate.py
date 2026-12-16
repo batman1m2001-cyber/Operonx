@@ -20,14 +20,19 @@ formatting and comments survive:
 - the 1.7.1 import paths ``operonx.core.manifest`` / ``operonx.core.serve`` are
   ``operonx.app.manifest`` / ``operonx.app.serve``;
 - the ``operonx-run`` / ``-serve`` / ``-play`` scripts are ``operonx run`` / ``serve`` /
-  ``play``, in a Dockerfile, a compose file, a shell script, a Procfile or a Makefile.
+  ``play``, in a Dockerfile, a compose file, a shell script, a Procfile or a Makefile;
+- a call of a store operation (``@<store>.reads`` / ``.writes``) with positional arguments
+  is a call with keywords, the operation's own parameter names (without the handle, on a
+  ``Store`` with ``resource=``).
 
 Everything else is reported with what to write instead: ``[[serve]]`` blocks,
 ``Application(services=, jobs=)``, a ``Service``'s ``session=`` / ``on_session=`` /
 ``on_close=``, ``Job`` used as a class (``isinstance``, a base),
 ``LLMOp(on_failure=)`` and reads of an llm's ``error``,
 ``@<store>.reads`` / ``.writes`` on a ``Store`` with no ``resource=``, ops with ``reads=`` /
-``writes=``, a service on a ``schedule(...)``, ``hub.keycloak()`` / ``hub.oauth2()`` and
+``writes=``, every function that opens a database connection of its own (``sqlite3.connect``,
+``psycopg.connect``, a pool: the library opens a store's backend), a service on a
+``schedule(...)``, ``hub.keycloak()`` / ``hub.oauth2()`` and
 ``_keycloak_provider``, the providers' ``*_plugin`` modules, langfuse's ``parent_strategy``,
 an embedding ``base_url`` that names the endpoint, and every finding of the B lint rules
 (``operonx lint``). Running it twice changes nothing the second time.
@@ -996,6 +1001,156 @@ def _stores(trees: Dict[Path, ast.AST], out: List[Change]) -> None:
         )
 
 
+# ── a store's operations ────────────────────────────────────────────────────
+
+
+def _module_name(path: Path, root: Path) -> str:
+    return ".".join(path.relative_to(root).with_suffix("").parts)
+
+
+def _module_file(name: str, modules: Dict[str, Path]) -> Optional[Path]:
+    """The project file an import names: the module whose path ends with its parts
+    (``ledger.store`` is ``src/ledger/store.py``), when exactly one does."""
+    found = [p for m, p in modules.items() if m == name or m.endswith("." + name)]
+    if not found:
+        found = [p for m, p in modules.items() if m.endswith("." + name + ".__init__")]
+    return found[0] if len(found) == 1 else None
+
+
+def _operations(trees: Dict[Path, ast.AST]) -> Dict[Path, Dict[str, List[str]]]:
+    """Each store operation, by its file and name: the parameters a call gives
+    positionally (the handle left out on a ``Store`` with ``resource=``)."""
+    handled: Dict[str, bool] = {}
+    for tree in trees.values():
+        for node in getattr(tree, "body", []):
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                if _call_name(node.value) == "Store":
+                    has = "resource" in {k.arg for k in node.value.keywords}
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            handled[t.id] = handled.get(t.id, False) or has
+    out: Dict[Path, Dict[str, List[str]]] = {}
+    for path, tree in trees.items():
+        for node in getattr(tree, "body", []):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for dec in node.decorator_list:
+                f = dec.func if isinstance(dec, ast.Call) else dec
+                if (
+                    isinstance(f, ast.Attribute)
+                    and f.attr in ("reads", "writes")
+                    and isinstance(f.value, ast.Name)
+                    and f.value.id in handled
+                ):
+                    params = [a.arg for a in node.args.posonlyargs + node.args.args]
+                    out.setdefault(path, {})[node.name] = (
+                        params[1:] if handled[f.value.id] else params
+                    )
+    return out
+
+
+def _operation_calls(
+    tree: ast.AST,
+    src: _Source,
+    modules: Dict[str, Path],
+    operations: Dict[Path, Dict[str, List[str]]],
+    out: List[Change],
+) -> None:
+    """A store operation called with positional arguments is called with keywords."""
+    if not operations:
+        return
+    names: Dict[str, List[str]] = dict(operations.get(src.path, {}))  # name -> parameters
+    owners: Dict[str, Dict[str, List[str]]] = {}  # a module's local name -> its operations
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                local = a.asname or a.name
+                inner = _module_file(f"{node.module}.{a.name}", modules)  # `from x import store`
+                if inner is not None and inner in operations:
+                    owners[local] = operations[inner]
+                    continue
+                file = _module_file(node.module, modules)
+                if file is not None and a.name in operations.get(file, {}):
+                    names[local] = operations[file][a.name]
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                file = _module_file(a.name, modules)
+                if file in operations:
+                    owners[a.asname or a.name] = operations[file]
+    if not names and not owners:
+        return
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        f = node.func
+        params: Optional[List[str]] = None
+        if isinstance(f, ast.Name):
+            params = names.get(f.id)
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+            params = owners.get(f.value.id, {}).get(f.attr)
+        if params is None:
+            continue
+        given = {k.arg for k in node.keywords}
+        args = node.args
+        if (
+            len(args) > len(params)
+            or any(isinstance(a, (ast.Starred, ast.GeneratorExp)) for a in args)
+            or given & set(params[: len(args)])
+        ):
+            continue
+        start = src.at(f.end_lineno, f.end_col_offset)  # type: ignore[attr-defined]
+        edits = []
+        for i, arg in enumerate(args):
+            a_start, a_end = src.span(arg)
+            before = src.data[start:a_start].decode("utf-8").strip()
+            if before != ("(" if i == 0 else ","):
+                edits = []  # a parenthesized argument: left as it is
+                break
+            edits.append((a_start, a_end, f"{params[i]}={src.text(a_start, a_end)}"))
+            start = a_end
+        if not edits:
+            continue
+        for a_start, a_end, text in edits:
+            src.edit(a_start, a_end, text)
+        name = f.id if isinstance(f, ast.Name) else f.attr  # type: ignore[union-attr]
+        out.append(
+            Change(
+                "operation-keywords",
+                src.path,
+                node.lineno,
+                f"{name}(...) is a store operation: called with keywords "
+                f"({', '.join(params[: len(args)])}), as operonx 2 calls it",
+                True,
+            )
+        )
+
+
+def _connections(path: Path, root: Path, tree: ast.AST, out: List[Change]) -> None:
+    """Each function (or module) that opens a database connection of its own."""
+    from operonx.lint.rules import _is_test_file
+    from operonx.lint.stores import connections
+
+    if _is_test_file(path.relative_to(root)):
+        return
+    seen: Set[int] = set()
+    for fn, call, what in connections(tree):
+        if id(fn) in seen:
+            continue
+        seen.add(id(fn))
+        where = f"{fn.name}()" if fn is not None else "module level"  # type: ignore[attr-defined]
+        out.append(
+            Change(
+                "store-connection",
+                path,
+                call.lineno,
+                f"{where} opens a database connection of its own ({what}): in operonx 2 the "
+                "library opens a store's backend from its resource (store:<name>, path: or "
+                "dsn:); make the code an operation of a Store, its handle the first parameter",
+                False,
+            )
+        )
+
+
 def _lint(root: Path, out: List[Change]) -> None:
     from operonx.lint.rules import lint_path
 
@@ -1034,13 +1189,18 @@ def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
             if path.is_file() and path not in results:
                 results[path] = _scripts(path, out)
     trees: Dict[Path, ast.AST] = {}
+    sources: Dict[Path, bytes] = {}
     for path in _files(root, "*.py"):
         data = path.read_bytes()
         try:
-            tree = ast.parse(data)
+            trees[path] = ast.parse(data)
         except SyntaxError:
             continue
-        trees[path] = tree
+        sources[path] = data
+    modules = {_module_name(path, root): path for path in trees}
+    operations = _operations(trees)
+    for path, tree in trees.items():
+        data = sources[path]
         src = _Source(path, data)
         _rename_imported(
             tree, src, _is_module("operonx", "operonx.core"), {"Operon": "ExecOp"}, "exec-op", out
@@ -1062,7 +1222,9 @@ def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
         _rename_imported(tree, src, _is_module("operonx.app.evals"), _REVIEW_NAMES, "review", out)
         _rename_imported(tree, src, _is_module("operonx.app.play"), _PLAY_CODECS, "play-codec", out)
         _entries(tree, src, out)
+        _operation_calls(tree, src, modules, operations, out)
         _reports(tree, path, out)
+        _connections(path, root, tree, out)
         if src.edits:
             results[path] = (data, src.result())
     _stores(trees, out)

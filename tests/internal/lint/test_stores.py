@@ -1,4 +1,4 @@
-"""C21–C24: a project's stores (STORES_PLAN S3)."""
+"""C21–C23: a project's stores (STORES_PLAN S3, V2_SYSTEM_PLAN §11)."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def _found(root: Path) -> list:
     return sorted(
         (f.rule, f.file.name, f.severity)
         for f in lint_path(root)
-        if f.rule in {"C21", "C22", "C23", "C24"}
+        if f.rule in {"C21", "C22", "C23"}
     )
 
 
@@ -143,13 +143,13 @@ def test_a_store_with_no_resource_is_asked_for_one_not_for_a_mark_it_refuses(tmp
     assert "add @<store>.reads" in f.message
 
 
-def test_a_flow_named_as_a_store_and_the_old_keywords(tmp_path):
+def test_a_flow_named_as_a_store(tmp_path):
     root = _project(
         tmp_path,
         {
             "src/ledger/graph.py": (
                 "from operonx import graph, op\n"
-                '@op(writes="ledger", retry=None)\n'
+                "@op(retry=None)\n"
                 "def keep(row: dict):\n"
                 "    return {}\n"
                 "@graph\n"
@@ -167,8 +167,72 @@ def test_a_flow_named_as_a_store_and_the_old_keywords(tmp_path):
     assert _found(root) == [
         ("C23", "graph.py", "error"),
         ("C23", "graph.py", "error"),
-        ("C24", "graph.py", "warning"),
     ]
+
+
+CONNECTS = """
+import sqlite3
+from contextlib import contextmanager
+
+import psycopg_pool as pools
+from operonx import Store
+from operonx.providers.vector_stores._pg import get_pool
+
+LEDGER = Store("ledger", resource="store:main")
+
+POOL = pools.AsyncConnectionPool("x", open=False)
+
+
+@contextmanager
+def connect():
+    con = sqlite3.connect("data/state.db")
+    yield con
+
+
+@LEDGER.reads
+def balance(db, account):
+    import psycopg
+
+    with psycopg.connect("x") as cx:
+        return cx.execute("select 1").fetchone()
+
+
+@LEDGER.writes
+async def seed(db, rows):
+    pool = get_pool("x")
+    async with await __import__("psycopg").AsyncConnection.connect("x") as cx:
+        return pool, cx
+"""
+
+
+def test_a_connection_opened_by_the_project_is_flagged(tmp_path):
+    """C21 for a connection or a pool the project opens; C22 when an operation opens its own."""
+    root = _project(tmp_path, {"src/ledger/store.py": CONNECTS})
+    lines = CONNECTS.splitlines()
+
+    def at(text: str) -> int:
+        return next(i for i, line in enumerate(lines, 1) if text in line)
+
+    found = sorted((f.rule, f.line, f.message.split(":")[0]) for f in lint_path(root)
+                   if f.rule in {"C21", "C22"})  # fmt: skip
+    assert found == [
+        (
+            "C21",
+            at("POOL ="),
+            "module level opens a database connection (psycopg_pool.AsyncConnectionPool)",
+        ),
+        ("C21", at("sqlite3.connect"), "connect() opens a database connection (sqlite3.connect)"),
+        (
+            "C22",
+            at("psycopg.connect"),
+            "the store operation balance() opens its own connection (psycopg.connect)",
+        ),
+        (
+            "C22",
+            at("get_pool("),
+            "the store operation seed() opens its own connection (operonx.providers.vector_stores._pg.get_pool)",
+        ),
+    ]  # `__import__("psycopg")` is not read: only names an import binds
 
 
 def test_a_store_operation_with_options_is_marked(tmp_path):

@@ -1,17 +1,19 @@
-"""The project's stores: four checks that keep the studio's picture true (``operonx.stores``).
+"""The project's stores: three checks that keep the studio's picture true (``operonx.stores``).
 
 - **C21** SQL lives in a store's own code: a string holding a SQL statement, in
   ``src/``, is inside a function marked ``@<store>.reads`` / ``@<store>.writes``
   or in a store's module: a ``store.py`` (a feature's ``store`` unit, or a
-  ``store/`` folder), or any module that declares a ``Store``.
+  ``store/`` folder), or any module that declares a ``Store``. And the project
+  opens no database connection of its own (``sqlite3.connect``,
+  ``psycopg.connect``, a pool): the library opens a store's backend, from its
+  resource (``docs/V2_SYSTEM_PLAN.md`` §11.2).
 - **C22** in a store's module, a function other code can call (its name does not
   start with ``_``) that holds SQL is marked: an op that calls an unmarked one
-  shows no thread to the store.
+  shows no thread to the store. And an operation opens no connection: its
+  handle is the first parameter, given by the library.
 - **C23** a flow and a store do not share a name: a ``@graph`` function named as
   a ``Store`` is (``ledger``, or ``ledger_flow``). A store is a noun; a flow
   says what it does (``keep_ledger``).
-- **C24** ``@op(reads=…)`` / ``@op(writes=…)``, the names kept by hand beside the
-  code (a warning): declare a ``Store`` and mark the functions that touch it.
 
 Tests and terminal tools (``scripts/``, ``tools/``) are not checked. Like
 :mod:`operonx.lint.rules`, this reads source only (``ast``).
@@ -26,7 +28,7 @@ from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from operonx.lint.rules import Finding, _allowed, _is_script, _is_test_file
 
-__all__ = ["lint_stores"]
+__all__ = ["connections", "lint_stores"]
 
 #: A SQL statement, as it starts. Prose seldom reads "insert into x" or "select … from y where".
 _SQL = re.compile(
@@ -36,6 +38,73 @@ _SQL = re.compile(
     re.I | re.S,
 )
 _MARKS = {"reads", "writes"}
+
+#: The calls that open a database connection or a pool, by the module they come from.
+_CONNECTS = frozenset(
+    {
+        "sqlite3.connect",
+        "psycopg.connect",
+        "psycopg.Connection.connect",
+        "psycopg.AsyncConnection.connect",
+        "psycopg2.connect",
+        "psycopg_pool.ConnectionPool",
+        "psycopg_pool.AsyncConnectionPool",
+        "asyncpg.connect",
+        "asyncpg.create_pool",
+        "operonx.providers.vector_stores._pg.get_pool",
+        "operonx.providers.vector_stores._pg.get_sync_pool",
+    }
+)
+
+
+def _bound_modules(tree: ast.AST) -> Dict[str, str]:
+    """Each name an import binds, anywhere in the module, to what it is:
+    ``sqlite3`` → ``sqlite3``, ``ConnectionPool`` → ``psycopg_pool.ConnectionPool``."""
+    out: Dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.asname:
+                    out[a.asname] = a.name
+                else:
+                    head = a.name.split(".")[0]
+                    out[head] = head
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                out[a.asname or a.name] = f"{node.module}.{a.name}"
+    return out
+
+
+def _opens(call: ast.Call, bound: Dict[str, str]) -> Optional[str]:
+    """What *call* opens a connection with (``sqlite3.connect``), or None."""
+    parts: List[str] = []
+    f: ast.AST = call.func
+    while isinstance(f, ast.Attribute):
+        parts.append(f.attr)
+        f = f.value
+    if not isinstance(f, ast.Name) or f.id not in bound:
+        return None
+    full = ".".join([bound[f.id], *reversed(parts)])
+    return full if full in _CONNECTS else None
+
+
+def connections(tree: ast.AST) -> Iterator[Tuple[Optional[ast.AST], ast.Call, str]]:
+    """Each call in a module that opens a database connection or a pool: (the innermost
+    function it is in, or None at module level; the call; what it opens with)."""
+    bound = _bound_modules(tree)
+
+    def walk(
+        node: ast.AST, fn: Optional[ast.AST]
+    ) -> Iterator[Tuple[Optional[ast.AST], ast.Call, str]]:
+        for child in ast.iter_child_nodes(node):
+            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn
+            if isinstance(child, ast.Call):
+                what = _opens(child, bound)
+                if what is not None:
+                    yield fn, child, what
+            yield from walk(child, inner)
+
+    yield from walk(tree, None)
 
 
 def _is_store_file(rel: Path) -> bool:
@@ -144,7 +213,9 @@ def _stores_with_no_resource(tree: ast.AST) -> List[str]:
             continue
         call = node.value
         callee = (
-            call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)
+            call.func.attr
+            if isinstance(call.func, ast.Attribute)
+            else getattr(call.func, "id", None)
         )
         if callee != "Store" or any(k.arg == "resource" for k in call.keywords):
             continue
@@ -159,18 +230,8 @@ def _is_graph(dec: ast.AST) -> bool:
     ) == "graph"
 
 
-def _is_op(dec: ast.AST) -> bool:
-    return (
-        isinstance(dec, ast.Call)
-        and (
-            dec.func.attr if isinstance(dec.func, ast.Attribute) else getattr(dec.func, "id", None)
-        )
-        == "op"
-    )
-
-
 def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
-    """C21–C24 for the project at *root*, over its Python *files*."""
+    """C21–C23 for the project at *root*, over its Python *files*."""
     root = Path(root)
     parsed: List[Tuple[Path, Path, str, ast.AST]] = []
     for path in files:
@@ -197,6 +258,31 @@ def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
         bare = _stores_with_no_resource(tree)
         if in_src:
             covered: Set[int] = set()
+            operations = {id(fn) for fn, marked in _functions(tree) if marked}
+            for fn, call, what in connections(tree):
+                if fn is not None and id(fn) in operations:
+                    found.append(
+                        Finding(
+                            "C22",
+                            path,
+                            call.lineno,
+                            f"the store operation {fn.name}() opens its own connection ({what}): "  # type: ignore[attr-defined]
+                            "its handle is its first parameter, db, opened by the library on the "
+                            "store's resource",
+                        )
+                    )
+                else:
+                    where = f"{fn.name}()" if fn is not None else "module level"  # type: ignore[attr-defined]
+                    found.append(
+                        Finding(
+                            "C21",
+                            path,
+                            call.lineno,
+                            f"{where} opens a database connection ({what}): the library opens a "
+                            "store's backend from its resource (store:<name> in resources.yaml); "
+                            "make the code an operation of a Store, @<store>.reads / .writes",
+                        )
+                    )
             for fn, marked in _functions(tree):
                 lines = list(_sql_lines(fn, docstrings, own_only=True))
                 covered.update(lines)
@@ -253,19 +339,6 @@ def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
                                 node.lineno,
                                 f"the flow {node.name} and the store {bare if bare in stores else node.name} share a "
                                 "name: a store is a noun, a flow says what it does (keep_…, fetch_…, show_…)",
-                            )
-                        )
-                elif _is_op(dec):
-                    old = [k.arg for k in dec.keywords if k.arg in _MARKS]
-                    if old:
-                        found.append(
-                            Finding(
-                                "C24",
-                                path,
-                                dec.lineno,
-                                f"@op({', '.join(f'{k}=' for k in old)}) is kept by hand: declare a Store and mark "
-                                "the functions that touch it (operonx.stores); the op then declares nothing",
-                                severity="warning",
                             )
                         )
         allow = _allowed(source)
