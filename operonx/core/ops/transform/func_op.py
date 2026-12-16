@@ -30,6 +30,7 @@ from operonx.core.ops.base import (
     split_shorthand_kwargs,
 )
 from operonx.core.policy import Retry, Timeout, op_policy
+from operonx.core.run_values import NAMES as _RUN_NAMES
 from operonx.core.utils.auto_name import register_skip
 from operonx.core.utils.common import Param
 
@@ -150,6 +151,8 @@ def op(
             for name, p in sig.parameters.items()
             if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
         )
+        # `now` / `seed`: given by the run when not wired (operonx.core.run_values)
+        asks = tuple((name, sig.parameters[name].annotation) for name in _RUN_NAMES if name in own)
 
         @wraps(fn)
         def wrapper(**kwargs):
@@ -170,6 +173,8 @@ def op(
             op_transient = init_kwargs.pop("transient", transient)
             op_show_keys = init_kwargs.pop("show_keys", show_keys)
             op_door = init_kwargs.pop("door", door)
+            if asks and op_door is None:
+                _bind_run_values(fn, asks, mappings)
             op_retry = init_kwargs.pop("retry", retry)
             op_timeout = init_kwargs.pop("timeout", timeout)
             eff_exclude = call_exclude if call_exclude is not None else exclude
@@ -229,6 +234,16 @@ def _bind_session(fn: Callable, mappings: dict, declared: Any) -> None:
         mappings["session"] = given._ref
     elif given is None and declared is not None:
         mappings["session"] = declared._ref
+
+
+def _bind_run_values(fn: Callable, asks: tuple, mappings: dict) -> None:
+    """A pure block's ``now`` / ``seed`` not wired where it is used: the run's value."""
+    from operonx.core.run_values import run_value_for
+
+    for name, ann in asks:
+        if name not in mappings:
+            empty = ann is inspect.Parameter.empty
+            mappings[name] = run_value_for(name, None if empty else ann, fn.__name__)
 
 
 def _block(what: str, door: Optional[str]) -> Callable:

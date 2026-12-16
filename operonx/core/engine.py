@@ -617,6 +617,7 @@ class ExecOp:
         "_fingerprint",
         "_carry",
         "_params",
+        "_run_values",
     ]
 
     def __init__(
@@ -799,6 +800,11 @@ class ExecOp:
 
         # Eagerly init backends if a hub is already configured
         self._warmup_ops()
+        # `now` / `seed` the blocks ask the run for: decided once, here, so a run whose
+        # graph asks for none pays one empty-tuple test at its start (run_values)
+        from operonx.core.run_values import asked
+
+        self._run_values = asked(self._iter_all_ops(self.graph))
 
         LOGGER.debug(
             "ExecOp initialized for workflow [highlight]%s[/highlight]",
@@ -989,6 +995,16 @@ class ExecOp:
             saved = self._journal.load_thread(thread_id)
             carried = {name: saved[name] for name in self._carry if name in saved}
             self._seed(state, carried)
+        given: Dict[str, Any] = {}
+        if self._run_values:
+            from operonx.core.run_values import given_values
+            from operonx.core.workflow_trace import _current_trace
+
+            parent = _current_trace.get()
+            given = given_values(
+                self._run_values, scratch, parent.metadata if parent is not None else None
+            )
+            scratch = {**(scratch or {}), **given}
         if self._journal is not None:
             from operonx.durable import RunHeader
 
@@ -1000,6 +1016,7 @@ class ExecOp:
                     inputs=dict(inputs),
                     thread_id=thread_id,
                     carried=carried,
+                    given=given,
                 )
             )
         return self._launch(
@@ -1086,6 +1103,15 @@ class ExecOp:
             idx = state.schema.get_index(state.schema.name, name)
             if idx >= 0:
                 state._cells[idx][DEFAULT_CONTEXT] = value
+
+    def _given_again(self, header: Any) -> Optional[Dict[str, Any]]:
+        """A resumed run's ``now`` / ``seed``: the ones its header kept, else made now (a
+        run journalled before its graph asked for them)."""
+        if not self._run_values:
+            return None
+        from operonx.core.run_values import given_values
+
+        return given_values(self._run_values, header.given)
 
     def _recorder(self, run_id: str, state: Any) -> Any:
         from operonx.durable import RunRecorder
@@ -1221,7 +1247,7 @@ class ExecOp:
             session_id=session_id,
             trace_id=run_id,
             thread_id=header.thread_id,
-            scratch=None,
+            scratch=self._given_again(header),
             checkpointer=checkpointer,
             context=context,
             inputs=header.inputs,
@@ -1305,6 +1331,7 @@ class ExecOp:
                 fingerprint=header.fingerprint,
                 inputs=dict(header.inputs),
                 carried=dict(header.carried or {}),
+                given=dict(header.given or {}),
             ),
         )
         await asyncio.to_thread(self._journal.append, new_id, kept)
@@ -1458,6 +1485,13 @@ class ExecOp:
             # what the run was asked, as the root graph records its values
             inputs=self.graph._filter_for_trace(dict(inputs or {})),
         )
+
+        if self._run_values:  # the run's `now` / `seed`, for a replay to give back
+            from operonx.core.run_values import shown
+
+            _wf_trace.metadata.update(
+                shown({r.key: state._scratch[r.key] for r in self._run_values})
+            )
 
         if nest is not None:
             _wf_trace.parent = nested_in

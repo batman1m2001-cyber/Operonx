@@ -7,8 +7,13 @@ Plain code between blocks: it shapes data, computes, formats. No I/O.
 
 ## Not when
 - It only says yes or no: `check`.
-- It reads or writes anything outside (a database, the network, a file, the
-  clock): use the block of that kind (`store`, `http`, `blob`...).
+- It reads or writes anything outside (a database, the network, a file): use the
+  block of that kind (`store`, `http`, `blob`...).
+
+## The time and a random number
+A parameter `now` or `seed` left unwired is given by the run: an aware UTC
+`datetime`, an `int`; once per run, on its trace. Replay: `scratch={"$now": ..,
+"$seed": ..}`. Draw from `random.Random(seed)`.
 
 <!-- facts -->
 

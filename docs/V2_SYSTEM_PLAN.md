@@ -1160,6 +1160,27 @@ Each is a gap all the surveys or one of them proved in the code; each gets tests
   `on_error` handler of a block; one handler on several blocks; several nodes wired to `END`; a
   block after `END` finishing before the run ends; a map node stubbed in a replay.
 
+**Built (wave L, branch `v2-step9-fixes`, 2026-12-17).** Each item its own commit and tests;
+where the code decided what the item did not say:
+
+- *A, built.* `operonx/core/run_values.py`; `tests/internal/core/test_run_values.py`. `now` is an
+  aware `datetime` in UTC, `seed` an `int` in `[0, 2**32)`. Only a pure block gets them
+  (`@transform`, `@check`, `@op`; not a door, not a store or session operation, which may read
+  the clock themselves: mr-finance's `items(db, ..., now: float)` is a store read and is left
+  alone), and only when the parameter is not wired where the block is used, so a caller's value
+  wins (qc-snatcher's `seed_store(seed=seed)`, a bool, is wired and keeps its meaning). Left to
+  the run with another annotation (`now: float`, `seed: bool`) it is refused where the block is
+  used, naming the fix. The binding is made when the graph is built (the input is bound as a
+  session's is, `ScratchRef`); `ExecOp` lists what its graph asks once, at build; a run whose
+  graph asks for nothing pays one empty-tuple test at its start, and the dispatch path is
+  unchanged. The values are made at the run's start, kept in its scratch (`$now`, `$seed`), on
+  the trace (`metadata["now"]` ISO text, `metadata["seed"]`) and in the journal header (a new
+  `given` column, added to an older file when it is opened), so resume and fork give the same; a
+  run started inside a run takes its parent's. A replay gives them back with the existing
+  `scratch=` (`{"$now": ..., "$seed": ...}`): no new option. Lint B2's clock and randomness
+  findings say to take `now` / `seed`; a clock read (or draw) in a block that takes `now` (or
+  `seed`) is its fallback outside a run and is not flagged.
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).

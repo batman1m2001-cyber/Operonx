@@ -579,7 +579,7 @@ resource `auth:<name>` that a `trigger` or an `http` resource names. It is rarel
 | For | plain code between blocks: shape data, compute, format |
 | Declared | `@transform def format(conversation: Conversation) -> str` |
 | Rule | no database, network, file, subprocess, clock or randomness without a seed; nothing from the hub; no session read (B2). The same input gives the same output, so it can always be memoised and retried |
-| Needs the time or a random number | they come in as inputs: `now` and `seed` are given by the run |
+| Needs the time or a random number | they come in as inputs: `now` and `seed` are given by the run. A parameter so named and not wired where the block is used gets the run's: `now` an aware `datetime` (UTC), `seed` an `int` in `[0, 2**32)`, made once per run (a run started inside a run takes its parent's), on the trace (`metadata["now"]`, `["seed"]`) and in the journal header, so a resume gives the same; a replay gives them back with `scratch={"$now": …, "$seed": …}`. Wired, the value is the caller's; annotated with another type and left to the run, the block is refused where it is used. `check` too; not a door. Built in wave L (`V2_SYSTEM_PLAN.md` §13.2 A) |
 | From 1.57 | `FuncOp` `"code"`, which may do anything |
 
 ## 10. Done means

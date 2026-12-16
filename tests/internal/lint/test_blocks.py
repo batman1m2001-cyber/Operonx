@@ -187,6 +187,9 @@ def test_the_b_rules_are_warnings_and_strict_makes_them_fail(tmp_path, built, ca
 
 B2_GOOD = """
 import random
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
 
 from operonx.core import END, START, check, graph, op, transform
 
@@ -207,12 +210,19 @@ def pick(items: list = (), seed: int = 0) -> dict:
     return {"one": random.choice(items)}
 
 
+@transform
+def tag(text: str = "", now: Optional[datetime] = None, seed: int = 0) -> dict:
+    now = now or datetime.now(timezone.utc)  # the run gives it; the clock only outside a run
+    return {"tag": f"{now:%Y%m%d}-{uuid.UUID(int=random.Random(seed).getrandbits(128))}"}
+
+
 @graph
 def flow(text: str = ""):
     w = words(text=text)
     c = long_enough(n=w["n"])
     p = pick(seed=1)
-    START >> w >> c >> p >> END
+    t = tag(text=text)
+    START >> w >> c >> p >> t >> END
 """
 
 B2_BAD = """
@@ -266,6 +276,9 @@ def test_b2_a_transform_or_a_check_doing_io_is_flagged_even_through_a_helper(tmp
         (_line(B2_BAD, "time.time()"), "fresh is a check and reads the clock (time.time())"),
         (_line(B2_BAD, "httpx.get"), "price is a transform and calls httpx.get() (the network)"),
     ]  # the door may do its I/O
+    assert found[1].message.endswith(
+        ": take a parameter `now`, which the run gives (an aware datetime, once per run)"
+    )
 
 
 # ── B3 ──────────────────────────────────────────────────────────────────────

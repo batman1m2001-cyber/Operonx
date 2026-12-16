@@ -230,9 +230,28 @@ def _imports(tree: ast.AST) -> Dict[str, str]:
     return out
 
 
-def _io_in(fn: ast.AST, imports: Dict[str, str]) -> Iterator[Tuple[int, str]]:
-    """Each I/O *fn*'s own body does: (line, what)."""
-    seeded = any(
+#: What a block that reads the clock or draws randomness does instead: the run gives both.
+_RUN_GIVES = {
+    "clock": "take a parameter `now`, which the run gives (an aware datetime, once per run)",
+    "random": "take a parameter `seed`, which the run gives (an int, once per run), and draw "
+    "from random.Random(seed)",
+}
+
+
+def _takes(fn: ast.AST) -> Set[str]:
+    """The names of *fn*'s parameters."""
+    a = getattr(fn, "args", None)
+    if a is None:
+        return set()
+    return {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]}
+
+
+def _io_in(fn: ast.AST, imports: Dict[str, str], block: bool = False) -> Iterator[Tuple[int, str]]:
+    """Each I/O *fn*'s own body does: (line, what). A *block* that takes `now` (or `seed`)
+    gets it from the run, so a clock read (a draw) in it is the fallback of a call outside a
+    run, not flagged."""
+    takes = _takes(fn) if block else set()
+    seeded = "seed" in takes or any(
         isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "seed"
         for n in ast.walk(fn)
     )
@@ -264,10 +283,11 @@ def _io_in(fn: ast.AST, imports: Dict[str, str]) -> Iterator[Tuple[int, str]]:
         if imports.get(base, base) in _IO_MODULES and base in imports:
             yield n.lineno, f"calls {base}.{f.attr}() ({_IO_MODULES[imports[base]]})"
         elif (owner, f.attr) in _CLOCK:
-            yield n.lineno, f"reads the clock ({owner}.{f.attr}())"
+            if "now" not in takes:
+                yield n.lineno, f"reads the clock ({owner}.{f.attr}())"
         elif base == "random" and f.attr in _RANDOM and not seeded:
             yield n.lineno, f"draws unseeded randomness (random.{f.attr}())"
-        elif base == "uuid" and f.attr in ("uuid1", "uuid4"):
+        elif base == "uuid" and f.attr in ("uuid1", "uuid4") and not seeded:
             yield n.lineno, f"draws unseeded randomness (uuid.{f.attr}())"
         elif f.attr in _FILE_METHODS:
             yield n.lineno, f"touches a file (.{f.attr}())"
@@ -278,12 +298,13 @@ def _io_in(fn: ast.AST, imports: Dict[str, str]) -> Iterator[Tuple[int, str]]:
 
 
 def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str, str]],
-              seen: Set[str]) -> Optional[Tuple[Path, int, str, List[str]]]:  # fmt: skip
-    """The first I/O *fn* does, itself or through the project's plain functions it calls."""
+              seen: Set[str], block: bool = True) -> Optional[Tuple[Path, int, str, List[str]]]:  # fmt: skip
+    """The first I/O *fn* does, itself or through the project's plain functions it calls
+    (*block*: *fn* is the block, not a helper)."""
     if path not in imports:
         tree = next(t for p, _r, _s, t in ix.files if p == path)
         imports[path] = _imports(tree)
-    for line, what in _io_in(fn, imports[path]):
+    for line, what in _io_in(fn, imports[path], block):
         return path, line, what, []
     for n in ast.walk(fn):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
@@ -291,7 +312,7 @@ def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str,
             if name in ix.plain and name not in seen:
                 seen.add(name)
                 hpath, helper = ix.plain[name]
-                got = _first_io(ix, helper, hpath, imports, seen)
+                got = _first_io(ix, helper, hpath, imports, seen, False)
                 if got:
                     return got[0], got[1], got[2], [name, *got[3]]
     return None
@@ -1072,12 +1093,20 @@ def _ir_b2(built: _Built) -> Iterator[Finding]:
             continue
         _path, line, what, chain = got
         through = f" through {', then '.join(f'{c}()' for c in chain)}" if chain else ""
+        if what.startswith("reads the clock"):
+            fix = _RUN_GIVES["clock"]
+        elif what.startswith("draws unseeded"):
+            fix = _RUN_GIVES["random"]
+        else:
+            fix = (
+                f"a {kind} does no I/O; do it in a block of its kind (a store operation, an "
+                "http or fetch block, a session)"
+            )
         yield Finding(
             "B2",
             path,
             at if chain else line,
-            f"{fn.name} is a {kind} and {what}{through}: a {kind} does no I/O; "
-            "do it in a block of its kind (a store operation, an http or fetch block, a session)",
+            f"{fn.name} is a {kind} and {what}{through}: {fix}",
             severity="warning",
         )
 
