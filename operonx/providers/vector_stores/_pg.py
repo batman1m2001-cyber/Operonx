@@ -1,4 +1,5 @@
-"""Shared Postgres plumbing for the pgvector store and the Postgres doc store.
+"""Shared Postgres plumbing for the pgvector store, the Postgres doc store and
+the postgres backend of a ``store:`` resource.
 
 Both talk to the same database — often literally the same one, which is
 the whole point of the two-store model (plan §5.5): the vector table and
@@ -7,9 +8,11 @@ Sharing the pool means they also share connections.
 """
 
 import re
+import threading
+import weakref
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["get_pool", "close_pools", "split_filter", "IDENT_RE"]
+__all__ = ["get_pool", "get_sync_pool", "close_pools", "split_filter", "IDENT_RE"]
 
 
 # Postgres identifiers we are willing to interpolate. Everything that
@@ -20,45 +23,89 @@ IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 # Pools are keyed by DSN so the pgvector store and the doc store pointing
 # at the same database share one pool.
 _pools: Dict[str, Any] = {}
+# The pools asked for with a loop, by loop then DSN: an async pool belongs to
+# the loop it was opened on, and a test or a worker process runs its own.
+_loop_pools: "weakref.WeakKeyDictionary[Any, Dict[str, Any]]" = weakref.WeakKeyDictionary()
+# The sync pools, by DSN: a store's plain operations, from any thread.
+_sync_pools: Dict[str, Any] = {}
+_sync_lock = threading.Lock()
 
 
-def get_pool(dsn: str, *, min_size: int = 1, max_size: int = 10):
-    """Return the process-wide async connection pool for ``dsn``.
-
-    Pools are cached per DSN. Opening a fresh pool per op would pay
-    connection setup on every call — the same reason
-    :class:`~operonx.providers.triton.TritonClient` caches its channel.
-
-    Raises:
-        ImportError: With an install hint when psycopg is absent.
-    """
-    if dsn in _pools:
-        return _pools[dsn]
-
+def _psycopg_pool() -> Any:
     try:
-        from psycopg_pool import AsyncConnectionPool
+        import psycopg_pool
     except ImportError as e:  # pragma: no cover - exercised via factory
         raise ImportError(
             "Postgres support requires additional packages.\n"
             "  Install with: pip install operonx[postgres]\n"
             f"  Original error: {e}"
         ) from e
+    return psycopg_pool
+
+
+def get_pool(dsn: str, *, loop: Any = None, min_size: int = 1, max_size: int = 10):
+    """Return the process-wide async connection pool for ``dsn``; with
+    *loop*, the pool of that event loop.
+
+    Pools are cached per DSN (and loop). Opening a fresh pool per op would pay
+    connection setup on every call — the same reason
+    :class:`~operonx.providers.triton.TritonClient` caches its channel.
+
+    Raises:
+        ImportError: With an install hint when psycopg is absent.
+    """
+    cache = _pools if loop is None else _loop_pools.setdefault(loop, {})
+    if dsn in cache:
+        return cache[dsn]
 
     # open=False keeps construction synchronous; psycopg opens lazily on
     # first use from within the running loop.
-    pool = AsyncConnectionPool(dsn, min_size=min_size, max_size=max_size, open=False)
-    _pools[dsn] = pool
+    pool = _psycopg_pool().AsyncConnectionPool(
+        dsn, min_size=min_size, max_size=max_size, open=False
+    )
+    cache[dsn] = pool
     return pool
 
 
+def get_sync_pool(dsn: str, *, min_size: int = 1, max_size: int = 10):
+    """Return the process-wide sync connection pool for ``dsn``, not open
+    yet: the one a ``store:`` resource's plain operations take connections
+    from, in any thread.
+
+    Raises:
+        ImportError: With an install hint when psycopg is absent.
+    """
+    pool = _sync_pools.get(dsn)
+    if pool is not None:
+        return pool
+    with _sync_lock:
+        if dsn not in _sync_pools:
+            _sync_pools[dsn] = _psycopg_pool().ConnectionPool(
+                dsn, min_size=min_size, max_size=max_size, open=False
+            )
+        return _sync_pools[dsn]
+
+
 async def close_pools() -> None:
-    """Close every cached pool. Intended for tests and clean shutdown."""
-    for pool in list(_pools.values()):
+    """Close every cached pool: the async ones of no loop and of the running
+    loop, and the sync ones. Intended for tests and clean shutdown."""
+    import asyncio
+
+    mine = _loop_pools.pop(asyncio.get_running_loop(), {})
+    for pool in [*_pools.values(), *mine.values()]:
         try:
             await pool.close()
         except Exception:  # noqa: BLE001 - shutdown is best-effort
             pass
     _pools.clear()
+    with _sync_lock:
+        sync = list(_sync_pools.values())
+        _sync_pools.clear()
+    for pool in sync:
+        try:
+            pool.close()
+        except Exception:  # noqa: BLE001 - shutdown is best-effort
+            pass
 
 
 def split_filter(

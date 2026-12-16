@@ -1,7 +1,9 @@
 """The backends of a ``store:<name>`` resource: where a project's own records are kept.
 
 A store is declared in the project's code (``operonx.stores.Store``) and its operations
-run on the backend its resource names. Built: ``sqlite``.
+run on the backend its resource names: ``sqlite`` or ``postgres``. A backend gives
+``handle(write)``, ``ahandle(write)`` (for an ``async def`` operation) and
+``prepare(schemas)`` (the stores' ``schema=``, run once).
 """
 
 from operonx.providers.stores.config import StoreConfig, StoreType

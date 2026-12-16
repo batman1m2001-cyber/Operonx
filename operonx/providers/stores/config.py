@@ -7,12 +7,11 @@ from operonx.core.utils import YamlModel
 
 
 class StoreType(Enum):
-    """The backends a ``store:`` resource can name. Only ``sqlite`` is built; the others are
-    the backends of 2.0 still to come (``docs/V2_BLOCK_CONTRACTS.md``, ``store``)."""
+    """The backends a ``store:`` resource can name (``docs/V2_BLOCK_CONTRACTS.md``,
+    ``store``). ClickHouse is a trace sink (``trace_clickhouse``), not a store."""
 
     SQLITE = "sqlite"
     POSTGRES = "postgres"
-    CLICKHOUSE = "clickhouse"
 
 
 class StoreConfig(YamlModel):
@@ -25,8 +24,11 @@ class StoreConfig(YamlModel):
         api_type: Which backend to build.
         path: sqlite only: the database file, read from the resources file's folder when it
             is relative. Its folder is made on the first write.
-        timeout: sqlite only: seconds an operation waits for a lock another one holds,
-            before it fails with type ``timeout``.
+        dsn: postgres only: the database's DSN, ``${PG_DSN}``. Read when the first handle
+            opens, so a project whose tests never open the store needs none.
+        timeout: seconds an operation waits. sqlite: for a lock another one holds, then it
+            fails with type ``timeout``. postgres: for a connection, then it fails with type
+            ``transport``.
     """
 
     _category: ClassVar[str] = "store"
@@ -35,4 +37,5 @@ class StoreConfig(YamlModel):
 
     api_type: StoreType = StoreType.SQLITE
     path: Optional[str] = None
+    dsn: Optional[str] = None
     timeout: float = 30.0

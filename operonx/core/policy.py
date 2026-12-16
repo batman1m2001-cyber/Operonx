@@ -284,7 +284,7 @@ def _row(error: BaseException) -> Optional[str]:
         found = _GRPC_TYPES.get(code)
         if found is not None:
             return found
-    found = _sqlite_type(error)
+    found = _sqlite_type(error) or _postgres_type(error)
     if found is not None:
         return found
     from operonx.core.exceptions import LLMRefusalError, ParserError, ValidatorError
@@ -322,6 +322,44 @@ def _sqlite_type(error: BaseException) -> Optional[str]:
             return "denied"
         if "unable to open" in text:
             return "transport"
+        if "no such table" in text:
+            return "not_found"
+    return None
+
+
+#: A postgres error's SQLSTATE (or its class, the first two characters) -> failure type.
+_PG_STATES = {
+    "42P01": "not_found",  # undefined_table
+    "40001": "conflict",  # serialization_failure: a concurrent write won
+    "40P01": "conflict",  # deadlock_detected
+    "23": "conflict",  # integrity: a unique key, a foreign key, a check
+    "55P03": "timeout",  # lock_not_available: a lock wait past lock_timeout
+    "57014": "timeout",  # query_canceled: past statement_timeout
+    "42501": "denied",  # insufficient_privilege
+    "25006": "denied",  # read_only_sql_transaction: a read that writes
+    "28": "denied",  # invalid authorization
+    "08": "transport",  # connection exception
+}
+
+
+def _postgres_type(error: BaseException) -> Optional[str]:
+    """The type of an error a ``store:`` resource's postgres backend raises (psycopg 3),
+    by its SQLSTATE: a missing table ``not_found``, a unique key or a lost race
+    ``conflict``, a lock wait past the timeout ``timeout``, a privilege ``denied``; no
+    connection (the pool gave none in time, the server did not answer) ``transport``.
+    ``psycopg`` is read only when already imported."""
+    psycopg = sys.modules.get("psycopg")
+    if psycopg is None or not isinstance(error, psycopg.Error):
+        return None
+    pool = sys.modules.get("psycopg_pool")
+    if pool is not None and isinstance(error, pool.PoolTimeout):
+        return "transport"
+    state = getattr(error, "sqlstate", None) or ""
+    found = _PG_STATES.get(state) or _PG_STATES.get(state[:2])
+    if found is not None:
+        return found
+    if isinstance(error, psycopg.OperationalError):
+        return "transport"
     return None
 
 

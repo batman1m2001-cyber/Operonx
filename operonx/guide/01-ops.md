@@ -141,7 +141,7 @@ one database transaction, and is never retried unless it says
 
 ```yaml file=stores.yaml
 store:main:
-  api_type: sqlite        # postgres and clickhouse are to come
+  api_type: sqlite        # or postgres, with dsn: ${PG_DSN}
   path: data/state.db
 ```
 

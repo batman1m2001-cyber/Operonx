@@ -501,6 +501,15 @@ def test_a_store_declared_later_runs_its_schema_at_the_next_handle(new_files):
     assert count_later() == 0
 
 
+def test_a_missing_table_is_not_found():
+    from operonx.core.policy import failure_type
+
+    con = sqlite3.connect(":memory:")
+    with pytest.raises(sqlite3.OperationalError) as caught:
+        con.execute("select * from nowhere")
+    assert failure_type(caught.value) == "not_found"
+
+
 async def test_no_schema_and_no_file_fails_transport(new_files):
     seen = []
 
@@ -595,13 +604,11 @@ async def test_each_failure_type_a_store_gives(hub, case, expected):
     assert [(f["type"], f["kind"], f["block"]) for f in seen] == [(expected, "store", "a")]
 
 
-def test_the_config_and_the_backends_not_built_yet(tmp_path):
+def test_the_config_and_the_sqlite_backend(tmp_path):
     assert StoreConfig().api_type is StoreType.SQLITE
+    assert [t.value for t in StoreType] == ["sqlite", "postgres"]
     with pytest.raises(ValueError, match="path"):
         create_store(StoreConfig())
-    for name in ("postgres", "clickhouse"):
-        with pytest.raises(NotImplementedError):
-            create_store(StoreConfig(api_type=name))
     store = create_store(StoreConfig(path=str(tmp_path / "x.db")))
     with store.handle(write=True) as db:
         db.execute("create table t (a)")
