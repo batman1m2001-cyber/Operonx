@@ -1073,7 +1073,7 @@ production share them) are touched only as §12.4 allows.
 1. `agent:` stays (§12.1 point 5).
 2. Tests may write to the redis cluster: under a test prefix, with a short TTL, and they remove
    what they wrote.
-3. A bench may load the shared STT, TTS and LLM hosts: small (20 then 40 calls), off-peak, and
+3. A bench may load the shared STT, TTS and LLM hosts: in steps (20, 40, then 100 calls at once, the owner's mark), off-peak, and
    stopped at the first sign of trouble on those hosts.
 4. A release candidate on PyPI is agreed in principle; its exact version is confirmed with the
    owner when it is cut, since a published version cannot be taken back.
