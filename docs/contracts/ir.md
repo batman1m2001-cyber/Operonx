@@ -139,6 +139,9 @@ Added in operonx 2, step 5 (each a new key or value: the version stays 2):
   hands work to that job".
 - `system.runs`: each job whose record is read: `job`, `resource`, `read_by` (each
   `{entry, step, op}`). The thread "this step reads the record of that job".
+- `system.uses`: what the project's middleware and hooks reach outside any graph
+  (`@operon(uses=[...])`), named as an entry's `uses` is: a function's `module:qualname`,
+  an entry's `path`. Empty when the root says none.
 
 ## `operonx edit`: one typed edit
 

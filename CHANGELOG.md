@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`@operon(uses=[...])`** (operonx 2, wave L): what the project's middleware and hooks
+  reach outside any graph, as a service's `uses=`; an address is looked up in the tree.
+  The IR gains `system.uses`; no other key changes.
 - **Kinds of block** (operonx 2, step 1). `operonx.core.kinds` is the one table of
   the 28 kinds: tier, verbs, the 1.x and the v2 resource category, what each is
   built on, and its op classes. Every op class says its kind (`kind_default`; a

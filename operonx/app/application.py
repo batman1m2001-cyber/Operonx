@@ -87,6 +87,7 @@ class Application:
         entries, the root's options and the tree itself. Not a public way in."""
         opts = options_of(options, f"@operon({name!r})")
         root = Path(opts.pop("root")).resolve()
+        opts.pop("uses")  # the tree keeps it (`tree.uses`), resolved: only drawn
         app = cls(manifest_from(name, services=services, jobs=jobs, root=root, **opts))
         app._jobs = {j.name: j for j in jobs}
         app.tree = tree

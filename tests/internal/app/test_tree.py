@@ -187,6 +187,28 @@ def test_uses_is_kept_and_an_address_in_it_is_looked_up(load):
         ServiceOp("web", http("POST", "/x"), graph=lambda: None, uses="books")
 
 
+def test_the_project_says_what_its_middleware_uses(load):
+    """``@operon(uses=[...])``: what the middleware and the hooks reach outside any graph, an
+    address looked up as a service's (V2_SYSTEM_PLAN.md §13.2 G)."""
+    app, _ = load(
+        """
+        def ready():
+            pass
+
+        @operon
+        def books():
+            JobOp("close_books", graph=flow, items=[{"x": 1}])
+
+        @operon(uses=[ready, "books/close_books"])
+        def root():
+            books()
+        """
+    )
+    assert app.tree.uses[0].__name__ == "ready" and app.tree.uses[1] is app.job("close_books")
+    with pytest.raises(ManifestError, match="uses= is a list"):
+        operon(uses="books")
+
+
 def test_a_service_op_has_no_session_hooks():
     with pytest.raises(ManifestError, match="session= is gone"):
         ServiceOp("s", http("POST", "/s"), graph=lambda: None, session="per_request")
@@ -212,7 +234,7 @@ def test_the_project_options_are_one_list_and_the_tree_is_on_the_application(loa
     assert type(app) is Application and app.tree.root.path == "proj"
     assert app.manifest.project["description"] == "One project."
     assert set(_OPTIONS) == {
-        "on_startup", "middleware", "root", "src", "resources", "description", "trace",
+        "on_startup", "middleware", "root", "src", "resources", "description", "trace", "uses",
     }  # fmt: skip
 
 

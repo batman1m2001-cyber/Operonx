@@ -409,7 +409,9 @@ def ref_name(value: Union[str, Any]) -> str:
 #: - ``src``: the folders put on ``sys.path``;
 #: - ``resources``: the resources overlay, under the root;
 #: - ``description``: one sentence;
-#: - ``trace``: the consumers a run traces to (``[]``: none).
+#: - ``trace``: the consumers a run traces to (``[]``: none);
+#: - ``uses``: what the middleware and the hooks reach outside any graph (store operations,
+#:   graphs, entries by address), as a service's ``uses=``: kept and drawn, never run.
 _OPTIONS: Dict[str, Any] = {
     "on_startup": (),
     "middleware": (),
@@ -418,6 +420,7 @@ _OPTIONS: Dict[str, Any] = {
     "resources": "resources.yaml",
     "description": "",
     "trace": None,
+    "uses": (),
 }
 
 

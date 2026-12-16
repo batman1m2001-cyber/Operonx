@@ -43,11 +43,19 @@ def change(row):
 async def admin(scope, receive, send):
     pass
 
+class Gate:  # a middleware that calls `change` on each request: outside any graph
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        change(None)
+        await self.app(scope, receive, send)
+
 @operon(description="the books")
 def books():
     JobOp("close", graph=outer, items=[{"x": 1}], schedule=schedule(every="1h", port=8501))
 
-@operon("shop")
+@operon("shop", middleware=[Gate], uses=[change, "books/close"])
 def shop():
     books()
     ServiceOp("api", http("POST", "/api", port=8500), graph=outer, on_startup=[warm])
@@ -100,6 +108,8 @@ def test_the_system_zoom_is_the_tree(project):
     assert web["graph"] is None and web["app"] == f"{module}:admin"
     assert web["uses"] == [f"{module}:change", "shop/books/close"]
     assert by_path["shop/main"]["steps"] == ["shop/books/close"]
+    # what the middleware reaches outside any graph (`@operon(uses=)`): drawn, never run
+    assert system["uses"] == [f"{module}:change", "shop/books/close"]
 
 
 def test_a_held_graph_names_the_graph_function_that_built_it(project):

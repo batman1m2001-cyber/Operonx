@@ -124,6 +124,8 @@ class _Build:
         self.entries: List[_Entry] = []
         self.by_name: Dict[str, _Entry] = {}
         self.loose: List[tuple] = []
+        #: What the root's middleware and hooks reach outside any graph (``@operon(uses=)``).
+        self.uses: List[Any] = []
 
     # -- what runs while the functions run ---------------------------------
 
@@ -224,6 +226,10 @@ class _Build:
                     self.find(u, entry.where, "uses=").obj if isinstance(u, str) else u
                     for u in obj.options["uses"]
                 ]
+        where = self.root.source if self.root is not None else "@operon"
+        self.uses = [
+            self.find(u, where, "uses=").obj if isinstance(u, str) else u for u in self.uses
+        ]
         given = _given(self.entries)
         for op, where in self.loose:
             if id(op) in given:
@@ -330,6 +336,7 @@ def _build(op: _Operon) -> Any:
     from .declare import project_root
 
     build = _Build()
+    build.uses = list(op._options.get("uses") or ())
     token = _current_operon.set(build)
     try:
         build.zone(op, (), {})
@@ -353,13 +360,17 @@ def operon(name: Any = None, **options: Any) -> Any:
 
     Takes the project's options (``operonx.app.declare._OPTIONS``:
     ``on_startup``, ``middleware``, ``root``, ``src``, ``resources``,
-    ``description``, ``trace``); the entries made in the function register
+    ``description``, ``trace``, ``uses``); the entries made in the function register
     themselves. The name is the function's unless given. Only the root's
-    options apply; a zone takes its name and description."""
+    options apply; a zone takes its name and description. ``uses=[…]`` names what
+    the middleware and the hooks reach outside any graph, as a service's ``uses=``."""
     from .declare import options_of
 
     label = f"@operon({name!r})" if isinstance(name, str) else "@operon"
     options_of(options, label)  # an option that is not one is refused here
+    uses = options.get("uses")
+    if uses is not None and (isinstance(uses, (str, bytes)) or not isinstance(uses, (list, tuple))):
+        raise ManifestError(f"{label}: uses= is a list, not {type(uses).__name__}")
     if callable(name) and not isinstance(name, str):
         return _Operon(name, None, options)
     if name is not None and not (isinstance(name, str) and name):

@@ -1587,6 +1587,8 @@ def extract_system(app: Any) -> Dict[str, Any]:
         "entries": entries,
         "queues": _queues(built),
         "runs": _runs(entries),
+        # what the project's middleware and hooks reach outside any graph (`@operon(uses=)`)
+        "uses": [named(u) for u in (tree.uses if tree is not None else [])],
     }
 
 
