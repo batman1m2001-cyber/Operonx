@@ -1,7 +1,7 @@
 """Store resource configuration (``store:<name>``)."""
 
 from enum import Enum
-from typing import ClassVar, Optional
+from typing import ClassVar, Optional, Tuple
 
 from operonx.core.utils import YamlModel
 
@@ -23,12 +23,15 @@ class StoreConfig(YamlModel):
 
     Attributes:
         api_type: Which backend to build.
-        path: sqlite only: the database file. Its folder is made on the first write.
+        path: sqlite only: the database file, read from the resources file's folder when it
+            is relative. Its folder is made on the first write.
         timeout: sqlite only: seconds an operation waits for a lock another one holds,
             before it fails with type ``timeout``.
     """
 
     _category: ClassVar[str] = "store"
+    #: Read from the resources file's folder when relative (``ResourceHub``).
+    _file_fields: ClassVar[Tuple[str, ...]] = ("path",)
 
     api_type: StoreType = StoreType.SQLITE
     path: Optional[str] = None

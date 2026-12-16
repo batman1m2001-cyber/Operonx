@@ -21,8 +21,16 @@ Its first parameter is the backend's handle, given by the library; it is called
 with keywords only. Called in a ``@graph``, ``change(added=...)`` is a node of
 kind ``store`` (:class:`operonx.providers.ops.store.StoreOp`). Called anywhere
 else, it runs at once on a handle of its own (a write in one database
-transaction), and an operation it calls on the same store runs on that handle.
-A store with no ``resource=`` has no operations: ``@X.reads`` refuses it.
+transaction), and an operation it calls on the same resource, of this store or
+another on it, runs on that handle. A store with no ``resource=`` has no
+operations: ``@X.reads`` refuses it.
+
+The resource says where, the ``Store`` says what, the library opens
+(``docs/V2_SYSTEM_PLAN.md`` §11.2). The location is only in the resources file;
+the backend is looked up when a handle is first opened, and again after the hub
+changed (``ResourceHub.revision``), so a test points a store elsewhere by
+registering its resource again. An ``async def`` operation gets the backend's
+async handle (``ahandle``), a plain one the sync handle.
 
 Something outside the project (another company's API, a service the project
 does not own) is declared the same way::
@@ -50,16 +58,31 @@ with ``JobOp("orders", graph=..., items=ORDERS)``.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dis
 import functools
 import inspect
 import sys
+import threading
 import types
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, TypeVar
+from typing import (
+    Any,
+    AsyncIterator,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    TypeVar,
+)
 
+from operonx.core.registry.resource_hub import ResourceHub
 from operonx.core.utils.auto_name import register_skip
 
 __all__ = ["Outside", "Queue", "Store", "declared", "touched_by"]
@@ -133,7 +156,7 @@ class Store(_Declared):
     operations, and ``tables=`` names the tables they touch, for the IR."""
 
     kind = "store"
-    __slots__ = ("resource", "tables", "_open")
+    __slots__ = ("resource", "tables")
 
     def __init__(
         self,
@@ -153,11 +176,6 @@ class Store(_Declared):
         if tables and self.resource is None:
             raise TypeError(f'Store({self.name!r}): tables= goes with resource="store:<name>"')
         self.tables: Tuple[str, ...] = tuple(tables)
-        #: The handle open in this context, and whether it writes: what an operation
-        #: called inside another of this store runs on.
-        self._open: ContextVar[Optional[Tuple[Any, bool]]] = ContextVar(
-            f"operonx.store.{self.name}", default=None
-        )
 
     def reads(self, fn: F) -> F:
         """The function is an operation that reads this store."""
@@ -226,7 +244,7 @@ class Store(_Declared):
                 raise TypeError(
                     f"store operation {fn.__name__}() takes keywords only "
                     f"({fn.__name__}(name=value, ...)): the handle is the library's, and an "
-                    f"operation called inside another of {store.name!r} runs on its handle"
+                    f"operation called inside another on {store.resource} runs on its handle"
                 )
             from operonx.core.ops.graph.graph_op import GraphOp
 
@@ -238,44 +256,133 @@ class Store(_Declared):
         register_skip(node)
         return operation
 
-    @contextlib.contextmanager
-    def _handle(self, write: bool, name: str, backend: Any = None) -> Iterator[Any]:
-        """The handle an operation runs on: the one already open in this context (an
-        operation called inside another of this store), else a new one, kept open here
-        until the operation ends. A write inside a read is refused: its handle reads only."""
-        open_ = self._open.get()
-        if open_ is not None:
-            db, writable = open_
-            if write and not writable:
-                raise TypeError(
-                    f"store operation {name}() writes {self.name!r} and is called inside a read "
-                    f"of it, whose handle reads only: call it from a write"
-                )
-            yield db
-            return
-        if backend is None:
-            from operonx.providers.ops._utils import resolve_hub
-
-            backend = resolve_hub().get(self.resource)
-        with backend.handle(write) as db:
-            token = self._open.set((db, write))
-            try:
-                yield db
-            finally:
-                self._open.reset(token)
-
     def _run(self, fn: Callable[..., Any], write: bool, kwargs: Dict[str, Any]) -> Any:
-        """Run an operation outside a graph: on the handle open in this context, else on
-        one of its own (a write in one database transaction)."""
+        """Run an operation outside a graph: on the handle open in this context for its
+        resource, else on one of its own (a write in one database transaction)."""
         if inspect.iscoroutinefunction(fn):
 
             async def run() -> Any:
-                with self._handle(write, fn.__name__) as db:
+                async with _ahandle(self.resource, write, fn.__name__) as db:
                     return await fn(db, **kwargs)
 
             return run()
-        with self._handle(write, fn.__name__) as db:
+        with _handle(self.resource, write, fn.__name__) as db:
             return fn(db, **kwargs)
+
+
+# ── the handles: per resource, sync and async ──────────────────────────────
+
+#: The handles open in this context, by resource key: ``{resource: (db, writes, is_async)}``.
+#: An operation called inside another on the same resource runs on its handle, so stores on
+#: one resource (one sqlite file) share one transaction. Never changed in place: each open
+#: sets a new mapping and resets it when the operation ends.
+_OPEN: ContextVar[Mapping[str, Tuple[Any, bool, bool]]] = ContextVar(
+    "operonx.stores.open", default=types.MappingProxyType({})
+)
+
+
+class _Backend:
+    """A ``store:`` resource's backend as the operations see it, and the hub revision it
+    was looked up at."""
+
+    __slots__ = ("backend", "revision")
+
+    def __init__(self, backend: Any, revision: int) -> None:
+        self.backend = backend
+        self.revision = revision
+
+
+#: The backend of each ``store:`` resource an operation opened, by key.
+_BACKENDS: Dict[str, _Backend] = {}
+#: Held while a backend is looked up.
+_LOCK = threading.Lock()
+
+
+def _backend(resource: str) -> Any:
+    """The backend of *resource*: a dict lookup and a number on the hot path; looked up in
+    the hub again when the hub changed (``ResourceHub.revision``), so a resource registered
+    again reaches operations that already ran."""
+    entry = _BACKENDS.get(resource)
+    if entry is not None and entry.revision == ResourceHub.revision:
+        return entry.backend
+    return _look_up(resource)
+
+
+def _look_up(resource: str) -> Any:
+    from operonx.providers.ops._utils import resolve_hub
+
+    with _LOCK:
+        revision = ResourceHub.revision
+        entry = _BACKENDS.get(resource)
+        if entry is None or entry.revision != revision:
+            entry = _Backend(resolve_hub().get(resource), revision)
+            _BACKENDS[resource] = entry
+        return entry.backend
+
+
+async def _abackend(resource: str) -> Any:
+    """:func:`_backend` for an async operation: a lookup that goes to the hub runs in a
+    worker thread, never on the loop."""
+    entry = _BACKENDS.get(resource)
+    if entry is not None and entry.revision == ResourceHub.revision:
+        return entry.backend
+    return await asyncio.to_thread(_look_up, resource)
+
+
+def _held(resource: str, write: bool, is_async: bool, name: str) -> Optional[Any]:
+    """The handle already open on *resource* in this context, or None. Refused: a write
+    inside a read (its handle reads only), and a plain operation inside an async one or the
+    reverse (the handle is the other kind)."""
+    held = _OPEN.get().get(resource)
+    if held is None:
+        return None
+    db, writable, held_async = held
+    if held_async != is_async:
+        mine, theirs = ("async def", "plain def") if is_async else ("plain def", "async def")
+        raise TypeError(
+            f"store operation {name}() is {mine} and is called inside {theirs} operation on "
+            f"{resource}, whose handle is {'async' if held_async else 'sync'}: an operation "
+            f"called inside another on the same resource is the same kind ({theirs})"
+        )
+    if write and not writable:
+        raise TypeError(
+            f"store operation {name}() writes {resource} and is called inside a read of it, "
+            f"whose handle reads only: call it from a write"
+        )
+    return db
+
+
+@contextlib.contextmanager
+def _handle(resource: str, write: bool, name: str) -> Iterator[Any]:
+    """The sync handle a plain operation *name* runs on: the one already open on *resource*
+    in this context, else a new one from the backend, kept open until the operation ends (a
+    write commits then, or rolls back on a raise)."""
+    db = _held(resource, write, False, name)
+    if db is not None:
+        yield db
+        return
+    with _backend(resource).handle(write) as db:
+        token = _OPEN.set({**_OPEN.get(), resource: (db, write, False)})
+        try:
+            yield db
+        finally:
+            _OPEN.reset(token)
+
+
+@contextlib.asynccontextmanager
+async def _ahandle(resource: str, write: bool, name: str) -> AsyncIterator[Any]:
+    """:func:`_handle` for an ``async def`` operation: the backend's async handle."""
+    db = _held(resource, write, True, name)
+    if db is not None:
+        yield db
+        return
+    backend = await _abackend(resource)
+    async with backend.ahandle(write) as db:
+        token = _OPEN.set({**_OPEN.get(), resource: (db, write, True)})
+        try:
+            yield db
+        finally:
+            _OPEN.reset(token)
 
 
 class Outside(_Declared):

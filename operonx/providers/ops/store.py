@@ -19,8 +19,10 @@ Called in a ``@graph``, ``transactions(until=...)`` is a ``StoreOp``: verb ``rea
 ``write``), its resource the store's. Its inputs are the function's parameters after the
 first, its one output ``value`` is what the function returns. The first parameter, the
 backend's handle, is given by the library when the node runs: a write runs in one database
-transaction, and an operation the function calls on the same store (with keywords) runs on
-that handle.
+transaction, and an operation the function calls on the same resource (with keywords) runs on
+that handle. The backend is looked up when the node runs, and again after the hub changed. A
+plain ``def`` operation runs in a worker thread (``bound="cpu"``), never on the event loop;
+an ``async def`` one on the loop, with the backend's async handle.
 
 Policies: a read may take ``retry=`` and ``cache=``. A write is never retried (not even by
 the run's default retry) unless it is declared ``idempotent=True``, and is never memoised.
@@ -36,7 +38,6 @@ from operonx.core.configs import OpType
 from operonx.core.ops.base import SCALAR_OUTPUT
 from operonx.core.ops.transform.func_op import FuncOp, _return_annotation, _shape_of
 from operonx.core.utils.common import Param
-from operonx.providers.ops._utils import resolve_hub
 
 __all__ = ["StoreOp", "operation_signature"]
 
@@ -85,7 +86,7 @@ class StoreOp(FuncOp):
     type: OpType = "code"
     kind_default = "store"
 
-    __slots__ = ["store", "verb", "resource", "idempotent", "backend"]
+    __slots__ = ["store", "verb", "resource", "idempotent"]
 
     def __init__(
         self,
@@ -116,7 +117,8 @@ class StoreOp(FuncOp):
         self.verb = verb
         self.resource = store.resource
         self.idempotent = bool(idempotent)
-        self.backend = None
+        if not inspect.iscoroutinefunction(code_fn):
+            kwargs.setdefault("bound", "cpu")  # a worker thread: a plain def never holds the loop
         kwargs.setdefault("name_hint", name)
         super().__init__(code_fn=code_fn, **kwargs)
         self._set_core(self._core_of(code_fn))
@@ -139,33 +141,27 @@ class StoreOp(FuncOp):
         outputs = {SCALAR_OUTPUT: Param(type=None if ret is inspect.Signature.empty else ret)}
         return inputs, outputs, frozenset({SCALAR_OUTPUT})
 
-    def _ensure_backend(self) -> Any:
-        """The store's backend, from the hub (once)."""
-        if self.backend is None:
-            self.backend = resolve_hub().get(self.resource)
-        return self.backend
-
-    def warmup(self) -> None:
-        """Resolve the backend when the engine starts."""
-        self._ensure_backend()
-
     def _core_of(self, fn: Callable) -> Callable:
         """The op's core: open the handle, run the operation on it, give ``value``. An
-        operation the function calls on the same store runs on that handle."""
-        write, name = self.verb == "write", fn.__name__
+        operation the function calls on the same resource runs on that handle. Nothing is
+        looked up before the node runs: a project whose runs never open the store needs no
+        location for it (``${PG_DSN}``)."""
+        from operonx.stores import _ahandle, _handle
+
+        write, name, resource = self.verb == "write", fn.__name__, self.resource
 
         if inspect.iscoroutinefunction(fn):
 
             @wraps(fn)
             async def run_async(**inputs: Any) -> Dict[str, Any]:
-                with self.store._handle(write, name, self._ensure_backend()) as db:
+                async with _ahandle(resource, write, name) as db:
                     return {SCALAR_OUTPUT: await fn(db, **inputs)}
 
             return run_async
 
         @wraps(fn)
         def run(**inputs: Any) -> Dict[str, Any]:
-            with self.store._handle(write, name, self._ensure_backend()) as db:
+            with _handle(resource, write, name) as db:
                 return {SCALAR_OUTPUT: fn(db, **inputs)}
 
         return run

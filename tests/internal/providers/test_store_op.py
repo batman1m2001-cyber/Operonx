@@ -4,14 +4,16 @@ the sqlite backend against a real file.
 What a store operation is: ``@LEDGER.reads`` / ``@LEDGER.writes`` on a ``Store`` declared with
 ``resource=`` make the function the operation; its first parameter is the backend's handle.
 In a graph it is a node of kind ``store`` (``StoreOp``); elsewhere it runs at once. It takes
-keywords only, and one called inside another of the same store runs on its handle. A store
+keywords only, and one called inside another on the same resource runs on its handle. A store
 with no resource has no operations.
 """
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import textwrap
+import threading
 from typing import List, Optional
 
 import pytest
@@ -21,7 +23,7 @@ from operonx.cli.blocks import blocks
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops.store import StoreOp
 from operonx.providers.stores import StoreConfig, StoreType, create_store
-from operonx.stores import touched_by
+from operonx.stores import _BACKENDS, touched_by
 
 pytestmark = pytest.mark.unit
 
@@ -36,7 +38,7 @@ NOTES = Store("t5a_notes", "A table of notes, for the store tests.", resource="s
 @NOTES.writes(idempotent=True)
 def make_tables(db) -> None:
     """The tables, made if they are not there."""
-    db.executescript(SCHEMA)
+    db.execute(SCHEMA)  # one statement: executescript would commit the write's transaction
 
 
 @NOTES.writes
@@ -84,6 +86,23 @@ def hub(tmp_path):
     finally:
         ResourceHub._instance = before
         ResourceHub.revision += 1
+
+
+TAGS = Store("t5a_tags", "Tags on the same file as the notes.", resource="store:t5a",
+             tables=["tags"])  # fmt: skip
+
+
+@TAGS.writes
+def tag(db, text: str) -> int:
+    """One tag; its id."""
+    db.execute("create table if not exists tags (id integer primary key, text text not null)")
+    return db.execute("insert into tags (text) values (?)", (text,)).lastrowid
+
+
+@TAGS.reads
+def tags(db) -> List[str]:
+    """Every tag's text."""
+    return [r["text"] for r in db.execute("select text from tags order by id")]
 
 
 async def _run(g, errors="raise", **inputs):
@@ -247,6 +266,142 @@ async def test_a_write_inside_a_read_is_refused(hub):
 
     with pytest.raises(TypeError, match="reads only"):
         read_then_write()
+
+
+async def test_two_stores_on_one_resource_share_one_transaction(hub):
+    seen = []
+
+    @NOTES.writes
+    def note_and_tag(db, text: str, fail: bool = False) -> None:
+        add(text=text)
+        seen.append(db)
+        tag(text=text)  # another store, the same file: this handle, this transaction
+        if fail:
+            raise RuntimeError("after both writes")
+
+    note_and_tag(text="a")
+    assert (texts(), tags()) == (["a"], ["a"])
+    with pytest.raises(RuntimeError):
+        note_and_tag(text="b", fail=True)
+    assert (texts(), tags()) == (["a"], ["a"])  # both undone
+
+
+async def test_a_write_of_another_store_inside_a_read_is_refused(hub):
+    make_tables()
+
+    @NOTES.reads
+    def read_then_tag(db) -> None:
+        tag(text="x")
+
+    with pytest.raises(TypeError, match="reads only"):
+        read_then_tag()
+
+
+async def test_a_plain_operation_inside_an_async_one_is_refused_and_the_reverse(hub):
+    make_tables()
+
+    @NOTES.reads
+    async def async_read(db) -> List[str]:
+        return texts()  # a plain def on the async handle
+
+    with pytest.raises(TypeError, match="plain def and is called inside async def"):
+        await async_read()
+
+    @NOTES.reads
+    async def async_texts(db) -> List[str]:
+        return [r["text"] for r in db.execute("select text from notes")]
+
+    @NOTES.reads
+    def plain_read(db) -> object:
+        return asyncio.run(async_texts())  # its handle would be the sync one
+
+    with pytest.raises(TypeError, match="async def and is called inside plain def"):
+        await asyncio.to_thread(plain_read)  # a loop of its own, in a thread
+    assert await async_texts() == []
+
+
+async def test_an_async_operation_gets_the_async_handle_and_a_plain_node_runs_off_the_loop(hub):
+    make_tables()
+    where = {}
+
+    @NOTES.writes
+    async def add_async(db, text: str) -> int:
+        where["async"] = threading.get_ident()
+        return db.execute("insert into notes (text) values (?)", (text,)).lastrowid
+
+    @NOTES.reads
+    def count(db) -> int:
+        where["plain"] = threading.get_ident()
+        return db.execute("select count(*) from notes").fetchone()[0]
+
+    @graph
+    def g(text: str):
+        a = add_async(text=text)
+        c = count()
+        START >> a >> c >> END
+
+    built = g(text="x")
+    assert (built._ops["a"].bound, built._ops["c"].bound) == ("io", "cpu")
+    assert (await _run(g, text="x"))["value"] == 1
+    loop = threading.get_ident()
+    assert where["async"] == loop and where["plain"] != loop  # the plain def ran in a thread
+
+
+async def test_a_hub_swap_reaches_an_operation_that_already_ran(hub, tmp_path):
+    @graph
+    def g(text: str):
+        a = add(text=text)
+        START >> a >> END
+
+    engine = ExecOp(g, params={"text": None}, errors="raise")
+    await engine.invoke({"text": "first"})
+    other = tmp_path / "other.db"
+    ResourceHub.instance().register(StoreConfig(path=str(other)), "store:t5a", persist=False)
+    make_tables()
+    await engine.invoke({"text": "second"})  # the same built op, the new file
+    assert texts() == ["second"]
+    with sqlite3.connect(hub) as con:
+        assert [r[0] for r in con.execute("select text from notes")] == ["first"]
+
+
+async def test_a_relative_path_is_read_from_the_resources_folder(tmp_path, monkeypatch):
+    (tmp_path / "conf").mkdir()
+    (tmp_path / "conf" / "resources.yaml").write_text(
+        "store:t5a:\n  api_type: sqlite\n  path: data/rel.db\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)  # not the working directory's
+    before = ResourceHub._instance
+    ResourceHub.set_instance(ResourceHub.from_yaml(tmp_path / "conf" / "resources.yaml"))
+    try:
+        make_tables()
+        assert (tmp_path / "conf" / "data" / "rel.db").is_file()
+        assert not (tmp_path / "data").exists()
+    finally:
+        ResourceHub._instance = before
+        ResourceHub.revision += 1
+
+
+def test_the_backend_is_looked_up_when_a_handle_opens_not_when_the_engine_is_made(tmp_path):
+    (tmp_path / "resources.yaml").write_text(
+        "store:t5a:\n  api_type: sqlite\n  path: ${T5A_UNSET_STATE}\n", encoding="utf-8"
+    )
+    before = ResourceHub._instance
+    with pytest.warns(Warning):
+        ResourceHub.set_instance(ResourceHub.from_yaml(tmp_path / "resources.yaml"))
+    try:
+
+        @graph
+        def g(text: str):
+            a = add(text=text)
+            START >> a >> END
+
+        _BACKENDS.pop("store:t5a", None)
+        ExecOp(g, params={"text": None})  # no location needed until a handle opens
+        with pytest.raises(RuntimeError, match="T5A_UNSET_STATE"):
+            add(text="x")
+    finally:
+        ResourceHub._instance = before
+        ResourceHub.revision += 1
 
 
 async def test_a_node_runs_the_operations_it_calls_on_its_handle(hub):

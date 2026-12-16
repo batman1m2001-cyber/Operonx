@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import sqlite3
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import AsyncIterator, Iterator
 
 from operonx.providers.stores.config import StoreConfig
 
@@ -15,11 +17,17 @@ __all__ = ["SqliteStore"]
 class SqliteStore:
     """A store kept in one SQLite file.
 
-    Each operation gets its own connection, the handle (``sqlite3.Connection``, rows as
-    ``sqlite3.Row``), and it is closed when the operation returns. A write runs in one
-    database transaction: committed when the operation returns, rolled back when it raises.
-    A read's connection is ``query_only``: a read that tries to write fails with type
-    ``denied``. Opening a connection per operation lets an operation run in any thread.
+    The handle is a ``sqlite3.Connection`` with rows as ``sqlite3.Row``, one for each
+    outermost operation, closed when it returns: an operation can run in any thread.
+
+    - A read opens the file ``mode=ro`` and ``query_only``: a read that tries to write fails
+      with type ``denied``, and a file that is not there with type ``transport``.
+    - A write makes the folder, starts ``BEGIN IMMEDIATE`` (it waits ``timeout`` seconds for
+      another writer, then fails with type ``timeout``), commits when the operation returns
+      and rolls back when it raises. ``executescript`` commits first (Python's ``sqlite3``),
+      so a write that calls it is no longer one transaction: tables are the store's
+      ``schema=``.
+    - The async handle is the same connection, opened and committed in a worker thread.
     """
 
     __slots__ = ("config", "path")
@@ -30,21 +38,58 @@ class SqliteStore:
         self.config = config
         self.path = Path(config.path)
 
-    @contextmanager
-    def handle(self, write: bool) -> Iterator[sqlite3.Connection]:
-        """The handle an operation is given: ``with store.handle(write=True) as db: ...``."""
+    def _open(self, write: bool, threads: bool = False) -> sqlite3.Connection:
         if write:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(self.path, timeout=self.config.timeout)
+            target, uri = str(self.path), False
+        else:
+            target, uri = self.path.resolve().as_uri() + "?mode=ro", True
+        con = sqlite3.connect(
+            target,
+            timeout=self.config.timeout,
+            isolation_level=None,  # the transaction is begun and ended here, not by sqlite3
+            uri=uri,
+            check_same_thread=not threads,
+        )
         try:
             con.row_factory = sqlite3.Row
-            if not write:
-                con.execute("pragma query_only = on")
-            yield con
-            if write:
-                con.commit()
+            con.execute("begin immediate" if write else "pragma query_only = on")
         except BaseException:
-            con.rollback()
+            con.close()
             raise
+        return con
+
+    @staticmethod
+    def _close(con: sqlite3.Connection, commit: bool) -> None:
+        try:
+            if con.in_transaction:
+                if commit:
+                    con.execute("commit")
+                else:
+                    with contextlib.suppress(sqlite3.Error):  # the operation's own error is raised
+                        con.execute("rollback")
         finally:
             con.close()
+
+    @contextmanager
+    def handle(self, write: bool) -> Iterator[sqlite3.Connection]:
+        """The handle a plain operation is given: ``with store.handle(write=True) as db: ...``."""
+        con = self._open(write)
+        try:
+            yield con
+        except BaseException:
+            self._close(con, commit=False)
+            raise
+        self._close(con, commit=True)
+
+    @asynccontextmanager
+    async def ahandle(self, write: bool) -> AsyncIterator[sqlite3.Connection]:
+        """The handle an ``async def`` operation is given: opened (a wait for the write lock
+        included) and committed in a worker thread, so the loop never waits on the file."""
+        con = await asyncio.to_thread(self._open, write, True)
+        try:
+            yield con
+        except BaseException:
+            self._close(con, commit=False)
+            raise
+        await asyncio.to_thread(self._close, con, True)

@@ -387,6 +387,7 @@ class ResourceHub:
                 f"Resource '{key}' in {self._source_label()} has an invalid config for "
                 f"{config_class.__name__}: {e}"
             ) from e
+        config = self._from_its_folder(config)
 
         self._cache[key] = CacheEntry(config=config, rate_limit=rate_limit)
         return config
@@ -426,6 +427,20 @@ class ResourceHub:
             "first use, or, in a package, an entry point in "
             f'[project.entry-points."{RESOURCE_ENTRY_POINT_GROUP}"] named {category!r}.'
         )
+
+    def _from_its_folder(self, config: YamlModel) -> YamlModel:
+        """A config's file fields (its class's ``_file_fields``, a store's ``path``) read from
+        the resources file's folder when they are relative, not from the working directory."""
+        fields = getattr(type(config), "_file_fields", ())
+        if not fields or self._source_path is None:
+            return config
+        folder = self._source_path.parent
+        update = {}
+        for name in fields:
+            value = getattr(config, name, None)
+            if isinstance(value, str) and value and not Path(value).is_absolute():
+                update[name] = str(folder / value)
+        return config.model_copy(update=update) if update else config
 
     def _source_label(self) -> str:
         return str(self._source_path) if self._source_path else "<in-memory storage>"
