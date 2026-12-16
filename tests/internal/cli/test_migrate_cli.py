@@ -383,6 +383,20 @@ def test_an_entry_is_renamed_only_where_every_use_is_a_call(tmp_path):
     assert read["d.py"].startswith("from operonx.app import JobOp\nZ = [JobOp('z'")
 
 
+def test_a_category_prefix_literal_gets_the_new_category(tmp_path):
+    text = (
+        "def stores(keys):\n"
+        "    a = [k for k in keys if k.startswith('vector_store:')]\n"
+        "    b = 'decision: the day the ruling was given'\n"
+        "    return a, b, 'embedding'\n"
+    )
+    (tmp_path / "keys.py").write_text(text, encoding="utf-8")
+    changes = migrate(tmp_path, write=True, lint=False)
+    out = (tmp_path / "keys.py").read_text(encoding="utf-8")
+    assert out == text.replace("'vector_store:'", "'vector:'")  # prose and a bare word are left
+    assert [c.line for c in changes if c.kind == "category"] == [2]
+
+
 def test_a_renamed_entry_keeps_its_arguments_aligned_on_the_parenthesis(tmp_path):
     text = (
         "from operonx.app import Job, Service, http\n"

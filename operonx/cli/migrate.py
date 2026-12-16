@@ -584,9 +584,13 @@ def _code_categories(
             continue
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
             continue
-        if id(node) not in named and node.value not in declared:
+        prefix = node.value[:-1] if node.value.endswith(":") else None
+        if prefix in renamed:  # ``key.startswith("vector_store:")``: the category's own prefix
+            new = f"{renamed[prefix]}:"
+        elif id(node) not in named and node.value not in declared:
             continue
-        new = _renamed_key(node.value, renamed)
+        else:
+            new = _renamed_key(node.value, renamed)
         if new is None:
             continue
         start, end = src.span(node)
