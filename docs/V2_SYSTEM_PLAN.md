@@ -908,3 +908,40 @@ the project runs once, and are dropped after.
 - `packages/operonx-ontology` lacks the 8 commits of `feat/ontology-household-gaps`, so mr-finance
   still takes that package from its git branch. The branch is merged into v2 (one likely conflict,
   `CHANGELOG.md`) before 2.0 is released.
+
+### 11.5 After both projects moved their stores
+
+Both projects' stores now run on this design (mr-finance: 9 stores, 53 operations, its suite as on
+`main`; qc-snatcher: 9 operations on postgres, its suite passes, the live database path unproven).
+Moving them showed three more points.
+
+1. **One operation, several stores.** mr-finance's ontology reads the tables of six stores in one
+   read; an operation belongs to one store, so the picture misses five threads. Settled without a
+   new name: marks stack.
+
+   ```python
+   @LEDGER.reads
+   @INBOX.reads
+   @PRICES.reads
+   def household(db, use): ...
+   ```
+
+   The stores must share one resource and the marks one verb (all `reads` or all `writes`);
+   anything else is refused where the function is defined, with the file and line. There is one
+   handle and one transaction, as for a single mark. The picture and `touched_by` draw a thread to
+   each store. Lint C22 reads the union of the stores' `tables=`. Refused alternative:
+   `reads(also=[...])`, a new name for what stacking already says.
+2. **Where a store is, without its secret.** qc-snatcher's messages name the host and has to read
+   the DSN from the config to do it. A backend gives its location as text with no password
+   (sqlite: the file's path; postgres: `host:port/database`), and `Store` hands it out. The name is
+   chosen by grep: the one the hub or another resource already uses for this, else `where`.
+3. **A host that refuses.** A postgres host that cannot be reached is reported only when the pool's
+   whole `timeout` has passed; a direct connect failed at once. The first connection of a pool is
+   made directly, so a refusal or an unknown host fails as `transport` at once, and only a silent
+   host waits for the timeout.
+
+**Open, the owner's choice (qc-snatcher).** The seed no longer holds a transaction while the model
+embeds. The price: on a cold deploy every pod that finds the corpus stale embeds it, and only the
+first one to take the lock writes. Results are the same; the embedding is paid once per pod. The
+other way is a claim row with an expiry (one more table, made by `create_schema`), so one pod
+embeds and the others wait. Proposal: keep it as it is until a cold deploy is measured.
