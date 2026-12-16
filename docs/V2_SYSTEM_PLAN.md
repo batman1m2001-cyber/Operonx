@@ -468,6 +468,7 @@ earlier, because the projects' code did not fit it):
    `store` backend, records by key (proposed).
 11. **The call bot's `agent:` resources** are dialogue scripts, not agents, and clash with the `agent`
    kind. Proposed: the project renames them `script:` when it moves.
+   *(Dropped by the owner on 2026-12-16: the category stays `agent:`, §12.1 point 5.)*
 
 **Agreed by the owner on 2026-12-14, after review 4** (they keep their numbers):
 
@@ -1032,11 +1033,15 @@ built from PyPI.
 | M | server | load: 1.56 against 2.0 with `bench/ccu_real.py` on a local port, then the scheduler half of §10.1 | reply p50/p95, VAD lag, loop lag |
 
 Everything on the server runs under `nice -n 19`, in the worktree, on a branch that is never pushed
-to `staging`. Tests there use a fake redis; nothing writes to the cluster, and no bench calls the
-speech hosts (staging and production share them) until the owner allows it.
+to `staging`. Unit tests use a fake redis; the cluster and the shared speech hosts (staging and
+production share them) are touched only as §12.4 allows.
 
-### 12.4 The owner's questions
+### 12.4 The owner's answers (2026-12-16)
 
-1. May tests write to the redis cluster under a test prefix with a short TTL, or only a fake?
-2. May a bench window load the shared STT, TTS and LLM hosts, or stubs only?
-3. A release candidate on PyPI, without which staging cannot build an image of the moved branch.
+1. `agent:` stays (§12.1 point 5).
+2. Tests may write to the redis cluster: under a test prefix, with a short TTL, and they remove
+   what they wrote.
+3. A bench may load the shared STT, TTS and LLM hosts: small (20 then 40 calls), off-peak, and
+   stopped at the first sign of trouble on those hosts.
+4. A release candidate on PyPI is agreed in principle; its exact version is confirmed with the
+   owner when it is cut, since a published version cannot be taken back.
