@@ -90,7 +90,7 @@ KINDS: Tuple[Kind, ...] = (
         "plain",
         ("http", "websocket", "webhook", "schedule", "queue"),
         "What starts a run and hands it its input, or gives a running graph its items.",
-        classes=(KindClass(_FUNC, ("http", "websocket", "webhook")),),
+        classes=(KindClass(_FUNC, ("http", "websocket", "webhook", "schedule")),),
     ),
     Kind(
         "reply",

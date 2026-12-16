@@ -210,7 +210,7 @@ the entry. `on_session`, `on_close` and `session=` go in 2.0, as 1.57 already wa
 | Config | per verb, as today: route and method; cron or interval; for `queue`, a `queue:*` resource and a topic |
 | Out | `item` (one per item, transient, as today) or the run's inputs |
 | Fails | `denied` (auth), `invalid` (the body does not fit the declared input) |
-| New | `queue` as a verb. A slow timer a project hid in an op (the call bot's `send_heartbeat`) becomes a `trigger` block of its own in that graph (verb `schedule`), written by the project with `@trigger`. A timer on the hot path (`prompt_frames`, every 200 ms) stays in its block (§1.8) |
+| New | `queue` as a verb. A slow timer a project hid in an op (the call bot's `send_heartbeat`) becomes a `trigger` block of its own in that graph, written by the project with `@trigger(verb="schedule")` (wave L: `verb=` on a door names which verb it carries out; it is drawn and linted so, and runs as any door). A timer on the hot path (`prompt_frames`, every 200 ms) stays in its block (§1.8) |
 | From 1.57 | Listener + `ingress` |
 
 ### `reply`

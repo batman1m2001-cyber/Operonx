@@ -203,6 +203,39 @@ def test_trigger_and_reply_are_the_1x_doors_by_their_v2_names():
             reply(**{option: "x"})
 
 
+@trigger(verb="schedule")
+async def prompts(items=None):
+    """A nudge each tick, its timer inside: no dispatch per tick (V2_SYSTEM_PLAN.md §13.2 G)."""
+    for item in items or ():
+        yield {"item": item}
+
+
+async def test_a_trigger_says_its_verb_and_runs_as_any_door():
+    with GraphOp(name="g"):
+        tick, plain = prompts(items=[1]), frames(items=[1])
+    assert (tick.kind, tick.verb, tick.door) == ("trigger", "schedule", "ingress")
+    assert getattr(plain, "verb", None) is None  # unset: no verb said
+    with GraphOp(name="g2"):
+        sent = op(door="egress", verb="stream")(lambda item=None: {"sent": True})(name="sent")
+    assert sent.verb == "stream"  # the 1.x spelling takes it too
+    with pytest.raises(ValueError, match="schedule, queue; got 'cron'"):
+        trigger(verb="cron")
+    with pytest.raises(TypeError, match="verb"):
+        transform(verb="http")
+    with pytest.raises(TypeError, match="a door's"):
+        op(verb="http")
+
+    @graph
+    def ticks():
+        t = prompts(items=["a", "b"])
+        p = play(item=t["item"])
+        START >> t >> p >> END
+
+    SENT.clear()
+    await ExecOp(ticks).invoke({})
+    assert SENT == ["a", "b"]  # a door with its timer inside runs as any door
+
+
 def test_one_function_finds_every_door():
     with GraphOp(name="g") as g:
         lib_in, lib_out = ingress(), egress(item=1)

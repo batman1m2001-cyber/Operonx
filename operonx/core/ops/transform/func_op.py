@@ -50,6 +50,7 @@ def op(
     retry: Optional[Retry] = None,
     timeout: Optional[Timeout] = None,
     session: Optional[Any] = None,
+    verb: Optional[str] = None,
 ) -> Any:
     """Decorator that turns a plain function into a FuncOp factory.
 
@@ -108,6 +109,10 @@ def op(
             or writes to it. ``@op(door="egress")`` on a project's own door
             op is all a service and the studio need to find it; the built-in
             ``ingress()`` / ``egress()`` declare it the same way.
+        verb: A door's verb, one of its kind's (``trigger``: ``http``, ``websocket``,
+            ``webhook``, ``schedule``, ``queue``; ``reply``: ``whole``, ``stream``):
+            ``@trigger(verb="schedule")`` is a door with its timer inside. It names what the
+            block does for the picture and the lint; the block runs as any door.
         retry: ``Retry(...)`` — run the op again when it fails with an error
             worth another try (by default a timeout, a connection error, an
             HTTP 429 or 5xx), after a growing pause. A generator is retried
@@ -123,6 +128,8 @@ def op(
     """
     if door not in (None, "ingress", "egress"):
         raise ValueError(f"@op(door=...) must be 'ingress' or 'egress', got {door!r}")
+    if verb is not None:
+        _check_verb(door, verb)
     # Checked here so a bad value fails where the op is declared.
     op_policy(retry, timeout)
     # Validate observability config at decoration time so the raise
@@ -192,6 +199,7 @@ def op(
                 retry=op_retry,
                 timeout=op_timeout,
                 _mappings=mappings or None,
+                **({"verb": verb} if verb is not None else {}),
                 **init_kwargs,
             )
 
@@ -206,6 +214,17 @@ def op(
         return decorator(func)
     # @op(bound="cpu") with parentheses
     return decorator
+
+
+def _check_verb(door: Optional[str], verb: str) -> None:
+    """``verb=`` is a door's, and one of its kind's verbs."""
+    from operonx.core.kinds import get_kind
+
+    if door is None:
+        raise TypeError("verb= is a door's: @trigger(verb=...) or @reply(verb=...)")
+    kind = get_kind("trigger" if door == "ingress" else "reply")
+    if verb not in kind.verbs:
+        raise ValueError(f"@{kind.name}(verb=...) is one of {', '.join(kind.verbs)}; got {verb!r}")
 
 
 def _session_type() -> type:
@@ -250,7 +269,7 @@ def _block(what: str, door: Optional[str]) -> Callable:
     """``@transform``, ``@trigger`` or ``@reply``: ``@op`` with the kind given by the name."""
 
     def decorator(func: Optional[Callable] = None, **options: Any) -> Any:
-        refused = ("door",) + (("session",) if door is None else ())
+        refused = ("door",) + (("session", "verb") if door is None else ())
         taken = [key for key in refused if key in options]
         if taken == ["session"]:
             raise TypeError(
@@ -720,7 +739,7 @@ class FuncOp(BaseOp):
     type: OpType = "code"
     kind_default = "transform"
 
-    __slots__ = ["code_fn", "source"]
+    __slots__ = ["code_fn", "source", "verb"]
 
     def __init__(
         self,
@@ -761,6 +780,9 @@ class FuncOp(BaseOp):
             fn_cache = getattr(code_fn, "_op_cache", None)
             if fn_cache is not None:
                 kwargs["cache"] = fn_cache
+        verb = kwargs.pop("verb", None)
+        if verb is not None:  # a door's verb (`@trigger(verb="schedule")`); else unset
+            self.verb = verb
 
         # Gọi super().__init__ không truyền inputs/outputs
         super().__init__(**kwargs)

@@ -196,7 +196,7 @@ class SessionOp(FuncOp):
     type: OpType = "code"
     kind_default = "session"
 
-    __slots__ = ["session", "verb", "idempotent"]
+    __slots__ = ["session", "idempotent"]  # `verb`: FuncOp's
 
     def __init__(
         self,

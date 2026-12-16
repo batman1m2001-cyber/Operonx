@@ -91,7 +91,7 @@ class StoreOp(FuncOp):
     type: OpType = "code"
     kind_default = "store"
 
-    __slots__ = ["stores", "verb", "resource", "idempotent", "_named"]
+    __slots__ = ["stores", "resource", "idempotent", "_named"]  # `verb`: FuncOp's
 
     def __init__(
         self,
