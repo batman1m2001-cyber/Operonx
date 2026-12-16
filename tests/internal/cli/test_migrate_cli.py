@@ -383,6 +383,28 @@ def test_an_entry_is_renamed_only_where_every_use_is_a_call(tmp_path):
     assert read["d.py"].startswith("from operonx.app import JobOp\nZ = [JobOp('z'")
 
 
+def test_an_fstring_that_builds_a_resource_key_gets_the_new_category(tmp_path):
+    text = (
+        "def stores(hub, name, pos):\n"
+        '    a = hub.get(f"embedding:{name}")\n'
+        "    b = hub.get_config(f'vector_store:{pos}')\n"
+        '    c = f"decision:{name}-x"\n'
+        '    msg = f"no `vector_store:{pos}` here"\n'
+        '    d = f"unknown:{name}"\n'
+        "    return a, b, c, msg, d\n"
+    )
+    (tmp_path / "keys.py").write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+    changes = migrate(tmp_path, write=True, lint=False)
+    out = (tmp_path / "keys.py").read_bytes().decode("utf-8")
+    assert out == (
+        text.replace('f"embedding:{', 'f"embed:{')
+        .replace("f'vector_store:{", "f'vector:{")
+        .replace('f"decision:{', 'f"decide:{')
+        .replace("\n", "\r\n")
+    )  # a message that names a category mid-string is left; the line endings kept
+    assert sorted(c.line for c in changes if c.kind == "category" and c.rewrite) == [2, 3, 4]
+
+
 BOOT = """\
 from operonx.core.manifest import Manifest
 from operonx.core.serve import current_session

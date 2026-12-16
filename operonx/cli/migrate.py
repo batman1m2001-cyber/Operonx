@@ -533,6 +533,9 @@ def _code_categories(
                 if k.arg == "resource" and isinstance(k.value, ast.Constant)
             }
     for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            _fstring_category(node, src, renamed, out)
+            continue
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
             continue
         if id(node) not in named and node.value not in declared:
@@ -546,6 +549,42 @@ def _code_categories(
             continue  # a prefixed, escaped or concatenated literal: leave it
         src.edit(start, end, text[0] + new + text[-1])
         out.append(Change("category", src.path, node.lineno, f"{node.value!r} is {new!r}", True))
+
+
+#: An f-string that is a resource key built from its name: ``f"embedding:{name}"``.
+_FSTRING_KEY = re.compile(r"""^([fFrR]{1,2})('''|\"\"\"|'|")([A-Za-z_]\w*):\{""")
+
+
+def _fstring_category(
+    node: ast.JoinedStr, src: _Source, renamed: Dict[str, str], out: List[Change]
+) -> None:
+    """``f"embedding:{name}"`` is ``f"embed:{name}"``: an f-string that starts with an old
+    category and its colon, the name the first thing put in. An old category met later
+    in an f-string (a message) is left as written."""
+    values = node.values
+    if len(values) < 2 or not isinstance(values[1], ast.FormattedValue):
+        return
+    first = values[0]
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+        return
+    category = first.value[:-1]
+    if not first.value.endswith(":") or category not in renamed:
+        return
+    start, end = src.span(node)
+    m = _FSTRING_KEY.match(src.text(start, end))
+    if m is None or m.group(3) != category:
+        return
+    at = start + m.start(3)
+    src.edit(at, at + len(category), renamed[category])
+    out.append(
+        Change(
+            "category",
+            src.path,
+            node.lineno,
+            f"f'{category}:{{…}}' is f'{renamed[category]}:{{…}}'",
+            True,
+        )
+    )
 
 
 _AUTH_OLD = {"keycloak", "oauth2"}
