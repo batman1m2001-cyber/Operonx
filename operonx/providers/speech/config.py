@@ -49,6 +49,8 @@ class SpeechConfig(YamlModel):
         api_key: openai: sent as ``Authorization: Bearer``.
         headers: Sent with every call (a key from the environment goes here, as ``${VAR}``).
         timeout: Seconds one call may take before it fails with type ``timeout``.
+        verify_ssl: kserve and openai: check the server's TLS certificate (the default);
+            ``false`` for a host whose certificate the image cannot check.
         model: kserve: the model's name; openai: the model asked for.
         version: kserve: the model's version, when the server has several.
         tensors: kserve: the names of the audio input and of the text and embedding outputs.
@@ -72,6 +74,7 @@ class SpeechConfig(YamlModel):
     api_key: Optional[str] = None
     headers: Dict[str, str] = {}
     timeout: float = 30.0
+    verify_ssl: bool = True
     model: Optional[str] = None
     version: Optional[str] = None
     tensors: Dict[str, str] = {

@@ -40,7 +40,11 @@ class HttpClient:
         loop = asyncio.get_running_loop()
         client = self._clients.get(loop)
         if client is None:
-            client = httpx.AsyncClient(base_url=self.config.base_url, timeout=self.config.timeout)
+            client = httpx.AsyncClient(
+                base_url=self.config.base_url,
+                timeout=self.config.timeout,
+                verify=self.config.verify_ssl,
+            )
             self._clients[loop] = client
         return client
 

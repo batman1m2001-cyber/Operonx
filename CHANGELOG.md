@@ -269,6 +269,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     client's retries are off. No transaction: a write is retried only when
     `idempotent=True`; `schema=` is refused. Failures typed (`transport`, `timeout`,
     `denied`); lint C21 flags a redis client the project makes, B3 knows the backend.
+  - **`verify_ssl` on `http:` and `speech:`** (§12.1 point 3; the spelling `auth:` has):
+    `false` for a host whose TLS certificate the image cannot check. Default `true`, as
+    before.
   - **A postgres host that refuses fails at once**: a pool's first connection is made
     directly (`connect_timeout` from the resource's `timeout`), so a refusal or a name
     that does not resolve is `transport` at once, not after the pool's whole timeout.

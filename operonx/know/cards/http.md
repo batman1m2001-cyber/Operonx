@@ -18,6 +18,7 @@ http:binance:
   base_url: https://api.binance.com
   headers: {X-MBX-APIKEY: "${BINANCE_API_KEY}"}
   auth: auth:binance  # optional: a token fetched for you
+  verify_ssl: true  # false: a certificate the image cannot check
 ```
 
 ## Example

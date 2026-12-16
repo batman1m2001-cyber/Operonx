@@ -273,3 +273,21 @@ def test_the_ir_draws_the_node_as_a_call_of_the_outside(tmp_path):
     (api,) = [o for o in ir["outside"] if o["name"] == "t5a_ir_api"]
     assert api["resource"] == "http:t5a"
     assert [c["op"] for c in api["callers"]] == ["ask_api.got"]
+
+
+@pytest.mark.parametrize("given, verify", [({}, True), ({"verify_ssl": False}, False)])
+async def test_verify_ssl_reaches_the_client_and_checks_by_default(monkeypatch, given, verify):
+    """``verify_ssl`` (the name ``auth:`` already has): ``false`` for a host whose
+    certificate the image cannot check; unset, the certificate is checked, as before."""
+    from operonx.providers.http.client import HttpClient
+    from operonx.providers.http.config import HttpConfig
+
+    made = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            made.append(kwargs)
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+    HttpClient(HttpConfig(base_url="https://tts.internal", **given))._client()
+    assert made == [{"base_url": "https://tts.internal", "timeout": 30.0, "verify": verify}]

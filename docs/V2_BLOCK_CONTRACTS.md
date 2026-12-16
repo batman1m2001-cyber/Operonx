@@ -280,7 +280,7 @@ As today (`EmbeddingOp`: `texts` → `embeddings`; `RerankOp`: `query`, `documen
 |---|---|
 | For | audio to text, text to audio, and finding speech in audio |
 | Verbs | `stt`, `tts`, `vad` |
-| Resource | `speech:<name>`; backends: **http** (KServe or OpenAI-compatible) for stt and tts, **onnx** for vad |
+| Resource | `speech:<name>`; backends: **http** (KServe or OpenAI-compatible) for stt and tts, with `verify_ssl` (default true), **onnx** for vad |
 | In | `stt`: `audio: bytes`, `language`. `tts`: `text`, `voice`. `vad`: `frame: bytes` (a stream) |
 | Out | `stt`: `text`, `segments`, and `embedding` when the backend gives one (the call bot's noise classifier reads it). `tts`: `audio` (whole or a stream of frames). `vad`: `utterance: bytes`, `start`, `end`, one item when an utterance ends, not a flag for each frame |
 | Fails | `timeout`, `transport`, `invalid` (an audio format the backend does not take) |
@@ -482,7 +482,7 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 | | |
 |---|---|
 | For | calling an API the project does not own, and using the answer |
-| Resource | `http:<name>`: `base_url`, `auth` (an `auth:*` resource or a header from `env()`), default headers, a rate limit |
+| Resource | `http:<name>`: `base_url`, `auth` (an `auth:*` resource or a header from `env()`), default headers, a rate limit, `verify_ssl` (default true; the spelling `auth:` has) |
 | Config | `method`, `path` (with `{params}`), `parse` (`json` / `text` / `bytes`), `ok` (which statuses are success; default 2xx) |
 | In | `params`, `query`, `json` or `body`, `headers` |
 | Out | `status`, `body`, `headers` |

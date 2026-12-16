@@ -233,6 +233,10 @@ http:binance:
   headers: {X-MBX-APIKEY: "${BINANCE_API_KEY}"}
 ```
 
+A host whose TLS certificate the image cannot check (a private CA) takes
+`verify_ssl: false`, on `http:` and on `speech:` as on `auth:`; unset, the
+certificate is checked.
+
 ```python norun
 BINANCE = Outside("binance", "The exchange's API.", resource="http:binance")
 

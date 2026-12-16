@@ -30,6 +30,9 @@ class HttpConfig(YamlModel):
         auth: An ``auth:<name>`` resource: every call carries ``Authorization: Bearer`` with
             its token, fetched and renewed by it. A key from the environment is a header
             instead.
+        verify_ssl: Check the server's TLS certificate (the default). ``false`` for a host
+            whose certificate the image cannot check (a private CA, an inspecting proxy):
+            the calls are then open to whoever sits on the path, headers and keys included.
 
     ``rate_limit:`` is the hub's, as on any resource.
     """
@@ -40,6 +43,7 @@ class HttpConfig(YamlModel):
     headers: Dict[str, str] = {}
     timeout: float = 30.0
     auth: Optional[str] = None
+    verify_ssl: bool = True
 
     @field_validator("auth")
     @classmethod

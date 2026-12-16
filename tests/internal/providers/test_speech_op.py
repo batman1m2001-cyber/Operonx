@@ -534,3 +534,21 @@ def test_the_call_bot_s_silero_model_finds_the_one_utterance_of_a_recording():
     assert len(ended) == 1
     (said,) = ended
     assert 900 <= said["start"] <= 1300 and said["end"] <= 1000 + 4644 * 1000 // 8000 + 600
+
+
+@pytest.mark.parametrize("given, verify", [({}, True), ({"verify_ssl": False}, False)])
+async def test_verify_ssl_reaches_the_speech_client_and_checks_by_default(
+    monkeypatch, given, verify
+):
+    """``verify_ssl`` on a ``speech:`` resource, as on ``http:`` and ``auth:``."""
+    made = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            made.append(kwargs)
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+    config = SpeechConfig(api_type=SpeechType.KSERVE, base_url="https://asr.internal",
+                          model="asr", **given)  # fmt: skip
+    create_speech(config)._client()
+    assert made == [{"timeout": 30.0, "verify": verify}]

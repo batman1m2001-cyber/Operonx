@@ -1059,6 +1059,10 @@ built from PyPI.
   (`backend: auto`), which becomes the graph's error edge (§12.1 point 2); the TTL from the config
   (`ttl_days`), which becomes the operation's own constant or parameter. `mget_nonatomic`, `ping`,
   `SET NX`, the cluster pipeline and `SMEMBERS` are the client's, on the handle.
+- L2, as written. The name is `verify_ssl`, the field `auth:` (oauth2) already has; on `http:`
+  and `speech:` it defaults to `true` (httpx's own, so nothing changes unless it is set), where
+  `auth:`'s defaults to `false`. It reaches each `httpx.AsyncClient` the two backends make (the
+  `kserve` and `openai` speech backends share one).
 
 Everything on the server runs under `nice -n 19`, in the worktree, on a branch that is never pushed
 to `staging`. Unit tests use a fake redis; the cluster and the shared speech hosts (staging and
