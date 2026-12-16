@@ -586,6 +586,47 @@ async def test_ask_embedding_false_asks_the_model_for_the_text_alone(monkeypatch
     assert (heard["text"], heard["embedding"]) == ("vâng", None)
 
 
+@pytest.mark.parametrize(
+    "embedding",
+    [
+        {"name": EMB_NAME, "datatype": "FP32", "shape": [1, 4, 3], "data": [0.5] * 5},
+        {"name": EMB_NAME, "datatype": "FP32", "data": [0.5] * 5},
+        {"name": EMB_NAME, "datatype": "FP32", "shape": "x", "data": [0.5]},
+    ],
+    ids=["five-for-twelve", "no-shape", "shape-not-a-shape"],
+)
+async def test_a_badly_shaped_embedding_is_none_and_the_transcript_is_kept(
+    monkeypatch, caplog, embedding
+):
+    """A model that answers an embedding its shape does not hold: a warning, ``None``, and the
+    text, as when it gives none (V2_SYSTEM_PLAN.md §13.2 G)."""
+
+    class Answer:
+        headers = {}
+        content = json.dumps({"outputs": [
+            {"name": TEXT_NAME, "datatype": "BYTES", "shape": [1], "data": ["vâng"]},
+            embedding,
+        ]}).encode()  # fmt: skip
+
+        def raise_for_status(self):
+            return None
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def post(self, url, content=b"", headers=None):
+            return Answer()
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+    config = SpeechConfig(api_type=SpeechType.KSERVE, base_url="https://asr.internal", model="asr")
+    with caplog.at_level("WARNING"):
+        heard = await create_speech(config).stt(UTTERANCE)
+    assert (heard["text"], heard["embedding"]) == ("vâng", None)
+    if "shape" in embedding:
+        assert "the transcript is kept" in caplog.text
+
+
 async def test_keepalive_reaches_the_speech_client(monkeypatch):
     made = []
 

@@ -23,6 +23,7 @@ import struct
 from typing import Any, Dict, List, Optional
 
 from operonx.core.exceptions import ParserError
+from operonx.core.loggings import LOGGER
 from operonx.providers.speech.config import SpeechConfig
 
 __all__ = ["FakeSpeech", "KServeSpeech", "OpenAISpeech", "SileroVad", "VadState", "pcm_samples"]
@@ -178,14 +179,28 @@ class KServeSpeech(_Http):
                     text = value.decode("utf-8", "replace") if isinstance(value, bytes) else value
                     out["text"] = str(text).strip()
             elif o.get("name") == names.get("embedding"):
-                if n:
-                    arr = np.frombuffer(chunk, dtype="<f4").reshape(o["shape"])
-                elif o.get("data") and o.get("shape"):
-                    arr = np.asarray(o["data"], dtype=np.float32).reshape(o["shape"])
-                else:
-                    continue
-                out["embedding"] = np.squeeze(arr)
+                out["embedding"] = self._embedding(o, chunk, n)
         return out
+
+    def _embedding(self, o: Dict[str, Any], chunk: bytes, n: int) -> Any:
+        """The embedding tensor, squeezed; ``None`` (and a warning) when it is not the shape it
+        says: the transcript beside it is kept, as a model that gave no embedding."""
+        import numpy as np
+
+        try:
+            if n:
+                arr = np.frombuffer(chunk, dtype="<f4").reshape(o["shape"])
+            elif o.get("data") and o.get("shape"):
+                arr = np.asarray(o["data"], dtype=np.float32).reshape(o["shape"])
+            else:
+                return None
+        except (ValueError, KeyError, TypeError) as e:
+            LOGGER.warning(
+                f"[speech:{self.config.model or 'asr'}] the embedding {o.get('name')!r} is not "
+                f"shaped {o.get('shape')!r} ({e}); the transcript is kept, the embedding is None"
+            )
+            return None
+        return np.squeeze(arr)
 
 
 class OpenAISpeech(_Http):
