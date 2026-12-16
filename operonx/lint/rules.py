@@ -1,6 +1,7 @@
 """The static rules: what an operonx project's conventions look like in source.
 
-Each rule is decided from one module's AST (C12 from the project's files).
+Each rule is decided from one module's AST (C12 from the project's files; C11
+reads the module a check is imported from).
 They mirror how operonx behaves at runtime, or a rule of the project's
 ``AGENTS.md`` that a reviewer would otherwise have to remember:
 
@@ -16,7 +17,9 @@ They mirror how operonx behaves at runtime, or a rule of the project's
   ``await`` or I/O; and helper functions in ``graph.py``. An ``if`` on the
   graph's own parameters only is a build parameter's (B6 reads the same) and
   passes: a run input there is a ``Ref``, which refuses a truth value.
-- **C11** a graph that builds ops without writing ``START >> … >> END``.
+- **C11** a graph that builds ops without writing its edges from ``START`` to
+  where it ends: ``>> END``, a check declared ``-> Verdict``, or an op whose
+  value is the graph's output (``op["k"]`` / ``branch.join("k") >> PARENT["k"]``).
 - **C12** an environment name used by ``resources.yaml`` or read as a
   credential that ``.env.example`` does not list.
 
@@ -561,8 +564,177 @@ def _names_in(node: ast.AST) -> Set[str]:
     return out
 
 
+def _chain(node: ast.AST) -> List[ast.AST]:
+    """``a >> b >> c`` as ``[a, b, c]``."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.RShift):
+        return [*_chain(node.left), node.right]
+    return [node]
+
+
+def _root_name(node: ast.AST) -> str:
+    """The name ``x`` in ``x``, ``x["k"]``, ``x.join("k")``."""
+    while True:
+        if isinstance(node, (ast.Subscript, ast.Attribute)):
+            node = node.value
+        elif isinstance(node, ast.Call):
+            node = node.func
+        else:
+            return node.id if isinstance(node, ast.Name) else ""
+
+
+def _branch_arms(node: ast.AST) -> List[ast.AST]:
+    """The targets of an ``if_(c, a).if_(d, b).else_(e)`` chain (``[]`` if *node* is not one)."""
+    arms: List[ast.AST] = []
+    while isinstance(node, ast.Call):
+        f = node.func
+        name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+        if name in ("if_", "elif_") and len(node.args) > 1:
+            arms.append(node.args[1])
+        elif name == "else_" and node.args:
+            arms.append(node.args[0])
+        elif name != "build":
+            return []
+        if not isinstance(f, ast.Attribute):
+            break
+        node = f.value
+    return arms
+
+
+def _wired(node: ast.AST) -> Set[str]:
+    """The ops a chain element names: ``a``, ``[a, b]``, the arms of an inline ``if_``."""
+    if isinstance(node, ast.Name):
+        return {node.id}
+    parts = node.elts if isinstance(node, (ast.List, ast.Tuple)) else _branch_arms(node)
+    return set().union(*(_wired(p) for p in parts))
+
+
+_PARSED: dict = {}
+
+
+def _parse_file(path: Path):
+    """*path*'s AST, ``None`` if it cannot be read (cached by modification time)."""
+    try:
+        key = (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _PARSED:
+        try:
+            _PARSED[key] = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+            _PARSED[key] = None
+    return _PARSED[key]
+
+
+def _module_files(path: Path, module: str, level: int) -> Iterator[Path]:
+    """Where ``from <level dots><module> import …`` in *path* may be: a relative import
+    from *path*'s folder, an absolute one from *path*'s folder or any above it."""
+    parts = module.split(".") if module else []
+    if level:
+        base = path.parent
+        for _ in range(level - 1):
+            base = base.parent
+        bases = [base]
+    else:
+        bases = [path.parent, *path.parent.parents]
+    for base in bases:
+        stem = base.joinpath(*parts)
+        files = [stem / "__init__.py"]
+        if parts:
+            files.insert(0, stem.with_name(stem.name + ".py"))
+        yield from (f for f in files if f.is_file())
+
+
+def _find_def(tree: ast.Module, path: Path, name: str, depth: int = 0):
+    """The module-level ``def name`` of *tree*, or of the module it imports *name* from."""
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    if depth >= 3:
+        return None
+    for node in tree.body:
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        for alias in node.names:
+            if (alias.asname or alias.name) != name:
+                continue
+            for f in _module_files(path, node.module or "", node.level):
+                sub = _parse_file(f)
+                found = _find_def(sub, f, alias.name, depth + 1) if sub is not None else None
+                if found is not None:
+                    return found
+    return None
+
+
+def _is_ending_check(fn: ast.AST) -> bool:
+    """``@check def … -> Verdict``: the check whose no ends its graph."""
+    if "check" not in _decorator_names(fn):
+        return False
+    r = getattr(fn, "returns", None)
+    if isinstance(r, ast.Constant) and isinstance(r.value, str):
+        return "Verdict" in r.value
+    return r is not None and "Verdict" in _names_in(r)
+
+
+def _ends(fn: ast.AST, tree: ast.Module, path: Path) -> bool:
+    """Whether a graph that wires no ``END`` ends where its edges stop, as 2.0 has it
+    (the runtime ends a graph at its ops without a successor; what it gives is what
+    reaches the graph's outputs). Besides an explicit ``>> END``, it ends at:
+
+    - a last op that is a check declared ``-> Verdict``: its no ends the graph with its
+      result, and its exit feeds ``END``;
+    - a last op (a block, a subgraph, a branch) whose value is the graph's output:
+      ``op["k"] >> PARENT["k"]``, ``branch.join("k") >> PARENT["k"]``.
+
+    A graph whose edges stop at an op that is none of these gives nothing: it never ends.
+    """
+    statements = [
+        _chain(n.value)
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Expr)
+        and isinstance(n.value, ast.BinOp)
+        and isinstance(n.value.op, ast.RShift)
+    ]
+    outputs: Set[str] = set()  # ops whose value is written to the graph's outputs
+    followed: Set[str] = set()
+    last: Set[str] = set()
+    for c in statements:
+        end = c[-1]
+        if isinstance(end, ast.Subscript) and _root_name(end) == "PARENT":
+            outputs |= {_root_name(e) for e in c[:-1]} - {""}
+            continue
+        for e in c[:-1]:
+            followed |= _wired(e)
+        last |= _wired(end)
+    bound = {
+        t.id: n.value
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Assign)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+    # a branch the edges stop at ends on its arms too
+    tails, todo = set(), list(last - followed)
+    while todo:
+        t = todo.pop()
+        if t in tails:
+            continue
+        tails.add(t)
+        for arm in _branch_arms(bound.get(t)) if t in bound else ():
+            todo.extend(_wired(arm) - followed)
+    for t in tails:
+        if t in outputs:
+            return True
+        value = bound.get(t)
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+            d = _find_def(tree, path, value.func.id)
+            if d is not None and _is_ending_check(d):
+                return True
+    return False
+
+
 def _c11_explicit_edges(tree: ast.Module, path: Path) -> Iterator[Finding]:
-    """A graph that builds ops writes its edges out: ``START >> a >> END``."""
+    """A graph that builds ops writes its edges out, from ``START`` to where it ends
+    (:func:`_ends`)."""
     for fn in _graphs(tree):
         builds = any(
             isinstance(s, (ast.Assign, ast.AnnAssign))
@@ -577,14 +749,18 @@ def _c11_explicit_edges(tree: ast.Module, path: Path) -> Iterator[Finding]:
         seen: Set[str] = set()
         for c in chains:
             seen |= _names_in(c)
-        missing = [w for w in ("START", "END") if w not in seen]
+        missing = ["START"] if "START" not in seen else []
+        if "END" not in seen and not _ends(fn, tree, path):
+            missing.append("END")
         if missing:
             yield Finding(
                 "C11",
                 path,
                 fn.lineno,
                 f"@graph {fn.name} builds ops but never wires {' or '.join(missing)}: write the "
-                f"edges out, START >> … >> END",
+                f"edges out, START >> … >> END (or end at a check declared -> Verdict, or at "
+                f"an op whose value is the graph's output: op['k'] / branch.join('k') >> "
+                f"PARENT['k'])",
             )
 
 

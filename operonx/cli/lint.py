@@ -41,7 +41,7 @@ RULES = {
     "C8": "no print() outside tests and terminal tools (scripts/, bench/): LOGGER",
     "C9": "no retry loop in an op: [retry] or @op(retry=...)",
     "C10": "a graph body only wires: no Python if, try, with, await or I/O; no helpers in graph.py",
-    "C11": "a graph that builds ops writes START >> ... >> END",
+    "C11": "a graph that builds ops writes START >> ... to where it ends: END, a check -> Verdict, or an op giving the graph's output",
     "C12": "every ${NAME} in resources.yaml and every credential read is listed in .env.example",
     "C13": "another feature only through its top-level names or its graph",
     "C14": "every endpoint is a ServiceOp: no hand-written route",
