@@ -50,7 +50,7 @@ def test_its_ports_by_verb():
     assert ports == {
         "put": (["key", "data", "path", "content_type"], ["ref"], "blob", "blob", "put"),
         "get": (["key"], ["data"], "blob", "blob", "get"),
-        "list": (["prefix"], ["refs"], "blob", "blob", "list"),
+        "list": (["prefix", "delimiter"], ["refs", "prefixes"], "blob", "blob", "list"),
         "drop": (["key"], ["done"], "blob", "blob", "drop"),
     }
     put = BlobOp(resource="blob:t5b", verb="put")
@@ -102,12 +102,55 @@ async def test_put_get_list_drop_in_a_graph(hub, tmp_path):
     assert out["note"] == {"key": "2026/12/note", "size": 2, "type": "text/plain"}
     assert out["back"] == PNG
     assert out["nov"] == [
-        {"key": "2026/11/photo", "size": len(PNG), "type": "image/png"},
+        {"key": "2026/11/photo", "size": len(PNG), "type": None},  # a list opens no file
         {"key": "2026/11/scan.pdf", "size": 20, "type": "application/pdf"},
     ]
     assert (out["gone"], out["again"]) == (True, False)
     assert (hub / "2026" / "11" / "scan.pdf").read_bytes() == b"%PDF-1.4 a statement"
     assert sorted(p.name for p in hub.rglob("*") if p.is_file()) == ["photo", "scan.pdf"]
+
+
+async def test_a_list_with_a_delimiter_gives_one_folder_and_opens_no_file(hub, monkeypatch):
+    from pathlib import Path
+
+    for key in ("calls/2026/a.jsonl", "calls/2026/b.jsonl", "calls/2027/c.jsonl",
+                "calls/top.json", "calls/raw", "other/x.txt"):  # fmt: skip
+        (hub / key).parent.mkdir(parents=True, exist_ok=True)
+        (hub / key).write_bytes(PNG)
+
+    def no_open(self, *args, **kwargs):
+        raise AssertionError(f"a list opened {self}")
+
+    monkeypatch.setattr(Path, "open", no_open)
+
+    @graph
+    def g(prefix: str):
+        level = BlobOp.of(resource="blob:t5b", verb="list", prefix=prefix, delimiter="/")
+        flat = BlobOp.of(resource="blob:t5b", verb="list", prefix="calls/")
+        level["refs"] >> PARENT["refs"]
+        level["prefixes"] >> PARENT["prefixes"]
+        flat["refs"] >> PARENT["flat"]
+        flat["prefixes"] >> PARENT["flat_prefixes"]
+        START >> level >> flat >> END
+
+    out = await _run(g, prefix="calls/")
+    assert out["prefixes"] == ["calls/2026/", "calls/2027/"]
+    assert out["refs"] == [
+        {"key": "calls/raw", "size": len(PNG), "type": None},  # no extension: not opened
+        {"key": "calls/top.json", "size": len(PNG), "type": "application/json"},
+    ]
+    assert [r["key"] for r in out["flat"]] == [
+        "calls/2026/a.jsonl", "calls/2026/b.jsonl", "calls/2027/c.jsonl", "calls/raw",
+        "calls/top.json",
+    ]  # fmt: skip
+    assert out["flat_prefixes"] == []
+    out = await _run(g, prefix="calls/2026/a")  # a prefix inside a folder's names
+    assert ([r["key"] for r in out["refs"]], out["prefixes"]) == (["calls/2026/a.jsonl"], [])
+    backend = ResourceHub.instance().get("blob:t5b")
+    assert [r["key"] for r in await backend.list("other/")] == ["other/x.txt"]  # still a list
+    got = await backend.listing("calls/", ".")  # another delimiter: cut by name
+    assert got["prefixes"] == ["calls/2026/a.", "calls/2026/b.", "calls/2027/c.", "calls/top."]
+    assert [r["key"] for r in got["refs"]] == ["calls/raw"]
 
 
 def test_the_config_and_s3_not_built_yet(tmp_path):
@@ -193,7 +236,10 @@ def test_the_blob_kind_is_built_and_lists_its_class():
     (kind,) = [k for k in blocks()["kinds"] if k["name"] == "blob"]
     assert kind["status"] == "built"
     assert (kind["resource_category"], kind["verbs"]) == ("blob", ["put", "get", "list", "drop"])
-    assert [c["name"] for c in kind["classes"]] == ["operonx.providers.ops.blob.BlobOp"]
+    assert [c["name"] for c in kind["classes"]] == [
+        "operonx.providers.ops.blob.BlobOp",
+        "operonx.app.jobs.runs.RunsOp",  # a job run's own files (runs:<job>)
+    ]
     ports = kind["classes"][0]["ports"]  # by verb
     assert list(ports) == kind["verbs"]
     assert [p["name"] for p in ports["get"]["in"]] == ["key"]

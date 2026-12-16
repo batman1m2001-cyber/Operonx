@@ -430,8 +430,9 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 | For | bytes: a file, a recording, an export |
 | Verbs | `put`, `get`, `list`, `drop` |
 | Resource | `blob:<name>`; backends: **local**, **s3** |
-| In | `put`: `key`, `data` or `path`, `content_type`. `get`: `key`. `list`: `prefix` |
-| Out | `put`: `ref` (key, size, type). `get`: `data` or a stream. `list`: `refs` |
+| In | `put`: `key`, `data` or `path`, `content_type`. `get`: `key`. `list`: `prefix`, `delimiter` |
+| Out | `put`: `ref` (key, size, type). `get`: `data` or a stream. `list`: `refs`, `prefixes` (with `delimiter="/"`, one folder: the folders below it are `prefixes`; no file is opened, so a ref's `type` is by its key's name) |
+| A run's files | `runs:<job>` (`RunsOp`) has `put`, `get`, `list` too, in the folder of the job run an item runs in (`<record>/<job>/<run>/files/`); outside one, `get`/`list` read the job's last run, or `run_id=` |
 | Fails | `not_found`, `denied`, `transport`, `timeout` |
 | From 1.57 | `LocalMediaStore`, `kb_blob`; otherwise `open()` in ops |
 

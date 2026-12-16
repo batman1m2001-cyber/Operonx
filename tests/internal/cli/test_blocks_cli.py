@@ -89,11 +89,16 @@ def test_a_class_has_its_static_ports_and_an_instance_has_at_least_those(data):
                 assert c["ports"] is None
                 continue
             by_verb.append(cls.__name__)
+            if len(c["verbs"]) == 1:  # the kind gives it one verb: that verb's ports
+                assert c["ports"] == ports_of(cls, c["verbs"]) and list(c["ports"]) == ["in", "out"]
+                _same(per_verb[0], _instance(cls, c["verbs"][0]), c["name"])
+                continue
             assert list(c["ports"]) == c["verbs"]
             for verb, ports in zip(c["verbs"], per_verb):
                 _same(ports, _instance(cls, verb), (c["name"], verb))
-    assert len(flat) == 14, flat  # the provider ops, HttpOp, RunsOp, ..., InterruptOp
-    assert sorted(by_verb) == ["BlobOp", "CacheOp", "QueueOp", "SpeechOp"]
+    assert len(flat) == 13, flat  # the provider ops, HttpOp, ..., InterruptOp
+    # RunsOp twice: a job's record (store: read), and a run's files (blob: put, get, list)
+    assert sorted(by_verb) == ["BlobOp", "CacheOp", "QueueOp", "RunsOp", "RunsOp", "SpeechOp"]
 
 
 def test_a_class_with_verbs_answers_per_verb_and_none_without_one():

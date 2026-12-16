@@ -1,4 +1,5 @@
-"""RunsOp — read a job's record (``runs:<job>``, the read side; ``V2_SYSTEM_PLAN.md`` §6 row 5).
+"""RunsOp — read a job's record, and keep files beside it (``runs:<job>``; ``V2_SYSTEM_PLAN.md``
+§6 row 5, §13.2 E).
 
 A step that reads the step before it (a report reading the score run's record) says so with a
 block, so the thread is in the picture::
@@ -13,15 +14,28 @@ only the job; outside a project it is declared in ``resources.yaml`` (``dir:``),
 (:mod:`operonx.app.jobs.record`) and gives the :class:`~operonx.app.jobs.record.JobRun`: the run
 named by ``run_id``, else the job's last run.
 
-=================================  ===========
-in                                 out
-=================================  ===========
-``record_dir``, ``run_id``         ``run``
-=================================  ===========
+Files a run keeps beside its record (a call's trace, an export) are its own: the verbs ``put``,
+``get`` and ``list`` keep and read bytes by key under ``<folder>/<job>/<run id>/files/``, as a
+``blob`` does (kind ``blob`` then; ``read`` is kind ``store``)::
 
-No run of the job yet is not a failure: ``run`` is ``None``, as ``last_run`` gives. A run named
-and not there, or a job whose folder is not known, fails with ``not_found``; a record that cannot
-be read, with ``transport``. A read is idempotent; it is not retried unless asked (``retry=``).
+    RunsOp.of(resource="runs:score", verb="put", key=f"{name}.json", data=trace)   # in an item
+    kept = RunsOp.of(resource="runs:score", verb="list", prefix="calls/", delimiter="/")
+
+==========  =================================================  =======================
+verb        in (and ``record_dir``, ``run_id``)                out
+==========  =================================================  =======================
+``read``                                                       ``run``
+``put``     ``key``, ``data`` or ``path``, ``content_type``    ``ref``
+``get``     ``key``                                            ``data``
+``list``    ``prefix``, ``delimiter``                          ``refs``, ``prefixes``
+==========  =================================================  =======================
+
+Which run: ``run_id`` when given; else, in a run of that job's item (or its ``reduce``), that job
+run; else (not for ``put``) the job's last run. No run of the job yet is not a failure for
+``read``: ``run`` is ``None``, as ``last_run`` gives. A run named and not there, a job whose folder
+is not known, a ``put`` with no run to keep it in, or a ``get`` of a key that is not there fails
+with ``not_found``; a record that cannot be read, with ``transport``. A read is idempotent; it is
+not retried unless asked (``retry=``); a ``put`` is never memoised.
 """
 
 from __future__ import annotations
@@ -41,6 +55,10 @@ __all__ = ["RunsOp"]
 
 #: The resource category of a job's record.
 PREFIX = "runs:"
+#: What a ``runs:`` block does: read the record, or keep and read the run's files.
+VERBS = ("read", "put", "get", "list")
+#: The folder of a run's own files, inside the run's folder.
+FILES = "files"
 
 
 def register_records(jobs: Any) -> None:
@@ -61,7 +79,8 @@ def register_records(jobs: Any) -> None:
 
 
 class RunsOp(BaseOp):
-    """One ``read`` of a job's record (kind ``store``, verb ``read``)."""
+    """One ``read`` of a job's record (kind ``store``), or one ``put``, ``get`` or ``list`` of
+    the files a run keeps beside it (kind ``blob``)."""
 
     __slots__ = ["resource", "job", "verb"]
 
@@ -71,6 +90,7 @@ class RunsOp(BaseOp):
     def __init__(
         self,
         resource: str,
+        verb: str = "read",
         inputs: Dict[str, Any] = None,
         outputs: Dict[str, Any] = None,
         **kwargs: Any,
@@ -79,6 +99,7 @@ class RunsOp(BaseOp):
 
         Args:
             resource: ``"runs:<job>"``; a bare name is the job's (``"score"`` is ``runs:score``).
+            verb: ``read`` (the record), ``put``, ``get`` or ``list`` (the run's files).
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp (``retry=``, ``timeout=``...).
@@ -86,36 +107,57 @@ class RunsOp(BaseOp):
         name = resource.removeprefix(PREFIX) if isinstance(resource, str) else ""
         if not name or ":" in name:
             raise ValueError(f"RunsOp: resource is 'runs:<job>', got {resource!r}")
+        if verb not in VERBS:
+            raise ValueError(f"RunsOp: verb is one of {', '.join(VERBS)}, got {verb!r}")
+        if verb == "put" and kwargs.get("cache"):
+            raise ValueError("RunsOp put: a write is never memoised; cache= is for a read")
         super().__init__(**kwargs)
         self.job = resource.removeprefix(PREFIX)
         self.resource = PREFIX + self.job
-        self.verb = "read"
-        ports = self.static_ports()
+        self.verb = verb
+        if verb != "read":
+            self.kind = "blob"  # bytes kept by key, in the run's folder
+        ports = self.static_ports(verb)
         self.inputs = self._merge_params(ports["in"], inputs)
         self.outputs = self._merge_params(ports["out"], outputs)
-        self._set_core(self._read)
+        self._set_core(getattr(self, f"_{verb}"))
 
     @classmethod
     def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
-        return {
-            "in": {
-                "record_dir": Param(
-                    type=str,
-                    default=None,
-                    description="The folder the job keeps its records in; the resource's when absent",
+        """The ports of *verb*; ``None`` without one (they differ by verb)."""
+        if verb is None:
+            return None
+        files = verb != "read"
+        where = {
+            "record_dir": Param(
+                type=str,
+                default=None,
+                description="The folder the job keeps its records in; the resource's when absent",
+            ),
+            "run_id": Param(
+                type=str,
+                default=None,
+                description=(
+                    "The run; else the job run it runs in, else the job's last"
+                    if files
+                    else "The run; the job's last when absent"
                 ),
-                "run_id": Param(
-                    type=str,
-                    default=None,
-                    description="The run to read; the job's last run when absent",
-                ),
-            },
-            "out": {
-                "run": Param(
-                    type=JobRun, description="The job's run as recorded; None when it has none yet"
-                )
-            },
+            ),
         }
+        if not files:
+            return {
+                "in": where,
+                "out": {
+                    "run": Param(
+                        type=JobRun,
+                        description="The job's run as recorded; None when it has none yet",
+                    )
+                },
+            }
+        from operonx.providers.ops.blob import BlobOp
+
+        ports = BlobOp.static_ports(verb)
+        return {"in": {**ports["in"], **where}, "out": ports["out"]}
 
     async def _read(
         self, record_dir: Optional[str] = None, run_id: Optional[str] = None
@@ -136,6 +178,64 @@ class RunsOp(BaseOp):
             )
         return Path(hub.get(self.resource))
 
+    # -- the run's files ---------------------------------------------------
+
+    def _files(self, record_dir: Optional[str], run_id: Optional[str]) -> Any:
+        """The run's files, as a local blob below ``<folder>/<job>/<run>/files/``."""
+        from operonx.providers.blob.config import BlobConfig
+        from operonx.providers.blob.local import LocalBlob
+
+        from .record import runs_of
+        from .runner import RUN
+
+        here = RUN.get()
+        here = here[1] if here and here[0] == self.job else None  # this job's run, in an item
+        if here is not None and not record_dir and not run_id:
+            return LocalBlob(BlobConfig(root=str(here / FILES)))
+        folder = Path(record_dir) if record_dir else self._folder()
+        run_id = run_id or (here.name if here is not None else None)
+        if not run_id and self.verb != "put":
+            runs = runs_of(folder, self.job)
+            run_id = runs[-1].name if runs else None
+        if not run_id:
+            raise FileNotFoundError(
+                f"{self.resource}: no run to keep {self.verb!r} files in: a put runs in an item "
+                f"of job {self.job!r}, or names its run_id"
+            )
+        path = folder / self.job / run_id
+        if not (path / "run.json").is_file():
+            raise FileNotFoundError(f"{self.resource}: no run {run_id!r} under {folder}")
+        return LocalBlob(BlobConfig(root=str(path / FILES)))
+
+    async def _put(
+        self,
+        key: str,
+        data: Any = None,
+        path: Optional[str] = None,
+        content_type: Optional[str] = None,
+        record_dir: Optional[str] = None,
+        run_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        files = await asyncio.to_thread(self._files, record_dir, run_id)
+        raw = data.encode("utf-8") if isinstance(data, str) else data
+        return {"ref": await files.put(key, raw, path, content_type)}
+
+    async def _get(
+        self, key: str, record_dir: Optional[str] = None, run_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        files = await asyncio.to_thread(self._files, record_dir, run_id)
+        return {"data": await files.get(key)}
+
+    async def _list(
+        self,
+        prefix: str = "",
+        delimiter: Optional[str] = None,
+        record_dir: Optional[str] = None,
+        run_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        files = await asyncio.to_thread(self._files, record_dir, run_id)
+        return await files.listing(prefix or "", delimiter or None)
+
     def _load(self, folder: Path, run_id: Optional[str]) -> Optional[JobRun]:
         if not run_id:
             return last_run(folder, self.job)
@@ -145,15 +245,16 @@ class RunsOp(BaseOp):
         return JobRun.load(path)
 
     @shorthand
-    def of(cls, resource: str, **kwargs) -> "RunsOp":
+    def of(cls, resource: str, verb: str = "read", **kwargs) -> "RunsOp":
         """Create a RunsOp with flat kwargs.
 
         Example::
 
             scored = RunsOp.of(resource="runs:score")
+            kept = RunsOp.of(resource="runs:score", verb="put", key="a.json", data=text)
         """
         input_mappings, init_kwargs = split_shorthand_kwargs(kwargs)
-        return cls(resource=resource, inputs=input_mappings or None, **init_kwargs)
+        return cls(resource=resource, verb=verb, inputs=input_mappings or None, **init_kwargs)
 
     @property
     def specific_metadata(self) -> Dict[str, Any]:

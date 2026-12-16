@@ -23,7 +23,7 @@ import uuid
 from contextvars import ContextVar
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 from operonx.app.doors import plain as _plain
 from operonx.app.serve.protocol import RunRequest
@@ -62,6 +62,10 @@ _RETRIABLE = (ITEM_FAILED, ITEM_TIMEOUT)
 #: a schedule's ``{"by": "schedule", "slot": ..., "at": ...}``. Kept in the
 #: run's record (``run.json`` ``trigger``), and passed to its steps.
 TRIGGER: ContextVar[Optional[Dict[str, Any]]] = ContextVar("operonx_job_trigger", default=None)
+
+#: The job run its items (and ``reduce``) run in: the job's name and the run's folder, where a
+#: ``runs:<job>`` ``put`` keeps its files.
+RUN: ContextVar[Optional[Tuple[str, Path]]] = ContextVar("operonx_job_run", default=None)
 
 
 def _run_meta(job: "Job") -> Dict[str, Any]:
@@ -323,6 +327,14 @@ async def _reduce(job: "Job", run_id: str, results: Dict[str, Any]) -> Any:
 
 async def run_job(job: "Job", *, resume: bool = False) -> JobRun:
     """Run *job* once, one run per item (then ``reduce``), and return its record."""
+    token = RUN.set(RUN.get())  # the run sets its own; the caller's comes back after it
+    try:
+        return await _run_job(job, resume)
+    finally:
+        RUN.reset(token)
+
+
+async def _run_job(job: "Job", resume: bool) -> JobRun:
     engine = job.engine()
     if job.reduce is not None:
         job.reducer()  # a reduce graph that cannot compile fails before any item
@@ -351,6 +363,7 @@ async def run_job(job: "Job", *, resume: bool = False) -> JobRun:
         resume_from=previous.run_id if previous else None,
         keep_results=job.keep_results,
     )
+    RUN.set((job.name, record.path))
     # A resumed run starts with the results its predecessor kept for the keys
     # it skips, so this run's results.jsonl — and `reduce` — has all of them.
     if previous is not None and job.keep_results:

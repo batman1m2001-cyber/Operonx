@@ -29,28 +29,20 @@ from operonx.providers.ops.blob import BlobOp
 @graph
 def keep(name, photo):
     kept = BlobOp.of(resource="blob:proofs", verb="put", key=name, data=photo)
-    START >> kept >> END  # ref: {key, size, type}
-
-
-@graph
-def read(name):
     got = BlobOp.of(resource="blob:proofs", verb="get", key=name)
-    START >> got >> END
+    START >> kept >> got >> END  # ref: key, size, type
 
 
 bootstrap()
-asyncio.run(
-    ExecOp(keep, params={"name": None, "photo": None}).run(
-        inputs={"name": "a.png", "photo": b"\x89PNG"}
-    )
-)
-out = asyncio.run(ExecOp(read, params={"name": None}).run(inputs={"name": "a.png"}))
-assert out["data"] == b"\x89PNG"
+g = ExecOp(keep, params={"name": None, "photo": None})
+out = asyncio.run(g.run(inputs={"name": "a.png", "photo": b"x"}))
+assert out["data"] == b"x"
 ```
 
 ## Pitfalls
-- `get` of a key that is not there fails with `not_found`.
-- A key outside the root fails with `denied`.
+- `get` of a missing key fails with `not_found`; a key outside the root: `denied`.
 - `put` takes `data` (bytes) or `path` (a file), not both.
+- `list` with `delimiter="/"` lists one folder (`prefixes` below), opening no file.
+- `runs:<job>` keeps files in the job run an item runs in.
 
 <!-- neighbours: store, fetch -->

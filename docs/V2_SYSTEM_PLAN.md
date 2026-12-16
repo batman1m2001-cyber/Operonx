@@ -1214,6 +1214,21 @@ where the code decided what the item did not say:
   failure type `internal`. Cost: none on dispatch; one pass over the run's error records at its end,
   on the served path only.
 
+- *E, built.* `providers/blob/local.py`, `providers/ops/blob.py`, `app/jobs/runs.py`,
+  `app/jobs/runner.py`; `test_blob_op.py`, `test_runs_op.py`. `list` takes `delimiter` and gives
+  `refs` and `prefixes`, as S3's list does; `"/"` reads one folder with `os.scandir` and nothing
+  below it. No list opens a file: a ref's `type` is by its key's name (`None` without an
+  extension), and `get` still answers the bytes. The local backend's own `list(prefix)` keeps its
+  shape (the call bot calls it directly); `listing(prefix, delimiter)` is the new call. `RunsOp`
+  takes `verb=` (`read`, as before; `put`, `get`, `list` the run's files, kind `blob`, in
+  `<record>/<job>/<run>/files/`, beside `run.json`). In an item (or `reduce`) of that job they
+  use the job run it runs in (a context variable the job runner sets, `runner.RUN`); outside one
+  `get` and `list` read the job's last run unless given `run_id=`, and a `put` with no run fails
+  with `not_found`. A class whose ports differ by verb answers `static_ports()` with `None`, so
+  `RunsOp` is drawn verb by verb; a kind that gives a class one verb shows that verb's ports, and
+  a card shows a class whose verbs are another's plus the same inputs as `BlobOp's put, get, list
+  + in record_dir, run_id`. Cost: none outside a job; one context variable set per job run.
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).

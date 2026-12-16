@@ -13,11 +13,13 @@ verb       in                                           out
 =========  ===========================================  =========
 ``put``    ``key``, ``data`` or ``path``, ``content_type``  ``ref``
 ``get``    ``key``                                      ``data``
-``list``   ``prefix``                                   ``refs``
+``list``   ``prefix``, ``delimiter``                    ``refs``, ``prefixes``
 ``drop``   ``key``                                      ``done``
 =========  ===========================================  =========
 
-A ref is ``{"key", "size", "type"}``. Fails with ``not_found`` (``get`` of a key that is not
+A ref is ``{"key", "size", "type"}``; a list opens no file, so its refs' ``type`` is the key's
+extension's (``None`` without one). With ``delimiter="/"`` a list reads one folder: the keys
+below a deeper ``/`` are not listed, each folder is one of ``prefixes`` (``"2026/11/"``). Fails with ``not_found`` (``get`` of a key that is not
 there), ``denied`` (a key outside the resource, a file the process may not touch),
 ``transport`` and ``timeout``. No default retry; a ``put`` or a ``drop`` is never memoised.
 """
@@ -86,14 +88,26 @@ class BlobOp(BaseOp):
         if verb == "list":
             return {
                 "in": {
-                    "prefix": Param(type=str, default="", description="Only the keys that start so")
+                    "prefix": Param(
+                        type=str, default="", description="Only the keys that start so"
+                    ),
+                    "delimiter": Param(
+                        type=str,
+                        default=None,
+                        description="With '/': one folder; deeper keys are its prefixes",
+                    ),
                 },
                 "out": {
                     "refs": Param(
                         type=list,
                         required=True,
-                        description="Each blob's key, size and type, by key",
-                    )
+                        description="Each blob's key, size and type (by name), by key",
+                    ),
+                    "prefixes": Param(
+                        type=list,
+                        default=None,
+                        description="With a delimiter: each folder below the prefix, by key",
+                    ),
                 },
             }
         return {
@@ -171,9 +185,9 @@ class BlobOp(BaseOp):
         self._ensure_initialized()
         return {"data": await self.backend.get(key)}
 
-    async def _list(self, prefix: str = "") -> Dict[str, Any]:
+    async def _list(self, prefix: str = "", delimiter: Optional[str] = None) -> Dict[str, Any]:
         self._ensure_initialized()
-        return {"refs": await self.backend.list(prefix or "")}
+        return await self.backend.listing(prefix or "", delimiter or None)
 
     async def _drop(self, key: str) -> Dict[str, Any]:
         self._ensure_initialized()

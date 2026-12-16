@@ -21,7 +21,7 @@ from __future__ import annotations
 import difflib
 import re
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 __all__ = [
     "GROUPS",
@@ -95,6 +95,25 @@ def _ports_text(ports: Dict[str, Dict[str, object]]) -> str:
     return f"in {ins} | out {_port_names(ports['out'], False) or '-'}"
 
 
+def _beside(ports: Dict[str, Dict], shown: Dict[str, Dict[str, Dict]]) -> Optional[str]:
+    """```X`'s put, get + in a, b``: when another class of the kind, shown verb by verb, has
+    these ports for each verb but the same added inputs (``runs:<job>``'s files are a blob's)."""
+    for name, other in shown.items():
+        if not set(ports) <= set(other):
+            continue
+        added = set()
+        for verb, p in ports.items():
+            base = other[verb]
+            if list(p["out"]) != list(base["out"]) or not set(base["in"]) <= set(p["in"]):
+                break
+            added.add(tuple(n for n in p["in"] if n not in base["in"]))
+        else:
+            if len(added) == 1 and next(iter(added)):
+                extra = ", ".join(next(iter(added)))
+                return f"`{name.rpartition('.')[2]}`'s {', '.join(ports)} + in {extra}"
+    return None
+
+
 def _class_lines(kind: object) -> List[str]:
     from operonx.cli.blocks import class_ports
     from operonx.core.kinds import resolve_class
@@ -102,6 +121,7 @@ def _class_lines(kind: object) -> List[str]:
     lines: List[str] = []
     missing: List[str] = []  # shown only when no class of the kind is installed
     per_block: List[str] = []
+    by_verb: Dict[str, Dict[str, Dict]] = {}  # the classes shown verb by verb
     for kc in kind.classes:
         if kc.hidden or kc.name.rpartition(".")[2] == "FuncOp":
             continue  # hidden parts of a block, and the decorator-made ones
@@ -117,7 +137,10 @@ def _class_lines(kind: object) -> List[str]:
             per_block.append(f"`{kc.name}`")
         elif "in" in ports:
             lines.append(f"- `{kc.name}`: {_ports_text(ports)}")
+        elif _beside(ports, by_verb):
+            lines.append(f"- `{kc.name}`: {_beside(ports, by_verb)}")
         else:
+            by_verb[kc.name] = ports
             lines.append(f"- `{kc.name}`, by verb:")
             lines += [f"  - {v}: {_ports_text(p)}" for v, p in ports.items()]
     if per_block and not lines:  # shown only when no class of the kind has fixed ports

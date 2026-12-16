@@ -230,7 +230,13 @@ KINDS: Tuple[Kind, ...] = (
         ("put", "get", "list", "drop"),
         "Bytes: a file, a recording, an export.",
         resource_category="blob",
-        classes=(KindClass(f"{_PROV}.blob.BlobOp"),),
+        classes=(
+            KindClass(f"{_PROV}.blob.BlobOp"),
+            # the files a job run keeps beside its record, `runs:<job>` (V2_SYSTEM_PLAN §13.2 E)
+            KindClass(
+                "operonx.app.jobs.runs.RunsOp", verbs=("put", "get", "list"), category="runs"
+            ),
+        ),
     ),
     Kind(
         "queue",

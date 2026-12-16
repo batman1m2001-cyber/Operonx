@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from operonx import END, START, ExecOp, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.app import JobOp
 from operonx.app.jobs import JobRun, RunsOp, last_run
 from operonx.cli.blocks import blocks
@@ -99,6 +99,61 @@ async def test_each_failure_type(tmp_path, monkeypatch):
     monkeypatch.setattr(JobRun, "load", unreadable)
     out = await _run(read_score, errors="record", record_dir=str(record), run_id=None)
     assert [e["failed"] for e in out["$errors"].values()] == ["transport"]
+
+
+# ─── a run's own files: put in an item, read by the next step ───────────
+
+
+async def test_an_item_puts_files_in_its_job_run_and_a_later_step_reads_them(tmp_path):
+    from operonx.core.ops import GraphOp
+
+    with GraphOp(name="g"):
+        put = RunsOp.of(resource="runs:x", verb="put", key="k", data=b"")
+        listed = RunsOp.of(resource="runs:x", verb="list")
+    assert (put.kind, put.verb, list(put.outputs)) == ("blob", "put", ["ref"])
+    assert list(put.inputs) == ["key", "data", "path", "content_type", "record_dir", "run_id"]
+    assert (listed.kind, list(listed.outputs)) == ("blob", ["refs", "prefixes"])
+
+    @op
+    def name_of(n: int) -> dict:
+        return {"key": f"calls/{n}.json", "text": f'{{"n": {n}}}'}
+
+    @graph
+    def keep(n: int):
+        k = name_of(n=n)
+        kept = RunsOp.of(resource="runs:t5e_keep", verb="put", key=k["key"], data=k["text"])
+        START >> k >> kept >> END
+
+    record = tmp_path / "rec"
+    job = JobOp("t5e_keep", graph=keep, items=[{"n": 1}, {"n": 2}], key="n")
+    run = await job.run(record_dir=record)
+    assert run.status == "ok", run.items
+    files = record / "t5e_keep" / run.run_id / "files" / "calls"
+    assert sorted(p.name for p in files.iterdir()) == ["1.json", "2.json"]
+    assert (record / "t5e_keep" / run.run_id / "run.json").is_file()  # the record untouched
+
+    @graph
+    def later(record_dir: str):
+        listed = RunsOp.of(resource="runs:t5e_keep", verb="list", record_dir=record_dir,
+                           prefix="calls/")  # fmt: skip
+        got = RunsOp.of(resource="runs:t5e_keep", verb="get", record_dir=record_dir,
+                        key="calls/2.json")  # fmt: skip
+        listed["refs"] >> PARENT["refs"]
+        got["data"] >> PARENT["data"]
+        START >> listed >> got >> END
+
+    out = await _run(later, record_dir=str(record))  # not in the job: its last run
+    assert [r["key"] for r in out["refs"]] == ["calls/1.json", "calls/2.json"]
+    assert out["data"] == b'{"n": 2}'
+
+    @graph
+    def stray(record_dir: str):
+        p = RunsOp.of(resource="runs:t5e_keep", verb="put", record_dir=record_dir, key="x",
+                      data=b"x")  # fmt: skip
+        START >> p >> END
+
+    out = await _run(stray, errors="record", record_dir=str(record))  # no run to put in
+    assert [e["failed"] for e in out["$errors"].values()] == ["not_found"]
 
 
 # ─── runs:<job> is a resource: the folder comes from the hub ───────────

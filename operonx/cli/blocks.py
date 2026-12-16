@@ -46,7 +46,8 @@ def _port_list(params: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def class_ports(cls: Optional[type], verbs: Sequence[str] = ()) -> Optional[Dict[str, Any]]:
     """A class's ports: ``{"in": ..., "out": ...}``, or one such for each of *verbs*
-    when they are its verb's; ``None`` when they are set per instance."""
+    when they are its verb's (the one verb's own when the kind gives it one); ``None`` when
+    they are set per instance."""
     static = getattr(cls, "static_ports", None)
     if static is None:
         return None
@@ -55,7 +56,7 @@ def class_ports(cls: Optional[type], verbs: Sequence[str] = ()) -> Optional[Dict
         return ports
     by_verb = {verb: static(verb) for verb in verbs}
     if by_verb and all(p is not None for p in by_verb.values()):
-        return by_verb
+        return by_verb if len(by_verb) > 1 else next(iter(by_verb.values()))  # one verb: its ports
     return None
 
 
