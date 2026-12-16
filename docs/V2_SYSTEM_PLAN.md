@@ -1099,3 +1099,170 @@ either. The last row is not valid by the bench's own rule (the client sent up to
 limit is 50). Open: a second pass at 100 in reverse order, with the client on more cores, before
 the scheduler half of §10.1 is judged. The October reference (100 calls, 482 placed) was
 0.92 / 1.18 / 1.44 s.
+
+## 13. The projects' flows on the 2.0 components (step 9c)
+
+Step 9 made the three projects run on 2.0 and moved their I/O edges (stores, speech, http). Inside
+the graphs they are still 1.x: almost every node is a generic transform, and the work a flow does
+is hidden in them. This section is the target architecture, from three read-only surveys of the IR.
+
+### 13.1 The rule for a block (the owner's: "do not split ops arbitrarily")
+
+1. A block exists because it is one distinct thing among the kinds: a decision, a check, a call to
+   an outside system, a store operation, a pure computation.
+2. An op is split only where it mixes kinds, or where a part needs its own error edge, retry or
+   timeout. A split that only adds a node is refused (`gate_digit_count`, `TTSOp`, the call bot's
+   per-packet pair stay whole).
+3. Plumbing is merged into its neighbour or dropped: pass-through, format-only, flag-then-branch,
+   exit and failure-value ops.
+4. A library block replaces custom code that does the same thing.
+5. Every node ends with a specific kind. Lint B2, B4, B6, B7 are where to look, not the goal.
+6. Nothing outside changes: routes, shapes, `agent_type`, keys, files, prompts, model calls.
+
+One target shape per repeated pattern, the same in all three projects:
+
+| Today | Target |
+|---|---|
+| a branch to a constant exit; a flag transform then a branch | a `@check` whose `Verdict` carries the result |
+| an llm with parse / retry / failed-value glue | one input builder, the llm, one post-processor; the failure by `on_error` to the block that uses the result |
+| a switch read from config at run time | a build parameter; a resource choice typed `Literal[...]` |
+| a transform that reads or writes a store, a file, a record | the store / blob / runs block, then a pure transform |
+| a transform that reads the clock, a uuid, a random number | `now` and `seed` given by the run (13.2 A) |
+| one graph routing on `action` | one graph per route; a branch stays only where the data chooses |
+| a Python `if` in a graph body | a build parameter |
+
+### 13.2 What the library gains first (wave L, before any project)
+
+Each is a gap all the surveys or one of them proved in the code; each gets tests in the library.
+
+- **A. `now` and `seed` from the run.** The contract promises them and nothing is built. A block
+  parameter named `now` or `seed` is filled by the run, once per run, and recorded in the trace, so
+  a replay gives the same values. A block that needs the live clock (VAD lag, an interrupt) is not
+  a transform: it is the session, speech or reply block it already belongs to.
+- **B. Build parameters reach an entry.** `ServiceOp` / `JobOp` pass build parameters to their
+  graph; lint C10 accepts an `if` on a build parameter, as B6 already does.
+- **C. A check and a normal result in one graph.** A graph that holds ending checks may also give
+  `result` from its normal path; when a check ended the graph its result wins; only `decided` stays
+  reserved (`core/ops/transform/check.py:227-234`).
+- **D. A store node's outputs and a handled failure's status.** A store operation that returns a
+  dict gives named outputs, as a transform does (today one `value`,
+  `providers/ops/store.py:128-144`). A run that ends in a handler answers that failure's HTTP
+  status (`app/serve/runner.py:517`), so a `BadRequest` raised in an operation is still a 400.
+- **E. Lists.** `blob` list takes a `delimiter` and returns `refs` and `prefixes` without reading
+  file heads. `runs:<job>` gains `put`, `get`, `list` under the run's folder.
+- **F. Wiring.** A reference inside a list or dict literal is wired; `embed` takes one `text` and
+  gives one `embedding`.
+- **G. Small ones.** kserve: a badly shaped embedding gives `None` and a warning, the transcript is
+  kept. `@trigger(verb="schedule")`. Lint B10 stops flagging every per-segment node behind a
+  transient reply. `@operon(uses=[...])` for middleware and an `asgi` app. Lint B2 accepts a read
+  of a resource category declared static (`agent:` definitions), and sees file reads in helpers.
+- **Verified, not built, by tests added in this wave:** one op as both the normal successor and the
+  `on_error` handler of a block; one handler on several blocks; several nodes wired to `END`; a
+  block after `END` finishing before the run ends; a map node stubbed in a replay.
+
+Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
+`memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
+(Binance, the price feeds); a stream input port for the bot's audio (bench first).
+
+### 13.3 qc-snatcher (229 nodes in the product tree: 118 transforms, 0 checks)
+
+Main flows: `score_call`, `score_cases`, `sentiment_agent` with l1 to l4, `retrieve_corpus`, the six
+small cases, ingest, preflight, reports. Left alone: the 33 workbench graphs (a dev tool, one route
+per graph already) and `create_schema`.
+
+| Flow | Nodes | Target |
+|---|---|---|
+| card_number | 8 → 6 | `card_read_suspected`:check → format → verify:llm → gated → mapping |
+| phone_source | 9 → 5 | `phone_source_in_scope`:check → format → verify:llm → mapping |
+| sentiment_customer | 6 → 5 | fmt → `customer_speaks`:check → verify:llm → mapping |
+| disclosure | 15 → 11 | three llm steps, each behind its check (`not_owner_phone`, `was_disclosed`, `identity_unverified`) |
+| hangup | 24 → 17 | flags → `hangup_in_scope`:check → silent or intentional, each llm behind its check |
+| raba | 56 → 47 | `raba_in_scope`:check → first or third party; three detectors → decision → `raba_violated`:check → response |
+| sentiment_agent root | 5 plumbing → 2 | l1 → branch join → l2 → branch join → l3, l4; no `is_decided` / `pick_decided` |
+| l1 | 21 → 14 | checks in order: in scope, agent speaks, prefilter kept, not bot, not a kid |
+| l2 | 23 → 28 | the searches hidden in `turn_neighbours_fn` become `map_` over a pair of `corpus_side` graphs |
+| l3 | 29 → 24 | route check, then the ASR path or retrieval → decider (llm, or jev by build parameter) |
+| l4 | 31 → 26 | `soften_failed` and `jev_failed` go: the handler takes the failure itself |
+| retrieve_corpus | 17 → 13 | embed (one text) → two `corpus_side` → `pools_found`:check |
+| score_call | 3 → 3 (+1) | `call` made pure (the item carries the parsed file); traces by a blob put after `END` |
+
+All exits use one plain function `exit_result(...)` (the body of `exit_fn`), so every exit dict is
+byte-identical. The six sentiment_agent switches, the enabled cases and `include_traces` are build
+parameters read once from `models.yaml`. Expected: 187 nodes (transform 62, llm 37, check 29,
+graph 29, branch 12, search 6, fetch 6, embed 3, decide 2, map 1); B6 17 → 0.
+
+Order, one commit per step, the 90-call snapshot the proof of each: (0) the snapshot also hashes
+each model node's rendered prompt; (1) build parameters; (2) the six cases, one commit each;
+(3) sentiment_agent root and layers; (4) retrieval and the second-look map; (5) score_call. Model
+node names stay, because the replay is keyed by them. Reports (E), prefilter (ONNX `decide`),
+ingest and preflight are a second wave.
+
+### 13.4 mr-finance (71 nodes: 47 transforms, 12 branches, 0 store nodes)
+
+Every store thread today comes from a call hidden in a transform; `value.load()` is four
+transactions per view. Target: one read per view, then a pure transform; one write per change,
+carrying its own guards; one graph per route.
+
+- **Ledger** (today one six-arm branch): `show_book_flow` (`ledger_rows`:read → `book`),
+  `show_proof_flow` (`proofs_of`:read → blob get → `proof`), `remove_flow`, `setup_flow`,
+  `check_flow` (`review`:read), `apply_flow` (`apply_changes`:write, which reviews on the write
+  handle, so check and write are one transaction).
+- **Views**: `book_rows`:read [LEDGER, PRICES] → its transform, for overview, holdings, returns,
+  lots; `flow_rows`; `allocation_rows` [+TARGETS]; `goal_rows` [+GOALS]; `put_targets`, `save`,
+  `drop` as writes.
+- **Ong, `answer_flow`** (9 → 13): `ong_context`:read [LEDGER, PRICES, MEMORY] → `ask` (renders
+  the prompt only) → `model`:llm → `look_up`:read → branch `again`:llm → `settle_answer`:read →
+  branch on a picture → blob puts → `keep_answer`:write [EXCHANGES, MEMORY]. `model`, `again` and
+  `settle_answer` fail to `keep_failure`:write, then a check that raises the 400. Both
+  `unanswered` and `told_again` go. `answer_stream_flow` has the same blocks, 8 replies → 6.
+- **Inbox, import, memory, turns, feedback, words, set price**: one read or one write each, a blob
+  block where a file is kept.
+- **Left alone this pass**: `sync_binance_flow` and the price fetches (they need `auth` and `http`
+  over a list); the memory store stays a `Store` until the `memory` composite can take it.
+- Sign-in and the `Gate` middleware stay outside graphs and declare `uses=` (G).
+
+Expected after: about 34 graphs and 82 nodes (store 39, transform 18, blob 7, branch 6, reply 6,
+llm 4, map 1, check 1); B4 6 → 0; B2 11 → 3. More nodes than today, because 39 store calls that
+were invisible are now blocks. Order: views; ledger; the small routes; Ong last. Proof of each: the
+suite (240 passed, the one old failure), and no store loses a reader or writer in `operonx extract`.
+
+### 13.5 The call bot (50 nodes in the call pipeline: 29 transforms)
+
+**First, a defect of the move.** On 2.0 an llm reply that cannot be parsed raises after its retry;
+`llm_classify` has no handler, so the turn stops and the caller hears nothing. On 1.56 it fell to
+"fallback". `llm_classify.on_error(intent)`, with `merge_intent` taking `failed`. Fixed before
+anything else, with a test.
+
+**The audio path does not change.** Per packet there are two blocks today (`audio_in`, a transient
+trigger, and `detect_speech`) and two in the target, same code and flags; `detect_speech` is only
+declared as speech / vad. What shrinks is the work per speech segment and per turn:
+
+| Rate | Today | Target |
+|---|---|---|
+| per packet (50/s) | 2 | 2 |
+| per speech segment | about 12 | 5: `stt`, `noise_filter`, `claim_turn`, `needs_turn` + join |
+| per turn | `agent_turn` (10), `commit_turn`, `choose_reply`, `final`, `synthesize` | `agent_turn` (7), `start_turn`, `final`, `synthesize` |
+| per TTS frame | 3 | 2: `play` (with `terminal_events` merged in), `has_record` |
+
+- `CALL = Session("call", fields=...)` replaces the per-call `SCRATCH` keys; `claim_turn`,
+  `start_turn` and `final` are its operations. `claim_turn` merges `pick_transcript`,
+  `decide_interrupt` and the fan-in of `merge_frames`.
+- `stt` is the library's `SpeechOp` on `speech:stt`; `STTOp`, the `transcribe` subgraph,
+  `prepare_stt_input` and `heard` go. The project scales PCM by 32767 and the library by 32768:
+  float samples are passed, so the request stays the same.
+- `TTSOp` stays one project block: splitting it per sentence would lose the interrupt check
+  between sentences. `DenoiseClassifier` stays until the ONNX `decide` backend exists.
+- `heartbeat` is a `@reply` that keeps its 3 s timer inside, and `bot_prompts` a
+  `@trigger(verb="schedule")` with its timer inside: a dispatch per tick buys nothing here.
+- Call log: `keep_call`:store write `.on_error(to_file)`:blob put, `to_file >> END`; the Python
+  `if` on redis becomes the build parameter `redis`. Summary: `stored.on_error(reply)`, the file
+  lookup a blob list (E). qc: one branch, `case_kind` goes. Backfill: `JobOp(preflight=[...])`.
+- `CALL_LOG_TTL_DAYS` is read again, once, where the operations are defined, with a test on the
+  write's `EX`.
+
+Expected: call pipeline 50 → 34 nodes, transforms 29 → 8; C10 4 → 0; B2 22 → about 11 (0 with the
+static-category rule of G). Order: the llm handler; the `CALL` session; the kinds and `stt`;
+`claim_turn`, the joins and `start_turn`; `play`; the turn graph; the call log, summary and
+backfill. Proof of each: the 407 tests, the offline parity replay on the four bots
+(`tests/oracles/test_parity.py`), the egress and VAD oracles; and the 100-call end-to-end bench
+before and after every step that touches the call pipeline.
