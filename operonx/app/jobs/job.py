@@ -80,8 +80,9 @@ def _compile(
     wrapped, a module-level ``@graph`` with every parameter a run input.
     ``retry`` is the project's default op retry (``[retry]``) and
     ``journal`` its ``[durable]`` journal, taken by a graph without a door
-    (a door's items come from a live connection no journal holds); an
-    ``ExecOp`` given as is keeps its own."""
+    (a door's items come from a live connection no journal holds). An
+    ``ExecOp`` given as is (``ExecOp(g, params={...})``: the graph's build
+    parameters) keeps what it was given and takes the rest of these."""
     from operonx.core.engine import ExecOp, _ingress_of
     from operonx.core.ops.graph import GraphOp
 
@@ -90,6 +91,7 @@ def _compile(
 
         g = load_object(g, field=f"job {job!r} {what}")
     if isinstance(g, ExecOp):
+        g._take_project_settings(trace, retry, journal, durability)
         return g
 
     def durable(graph: Any) -> dict:

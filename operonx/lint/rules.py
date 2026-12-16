@@ -13,7 +13,9 @@ They mirror how operonx behaves at runtime, or a rule of the project's
 - **C8** ``print()`` outside tests and terminal tools (``scripts/``, ``bench/``): log with ``LOGGER``.
 - **C9** a retry loop in an op: retry is ``[retry]`` / ``@op(retry=…)``.
 - **C10** logic in a graph's body: a Python ``if``, ``try``, ``with``,
-  ``await`` or I/O; and helper functions in ``graph.py``.
+  ``await`` or I/O; and helper functions in ``graph.py``. An ``if`` on the
+  graph's own parameters only is a build parameter's (B6 reads the same) and
+  passes: a run input there is a ``Ref``, which refuses a truth value.
 - **C11** a graph that builds ops without writing ``START >> … >> END``.
 - **C12** an environment name used by ``resources.yaml`` or read as a
   credential that ``.env.example`` does not list.
@@ -497,14 +499,27 @@ def _io_call(n: ast.AST) -> str:
     return ""
 
 
+def _on_parameters(test: ast.AST, params: Set[str]) -> bool:
+    """True when *test* reads only the graph's parameters (and literals), calling nothing:
+    an ``if`` on a build parameter, settled when the graph is built."""
+    names = {n.id for n in ast.walk(test) if isinstance(n, ast.Name)}
+    calls = any(isinstance(n, ast.Call) for n in ast.walk(test))
+    return bool(names) and names <= params and not calls
+
+
 def _c10_logic_in_graph(tree: ast.Module, path: Path) -> Iterator[Finding]:
-    """A graph's body is wiring: ops, edges and ``if_`` branches."""
+    """A graph's body is wiring: ops, edges and ``if_`` branches, and an ``if`` on a
+    build parameter."""
     for fn in _graphs(tree):
+        a = fn.args
+        params = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]}
         for n in ast.walk(fn):
             if n is fn:
                 continue
             what = ""
             if isinstance(n, (ast.If, ast.IfExp)):
+                if _on_parameters(n.test, params):
+                    continue
                 what = "a Python `if` (branch with if_(cond, a).else_(b) in the >> chain)"
             elif isinstance(n, ast.Try):
                 what = "a `try` (an op's error is in the run's $errors)"

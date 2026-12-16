@@ -291,8 +291,9 @@ class TestC10:
     @pytest.mark.parametrize(
         "line,what",
         [
-            ("if v:\n        a = step(x=v)", "`if`"),
-            ("a = step(x=v) if v else None", "`if`"),
+            ("if settings.on:\n        a = step(x=v)", "`if`"),
+            ("a = step(x=v) if on() else None", "`if`"),
+            ("if v and settings.on:\n        a = step(x=v)", "`if`"),
             ("try:\n        a = step(x=v)\n    except E:\n        a = None", "`try`"),
             ("with lock:\n        a = step(x=v)", "`with`"),
             ("cfg = open('x.json').read()", "open()"),
@@ -323,6 +324,19 @@ def flow(v):
 """)
             == []
         )
+
+    def test_an_if_on_the_graphs_own_parameters_is_a_build_parameters_and_passes(self):
+        src = """
+@graph
+def flow(v, redis: bool = False, mode: str = "a"):
+    a = step(x=v) if mode == "b" else step(x=1)
+    if redis:
+        b = step(x=a["y"])
+        START >> a >> b >> END
+    else:
+        START >> a >> END
+"""
+        assert [f for f in lint_source(src, HERE) if f.rule == "C10"] == []
 
     def test_a_helper_function_in_graph_py_warns(self):
         found = lint_source("def helper(x):\n    return x\n", Path("src/f/graph.py"))

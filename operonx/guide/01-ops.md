@@ -553,6 +553,13 @@ asyncio.run(main())
 - A `JobOp` given a `@graph` builds it with every parameter as a runtime
   input (`params={name: None}`), so a default in the signature never
   applies there. Give the value in `JobOp(inputs=...)`.
+- **Build parameters reach an entry.** A job takes
+  `graph=ExecOp(g, params={"item": None, "redis": True})` and keeps the
+  project's trace, retry and journal for what the `ExecOp` does not set
+  itself; a service binds them with `variants={"main": {"redis": True}}`.
+  A plain Python `if redis:` in the graph's body then picks its shape when
+  it is built (lint C10 and B6 pass it; a runtime input there is a Ref and
+  refuses a truth value).
 - `run()` returns the outputs of the ops wired `>> END`, plus `"$state"`,
   plus `"$errors"` when an op raised. A key that got several values
   (streaming, loops) holds a list.

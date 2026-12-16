@@ -1104,6 +1104,20 @@ class ExecOp:
             if idx >= 0:
                 state._cells[idx][DEFAULT_CONTEXT] = value
 
+    def _take_project_settings(
+        self, trace: Any, retry: Any, journal: Any, durability: str = "async"
+    ) -> None:
+        """An entry's project settings (trace consumers, op retry, journal), for each this
+        engine was not given itself: ``JobOp(graph=ExecOp(g, params={...}))`` passes build
+        parameters and keeps the project's settings. A graph with a door takes no journal."""
+        if not self._trace_consumers and trace:
+            self._trace_consumers = self._resolve_trace_consumers(trace)
+        if self._retry is None:
+            self._retry = retry
+        if self._journal is None and journal is not None and _ingress_of(self.graph) is None:
+            self._journal = journal
+            self._durability = durability
+
     def _given_again(self, header: Any) -> Optional[Dict[str, Any]]:
         """A resumed run's ``now`` / ``seed``: the ones its header kept, else made now (a
         run journalled before its graph asked for them)."""

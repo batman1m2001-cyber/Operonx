@@ -1181,6 +1181,15 @@ where the code decided what the item did not say:
   findings say to take `now` / `seed`; a clock read (or draw) in a block that takes `now` (or
   `seed`) is its fallback outside a run and is not flagged.
 
+- *B, built.* `tests/internal/app/test_entry_build_params.py`, C10's tests. As §2.2 has it, no new
+  option: a service binds build parameters with `variants=` (one variant is one set; tested with
+  `input=`), a job takes `graph=ExecOp(g, params={...})`. What was missing is that such an
+  `ExecOp` dropped the project's settings: it now takes the project's trace consumers, op retry
+  and journal for each it was not given (`ExecOp._take_project_settings`, a graph with a door
+  takes no journal). Lint C10 passes an `if` (or `x if c else y`) whose test reads only the
+  graph's own parameters and calls nothing; a runtime input there is a `Ref`, which already
+  refuses a truth value at build.
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).
