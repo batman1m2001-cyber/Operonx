@@ -1159,12 +1159,19 @@ def _ir_b9(built: _Built) -> Iterator[Finding]:
 
 def _ir_b10(built: _Built) -> Iterator[Finding]:
     """B10: on each graph, a node an edge from a hot block (``transient=True``; the
-    library's ingress) reaches before another hot block."""
+    library's ingress) reaches before another hot block that is not a reply.
+
+    A hot reply (the call bot's ``play``, a stream of audio) is hot inside: its pacing is per
+    chunk it sends, but what reaches it comes once per turn. The blocks before it run per
+    segment or per turn, so they sit on no hot edge."""
     for graph in built.ir.get("graphs") or []:
         for name, level in _levels(graph, _flow_name(graph)):
             nodes = level.get("nodes") or []
             hot = {n["name"] for n in nodes if n.get("transient")}
-            if len(hot) < 2:
+            closing = {
+                n["name"] for n in nodes if n["name"] in hot and n.get("block_kind") != "reply"
+            }
+            if len(hot) < 2 or not closing:
                 continue
             where = {n["name"]: built.at(n, "wired_at") for n in nodes}
             edges = {(e["from"], e["to"]) for e in level.get("edges") or []}
@@ -1191,8 +1198,8 @@ def _ir_b10(built: _Built) -> Iterator[Finding]:
                 for b in sorted(cold_reach(a)):
                     if b in flagged or where.get(b) is None:
                         continue
-                    if any(c in hot for c in succ.get(b, ())) or any(
-                        c in hot for x in cold_reach(b) for c in succ.get(x, ())
+                    if any(c in closing for c in succ.get(b, ())) or any(
+                        c in closing for x in cold_reach(b) for c in succ.get(x, ())
                     ):
                         flagged.add(b)
                         yield Finding(

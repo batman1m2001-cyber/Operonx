@@ -810,10 +810,26 @@ def with_a_node_between():
     seen = detect(frame=logged["frame"])
     said = answer(item=seen["speech"])
     START >> src >> logged >> seen >> said >> END
+
+
+@op(transient=True, door="egress")
+def play(item=None) -> dict:
+    return {"sent": True}
+
+
+@graph
+def per_segment_before_a_hot_reply():
+    src = receive_audio()
+    seen = detect(frame=src["frame"])
+    heard = log_frame(frame=seen["speech"])
+    said = play(item=heard["frame"])
+    START >> src >> seen >> heard >> said >> END
 """
 
 
 def test_b10_no_node_sits_on_an_edge_between_two_hot_blocks(tmp_path, built):
+    """``heard`` runs per segment before a hot reply (``play``): a reply is hot inside, what
+    reaches it comes per turn, so nothing before it is on a hot edge."""
     found = _found_built(built, tmp_path, B10_FLOWS, "B10")
     assert [(f.line, f.message.split(" (")[0]) for f in found] == [
         (_line(B10_FLOWS, "logged = "), "logged sits between hot blocks in with_a_node_between"),
