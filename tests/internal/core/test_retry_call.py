@@ -166,7 +166,9 @@ async def test_a_call_retry_inside_an_op_gives_the_slot_back():
     out = await ExecOp(side_by_side, params={"x": None}, max_concurrency=1).run({"x": 3})
     assert out["a"] == 3 and out["h"] == 3
     first, second = LOG["calls"]
-    assert second - first >= 0.25
+    # The loop runs a timer up to one tick of its clock (monotonic) early, and on Windows that
+    # tick is 15.6 ms: a 0.25 s sleep may measure 0.235 s by perf_counter. Not an early retry.
+    assert second - first >= 0.25 - time.get_clock_info("monotonic").resolution
     assert LOG["healthy"] < second  # ran during the wait, at max_concurrency=1
 
 
