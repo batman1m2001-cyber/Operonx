@@ -1724,10 +1724,17 @@ class ExecOp:
             # still ran. The run belongs to this call, so it ends with it.
             handle.cancel()
             raise
-        if getattr(self.graph, "_ends", False) and "decided" not in result:
-            # No check ended the root graph: it went on to its end (`GraphOp.run`
-            # says the same of a nested graph).
-            result["decided"] = False
+        if getattr(self.graph, "_ends", False):
+            if "decided" not in result:
+                # No check ended the root graph: it went on to its end (`GraphOp.run`
+                # says the same of a nested graph).
+                result["decided"] = False
+            elif result["decided"] is True or result["decided"] == [True]:
+                # a check ended it: its result, whatever the normal path wrote
+                from operonx.core.ops.transform.check import ended_result
+
+                result["decided"] = True
+                result["result"] = ended_result(self.graph, handle.state, ("main",))
         result["$state"] = handle.state
 
         return result

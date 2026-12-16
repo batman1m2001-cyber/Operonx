@@ -538,8 +538,10 @@ first two levels end early, and the fourth still runs and may turn the result ov
 *(review 1)* How it is built: 1.57 has no "end this graph" (`if_(cond, END)` only stops routing). The
 ending edge goes to a hidden exit node, added when the graph is built, that sets `result` and `decided`
 and feeds the graph's `END`. Blocks of the same graph already running beside it finish; nothing after
-them starts. `decided` and `result` are reserved output names: lint refuses a graph that declares its
-own.
+them starts. `decided` is a reserved output name: a graph that declares its own is refused when it is
+built. `result` may also come from the graph's normal path (qc-snatcher's cases: the exit's result from
+the check, the model's from the path); when a check ended the graph, the check's result wins, even
+over one a block running beside it wrote after (wave L, `V2_SYSTEM_PLAN.md` §13.2 C).
 
 ### `human`
 

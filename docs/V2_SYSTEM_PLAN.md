@@ -1190,6 +1190,15 @@ where the code decided what the item did not say:
   graph's own parameters and calls nothing; a runtime input there is a `Ref`, which already
   refuses a truth value at build.
 
+- *C, built.* `check.py`, `GraphOp.run`, `ExecOp.run`; `tests/internal/core/ops/test_check.py`, and
+  the card_number and hangup pairs in `test_v2_rewrites.py` (the same `result` and the same model
+  calls on 3 and 13 inputs that take every path; card_number is 5 nodes and its exit). Only
+  `decided` is refused as the graph's own output. The exit node that ended the graph marks itself
+  (`__ended__`, its own cell); when the graph says `decided`, its `result` is read again from the
+  ending check's `__result__`, so a block running beside the check that wrote `result` after it does
+  not win. Cost: none on dispatch; one loop over the graph's exit nodes when a check ended it, in a
+  graph that holds an ending check only.
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).

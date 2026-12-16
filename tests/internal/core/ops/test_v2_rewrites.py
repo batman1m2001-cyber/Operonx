@@ -11,6 +11,10 @@ every path.
 * the call bot's ``is_audio`` route (``src/call/graph.py``): the quiet arm
   ``skip_transcript`` exists only so ``pick_transcript`` fires. Rewritten with
   an arm that does nothing and ``is_audio.join("heard", default=None)``.
+* qc-snatcher's ``card_number`` and ``hangup`` cases (``src/cases/card_number/
+  graph.py``, ``src/cases/hangup/graph.py``), as ``V2_SYSTEM_PLAN.md`` §13.3
+  targets them: a check that ends the graph with the exit's result, and the
+  normal path giving ``result`` in the same graph (§13.2 C).
 """
 
 from __future__ import annotations
@@ -338,3 +342,346 @@ async def test_is_audio_route_rewritten_gives_the_same_transcript(kind, audio):
     keys = ("text", "cmc_start_time", "turn_id")
     assert {k: new[k] for k in keys} == {k: old[k] for k in keys}
     assert MODEL_CALLS == old_calls == (["stt"] if kind == "audio" else [])
+
+
+# ─── qc-snatcher's card_number and hangup: shared stand-ins ─────────────
+
+
+def exit_result(reason: str = "", violation: bool = False) -> dict:
+    """The body of qc-snatcher's ``exit_fn``: one plain function, so every exit is the same."""
+    return {"violation": violation, "category": None, "reason": reason, "evidence": None}
+
+
+@op
+def case_exit(reason: str = "", violation: bool = False) -> dict:
+    """qc-snatcher's ``exit_fn``."""
+    return {"result": exit_result(reason, violation)}
+
+
+@op
+def case_format(conversation: dict) -> dict:
+    return {"content": " | ".join(conversation.get("agent", []) + conversation.get("customer", []))}
+
+
+@op
+def expand_evidence(llm_result: dict = None, conversation: dict = None) -> dict:
+    """Stand-in for ``expand_evidence_fn``: the cited agent turns, written out."""
+    result = dict(llm_result or {})
+    turns = conversation.get("agent", [])
+    result["evidence"] = " / ".join(turns[i] for i in result.get("idxs", []) if i < len(turns))
+    return {"result": result}
+
+
+def _digits(text: str) -> int:
+    return sum(ch.isdigit() for ch in text)
+
+
+def _card_read(conversation: dict) -> bool:
+    """``is_suspicious``, cut to its first rule: a dense digit run beside a card keyword."""
+    return any(_digits(t) >= 12 and "card" in t for t in conversation.get("agent", []))
+
+
+@op
+def card_verify(content: str) -> dict:
+    """Stand-in for the card_number model: says the agent read the card in turn 0."""
+    MODEL_CALLS.append("card_verify")
+    return {"result": {"violation": "card" in content, "idxs": [0], "reason": "read it out"}}
+
+
+@op
+def gate_digit_count(llm_result: dict = None, conversation: dict = None) -> dict:
+    """``gate_digit_count``, cut: a violation needs 16 digits in the cited turns."""
+    result = dict(llm_result or {})
+    if result.get("violation"):
+        turns = conversation.get("agent", [])
+        cited = " ".join(turns[i] for i in result.get("idxs", []) if i < len(turns))
+        if _digits(cited) < 16:
+            result["violation"] = False
+            result["reason"] = f"Gate override: {_digits(cited)} digits"
+    return {"result": result}
+
+
+# ─── card_number, the 1.57 way ──────────────────────────────────────────
+
+
+@op
+def is_suspicious(conversation: dict) -> bool:
+    return _card_read(conversation)
+
+
+@graph
+def card_number_157(conversation: dict):
+    suspicious = is_suspicious(conversation=conversation)
+    exit_verify = case_exit(reason="no card read suspected")
+    fmt = case_format(conversation=conversation)
+    verify = card_verify(content=fmt["content"])
+    gated = gate_digit_count(llm_result=verify["result"], conversation=conversation)
+    mapping_result = expand_evidence(llm_result=gated["result"], conversation=conversation)
+    START >> suspicious >> if_(suspicious, fmt).else_(exit_verify)
+    fmt >> verify >> gated >> mapping_result >> END
+    exit_verify >> END
+
+
+# ─── card_number, with the check that ends it ───────────────────────────
+
+
+@check
+def card_read_suspected(conversation: dict) -> Verdict:
+    if not _card_read(conversation):
+        return Verdict(False, "no card read", result=exit_result("no card read suspected"))
+    return Verdict(True)
+
+
+@graph
+def card_number_v2(conversation: dict):
+    suspected = card_read_suspected(conversation=conversation)
+    fmt = case_format(conversation=conversation)
+    verify = card_verify(content=fmt["content"])
+    gated = gate_digit_count(llm_result=verify["result"], conversation=conversation)
+    mapping_result = expand_evidence(llm_result=gated["result"], conversation=conversation)
+    START >> suspected >> fmt >> verify >> gated >> mapping_result >> END
+
+
+CARD_TABLE = [
+    # agent turns: the path each takes
+    ["hello, how are you"],  # not suspected: the exit
+    ["your card is 1234 5678 9012 3456"],  # suspected, 16 digits: a violation
+    ["card 1234 5678 9012", "thanks"],  # suspected, 12 digits: the gate overrides
+]
+
+
+@pytest.mark.parametrize("agent", CARD_TABLE)
+async def test_card_number_rewritten_gives_the_same_row(agent):
+    conversation = {"agent": agent, "customer": ["ok"]}
+    MODEL_CALLS.clear()
+    old = await _run(card_number_157, conversation=conversation)
+    old_calls = list(MODEL_CALLS)
+    MODEL_CALLS.clear()
+    new = await _run(card_number_v2, conversation=conversation)
+    assert new["result"] == old["result"]
+    assert new["decided"] is (not old_calls)  # ended by the check exactly when no model ran
+    assert MODEL_CALLS == old_calls
+    built = card_number_v2(conversation=PARENT["conversation"])
+    built.build()
+    assert len([n for n in built._ops if not n.endswith("__end")]) == 5  # 6 with if_ before
+
+
+# ─── hangup: stand-ins of its models and flags ──────────────────────────
+
+
+@op
+def bot_detector(content: str) -> dict:
+    MODEL_CALLS.append("bot_detector")
+    is_bot = "assistant" in content
+    return {"is_bot": is_bot, "reason": "a bot answered" if is_bot else "a person"}
+
+
+@op
+def implicit_silent(content: str) -> dict:
+    MODEL_CALLS.append("implicit_silent")
+    quiet = "..." in content
+    return {"is_implicit_silent": quiet, "reason": "said nothing real" if quiet else "spoke"}
+
+
+@op
+def verify_silent(content: str) -> dict:
+    MODEL_CALLS.append("verify_silent")
+    return {"result": {"violation": "bye" not in content, "idxs": [0], "reason": "silent"}}
+
+
+@op
+def verify_intentional(content: str) -> dict:
+    MODEL_CALLS.append("verify_intentional")
+    return {"result": {"violation": "hang up" in content, "idxs": [0], "reason": "intentional"}}
+
+
+@op
+def gate_flags(conversation: dict) -> dict:
+    """``gate_flags``: every silence and bot flag the routing reads."""
+    agent = [t for t in conversation.get("agent", []) if t.strip()]
+    customer = [t.strip() for t in conversation.get("customer", []) if t.strip()]
+    agent_silent = not agent
+    customer_silent = bool(conversation.get("customer")) and all(
+        len(t.split()) <= 1 for t in conversation.get("customer", [])
+    )
+    customer_empty = not customer
+    customer_bot_only = (not customer_empty) and all("voicemail" in t for t in customer)
+    return {
+        "agent_silent": agent_silent,
+        "customer_silent": customer_silent,
+        "customer_empty": customer_empty,
+        "customer_bot_only": customer_bot_only,
+        "mutual_silence": agent_silent and customer_empty,
+        "agent_no_response": agent_silent and not customer_empty,
+    }
+
+
+# ─── hangup, the 1.57 way ───────────────────────────────────────────────
+
+
+@graph
+def detect_intentional_157(conversation: dict, content: str):
+    bot = bot_detector(content=content)
+    bot_exit = case_exit(reason=bot["reason"])
+    silent_check = implicit_silent(content=content)
+    silent_exit = case_exit(reason=silent_check["reason"])
+    verify = verify_intentional(content=content)
+    mapping = expand_evidence(llm_result=verify["result"], conversation=conversation)
+    START >> bot >> if_(bot["is_bot"], bot_exit).else_(silent_check)
+    silent_check >> if_(silent_check["is_implicit_silent"], silent_exit).else_(verify)
+    verify >> mapping >> END
+    [bot_exit, silent_exit] >> END
+
+
+@graph
+def detect_silent_157(conversation: dict, content: str):
+    bot = bot_detector(content=content)
+    bot_exit = case_exit(reason=bot["reason"])
+    verify = verify_silent(content=content)
+    mapping = expand_evidence(llm_result=verify["result"], conversation=conversation)
+    START >> bot >> if_(bot["is_bot"], bot_exit).else_(verify)
+    verify >> mapping >> END
+    bot_exit >> END
+
+
+@graph
+def hangup_157(conversation: dict, call_code: str, closed_by: str):
+    exit_code = case_exit(reason="not a hang-up call")
+    fmt = case_format(conversation=conversation)
+    flags = gate_flags(conversation=conversation)
+    exit_silent = case_exit(reason="the agent hung up silent", violation=True)
+    exit_customer = case_exit(reason="the customer hung up")
+    exit_no_real = case_exit(reason="no real customer")
+    silent = detect_silent_157(conversation=conversation, content=fmt["content"])
+    intentional = detect_intentional_157(conversation=conversation, content=fmt["content"])
+    START >> fmt >> if_(call_code == "Ngat_may", flags).else_(exit_code)
+    flags >> (
+        if_(flags["mutual_silence"], exit_no_real)
+        .if_(flags["agent_no_response"], exit_silent)
+        .if_(closed_by != "AGENT", exit_customer)
+        .if_(flags["customer_empty"], silent)
+        .if_(flags["customer_bot_only"], exit_no_real)
+        .if_(flags["customer_silent"], silent)
+        .else_(intentional)
+    )
+    [exit_silent, exit_customer, exit_no_real, silent, intentional, exit_code] >> END
+
+
+# ─── hangup, with checks: the constant exits are one check's ────────────
+
+
+@check
+def not_bot(is_bot: bool, reason: str = "") -> Verdict:
+    if is_bot:
+        return Verdict(False, "a bot answered", result=exit_result(reason))
+    return Verdict(True)
+
+
+@check
+def customer_answered(is_implicit_silent: bool, reason: str = "") -> Verdict:
+    if is_implicit_silent:
+        return Verdict(False, "implicitly silent", result=exit_result(reason))
+    return Verdict(True)
+
+
+@check
+def hangup_in_scope(
+    call_code: str,
+    closed_by: str,
+    mutual_silence: bool,
+    agent_no_response: bool,
+    customer_bot_only: bool,
+) -> Verdict:
+    """The order of the 1.57 switch; first match wins."""
+    if call_code != "Ngat_may":
+        return Verdict(False, "not a hang-up call", result=exit_result("not a hang-up call"))
+    if mutual_silence:
+        return Verdict(False, "no real customer", result=exit_result("no real customer"))
+    if agent_no_response:
+        said = exit_result("the agent hung up silent", violation=True)
+        return Verdict(False, "agent silent", result=said)
+    if closed_by != "AGENT":
+        return Verdict(False, "customer hung up", result=exit_result("the customer hung up"))
+    if customer_bot_only:  # never with an empty customer, which goes to `silent` first
+        return Verdict(False, "no real customer", result=exit_result("no real customer"))
+    return Verdict(True)
+
+
+@graph
+def detect_intentional_v2(conversation: dict, content: str):
+    bot = bot_detector(content=content)
+    person = not_bot(is_bot=bot["is_bot"], reason=bot["reason"])
+    silent_check = implicit_silent(content=content)
+    answered = customer_answered(
+        is_implicit_silent=silent_check["is_implicit_silent"], reason=silent_check["reason"]
+    )
+    verify = verify_intentional(content=content)
+    mapping = expand_evidence(llm_result=verify["result"], conversation=conversation)
+    START >> bot >> person >> silent_check >> answered >> verify >> mapping >> END
+
+
+@graph
+def detect_silent_v2(conversation: dict, content: str):
+    bot = bot_detector(content=content)
+    person = not_bot(is_bot=bot["is_bot"], reason=bot["reason"])
+    verify = verify_silent(content=content)
+    mapping = expand_evidence(llm_result=verify["result"], conversation=conversation)
+    START >> bot >> person >> verify >> mapping >> END
+
+
+@graph
+def hangup_v2(conversation: dict, call_code: str, closed_by: str):
+    fmt = case_format(conversation=conversation)
+    flags = gate_flags(conversation=conversation)
+    scope = hangup_in_scope(
+        call_code=call_code,
+        closed_by=closed_by,
+        mutual_silence=flags["mutual_silence"],
+        agent_no_response=flags["agent_no_response"],
+        customer_bot_only=flags["customer_bot_only"],
+    )
+    silent = detect_silent_v2(conversation=conversation, content=fmt["content"])
+    intentional = detect_intentional_v2(conversation=conversation, content=fmt["content"])
+    quiet = (flags["customer_empty"] == True) | (flags["customer_silent"] == True)  # noqa: E712
+    route = if_(quiet, silent).else_(intentional)
+    route.join("result") >> PARENT["result"]  # the normal path's result, beside the check's
+    START >> fmt >> flags >> scope >> route
+
+
+HANGUP_TABLE = [
+    # (call_code, closed_by, agent, customer): the path it takes
+    ("Other", "AGENT", ["hi"], ["hello there"]),  # not a hang-up call
+    ("Ngat_may", "AGENT", [], []),  # both silent
+    ("Ngat_may", "AGENT", [], ["hello there"]),  # the agent said nothing
+    ("Ngat_may", "CUSTOMER", ["hi"], ["hello there"]),  # the customer hung up
+    ("Ngat_may", "AGENT", ["hi, bye"], []),  # silent path, no violation
+    ("Ngat_may", "AGENT", ["hi"], []),  # silent path, a violation
+    ("Ngat_may", "AGENT", ["assistant?"], []),  # silent path, a bot
+    ("Ngat_may", "AGENT", ["hi"], ["voicemail box", "voicemail again"]),  # only a bot
+    ("Ngat_may", "AGENT", ["hi"], ["uh"]),  # the customer is silent: silent path
+    ("Ngat_may", "AGENT", ["hi, I hang up"], ["hello there"]),  # intentional, a violation
+    ("Ngat_may", "AGENT", ["hi"], ["hello there"]),  # intentional, none
+    ("Ngat_may", "AGENT", ["hi"], ["hello ..."]),  # intentional, implicitly silent
+    ("Ngat_may", "AGENT", ["hi"], ["an assistant here"]),  # intentional, a bot
+]
+
+
+@pytest.mark.parametrize("call_code,closed_by,agent,customer", HANGUP_TABLE)
+async def test_hangup_rewritten_gives_the_same_row(call_code, closed_by, agent, customer):
+    inputs = {
+        "conversation": {"agent": agent, "customer": customer},
+        "call_code": call_code,
+        "closed_by": closed_by,
+    }
+    MODEL_CALLS.clear()
+    old = await _run(hangup_157, **inputs)
+    old_calls = list(MODEL_CALLS)
+    MODEL_CALLS.clear()
+    new = await _run(hangup_v2, **inputs)
+    assert new["result"] == old["result"]
+    assert MODEL_CALLS == old_calls
+
+
+def test_every_hangup_path_is_taken():
+    rows = {(c, b, tuple(a), tuple(u)) for c, b, a, u in HANGUP_TABLE}
+    assert len(rows) == len(HANGUP_TABLE)

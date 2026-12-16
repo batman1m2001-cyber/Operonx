@@ -9,5 +9,6 @@ A rule that stops the graph with an answer when it says no. The card: `operonx k
    `{"result": {...}}`. `Verdict(False, "why")` with no `result` only says no.
 4. [easy] Wire it first: `START >> gate >> the_rest`. The blocks after it run only on yes.
 5. [hard] Make the `result` the same shape the graph gives when it runs to the end, so
-   callers read one shape.
+   callers read one shape. The normal path may give `result` too (`last >> END`); when the
+   check ended the graph, its result wins. Only `decided` is the check's alone.
 6. [easy] Test both: one input that passes, one that ends early.

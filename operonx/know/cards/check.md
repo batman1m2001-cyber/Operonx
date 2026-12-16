@@ -48,6 +48,7 @@ assert asyncio.run(run(inputs={"text": "hi"}))["result"] == {"label": "skipped"}
 
 ## Pitfalls
 - Returning `bool` only says no; `Verdict(False, why, result=...)` ends the graph.
+- The graph's normal path may give `result` too; an ending check's wins. `decided` is reserved.
 - No I/O (B2). Any exception it raises is a failure of type `invalid`.
 
 <!-- neighbours: transform, decide, guardrail, branch -->

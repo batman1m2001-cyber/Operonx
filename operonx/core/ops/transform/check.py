@@ -8,7 +8,8 @@ not change its input, so the blocks after it read the data where it came from.
   ``Verdict(ok=False, reason, result=...)`` ends that graph there. The graph gives ``result``
   and sets its output ``decided`` to ``True``; the graph that holds it goes on and may branch
   on ``decided`` (``V2_BLOCK_CONTRACTS.md``, ``graph``, "Ending early"). A ``Verdict`` with no
-  ``result`` ends nothing. Only a check declared ``-> Verdict`` can end its graph.
+  ``result`` ends nothing. Only a check declared ``-> Verdict`` can end its graph. The graph's
+  normal path may give ``result`` too; when a check ended the graph, the check's wins.
 
 Any exception a check raises is a failure of type ``invalid`` (``operonx.core.policy``).
 
@@ -41,8 +42,11 @@ _NO_RESULT = object()
 _ANSWER = ("ok", "reason")
 _ENDING = ("__result__", "__branch_target__")
 
-#: The outputs of a graph that holds a check declared ``-> Verdict``: reserved there.
-_ENDED_OUTPUTS = ("result", "decided")
+#: The output of a graph that holds a check declared ``-> Verdict``: reserved there. Its
+#: ``result`` may also come from the normal path; a check that ended the graph wins.
+_ENDED_OUTPUTS = ("decided",)
+#: The exit node's own mark that it ended its graph (not the graph's output).
+_ENDED = "__ended__"
 
 
 @dataclass(frozen=True)
@@ -156,7 +160,9 @@ class _GraphEnd(BaseOp):
     checks, two exit nodes writing ``False`` would give the graph two answers.
     Once a check ended the graph, no other check's exit node runs there; one already
     running beside it when it ended (two checks side by side) writes nothing: the first
-    result stands (``peers``, the graph's exit nodes).
+    result stands (``peers``, the graph's exit nodes). The one that ended it also marks
+    itself (``__ended__``, its own cell), so the graph gives that check's result even when a
+    block of its normal path, running beside, wrote ``result`` after it (:func:`ended_result`).
     """
 
     type: OpType = "code"
@@ -172,7 +178,7 @@ class _GraphEnd(BaseOp):
                 "__result__": Param(value=Ref(of, "__result__", optional=True)),
                 "__target__": Param(value=Ref(of, "__branch_target__", optional=True)),
             },
-            {"result": Param(), "decided": Param(type=bool)},
+            {"result": Param(), "decided": Param(type=bool), _ENDED: Param(type=bool)},
             None,
             {"result": Ref(graph, "result"), "decided": Ref(graph, "decided")},
         )
@@ -192,7 +198,7 @@ class _GraphEnd(BaseOp):
     def _end(self, __result__: Any = None, __target__: Optional[str] = None) -> dict:
         if __target__ != self.name:
             return {}  # `decided` is False when no exit wrote it (`GraphOp.run`)
-        return {"result": __result__, "decided": True}
+        return {"result": __result__, "decided": True, _ENDED: True}
 
     async def run(self, state: Any, context_id: Any = None):
         """As any op's, unless another check already ended the graph here: then it gives
@@ -202,6 +208,15 @@ class _GraphEnd(BaseOp):
             return
         async for item in super().run(state, context_id):
             yield item
+
+
+def ended_result(graph: Any, state: Any, context_id: Any) -> Any:
+    """The ``result`` of the check that ended *graph* at *context_id* (read once the graph
+    said ``decided``): the exit node that marked itself gives its check's ``__result__``."""
+    for op in graph._ops.values():
+        if isinstance(op, _GraphEnd) and state[op.full_name, _ENDED, context_id]:
+            return state[op.of.full_name, "__result__", context_id]
+    return None
 
 
 def wire_ends(graph: Any) -> bool:
@@ -229,8 +244,8 @@ def wire_ends(graph: Any) -> bool:
     if taken:
         raise ValueError(
             f"graph {graph.name!r} holds check {enders[0].name!r}, which can end it, and "
-            f"declares its own output {taken[0]!r}: `result` and `decided` are the outputs "
-            f"an ending check gives"
+            f"declares its own output {taken[0]!r}: `decided` is the output an ending check "
+            f"gives (`result` may come from both)"
         )
     for of in enders:
         # `check >> END` forwards every output of the check to the graph; the two

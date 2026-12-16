@@ -35,7 +35,7 @@ from operonx.core.ops.graph.validation import (  # noqa: E402, F401
     ValidationResult,
     validate_graph,
 )
-from operonx.core.ops.transform.check import wire_ends
+from operonx.core.ops.transform.check import ended_result, wire_ends
 from operonx.core.policy import Failed, _Deadline, fail_fast, failed_of
 from operonx.core.states import MemoryState, Ref
 from operonx.core.states.cell import DEFAULT_CONTEXT
@@ -1096,9 +1096,13 @@ class GraphOp(BaseOp):
                                 Failure(self.name, context_id, error_msg, dict(_inputs), failure),
                             )
                 else:
-                    if self._ends and _outputs.get("decided") is None:
-                        # No check ended this graph: it went on to its end.
-                        _outputs["decided"] = False
+                    if self._ends:
+                        if _outputs.get("decided") is None:
+                            # No check ended this graph: it went on to its end.
+                            _outputs["decided"] = False
+                        elif _outputs["decided"]:
+                            # a check ended it: its result, whatever the normal path wrote
+                            _outputs["result"] = ended_result(self, state, context_id)
                     self.store_result(state, _outputs, context_id)
                     yield context_id, _outputs
             else:

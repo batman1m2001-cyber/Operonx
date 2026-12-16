@@ -220,20 +220,75 @@ async def test_a_block_already_running_beside_finishes_and_nothing_after_it_star
     assert "after_slow" in RAN and "judge" in RAN and out["decided"] is False
 
 
-def test_a_graph_with_an_ending_check_may_not_declare_result_or_decided():
+def test_a_graph_with_an_ending_check_may_not_declare_decided():
     @op
     def mine(code: str):
-        return {"result": code}
+        return {"decided": code}
 
     @graph
     def clash(code: str):
         s = in_scope(code=code)
         m = mine(code=code)
-        m["result"] >> PARENT["result"]
+        m["decided"] >> PARENT["decided"]
         START >> s >> m >> END
 
-    with pytest.raises(ValueError, match="declares its own output 'result'"):
+    with pytest.raises(ValueError, match="declares its own output 'decided'"):
         clash(code=PARENT["code"]).build()
+
+
+@op
+def normal(code: str):
+    RAN.append("normal")
+    return {"result": {"verdict": f"judged {code}"}}
+
+
+@op
+async def slow_normal(code: str):
+    RAN.append("slow_normal")
+    await asyncio.sleep(0.05)  # still running when the check ends the graph
+    return {"result": {"verdict": f"late {code}"}}
+
+
+@graph
+def both(code: str):
+    s = in_scope(code=code)
+    n = normal(code=code)
+    START >> s >> n >> END
+
+
+@graph
+def both_beside(code: str):
+    s = in_scope(code=code)
+    n = slow_normal(code=code)
+    START >> [s, n]
+    s >> END
+    n >> END
+
+
+@graph
+def holds_both(code: str):
+    lv = both_beside(code=code)
+    lv["result"] >> PARENT["result"]
+    lv["decided"] >> PARENT["decided"]
+    START >> lv >> END
+
+
+async def test_a_graph_with_an_ending_check_gives_result_from_its_normal_path_too():
+    out = await _run(both, code="own")
+    assert out["decided"] is False and out["result"] == {"verdict": "judged own"}
+    out = await _run(both, code="third")
+    assert out["decided"] is True and out["result"] == {"verdict": "skipped"}
+    assert "normal" not in RAN
+
+
+async def test_the_checks_result_wins_over_one_the_normal_path_wrote_beside_it():
+    out = await _run(both_beside, code="third")  # the root graph
+    assert out["decided"] is True and out["result"] == {"verdict": "skipped"}
+    assert "slow_normal" in RAN
+    out = await _run(holds_both, code="third")  # a nested graph
+    assert out["decided"] is True and out["result"] == {"verdict": "skipped"}
+    out = await _run(holds_both, code="own")
+    assert out["decided"] is False and out["result"] == {"verdict": "late own"}
 
 
 def test_the_exit_node_is_hidden_and_feeds_end():
