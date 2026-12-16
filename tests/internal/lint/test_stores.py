@@ -296,3 +296,35 @@ def test_c22_reads_the_union_of_the_tables_of_an_operations_stores(tmp_path):
     ]
     assert "@<store>.reads / .writes, stacked" in found[0].message
 
+
+REDIS_CLIENTS = """
+import redis
+import redis.asyncio as aioredis
+from redis.asyncio.cluster import ClusterNode, RedisCluster
+
+_client = None
+
+
+def client():
+    return redis.Redis(host="h", port=6379)
+
+
+def cluster(nodes):
+    return RedisCluster(startup_nodes=[ClusterNode(h, 6379) for h in nodes])
+
+
+async def from_url(url):
+    return aioredis.from_url(url)
+"""
+
+
+def test_a_redis_client_made_by_the_project_is_flagged(tmp_path):
+    """C21: the library opens a store's redis client from its resource (``api_type: redis``)."""
+    root = _project(tmp_path, {"src/calls/_store.py": REDIS_CLIENTS})
+    found = sorted(f.message.split(":")[0] for f in lint_path(root) if f.rule == "C21")
+    assert found == [
+        "client() opens a database connection (redis.Redis)",
+        "cluster() opens a database connection (redis.asyncio.cluster.RedisCluster)",
+        "from_url() opens a database connection (redis.asyncio.from_url)",
+    ]
+

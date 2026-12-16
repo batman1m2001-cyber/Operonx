@@ -14,7 +14,7 @@ The project's own records, read and written only by named operations.
 ## Config
 ```yaml file=resources.yaml
 store:main:
-  api_type: sqlite  # or postgres, dsn: ${PG_DSN}
+  api_type: sqlite  # postgres, redis: dsn:
   path: data/state.db  # from this file's folder
 ```
 
@@ -36,7 +36,7 @@ def keep(db, text: str) -> int:
 
 @graph
 def remember(text):
-    k = keep(text=text)  # a store node, out value
+    k = keep(text=text)
     START >> k >> END
 
 
@@ -46,8 +46,9 @@ assert out["value"] == 1
 ```
 
 ## Pitfalls
-- SQL lives only in operations; a new question is a new operation.
-- `db` is the library's: never connect. One transaction per resource.
+- SQL lives only in operations; a new question, a new one.
+- `db` is the library's: never connect. One transaction per resource;
+  redis: none, a write retried only if idempotent.
 - `schema=` runs once, at the first open.
 - Two stores, one read: stack marks.
 

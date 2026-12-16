@@ -262,6 +262,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`Store.where`**: where a store is, for a message, with no secret (sqlite: the
     file's path; postgres: `host:port/database`, read by libpq's parser, so a URL with a
     query and a `key=value` DSN give the same). Nothing connects.
+  - **The redis backend** (`api_type: redis`, the `redis` extra; `V2_SYSTEM_PLAN.md`
+    §12.1): `dsn: redis[s]://[:password@]host:port[,host:port...][/db]`, `timeout`, and
+    `cluster: true` for a cluster. The handle is redis-py's client, an asyncio one per DSN
+    and loop (closed when the loop ends) or a sync one per process; replies are text, the
+    client's retries are off. No transaction: a write is retried only when
+    `idempotent=True`; `schema=` is refused. Failures typed (`transport`, `timeout`,
+    `denied`); lint C21 flags a redis client the project makes, B3 knows the backend.
   - **A postgres host that refuses fails at once**: a pool's first connection is made
     directly (`connect_timeout` from the resource's `timeout`), so a refusal or a name
     that does not resolve is `transport` at once, not after the pool's whole timeout.

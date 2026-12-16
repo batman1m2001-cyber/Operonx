@@ -5,8 +5,8 @@
   or in a store's module: a ``store.py`` (a feature's ``store`` unit, or a
   ``store/`` folder), or any module that declares a ``Store``. And the project
   opens no database connection of its own (``sqlite3.connect``,
-  ``psycopg.connect``, a pool): the library opens a store's backend, from its
-  resource (``docs/V2_SYSTEM_PLAN.md`` §11.2).
+  ``psycopg.connect``, a pool, a redis client): the library opens a store's
+  backend, from its resource (``docs/V2_SYSTEM_PLAN.md`` §11.2).
 - **C22** in a store's module, a function other code can call (its name does not
   start with ``_``) that holds SQL is marked: an op that calls an unmarked one
   shows no thread to the store. And an operation opens no connection: its
@@ -74,6 +74,17 @@ _CONNECTS = frozenset(
         "asyncpg.create_pool",
         "operonx.providers.vector_stores._pg.get_pool",
         "operonx.providers.vector_stores._pg.get_sync_pool",
+        # redis-py's clients, sync and asyncio, one host or a cluster
+        *(
+            f"{module}.{call}"
+            for module in ("redis", "redis.client", "redis.asyncio", "redis.asyncio.client")
+            for call in ("Redis", "StrictRedis", "from_url", "Redis.from_url", "ConnectionPool")
+        ),
+        *(
+            f"{module}.{call}"
+            for module in ("redis", "redis.cluster", "redis.asyncio", "redis.asyncio.cluster")
+            for call in ("RedisCluster", "RedisCluster.from_url")
+        ),
     }
 )
 

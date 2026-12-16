@@ -284,7 +284,7 @@ def _row(error: BaseException) -> Optional[str]:
         found = _GRPC_TYPES.get(code)
         if found is not None:
             return found
-    found = _sqlite_type(error) or _postgres_type(error)
+    found = _sqlite_type(error) or _postgres_type(error) or _redis_type(error)
     if found is not None:
         return found
     from operonx.core.exceptions import LLMRefusalError, ParserError, ValidatorError
@@ -359,6 +359,35 @@ def _postgres_type(error: BaseException) -> Optional[str]:
     if found is not None:
         return found
     if isinstance(error, psycopg.OperationalError):
+        return "transport"
+    return None
+
+
+def _redis_type(error: BaseException) -> Optional[str]:
+    """The type of an error a ``store:`` resource's redis backend raises (redis-py): a
+    refused login or a command the user may not run ``denied``; a command past its time
+    ``timeout``; no connection, a cluster down or moving (a slot not served, a replica that
+    took a write while failing over) ``transport``. A cluster's "cannot be connected" is
+    read through its ``__cause__``. ``redis`` is read only when already imported."""
+    redis = sys.modules.get("redis.exceptions")
+    if redis is None:
+        return None
+    if isinstance(error, (redis.AuthenticationError, redis.AuthorizationError)):
+        return "denied"
+    if isinstance(error, redis.NoPermissionError):
+        return "denied"
+    if isinstance(error, redis.TimeoutError):
+        return "timeout"
+    if isinstance(
+        error,
+        (
+            redis.ConnectionError,
+            redis.ClusterDownError,
+            redis.TryAgainError,
+            redis.SlotNotCoveredError,
+            redis.ReadOnlyError,
+        ),
+    ):
         return "transport"
     return None
 

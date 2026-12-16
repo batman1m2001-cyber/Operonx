@@ -1032,6 +1032,34 @@ built from PyPI.
 | P5 | server | lint against the 1.56 baseline; parity on the four bots | 0 differences |
 | M | server | load: 1.56 against 2.0 with `bench/ccu_real.py` on a local port, then the scheduler half of §10.1 | reply p50/p95, VAD lag, loop lag |
 
+**Built.**
+
+- L1, the redis backend (`providers/stores/redis.py`). The field is `cluster: bool`: free on
+  `StoreConfig`, and the redis `cache:`, `queue:` and `doc:` types have no field for it (the first
+  two only name `redis` as an `api_type`; `doc:` has `dsn`, as here). Unit tests on a fake client
+  and on redis-py's clients built but never connected; the live test skips without `REDIS_DSN`.
+  Where it differs from point 1:
+  - No direct first connect, as postgres has: redis-py's own retries are turned off (`Retry(NoBackoff(),
+    0)`; by default it retries a refused connect three times, with backoff), so a refused host fails
+    at the first command, and a command is retried only by operonx's policy, which is what "retried
+    only when `idempotent=True`" needs anyway.
+  - The DSN is read by the library (redis-py's `from_url` reads one host): `redis[s]://`, several
+    hosts by commas, `/db`, or the bot's bare `h:p,h:p`; a query is refused, and a cluster with a
+    database other than 0, and several hosts without `cluster: true`.
+  - `schema=` is refused when the backend first opens (`prepare`), not at the `Store`: the
+    declaration does not know its backend. A read is not kept from writing (redis has no such mode).
+    Replies are text (`decode_responses`), as the bot's are.
+  - A loop's clients are closed by an async generator held open for the loop's life, which
+    `loop.shutdown_asyncgens()` closes (`asyncio.run`, uvicorn, pytest-asyncio do);
+    `close_clients()` does it by hand. The handle costs a loop lookup and a dict lookup.
+
+  What the bot's `_store.py` does that the backend does not carry: the `asyncio.wait_for(...,
+  timeout * 3)` around a pipeline (the backend's `timeout` is per connect and per reply; a deadline
+  for the whole operation is the node's `timeout=`); choosing file or redis from the config
+  (`backend: auto`), which becomes the graph's error edge (§12.1 point 2); the TTL from the config
+  (`ttl_days`), which becomes the operation's own constant or parameter. `mget_nonatomic`, `ping`,
+  `SET NX`, the cluster pipeline and `SMEMBERS` are the client's, on the handle.
+
 Everything on the server runs under `nice -n 19`, in the worktree, on a branch that is never pushed
 to `staging`. Unit tests use a fake redis; the cluster and the shared speech hosts (staging and
 production share them) are touched only as §12.4 allows.

@@ -436,7 +436,7 @@ def test_b3_a_store_resource_names_a_built_backend(tmp_path):
         (
             "resources.yaml",
             _line(B3_BACKENDS, "  old:"),
-            "store:old names api_type 'clickhouse', which is not a store backend: sqlite or postgres",
+            "store:old names api_type 'clickhouse', which is not a store backend: sqlite, postgres, redis",
             "error",
         )
     ]

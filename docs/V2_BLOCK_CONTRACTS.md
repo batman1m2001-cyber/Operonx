@@ -332,7 +332,7 @@ It is for documents kept for retrieval. A project's own rows are a `store`.
 |---|---|
 | For | the project's own records: its truth |
 | Verbs | `read`, `write` |
-| Resource | `store:<name>`; backends in 2.0: **sqlite** (`path:`), **postgres** (`dsn:`, psycopg 3); **redis** (records by key) is built when the call bot moves. ClickHouse is a trace sink, not a store (`V2_SYSTEM_PLAN.md` §11.2) |
+| Resource | `store:<name>`; backends in 2.0: **sqlite** (`path:`), **postgres** (`dsn:`, psycopg 3), **redis** (`dsn:`, `cluster:`, redis-py; records by key). ClickHouse is a trace sink, not a store (`V2_SYSTEM_PLAN.md` §11.2) |
 | Declared | once, in the feature's `store.py`; its location only in the resources file |
 | In / Out | the operation's own typed parameters and return |
 | Fails | `not_found` (a missing table, or a miss the operation says is a failure), `conflict` (a unique key, a lost race), `denied` (a privilege, a read that writes), `timeout` (a lock wait past the timeout), `transport` (no connection, no file) |
@@ -383,6 +383,16 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
   connection is made directly, so a host that refuses or a name that does not resolve fails as
   `transport` at once; only a host that does not answer waits for `timeout`. A plain `def`
   store node runs in a worker thread, never on the loop.
+- redis (`api_type: redis`, `dsn: redis[s]://[:password@]host:port[,host:port...][/db]`,
+  `cluster: true` for a cluster, whose hosts are seeds, one enough): the handle is the client, a
+  `redis.asyncio` one per DSN and loop (closed when the loop ends) or a sync one per process,
+  replies as text. **There is no transaction**: a write is the commands its operation sends, one by
+  one or in a pipeline (a cluster's is not atomic), so a write that fails halfway leaves what it
+  sent; it is retried only when declared `idempotent=True`, and the client itself retries nothing.
+  A read is not kept from writing. `schema=` is refused (no tables; `tables=` may name the key
+  patterns, for the picture). Failures: no connection, a cluster down or failing over `transport`
+  (a host that refuses at once), a reply past `timeout` `timeout`, a refused login or command
+  `denied`. The retention time and the key layout are the operation's.
 - An operation's body is the only place SQL (or a Redis call) may be, and the project opens no
   connection of its own (lint C21, C22). A graph has none; there is no free `query` verb.
 - *(review 1, agreed)* A store may have **one** open read: an ordinary `@ONTOLOGY.reads def ask(db, q:

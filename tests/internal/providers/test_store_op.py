@@ -606,7 +606,7 @@ async def test_each_failure_type_a_store_gives(hub, case, expected):
 
 def test_the_config_and_the_sqlite_backend(tmp_path):
     assert StoreConfig().api_type is StoreType.SQLITE
-    assert [t.value for t in StoreType] == ["sqlite", "postgres"]
+    assert [t.value for t in StoreType] == ["sqlite", "postgres", "redis"]
     with pytest.raises(ValueError, match="path"):
         create_store(StoreConfig())
     store = create_store(StoreConfig(path=str(tmp_path / "x.db")))

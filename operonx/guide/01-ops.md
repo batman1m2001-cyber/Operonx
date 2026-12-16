@@ -134,7 +134,8 @@ not exists`), run once on a write connection at the first handle the resource's
 backend opens, so a read on a new file finds its tables, empty. Each marked
 function *is* an operation: its first parameter is the backend's handle, given
 by the library (`sqlite`: a `sqlite3.Connection` with `sqlite3.Row` rows;
-`postgres`: a psycopg connection, from a pool). In a `@graph` an operation is a
+`postgres`: a psycopg connection, from a pool; `redis`: the redis-py client,
+text replies, `cluster: true` for a cluster). In a `@graph` an operation is a
 node of kind `store` with one output, `value`; anywhere else it runs at once. A
 write runs in one database transaction, and is never retried unless it says
 `idempotent=True`. An operation takes keywords only. A `Store` with no
@@ -212,8 +213,13 @@ its line. Lint C22 warns when an operation's SQL names a table that none of its
 stores lists in `tables=`.
 
 A message that names a store's database takes it from `NOTES.where`: the file's
-path for sqlite, `host:port/database` for postgres, never a user or a password.
-Nothing connects to give it.
+path for sqlite, `host:port/database` for postgres, `host:port,host:port/db` for
+redis, never a user or a password. Nothing connects to give it.
+
+A redis store has no transaction: a write is its commands, one by one or in a
+pipeline, and one that fails halfway leaves what it sent. Write it so the same
+call twice is one change (`SET`, `SADD`, `EXPIRE`) and declare it
+`idempotent=True`, or it is never retried; `schema=` is refused.
 
 **An API outside (operonx 2).** An `Outside` with an `http:` resource makes
 `http` nodes, `HttpOp`: the resource holds the base URL, the headers every call

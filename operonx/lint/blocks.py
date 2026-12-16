@@ -573,7 +573,7 @@ def _b3_backends(ix: _Index) -> Iterator[Finding]:
                 path,
                 line,
                 f"{key} names api_type {api_type!r}, which is not a store backend: "
-                f"{' or '.join(built)}",
+                f"{', '.join(built)}",
             )
 
 

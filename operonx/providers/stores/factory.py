@@ -24,4 +24,8 @@ def create_store(config: StoreConfig) -> Any:
         from operonx.providers.stores.postgres import PostgresStore
 
         return PostgresStore(config)
+    if config.api_type == StoreType.REDIS:
+        from operonx.providers.stores.redis import RedisStore
+
+        return RedisStore(config)
     raise ValueError(f"Unsupported store backend: {config.api_type}")
