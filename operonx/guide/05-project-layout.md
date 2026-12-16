@@ -285,11 +285,12 @@ goes up.
 A 1.57 project runs `operonx migrate` first: it lists, with file and line, the
 renames operonx 2 needs (`Operon(graph)` to `ExecOp(graph)`, `@op(door=...)` to
 `@trigger` / `@reply`, the renamed resource categories, the connection names,
-`[[queue]]` to `[[review]]`, the playground's `PlayCodec` names) and makes them
-with `operonx migrate --write`; what is not a rename (`[[serve]]`,
-`Application(services=, jobs=)`, an llm's `on_failure=` or `error`, a `Store` with
-no `resource=`, `reads=` / `writes=`, the B lint rules' findings) it reports with
-what to write instead. It never imports the project, and a second run changes
+`[[queue]]` to `[[review]]`, the playground's `PlayCodec` names, a store
+operation called with positional arguments) and makes them with `operonx migrate
+--write`; what is not a rename (`[[serve]]`, `Application(services=, jobs=)`, an
+llm's `on_failure=` or `error`, a `Store` with no `resource=`, `reads=` /
+`writes=`, a function that opens a database connection of its own, the B lint
+rules' findings) it reports with what to write instead. It never imports the project, and a second run changes
 nothing.
 
 ## Growing it

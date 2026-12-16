@@ -48,7 +48,7 @@ asyncio.run(main())
 - **Unit test an op** by calling it: `add(a=2)()` returns `{"total": 3}`.
 - **`@transform`** (operonx 2) is the name for an op that only computes: no
   database, network, file, clock or unseeded randomness. It takes what `@op`
-  takes but `door=`, `reads=` and `writes=`. `@op` stays, unchanged.
+  takes but `door=`. `@op` stays, unchanged.
 
 ## Generator ops — streaming
 
@@ -119,25 +119,32 @@ def fetch_balances() -> list[dict]: ...
 
 A model in `resources.yaml` is already an outside thing and needs nothing more.
 
-What `operonx lint` holds: SQL lives in a `store.py` or a marked function
-(C21); a function of a `store.py` that other code calls and that holds SQL is
-marked (C22); a flow and a store do not share a name, since a store is a noun
-(`ledger`) and a flow says what it does (`keep_ledger`) (C23). Only calls made
-by name are followed: a function handed in as a value is not seen, so mark the
-function that touches the store.
+What `operonx lint` holds: SQL lives in a `store.py` or a marked function, and
+the project opens no database connection of its own (C21); a function of a
+`store.py` that other code calls and that holds SQL is marked, and an operation
+opens no connection (C22); a flow and a store do not share a name, since a store
+is a noun (`ledger`) and a flow says what it does (`keep_ledger`) (C23). Only
+calls made by name are followed: a function handed in as a value is not seen, so
+mark the function that touches the store.
 
-`@op(reads="inbox")` / `@op(writes=...)`, the names kept by hand on the op, are
-still read and are on their way out (a lint warning, C24): they say the same
-thing a second time, and nothing checks them.
-
-**A store's operations (operonx 2).** Give the `Store` its resource and its
-tables, and each marked function *is* an operation: its first parameter is the
-backend's handle (for `sqlite`, a `sqlite3.Connection` with `sqlite3.Row`
-rows), given by the library. In a `@graph` an operation is a node of kind
-`store` with one output, `value`; anywhere else it runs at once. A write runs in
-one database transaction, and is never retried unless it says
+**A store's operations (operonx 2).** The resource says where, the `Store` says
+what, the library opens. Give the `Store` its resource, its tables and, if the
+library is to make them, its `schema=`: DDL safe to run twice (`create table if
+not exists`), run once on a write connection at the first handle the resource's
+backend opens, so a read on a new file finds its tables, empty. Each marked
+function *is* an operation: its first parameter is the backend's handle, given
+by the library (`sqlite`: a `sqlite3.Connection` with `sqlite3.Row` rows;
+`postgres`: a psycopg connection, from a pool). In a `@graph` an operation is a
+node of kind `store` with one output, `value`; anywhere else it runs at once. A
+write runs in one database transaction, and is never retried unless it says
 `idempotent=True`. An operation takes keywords only. A `Store` with no
 `resource=` has no operations: `@X.reads` refuses it.
+
+The location is only in the resources file (a relative `path:` is read from its
+folder). It is looked up when a handle first opens, so a project whose tests
+never open a store needs no `${PG_DSN}`; and again after the hub changed, so a
+test points a store at its own file by registering the resource again
+(`hub.register(StoreConfig(path=...), "store:main", persist=False)`).
 
 ```yaml file=stores.yaml
 store:main:
@@ -150,12 +157,12 @@ import asyncio
 
 from operonx import END, START, ExecOp, ResourceHub, Store, graph
 
-NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"])
+NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"],
+              schema="create table if not exists notes (text text primary key);")
 
 
 @NOTES.writes(idempotent=True)  # the same call twice is one change: it may be retried
 def keep(db, text: str) -> int:
-    db.execute("create table if not exists notes (text text primary key)")
     db.execute("insert or ignore into notes values (?)", (text,))
     return db.execute("select count(*) from notes").fetchone()[0]
 
@@ -182,12 +189,18 @@ async def main():
 asyncio.run(main())
 ```
 
-An operation may call another of its store, with keywords (`keep(text=text)`):
-it runs on the caller's handle, in the same transaction; a write called inside a
-read is refused, since a read's handle reads only. A unique key that is taken fails
-with type `conflict`, a lock not given in time `timeout`, and a read that tries
-to write `denied` (guide 06, "`op.on_error(handler)`"). `operonx extract` writes
-each store node's `operation` (store, name, verb, tables, parameters, return).
+An operation may call another on the same resource, of its store or another,
+with keywords (`keep(text=text)`): it runs on the caller's handle, in the same
+transaction. Refused: a write called inside a read (a read's handle reads only),
+and a plain `def` operation inside an `async def` one or the reverse (an `async
+def` operation gets the backend's async handle). A plain `def` node runs in a
+worker thread, never on the event loop. Do not call `executescript` in a write:
+Python's `sqlite3` commits first, and the write is no longer one transaction.
+A unique key that is taken fails with type `conflict`, a missing table
+`not_found`, a lock not given in time `timeout`, a read that tries to write
+`denied`, and a database that cannot be reached `transport` (guide 06,
+"`op.on_error(handler)`"). `operonx extract` writes each store node's
+`operation` (store, name, verb, tables, parameters, return).
 
 **An API outside (operonx 2).** An `Outside` with an `http:` resource makes
 `http` nodes, `HttpOp`: the resource holds the base URL, the headers every call

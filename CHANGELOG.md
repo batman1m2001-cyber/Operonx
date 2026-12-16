@@ -89,8 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the handle first, on that one. A write runs in one database transaction and is
     never retried, not even by the run's default retry, unless it is idempotent; it is
     never memoised. The `store:` category has the `sqlite` backend (`path`, `timeout`;
-    a read's connection is `query_only`); `postgres` and `clickhouse` are named and
-    raise `NotImplementedError`.
+    a read's connection is `query_only`); `postgres` came at step 9a (below).
   - **`http`**: `HttpOp` (kind `http`, `op_type` `http`) on an `http:` resource
     (`base_url`, `headers`, `timeout`, and the hub's `rate_limit`). Config `method`,
     `path` (with `{name}` places), `parse` (`json`, `text`, `bytes`), `ok`; in `params`,
@@ -100,7 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     makes the node with `.call(method=..., path=...)`. Needs `httpx`.
   - **`@transform`**, the name of a pure function block (kind `transform`); **`@trigger`**
     and **`@reply`**, the names of `@op(door="ingress")` and `@op(door="egress")`. Each
-    takes what `@op` takes but `door=`, `reads=` and `writes=`. `@op` is unchanged.
+    takes what `@op` takes but `door=`. `@op` is unchanged.
   - **`operonx.core.kinds.door_of(op)`**: the door an op is (`trigger`, `reply` or
     `None`), the one place a door is found; `has_doors`, `sends` and the engine read it.
   - **The failure map types sqlite's errors**: a constraint is `conflict`, a lock not
@@ -223,6 +222,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each with its graph, are served together and answer as the one-graph router did
   (`tests/internal/app/serve/test_routes_without_a_router.py`, in the shape of
   mr-finance's ledger). The library needed no change for it.
+
+- **Stores, after the first two projects moved** (operonx 2, step 9a;
+  `V2_SYSTEM_PLAN.md` §11). The resource says where, the `Store` says what, the library
+  opens.
+  - **Where**: a store's location is only in the resources file; a relative `path:` is
+    read from its folder (a config's `_file_fields`). The backend is looked up when a
+    handle first opens, not at load (`StoreOp` no longer warms it up), and again when
+    `ResourceHub.revision` moves: a test points a store elsewhere by registering its
+    resource again.
+  - **`schema=` on `Store`**: DDL safe to run twice. At the first handle a backend
+    opens, under a lock and on a write connection, the library runs the `schema` of
+    every `Store` declared on that resource, once per backend; a read on a new file
+    finds its tables, empty. A store with no `schema` is not touched.
+  - **Handles per resource, sync and async**: a backend gives `handle(write)`,
+    `ahandle(write)` and `prepare(schemas)`. The open handle is kept per resource, so
+    stores on one file share one transaction; a write inside a read, and a plain
+    operation inside an `async def` one or the reverse, are refused. An `async def`
+    operation gets the async handle; a plain `def` store node runs in a worker thread
+    (`bound="cpu"`). sqlite: a read opens `mode=ro`, a write starts `BEGIN IMMEDIATE`.
+  - **The postgres backend** (`api_type: postgres`, `dsn:`, psycopg 3): a sync pool per
+    DSN and an async pool per DSN and loop (`_pg.get_pool(loop=)`, `_pg.get_sync_pool`);
+    a read in a `READ ONLY` transaction, a write in `conn.transaction()`.
+  - **Failures**: sqlite's missing table is `not_found`; postgres's by SQLSTATE (a
+    missing table `not_found`, a unique key or a lost race `conflict`, a lock wait past
+    the timeout `timeout`, a privilege or a read that writes `denied`, no connection
+    `transport`).
+  - **Lint**: C21 also flags a database connection or pool the project opens, C22 one an
+    operation opens itself; B3 refuses a `store:` resource whose `api_type` is not built
+    and checks `tables=` against what `schema=` makes. **`operonx migrate`** rewrites a
+    positional call of a store operation into keywords and lists every function that
+    opens a connection.
 
 - **`operonx migrate`** (operonx 2, step 6). `operonx migrate [PATH]` lists what a
   1.57 project must change, each with file:line; `--write` makes the mechanical
@@ -374,9 +404,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   8b, `V2_SYSTEM_PLAN.md` §10.5). It raises a `TypeError` that names `resource=` and
   `operonx migrate`; the decorators have one meaning, the operation. **A store
   operation takes keywords only**: a positional argument (a handle passed by hand)
-  raises. An operation called inside another of the same store, outside a graph or
-  inside a store node, runs on that one's handle (a context variable of the store),
-  in its transaction; a write inside a read is refused, its handle reading only.
+  raises. An operation called inside another on the same resource, outside a graph or
+  inside a store node, runs on that one's handle (one context variable, by resource,
+  since step 9a), in its transaction; a write inside a read is refused, its handle
+  reading only.
+- **`@op(reads=, writes=)`** and lint **C24** (step 9a, `V2_SYSTEM_PLAN.md` §5, §11.2):
+  `op.reads` / `op.writes`, the call-site settings and the IR's declared names are gone.
+  A store is read and written by its own operations; the IR's `reads` / `writes` on a
+  node are what its function reaches. `operonx migrate` still reports the old keyword.
+- **The `clickhouse` store type** (`StoreType.CLICKHOUSE`): no project keeps rows
+  there; ClickHouse stays a trace sink (`trace_clickhouse`).
 - **`LLMOp(on_failure=...)` and the llm's `error` output.** A hard failure, a reply
   that does not parse and a validator rejection are failures of the op like any
   other (typed `invalid`, `timeout`, ... by `operonx.core.policy`): the handler wired

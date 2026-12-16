@@ -14,8 +14,8 @@ The project's own records, read and written only by named operations.
 ## Config
 ```yaml file=resources.yaml
 store:main:
-  api_type: sqlite  # postgres, clickhouse: to come
-  path: data/state.db
+  api_type: sqlite  # or postgres, dsn: ${PG_DSN}
+  path: data/state.db  # from this file's folder
 ```
 
 ## Example
@@ -24,12 +24,12 @@ import asyncio
 
 from operonx import END, START, ExecOp, Store, bootstrap, graph
 
-NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"])
+NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"],
+              schema="create table if not exists notes (text text primary key);")
 
 
 @NOTES.writes(idempotent=True)  # the same call twice is one change
 def keep(db, text: str) -> int:
-    db.execute("create table if not exists notes (text text primary key)")
     db.execute("insert or ignore into notes values (?)", (text,))
     return db.execute("select count(*) from notes").fetchone()[0]
 
@@ -46,7 +46,8 @@ assert out["value"] == 1
 ```
 
 ## Pitfalls
-- SQL lives only in the store's operations; a new question is a new operation.
-- The library gives `db`, the first parameter. A write is one transaction.
+- SQL lives only in operations; a new question is a new operation.
+- `db` is the library's: never connect. One transaction per resource.
+- `schema=` runs once, at the first open.
 
 <!-- neighbours: cache, blob, session, memory -->

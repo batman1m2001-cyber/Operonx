@@ -853,6 +853,45 @@ lists every function that opens a connection.
 | 6 | mr-finance: `store:main`, 8 stores with `schema=`, 53 marked operations taking `db`, the project's own `connect` / `ensure_schema` removed | its suite as on `main` (240 passed, the one old failure); readers and writers in `operonx extract` equal a count taken on `main` |
 | 7 | qc-snatcher: `store:corpus`, 9 operations (`embedding_sql` only returns text), embedding done outside the write | its suite unchanged (2507 passed); C21 and C22 clean |
 
+**Parts 1 to 5 built** (branch `v2-step9-fixes`, 2026-12-16), each with the proof its row names:
+`tests/internal/providers/test_store_op.py` (parts 1, 2: a hub swap reaches an op that already ran,
+two stores share one transaction, a write inside a read and a plain operation inside an async one
+are refused, a plain node runs off the loop, the first read on a new file is empty, two threads run
+the schema once, no schema and no file fails `transport`), `test_store_postgres.py` (part 3, a fake
+pool; the live test runs with `PG_DSN`), `tests/internal/lint/test_stores.py`, `test_blocks.py`,
+`tests/internal/cli/test_migrate_cli.py` (part 4), and the store card, recipe, guide and contract
+(part 5). Where the code decided what this section does not:
+
+- *The async path runs the schema in a thread.* A backend has one `prepare(schemas)`, sync; an async
+  operation whose backend is not ready yet looks it up and runs the schemas in a worker thread
+  (`asyncio.to_thread`), under the same lock. So one lock serves both paths and the loop never waits
+  on DDL; postgres runs a schema on its sync pool even in an async-only project.
+- *A store declared after the backend opened* runs its own `schema` at the next outermost handle
+  (a counter moves when a `Store` with `schema=` is declared); "once per backend" is per schema text.
+- *Pools.* `_pg.get_pool` was per DSN only: it takes `loop=` (the store's async pools, one per DSN
+  and loop); pgvector and the doc store still call it without a loop. `_pg.get_sync_pool` is new.
+- *The relative path* is read in `ResourceHub._load_config`, for the fields a config class names in
+  `_file_fields` (`StoreConfig`: `path`); a resource registered in code keeps the path it is given.
+- *sqlite's async handle* is the same `sqlite3` connection, opened (the wait for the write lock
+  included) and committed in a worker thread. A write's `BEGIN IMMEDIATE` is sent at open, so an
+  `executescript` inside a write commits it (Python's `sqlite3`): tables are `schema=`'s.
+- *A plain `def` store node* gets `bound="cpu"` (a worker thread) by default; an explicit `bound=`
+  is kept. The sync-in-async refusal holds for sqlite too, so an operation moves to postgres as it is.
+- *B3 on an `api_type` that is not built* is an error, not a warning: the hub refuses the resource.
+- *migrate* rewrites only the calls it can resolve by name (the operation's own module, `from x
+  import op`, `module.op`); a starred or parenthesized argument is left as it is.
+
+Not covered yet, found reading the two branches (for parts 6 and 7): mr-finance's ontology opens the
+state file by path (`_ontology.household()`, `state_path()`) through `operonx-ontology`'s own sqlite
+source, so it needs the store's resolved path (`hub.get_config("store:main").path`) or a store
+resource of its own; `ledger.ready()` seeds and sorts rows once per file, which is a write operation
+run at start, not `schema=`; a test that sets `MF_STATE` must register `store:main` again, since
+`${MF_STATE}` is read once, when the resource is first parsed. qc-snatcher's `seed_under_lock` holds
+an advisory lock on a sync connection while it awaits an async seed on another pool: in 2.0 that is
+one `async def` write (the lock, the rows) with the embedding done before it, since a sync handle
+cannot carry async calls; its DSN is written three times (`vector:`, `doc:`, `store:`), and the store's
+pools are not the vector store's; `connect_timeout` goes in the DSN.
+
 **A gate before part 6.** mr-finance grows old files with `ALTER` steps (`src/ledger/store.py:59-66`,
 `src/inbox/store.py:28-43`). Before they are dropped, the columns of the owner's live `data/state.db`
 are read (read-only, `PRAGMA table_info`). If the file already has every column, the steps go and

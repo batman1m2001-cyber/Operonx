@@ -332,16 +332,16 @@ It is for documents kept for retrieval. A project's own rows are a `store`.
 |---|---|
 | For | the project's own records: its truth |
 | Verbs | `read`, `write` |
-| Resource | `store:<name>`; backends in 2.0: **sqlite**, **postgres**, **clickhouse** (read), and, proposed (open point 10), **redis** (records by key) |
-| Declared | once, in the feature's `store.py` |
+| Resource | `store:<name>`; backends in 2.0: **sqlite** (`path:`), **postgres** (`dsn:`, psycopg 3); **redis** (records by key) is built when the call bot moves. ClickHouse is a trace sink, not a store (`V2_SYSTEM_PLAN.md` §11.2) |
+| Declared | once, in the feature's `store.py`; its location only in the resources file |
 | In / Out | the operation's own typed parameters and return |
-| Fails | `not_found` (only if the operation says a miss is a failure), `conflict`, `denied`, `timeout`, `transport` |
+| Fails | `not_found` (a missing table, or a miss the operation says is a failure), `conflict` (a unique key, a lost race), `denied` (a privilege, a read that writes), `timeout` (a lock wait past the timeout), `transport` (no connection, no file) |
 | Policy | a `read` may be retried and memoised. A `write` is retried only if declared `idempotent=True` |
 | From 1.57 | the `Store` mark (`stores.py:97`) around hand-written SQL |
 
 ```python
 LEDGER = Store("ledger", "Every transaction; every number is summed from here.",
-               resource="store:main", tables=["transactions", "accounts"])
+               resource="store:main", tables=["transactions", "accounts"], schema=SCHEMA)
 
 @LEDGER.reads
 def transactions(db, owner: str | None = None, month: str | None = None) -> list[Transaction]:
@@ -360,10 +360,29 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 - In a graph: `change(changes=…)` is a node of kind `store`, verb `write`, drawn with `store:main`,
   called as any `@op` is. The decorated function is the block; nothing is looked up on `LEDGER`.
 - *(review 3)* What changes from 1.57 (`operonx/stores.py:69`, `:103-109`): `Store(...)` gains
-  `resource=` and `tables=`; `reads` / `writes` take options (`idempotent=`); the function gains the
-  handle as its first parameter. `operonx migrate` reports every marked function.
-- `db` is the backend's handle, given by the library. An operation's body is the only place SQL (or a
-  Redis or ClickHouse call) may be. A graph has none; there is no free `query` verb.
+  `resource=`, `tables=` and `schema=`; `reads` / `writes` take options (`idempotent=`); the function
+  gains the handle as its first parameter. `operonx migrate` reports every marked function, rewrites a
+  positional call into keywords, and lists every function that opens a connection.
+- **Where, what, who opens** (step 9a, `V2_SYSTEM_PLAN.md` §11.2). The resource says where
+  (`store:main: {api_type: sqlite, path: ${MF_STATE:data/state.db}}`; a relative path is read from the
+  resources file's folder); the `Store` says what; the library opens. The backend is looked up at the
+  first handle, not at load (a project whose tests never open a store needs no `${PG_DSN}`), and again
+  when `ResourceHub.revision` moves: a test points a store elsewhere by registering its resource again.
+- `schema=` is DDL safe to run twice (`create table if not exists`). At the first handle a backend
+  opens, under a lock and on a write connection, the library runs the `schema` of every `Store`
+  declared on that resource, once per backend; a read on a new store then returns no rows. A store
+  with no `schema` (its tables made by a job with DDL rights) is not touched. Lint B3 checks `tables=`
+  against what `schema=` makes, and refuses a `store:` resource whose `api_type` is not built.
+- `db` is the backend's handle, given by the library: `handle(write)` for a plain operation,
+  `ahandle(write)` for an `async def` one. The open handle is kept per *resource*: an operation called
+  inside another on the same resource, of any store, runs on it, in its transaction. Refused, with a
+  clear error: a write inside a read; a plain operation inside an async one or the reverse. sqlite: one
+  connection per outermost operation, a read `mode=ro` and `query_only`, a write `BEGIN IMMEDIATE`,
+  committed on return, rolled back on a raise. postgres: one sync pool per DSN and one async pool per
+  DSN and loop; a read in a `READ ONLY` transaction, a write in `conn.transaction()`. A plain `def`
+  store node runs in a worker thread, never on the loop.
+- An operation's body is the only place SQL (or a Redis call) may be, and the project opens no
+  connection of its own (lint C21, C22). A graph has none; there is no free `query` verb.
 - *(review 1, agreed)* A store may have **one** open read: an ordinary `@ONTOLOGY.reads def ask(db, q:
   OntologyQuery) -> Rows`, with no decorator of its own. Its parameter is a typed query that the
   backend checks before it runs; a `str` of SQL is refused by lint. The picture draws it as reading

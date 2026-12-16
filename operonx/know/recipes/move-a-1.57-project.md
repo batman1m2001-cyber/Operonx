@@ -9,7 +9,9 @@
 4. [easy] B1: give each `@op` its kind: `@transform`, `@check`, or a library block.
 5. [hard] B2: a transform that does I/O is split: the I/O goes to a block of its kind
    (`store`, `http`, `blob`...), the logic stays a transform.
-6. [easy] B3: every I/O block names a resource declared in `resources.yaml`.
+6. [easy] B3: every I/O block names a resource declared in `resources.yaml`. C21, C22:
+   each function migrate lists as opening a connection becomes a store operation
+   (`operonx know store`).
 7. [hard] B4: a flow that routes on an action becomes one `ServiceOp` and graph per route.
 8. [easy] B5: delete nodes that only pass a constant or None; read a branch's
    `.join(...)`; parse with `LLMOp(fields=...)`.
