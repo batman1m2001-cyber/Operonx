@@ -599,3 +599,32 @@ async def test_keepalive_reaches_the_speech_client(monkeypatch):
     create_speech(config)._client()
     limits = made[0]["limits"]
     assert (limits.max_connections, limits.max_keepalive_connections) == (100, 50)
+
+async def test_float_samples_are_sent_as_they_are(monkeypatch):
+    """The call bot scales its PCM by 32767: it hands the kserve backend its float samples."""
+    sent = []
+
+    class Answer:
+        headers = {}
+        content = json.dumps({"outputs": []}).encode()
+
+        def raise_for_status(self):
+            return None
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def post(self, url, content=b"", headers=None):
+            sent.append((content, headers))
+            return Answer()
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+    samples = (np.arange(-4, 4, dtype=np.float32) / 32767.0)
+    config = SpeechConfig(api_type=SpeechType.KSERVE, base_url="https://asr.internal", model="asr")
+    await create_speech(config).stt(samples)
+    body, headers = sent[0]
+    n = int(headers["inference-header-content-length"])
+    assert body[n:] == samples.astype("<f4").tobytes()
+    assert json.loads(body[:n])["inputs"][0]["shape"] == [1, 8]
+

@@ -101,12 +101,17 @@ class KServeSpeech(_Http):
     The body is a JSON header and the audio as raw little-endian FP32 (the binary data
     extension); the answer's header length is in ``inference-header-content-length``, and its
     tensors follow it in the order the header lists them. A BYTES tensor is a 4-byte length and
-    UTF-8. A server that answers plain JSON is read from ``data``."""
+    UTF-8. A server that answers plain JSON is read from ``data``. Besides 16-bit PCM, the
+    audio may be the float samples themselves (a numpy array in [-1, 1]): they are sent as
+    they are, for a caller that scales its PCM its own way."""
 
-    async def stt(self, audio: bytes, language: Optional[str] = None) -> Dict[str, Any]:
+    async def stt(self, audio: Any, language: Optional[str] = None) -> Dict[str, Any]:
         import numpy as np
 
-        samples = pcm_samples(audio)
+        if isinstance(audio, np.ndarray) and audio.dtype.kind == "f":
+            samples = audio.reshape(-1)
+        else:
+            samples = pcm_samples(audio)
         if samples.size == 0:  # nothing said: nothing sent (the call bot's STTOp)
             return {"text": "", "segments": [], "embedding": None}
         c = self.config
