@@ -1004,9 +1004,11 @@ with three services (`call` websocket, `call_summary` http, `admin` asgi) and tw
 4. **`record_call` runs for every TTS frame** and nearly always returns at once. As a store node it
    would take a handle each time, so the test that says "nothing to record" stays a plain branch
    before the store node.
-5. **`agent:`** is the project's category for its four bots and collides with the `agent` kind. §9.11
-   proposed `script:`, which is already a field on two configs. The owner names it; until then this
-   part waits (it also touches two files the owner has open).
+5. **`agent:` stays.** *(Owner, 2026-12-16.)* The telco passes `agent_type`, and the project builds
+   the key `agent:<agent_type>` from it in the bot and in the console; a rename risks one missed
+   place for no gain. The library registers no config class for `agent`, and a bot's definition is
+   what the `agent` kind's category means, so the project keeps its class there. §9.11's `script:`
+   is dropped.
 
 ### 12.2 How the library reaches the server
 
@@ -1026,7 +1028,6 @@ built from PyPI.
 | P1 | server | the automatic rewrites; one root `@operon`; `current_session` to the connection name | the suite as P0 but the store tests; `serve --list` and `run --list` unchanged |
 | P2 | server | `store:calls` and `blob:call_logs`; the three `CallStore` classes go | the summary's JSON identical; the fallback test goes through the error edge |
 | P3 | server | `speech:stt`, `http:tts` | the STT and TTS tests |
-| P4 | server | `agent:` renamed, the console too | waits for the name |
 | P5 | server | lint against the 1.56 baseline; parity on the four bots | 0 differences |
 | M | server | load: 1.56 against 2.0 with `bench/ccu_real.py` on a local port, then the scheduler half of §10.1 | reply p50/p95, VAD lag, loop lag |
 
@@ -1038,5 +1039,4 @@ speech hosts (staging and production share them) until the owner allows it.
 
 1. May tests write to the redis cluster under a test prefix with a short TTL, or only a fake?
 2. May a bench window load the shared STT, TTS and LLM hosts, or stubs only?
-3. The name that replaces `agent:`.
-4. A release candidate on PyPI, without which staging cannot build an image of the moved branch.
+3. A release candidate on PyPI, without which staging cannot build an image of the moved branch.
