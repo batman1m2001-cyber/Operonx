@@ -1202,7 +1202,9 @@ class Scheduler:
             The handler's ``error`` / ``op`` / ``inputs`` / ``failed``
             parameters get the failure, written into its own input cells at the failing context
             (as ``_flush_collect`` writes a collect's lists); then the error
-            edge counts as an arrival, like any hard edge.
+            edge counts as an arrival, like any hard edge. The error edges into one handler
+            are one arrival between them: a handler of several ops runs for the first of
+            them to fail at a context, and the others' failures are in ``$errors`` only.
             """
             rc = ready.get(event.ctx)
             if rc is None:
@@ -1216,8 +1218,10 @@ class Scheduler:
             }
             schema = state.schema
             for dst, fed in err_adj.get(event.op, ()):
-                if dst not in rc:
+                mark = ("on_error", dst)
+                if dst not in rc or mark in rc:
                     continue
+                rc[mark] = 1
                 dst_name = g._ops[dst].full_name
                 for var in fed:
                     state._write_cell(schema.get_index(dst_name, var), event.ctx, payload[var])

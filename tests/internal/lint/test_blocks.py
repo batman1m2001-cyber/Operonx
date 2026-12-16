@@ -702,6 +702,46 @@ def test_b6_a_shape_on_a_build_parameter_passes_and_one_on_config_is_flagged(tmp
     ]
 
 
+B6_THREE_LEVELS = """
+from operonx.core import END, PARENT, START, graph, op
+
+
+@op
+def loud(text: str = "") -> dict:
+    return {"text": text.upper()}
+
+
+@op
+def quiet(text: str = "") -> dict:
+    return {"text": text.lower()}
+
+
+@graph
+def low(text: str, mode: str = "loud"):
+    t = loud(text=text) if mode == "loud" else quiet(text=text)
+    t["text"] >> PARENT["text"]
+    START >> t >> END
+
+
+@graph
+def mid(text: str, mode: str = "loud"):
+    m = low(text=text, mode=mode)
+    START >> m >> END
+
+
+@graph
+def top(text: str, mode: str = "loud"):
+    m = mid(text=text, mode=mode)
+    START >> m >> END
+"""
+
+
+def test_b6_and_c10_are_quiet_on_a_build_parameter_three_levels_down(tmp_path):
+    """V2_SYSTEM_PLAN.md §13.2 V: the run half is ``tests/internal/core/test_v2_unknowns.py``."""
+    found = lint_path(_project(tmp_path, {"src/flows.py": B6_THREE_LEVELS}))
+    assert [f for f in found if f.rule in ("B6", "C10")] == []
+
+
 # ── B7 ──────────────────────────────────────────────────────────────────────
 
 B7_RESOURCES = """

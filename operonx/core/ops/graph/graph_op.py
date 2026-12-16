@@ -355,7 +355,17 @@ class GraphOp(BaseOp):
         new_edge = EdgeConfig(
             from_node=source, to_node=target, type=type, soft=soft, pinned_hard=hard
         )
-        if (source, target) not in self._edges:
+        had = self._edges.get((source, target))
+        if had is not None and (had.type == "error") != (type == "error"):
+            # One edge joins two ops: the second was dropped, so the handler ran on success
+            # only (or on failure only), with nothing said.
+            raise ValueError(
+                f"'{target}' is both the op after '{source}' and its on_error handler; one "
+                f"edge joins two ops. To run '{target}' after '{source}' whether it fails or "
+                f"not, give the failure a handler of its own and merge the two: "
+                f"{source}.on_error(handler), then [{source}, handler] >> {target}"
+            )
+        if had is None:
             self._edges[source, target] = new_edge
             self.nexts[source].append(target)
             self.prevs[target].append(source)
@@ -617,6 +627,7 @@ class GraphOp(BaseOp):
         ready = {name: 0 for name in self._ops}
         has_soft: Dict[str, bool] = {}
         err_adj: Dict[str, list] = {}
+        handlers: set = set()
 
         for (src, dst), edge in self._edges.items():
             if edge.type == "error":
@@ -629,7 +640,11 @@ class GraphOp(BaseOp):
                     if var in handler.inputs and handler.inputs[var].value is None
                 )
                 err_adj.setdefault(src, []).append((dst, fed))
-                ready[dst] += 1
+                if dst not in handlers:
+                    # The error edges into one handler are one arrival: it runs when any
+                    # of the ops it handles fails (the scheduler's `_on_failure`).
+                    handlers.add(dst)
+                    ready[dst] += 1
                 continue
             adj[src].append(Link(dst=dst, soft=edge.soft))
             if edge.soft:

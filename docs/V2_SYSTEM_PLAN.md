@@ -1258,6 +1258,20 @@ where the code decided what the item did not say:
   `@lru_cache`/`@cache` and when called as `module.helper()` on one of the project's own modules.
   Costs: none on dispatch (a door's verb is set at build; B2 and B10 are lint).
 
+- *V, checked* (`tests/internal/core/test_v2_unknowns.py`, B6 in `test_blocks.py`). Two were
+  wrong and are fixed: (1) an op both after a block and its `on_error` handler: the second edge
+  of the pair was dropped with nothing said (the handler never ran on a failure, or never on a
+  success); now refused at build, naming the form that works (`a.on_error(h)`, then
+  `[a, h] >> next`). (2) One handler on several blocks waited for all of them to fail; the error
+  edges into a handler are now one arrival, so it runs once, for the first to fail (the others'
+  failures stay in `$errors`). Cost: none on dispatch; one dict test per failure routed. As they
+  were: several nodes to `END` merge into the reply, a key two give becoming the list of both; a
+  block after `END` finishes before `invoke` returns, its failure in `$errors` (type
+  `internal`), the reply untouched; `map_(on_item_failed="fail")` fails the map naming the first
+  failed item, with no `results`; a replay stubs a map by the ops inside it (its walk of `_ops`
+  reaches them), a core set on the map node itself is not consulted, as on any graph; a build
+  parameter three graph levels down reaches the bottom and sets its shape, B6 and C10 quiet.
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).

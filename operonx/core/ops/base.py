@@ -844,6 +844,11 @@ class BaseOp(ABC):
         recorded in ``"$errors"``; ``ExecOp(g, errors="raise")`` does not
         end the run for it.
 
+        Several ops may share one handler: it runs once, for the first of them
+        to fail. The handler cannot also be the next op after this one (one edge
+        joins two ops, refused at build): merge a handler with the op instead,
+        as ``[look, sorry] >> reply`` above.
+
         Returns *handler*, so ``look.on_error(sorry) >> reply`` reads on.
         """
         if self.type == "dummy" or getattr(handler, "type", None) == "dummy":
