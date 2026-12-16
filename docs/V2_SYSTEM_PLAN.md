@@ -774,3 +774,98 @@ that built a graph the same way (`app/doors.py`, `ir/extract.py`); `memory` is `
 - `read_text()` without an encoding, which on Windows reads a UTF-8 file as cp1252: not three calls
   but 22: twenty in `cli/add.py` (`:223`, `:257` …), `core/loggings/events.py:18`,
   `lint/build.py:149`. Each gets `encoding="utf-8"`.
+
+## 11. Stores, after the first two projects moved (step 9a)
+
+**What step 9 showed.** qc-snatcher and mr-finance both run on 2.0, but neither could move its
+stores: 10 functions on postgres and 53 on sqlite lost their `@STORE.reads` / `.writes` marks and
+still open their own connections. A store that the project opens itself is not a store of the
+library, so this is settled in the library before the third project moves. No project-side patch.
+
+### 11.1 What is missing (checked in the code)
+
+- The location is read once. `${VAR}` is filled when the resources file is first parsed, and the
+  backend is cached in the hub and again in each `StoreOp` (`core/registry/resource_hub.py:563-614`,
+  `providers/ops/store.py:139-147`). mr-finance gives each test its own file.
+- A store cannot say what its tables are. A read connection is `query_only` and does not make the
+  folder (`providers/stores/sqlite.py:37-49`), so the first read on a new file fails.
+- The open handle is kept per `Store`, not per resource (`stores.py:241-265`): two stores on one
+  sqlite file, one writing inside the other, open two connections and can lock each other.
+- The handle is always synchronous, even for an `async def` operation (`stores.py:270-276`), and a
+  sync `StoreOp` runs on the event loop.
+- Only sqlite is built. postgres and clickhouse are names that raise "not built"
+  (`providers/stores/factory.py:21-25`).
+
+### 11.2 The design
+
+One model for every backend: **the resource says where, the `Store` says what, the library opens.**
+
+1. **Where.** A store's location lives only in the resources file: `store:main: {api_type: sqlite,
+   path: ${MF_STATE:data/state.db}}`, `store:corpus: {api_type: postgres, dsn: ${PG_DSN}}`. A
+   relative path is read from the resources file's folder. `Store`, `StoreOp` and an open handle
+   look the backend up again when `ResourceHub.revision` changes, as `LLMOp` already does
+   (`providers/ops/llm.py:691`); the per-op backend cache goes. A test points a store elsewhere by
+   registering the resource again. The backend is built at the first handle, not at load, so a
+   project whose tests never open the store needs no `PG_DSN`.
+2. **What.** `Store(..., schema=<DDL text>)`: the one new name of this section (free on `Store`;
+   checked by grep). The text must be safe to run twice (`create table if not exists`, `insert or
+   ignore`). At the first handle a backend opens, under a lock and on a write connection, the
+   library runs the `schema` of every `Store` declared on that resource, once per backend. A read
+   on a new store then returns no rows. A store with no `schema` (qc's corpus, whose tables need DDL
+   rights and are made by its own job) is not touched, and a read before the job fails with the
+   backend's error. Refused alternatives: `on_startup=` (misses a file per test and the first
+   read), a key in the resources file (eight stores share one resource).
+3. **Handles.** A backend gives `handle(write)` and `ahandle(write)`; an `async def` operation gets
+   the async one. The open handle is kept per *resource*, so stores on one file share one
+   transaction. Refused, with a clear error: a write inside a read; a sync operation inside an
+   async one or the reverse.
+   - sqlite: one connection per outermost operation. A read opens `mode=ro` with `query_only`; a
+     write starts `BEGIN IMMEDIATE`, commits on return and rolls back on a raise.
+   - postgres: one pool per DSN and loop (the existing `_pg.get_pool`) and a sync pool. A read runs
+     in a `READ ONLY` transaction, a write in `conn.transaction()`. The handle is a psycopg
+     connection; pgvector needs no adapter.
+   - A sync `StoreOp` runs in a worker thread by default, never on the loop.
+4. **Failures** map to the nine types of §4: cannot connect is `transport`, a missing table is
+   `not_found`, a unique violation is `conflict`, a lock wait past the timeout is `timeout`.
+5. **The picture.** Threads stay computed from who calls an operation (`touched_by`,
+   `ir/extract.py:665-671`). An operation may be called from any block; it opens its own handle
+   when none is open. Lint B2 keeps saying when a transform does it.
+6. **Removed.** The `clickhouse` store type (no project stores rows there; it stays a trace sink).
+   `@op(reads=, writes=)` and lint C24, which §5 already removes (`core/ops/base.py:428-532`,
+   `core/ops/transform/func_op.py:182-198`). The redis store backend is built when the call bot
+   moves; `ahandle` yielding a shared client already fits it.
+
+**Lint and migrate.** C21 also flags a database connection opened in the project's source
+(`sqlite3.connect`, `psycopg.connect`, a pool). C22 also flags an operation that opens its own
+connection. B3 refuses a resource whose `api_type` is not built, and checks `tables=` against what
+`schema=` creates. `operonx migrate` rewrites a positional call of an operation into keywords and
+lists every function that opens a connection.
+
+### 11.3 Order of work
+
+| # | Part | Proof |
+|---|---|---|
+| 1 | Handles per resource, sync and async, lookup follows the hub's revision, sync op off the loop | a hub swap reaches an op that already ran; two stores share one transaction; a write inside a read is refused |
+| 2 | `schema=` and the first open | the first read on a new file is empty; two threads run the schema once; no schema and no file fails `transport` |
+| 3 | postgres backend; clickhouse store type removed | unit tests with a fake pool; a live test, skipped without `PG_DSN` |
+| 4 | Lint C21, C22, B3; migrate; `@op(reads=, writes=)` and C24 removed | fixtures per rule; the library's own suite shows no new failure |
+| 5 | The store contract and card say all of the above | `operonx know store` |
+| 6 | mr-finance: `store:main`, 8 stores with `schema=`, 53 marked operations taking `db`, the project's own `connect` / `ensure_schema` removed | its suite as on `main` (240 passed, the one old failure); readers and writers in `operonx extract` equal a count taken on `main` |
+| 7 | qc-snatcher: `store:corpus`, 9 operations (`embedding_sql` only returns text), embedding done outside the write | its suite unchanged (2507 passed); C21 and C22 clean |
+
+**A gate before part 6.** mr-finance grows old files with `ALTER` steps (`src/ledger/store.py:59-66`,
+`src/inbox/store.py:28-43`). Before they are dropped, the columns of the owner's live `data/state.db`
+are read (read-only, `PRAGMA table_info`). If the file already has every column, the steps go and
+the columns move into `create table`. If not, the steps stay as one explicit write operation that
+the project runs once, and are dropped after.
+
+### 11.4 Found on the way, each its own decision
+
+- B2 on transforms that read the clock, a uuid or a file (qc 16, mr-finance 12): the value becomes
+  an input, or the read becomes its own block.
+- B4 on mr-finance's three action routers (`src/ledger/graph.py:28`, `src/goals/graph.py:19`,
+  `src/assistant/graph.py:114`) and B6 on sentiment_agent's switches (build parameters, §9.2).
+- B7 on mr-finance's memory store, until the memory composite takes it.
+- `packages/operonx-ontology` lacks the 8 commits of `feat/ontology-household-gaps`, so mr-finance
+  still takes that package from its git branch. The branch is merged into v2 (one likely conflict,
+  `CHANGELOG.md`) before 2.0 is released.
