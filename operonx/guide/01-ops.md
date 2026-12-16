@@ -209,6 +209,10 @@ one verb, one `idempotent=` and one resource, or the definition is refused at
 its line. Lint C22 warns when an operation's SQL names a table that none of its
 stores lists in `tables=`.
 
+A message that names a store's database takes it from `NOTES.where`: the file's
+path for sqlite, `host:port/database` for postgres, never a user or a password.
+Nothing connects to give it.
+
 **An API outside (operonx 2).** An `Outside` with an `http:` resource makes
 `http` nodes, `HttpOp`: the resource holds the base URL, the headers every call
 sends (a key from the environment as `${VAR}`) and a `rate_limit`; the call says

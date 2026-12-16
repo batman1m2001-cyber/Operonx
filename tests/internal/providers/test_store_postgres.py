@@ -183,6 +183,37 @@ async def test_in_a_graph_a_plain_node_and_an_async_node_each_take_their_handle(
     assert fake.count("SET TRANSACTION READ ONLY") == 1
 
 
+@pytest.mark.parametrize(
+    "dsn, where",
+    [
+        ("postgresql://qc:s3cret@db.lan:6543/corpus", "db.lan:6543/corpus"),
+        ("postgres://qc:s3cret@db.lan/corpus?sslmode=require&connect_timeout=5", "db.lan:5432/corpus"),
+        ("postgresql:///corpus?host=db.lan&port=6543&user=qc&password=s3cret", "db.lan:6543/corpus"),
+        ("host=db.lan port=6543 dbname=corpus user=qc password=s3cret", "db.lan:6543/corpus"),
+        ("host='db.lan' dbname = corpus password='s3 cret'", "db.lan:5432/corpus"),
+        ("postgresql://qc:s3cret@h1:5433,h2:5434/corpus", "h1:5433,h2:5434/corpus"),
+        ("postgresql://qc:s3cret@[::1]:5432/corpus", "[::1]:5432/corpus"),
+        ("postgresql://qc:s3cret@db.lan", "db.lan:5432"),
+        ("dbname=corpus", "localhost:5432/corpus"),
+    ],
+)
+def test_where_a_postgres_store_is_names_no_user_and_no_password(dsn, where):
+    assert PostgresStore(StoreConfig(api_type="postgres", dsn=dsn)).where == where
+
+
+def test_a_dsn_that_does_not_parse_is_not_shown():
+    with pytest.raises(ValueError, match="does not parse") as e:
+        PostgresStore(StoreConfig(api_type="postgres", dsn="host=x password='s3cret")).where
+    assert "s3cret" not in str(e.value)
+
+
+def test_the_store_hands_out_where_its_backend_is_and_connects_to_nothing(fake):
+    assert PG.where == "fake:5432/db"
+    assert fake == []  # no pool opened, no schema run
+    with pytest.raises(TypeError, match="names no resource"):
+        Store("t9p_bare", "Nowhere.").where
+
+
 def test_each_failure_type_a_postgres_store_gives():
     import psycopg
     import psycopg_pool

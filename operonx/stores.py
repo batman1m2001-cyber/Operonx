@@ -212,6 +212,20 @@ class Store(_Declared):
         if schema is not None:
             _SCHEMA_REVISION += 1  # a backend already open runs it at its next handle
 
+    @property
+    def where(self) -> str:
+        """Where the store is, for a message, with no secret: its backend's ``where``
+        (sqlite: the file's path; postgres: ``host:port/database``). Read from the resource's
+        config: nothing connects, and no ``schema=`` runs."""
+        if self.resource is None:
+            raise TypeError(
+                f'{self.name}.where: Store({self.name!r}) names no resource="store:<name>", '
+                f"so no backend says where it is"
+            )
+        from operonx.providers.ops._utils import resolve_hub
+
+        return str(resolve_hub().get(self.resource).where)
+
     def reads(self, fn: F) -> F:
         """The function is an operation that reads this store."""
         self._needs_resource("reads")

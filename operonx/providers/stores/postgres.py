@@ -30,6 +30,7 @@ class PostgresStore:
       answer in that time fails with type ``transport``.
     - :meth:`prepare` runs the stores' ``schema=``, each in one transaction. Nothing connects
       before the first handle: a project whose tests never open the store needs no DSN.
+    - :attr:`where` is ``host:port/database``, for a message: never the user or the password.
     """
 
     __slots__ = ("config",)
@@ -38,6 +39,25 @@ class PostgresStore:
         if not config.dsn:
             raise ValueError("a postgres store needs dsn: in its resource (the database's DSN)")
         self.config = config
+
+    @property
+    def where(self) -> str:
+        """Where the store is, for a message: ``host:port/database`` (each host of a DSN that
+        names several, by commas), never the user or the password. Read by libpq's own parser,
+        so a URL with a query (``?host=...&sslmode=...``) and a ``key=value`` DSN read the same."""
+        from psycopg import ProgrammingError
+        from psycopg.conninfo import conninfo_to_dict
+
+        try:
+            info = conninfo_to_dict(self.config.dsn)
+        except ProgrammingError:
+            raise ValueError("the store's dsn does not parse as a postgres DSN") from None
+        hosts = str(info.get("host") or info.get("hostaddr") or "localhost").split(",")
+        ports = str(info.get("port") or "5432").split(",")
+        ports += [ports[-1]] * (len(hosts) - len(ports))  # libpq: one port for every host
+        at = ",".join(f"[{h}]:{p}" if ":" in h else f"{h}:{p}" for h, p in zip(hosts, ports))
+        database = info.get("dbname")
+        return f"{at}/{database}" if database else at
 
     def _sync_pool(self) -> Any:
         pool = get_sync_pool(self.config.dsn)

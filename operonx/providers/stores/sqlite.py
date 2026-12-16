@@ -30,6 +30,7 @@ class SqliteStore:
     - The async handle is the same connection, opened and committed in a worker thread.
     - :meth:`prepare` runs the stores' ``schema=`` on a write connection, each in one
       transaction.
+    - :attr:`where` is the file's path, for a message.
     """
 
     __slots__ = ("config", "path")
@@ -39,6 +40,11 @@ class SqliteStore:
             raise ValueError("a sqlite store needs path: in its resource (the database file)")
         self.config = config
         self.path = Path(config.path)
+
+    @property
+    def where(self) -> str:
+        """Where the store is, for a message: the file's path."""
+        return str(self.path)
 
     def _open(self, write: bool, threads: bool = False) -> sqlite3.Connection:
         if write:

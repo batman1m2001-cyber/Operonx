@@ -804,3 +804,9 @@ def test_the_ir_draws_a_thread_to_each_store_of_a_stacked_operation(tmp_path):
     assert r["operation"]["tables"] == ["entries", "names"]
     readers = {s["name"]: [x["op"] for x in s["readers"]] for s in ir["stores"]}
     assert readers["t5d_book"] == readers["t5d_names"] == ["look.r"]  # listed under each
+
+
+def test_where_a_sqlite_store_is_is_its_file(hub):
+    assert NOTES.where == TAGS.where == str(hub)  # the resource's path, from its file's folder
+    assert not hub.exists()  # nothing opened
+

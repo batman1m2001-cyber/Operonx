@@ -953,6 +953,13 @@ Moving them showed three more points.
   and warns once per function of SQL text it runs. `operonx migrate`, `operonx know store` and the
   IR's store list needed nothing: they read per function, and the store list names the node under
   each store. No count in the library totals operations across stores.
+- Point 2, named `where`. The grep found no name for this: the hub's `endpoint_of` gives a
+  `(host, port)` to probe, with no database and nothing for a file; the run stores' `describe()` is
+  a phrase with the backend's kind ("Postgres corpus at host:port"). qc-snatcher already says
+  `store_where` and `where` for it. A backend gives `where` (sqlite `SqliteStore.where`, postgres
+  `PostgresStore.where`, by `psycopg.conninfo.conninfo_to_dict`: several hosts by commas, IPv6 in
+  brackets, a DSN that does not parse refused without being shown), and `Store.where` hands it out
+  from the hub's backend, without `_look_up`: nothing connects and no `schema=` runs.
 
 **Open, the owner's choice (qc-snatcher).** The seed no longer holds a transaction while the model
 embeds. The price: on a cold deploy every pod that finds the corpus stale embeds it, and only the

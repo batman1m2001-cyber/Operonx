@@ -395,6 +395,9 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
   The IR record gives `stores` (top mark first) and the union of their `tables`; the picture draws a
   thread to each store, which lists the node among its readers or writers. Lint C22 warns of a table
   an operation's SQL names outside that union.
+- `STORE.where` says where a store is, for a message, with no secret: its backend's `where`, sqlite
+  the file's path, postgres `host:port/database` (never the user or the password, whatever form
+  the DSN has). It reads the resource's config: nothing connects and no `schema=` runs.
 
 ### `cache`
 

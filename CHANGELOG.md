@@ -259,6 +259,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     IR's `operation` gives `stores` (a list; it was `store`) and the union of their
     `tables`; `StoreOp.stores` replaces `StoreOp.store`. Lint C22 warns of a table an
     operation's SQL names outside its stores' `tables=`.
+  - **`Store.where`**: where a store is, for a message, with no secret (sqlite: the
+    file's path; postgres: `host:port/database`, read by libpq's parser, so a URL with a
+    query and a `key=value` DSN give the same). Nothing connects.
 
 - **`operonx migrate`** (operonx 2, step 6). `operonx migrate [PATH]` lists what a
   1.57 project must change, each with file:line; `--write` makes the mechanical
