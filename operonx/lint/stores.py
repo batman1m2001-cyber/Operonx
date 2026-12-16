@@ -135,6 +135,23 @@ def _store_names(tree: ast.AST) -> Iterator[str]:
                 yield first.value.strip()
 
 
+def _stores_with_no_resource(tree: ast.AST) -> List[str]:
+    """The names bound to a ``Store(...)`` in this module that names no ``resource=``: in operonx 2
+    such a store refuses ``@X.reads`` / ``@X.writes``, so C22 cannot ask for the mark alone."""
+    out: List[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)):
+            continue
+        call = node.value
+        callee = (
+            call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)
+        )
+        if callee != "Store" or any(k.arg == "resource" for k in call.keywords):
+            continue
+        out += [t.id for t in node.targets if isinstance(t, ast.Name)]
+    return out
+
+
 def _is_graph(dec: ast.AST) -> bool:
     target = dec.func if isinstance(dec, ast.Call) else dec
     return (
@@ -177,6 +194,7 @@ def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
         # a store's module: a `store.py`, or any module that declares a Store (its schema is there too)
         store_file = _is_store_file(rel) or any(True for _ in _store_names(tree))
         docstrings = _docstring_nodes(tree)
+        bare = _stores_with_no_resource(tree)
         if in_src:
             covered: Set[int] = set()
             for fn, marked in _functions(tree):
@@ -201,7 +219,12 @@ def lint_stores(root: Path, files: Iterable[Path]) -> List[Finding]:
                             path,
                             fn.lineno,
                             f"{fn.name}() holds SQL and is not marked: add @<store>.reads or @<store>.writes, "
-                            "or an op that calls it shows no thread to the store",
+                            "or an op that calls it shows no thread to the store"
+                            if not bare
+                            else f"{fn.name}() holds SQL and is not an operation of {bare[0]}, which names "
+                            f'no resource and so refuses @{bare[0]}.reads / .writes: give it resource="store:<name>" '
+                            f"(declared in resources.yaml) and make {fn.name}(db, ...) its operation, "
+                            "called with keywords",
                         )
                     )
             if not store_file:

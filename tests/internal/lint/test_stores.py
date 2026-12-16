@@ -123,6 +123,26 @@ def test_a_public_store_function_with_sql_is_marked(tmp_path):
     assert _found(root) == [("C22", "store.py", "error")]
 
 
+def test_a_store_with_no_resource_is_asked_for_one_not_for_a_mark_it_refuses(tmp_path):
+    """operonx 2: a Store with no resource= refuses @X.reads, so C22 names the resource and the
+    operation's form instead of the mark alone (a 1.x project after `operonx migrate`)."""
+    store = (
+        "from operonx import Store\n"
+        'PRICES = Store("prices", "Public prices.")\n'
+        'def latest():\n    return con.execute("select * from prices")\n'
+    )
+    root = _project(tmp_path, {"src/prices/__init__.py": "", "src/prices/store.py": store})
+    [f] = [f for f in lint_path(root) if f.rule == "C22"]
+    assert f.severity == "error" and f.file.name == "store.py"
+    assert "PRICES" in f.message and 'resource="store:<name>"' in f.message
+    assert "latest(db, ...)" in f.message and "add @<store>.reads" not in f.message
+    # with a resource, the mark is the fix, as before
+    store = store.replace('"Public prices.")', '"Public prices.", resource="store:main")')
+    root = _project(tmp_path / "b", {"src/prices/__init__.py": "", "src/prices/store.py": store})
+    [f] = [f for f in lint_path(root) if f.rule == "C22"]
+    assert "add @<store>.reads" in f.message
+
+
 def test_a_flow_named_as_a_store_and_the_old_keywords(tmp_path):
     root = _project(
         tmp_path,
