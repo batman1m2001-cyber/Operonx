@@ -1077,3 +1077,25 @@ production share them) are touched only as §12.4 allows.
    stopped at the first sign of trouble on those hosts.
 4. A release candidate on PyPI is agreed in principle; its exact version is confirmed with the
    owner when it is cut, since a published version cannot be taken back.
+
+### 12.5 The first load comparison (2026-12-16, night)
+
+`bench/ccu_real.py`, end to end (real STT, LLM and TTS), 4 workers, `--duration 120`, on the shared
+server under `nice -n 19`, server on 10 pinned cores, one run per cell.
+
+| calls | version | placed | errors | no reply | reply p50 / p95 / max (ms) | loop lag p95 / max (ms) | worker CPU |
+|---|---|---|---|---|---|---|---|
+| 20 | 1.56 | 100 | 0 | 0 | 824 / 913 / 1193 | | |
+| 20 | 2.0 (P1) | 100 | 0 | 0 | 806 / 859 / 927 | | |
+| 40 | 1.56 | 198 | 0 | 0 | 823 / 902 / 1121 | | |
+| 40 | 2.0 (P1) | 198 | 0 | 0 | 827 / 920 / 1188 | | |
+| 100 | 1.56 | 436 | 0 | 0 | 927 / 1250 / 1593 | 13 / 365 | 82% |
+| 100 | 2.0 (P1, 70d8040) | 435 | 0 | 0 | 933 / 1308 / 1850 | 14 / 354 | 82% |
+| 100 | 2.0 (P3, 75b5ae5) | 436 | 0 | 0 | 939 / 1333 / 1888 | 13 / 340 | 82% |
+
+The medians are equal. At 100 calls the p95 of both 2.0 builds is 5 to 7% above 1.56 and the worst
+reply about 0.3 s above; with one run per cell that is not yet a finding, and it is not yet noise
+either. The last row is not valid by the bench's own rule (the client sent up to 68 ms late; the
+limit is 50). Open: a second pass at 100 in reverse order, with the client on more cores, before
+the scheduler half of §10.1 is judged. The October reference (100 calls, 482 placed) was
+0.92 / 1.18 / 1.44 s.
