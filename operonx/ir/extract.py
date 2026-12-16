@@ -66,7 +66,7 @@ __all__ = [
 #: held graph. Every key of version 1 is there with its value.
 IR_VERSION = 2
 
-_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Types we are willing to reach inside. Anything else is rendered by repr,
 # never probed — see the S9 note above.
@@ -1311,15 +1311,24 @@ def _job_nodes(manifest: Manifest, drawn: set) -> List[Tuple[List[str], str, Lis
 
 
 def _scan_env(text: str) -> Tuple[List[str], Dict[str, str]]:
+    from operonx.core.registry.storage.yaml import env_refs
+
     required, optional = set(), {}
-    for m in _ENV_PATTERN.finditer(text):
-        name, default = m.group(1), m.group(2)
-        if default is None:
-            # ``${VAR}`` has no colon: it must be set
-            required.add(name)
-        else:
-            # ``${VAR:}`` has one: an empty default is still a default
-            optional[name] = default
+
+    def scan(part: str) -> None:
+        for ref in env_refs(part):
+            if not _ENV_NAME.fullmatch(ref.name):
+                continue
+            if ref.default is None:
+                # ``${VAR}`` has no colon: it must be set
+                required.add(ref.name)
+            else:
+                # ``${VAR:}`` has one: an empty default is still a default. Its own
+                # references (``${A:${B:x}/y}``) are read by the same rule.
+                optional[ref.name] = ref.default
+                scan(ref.default)
+
+    scan(text)
     return sorted(required), dict(sorted(optional.items()))
 
 

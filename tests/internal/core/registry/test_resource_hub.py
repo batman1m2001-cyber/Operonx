@@ -16,6 +16,7 @@ from operonx.core.registry import (
     ResourceHub,
     ResourceHubWarning,
 )
+from operonx.core.registry.storage.yaml import YamlConfigStorage, _interpolate_env_vars, env_refs
 from operonx.core.utils.yaml_model import YamlModel
 
 # ============================================================================
@@ -849,6 +850,103 @@ class TestUnsetEnvVarWarning:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             ResourceHub.from_yaml(cfg)
+
+    def test_a_reference_inside_a_default_warns_only_when_the_default_is_used(
+        self, tmp_path, monkeypatch
+    ):
+        """``${OUTER:${INNER}}``: INNER is read only with OUTER unset, and only then warns."""
+        cfg = tmp_path / "resources.yaml"
+        cfg.write_text("service:a:\n  host: ${NEST_OUTER_FOR_TEST:${NEST_INNER_FOR_TEST}}\n")
+        monkeypatch.delenv("NEST_INNER_FOR_TEST", raising=False)
+
+        monkeypatch.setenv("NEST_OUTER_FOR_TEST", "set")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ResourceHub.from_yaml(cfg)
+
+        monkeypatch.delenv("NEST_OUTER_FOR_TEST")
+        with pytest.warns(ResourceHubWarning) as records:
+            ResourceHub.from_yaml(cfg)
+        joined = "\n".join(str(r.message) for r in records)
+        assert "NEST_INNER_FOR_TEST" in joined
+        assert "NEST_OUTER_FOR_TEST" not in joined
+
+
+# ============================================================================
+# Tests: a default that holds references of its own
+# ============================================================================
+
+
+class TestNestedDefaults:
+    """``${A:${B:x}/y}``: a default is expanded when it is used, its own references too."""
+
+    TEXT = "${NEST_A:${NEST_B:data}/state.db}"
+
+    @pytest.fixture(autouse=True)
+    def _clean(self, monkeypatch):
+        for var in ("NEST_A", "NEST_B", "NEST_C"):
+            monkeypatch.delenv(var, raising=False)
+
+    def test_every_combination_of_the_outer_and_the_inner(self, monkeypatch):
+        assert _interpolate_env_vars(self.TEXT) == "data/state.db"
+        monkeypatch.setenv("NEST_B", "/srv/mf")
+        assert _interpolate_env_vars(self.TEXT) == "/srv/mf/state.db"
+        monkeypatch.setenv("NEST_A", "/elsewhere/s.db")
+        assert _interpolate_env_vars(self.TEXT) == "/elsewhere/s.db"
+        monkeypatch.delenv("NEST_B")
+        assert _interpolate_env_vars(self.TEXT) == "/elsewhere/s.db"
+
+    def test_three_levels_and_text_around(self, monkeypatch):
+        text = "a ${NEST_A:${NEST_B:${NEST_C:c}-b}-a} z"
+        assert _interpolate_env_vars(text) == "a c-b-a z"
+        monkeypatch.setenv("NEST_C", "C")
+        assert _interpolate_env_vars(text) == "a C-b-a z"
+        monkeypatch.setenv("NEST_B", "B")
+        assert _interpolate_env_vars(text) == "a B-a z"
+
+    def test_a_value_is_never_expanded_again(self, monkeypatch):
+        """A variable's value is used as it is: ``${...}`` in it stays text, so nothing loops."""
+        monkeypatch.setenv("NEST_A", "${NEST_A}")
+        monkeypatch.setenv("NEST_B", "${NEST_C:x}")
+        assert _interpolate_env_vars("${NEST_A}") == "${NEST_A}"
+        assert _interpolate_env_vars("${NEST_C:${NEST_B}}") == "${NEST_C:x}"
+
+    def test_a_missing_inner_variable_counts_only_when_its_default_is_used(self, monkeypatch):
+        missing = []
+        assert _interpolate_env_vars("${NEST_A:${NEST_B}}", missing, "k") == "${NEST_B}"
+        assert missing == [("NEST_B", "k")]
+        monkeypatch.setenv("NEST_A", "a")
+        missing = []
+        assert _interpolate_env_vars("${NEST_A:${NEST_B}}", missing, "k") == "a"
+        assert missing == []
+
+    def test_a_default_without_a_reference_reads_as_before(self):
+        """A lone ``{`` or ``}`` is text; the first ``}`` that closes the reference ends it."""
+        assert _interpolate_env_vars("${NEST_A:{x}}") == "{x}"
+        assert _interpolate_env_vars("${NEST_A:}") == ""
+        assert _interpolate_env_vars("${NEST_A:a:b}") == "a:b"
+        assert _interpolate_env_vars("pre ${NEST_A:x} mid ${NEST_B:y} post") == "pre x mid y post"
+
+    def test_a_reference_never_closed_stays_as_written(self):
+        """``${A:${B:x}`` has no ``}`` of its own: it is text, the reference inside it is still read."""
+        assert _interpolate_env_vars("${NEST_A:${NEST_B:x}") == "${NEST_A:x"
+        assert _interpolate_env_vars("${NEST_A") == "${NEST_A"
+
+    def test_env_refs_gives_the_outermost_references(self):
+        refs = list(env_refs("x ${NEST_A:${NEST_B:d}/s} ${NEST_C}"))
+        assert [(r.name, r.default) for r in refs] == [
+            ("NEST_A", "${NEST_B:d}/s"),
+            ("NEST_C", None),
+        ]
+        assert refs[0].start == 2 and refs[1].end == len("x ${NEST_A:${NEST_B:d}/s} ${NEST_C}")
+
+    def test_a_resources_file_with_a_nested_default(self, tmp_path, monkeypatch):
+        cfg = tmp_path / "resources.yaml"
+        cfg.write_text("service:a:\n  host: ${NEST_A:${NEST_B:data}/state.db}\n")
+        storage = YamlConfigStorage(cfg)
+        assert storage.load_one("service:a")["host"] == "data/state.db"
+        monkeypatch.setenv("NEST_B", "/srv")
+        assert storage.load_one("service:a")["host"] == "/srv/state.db"
 
 
 # ============================================================================

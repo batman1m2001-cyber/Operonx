@@ -4,7 +4,7 @@ import os
 import re
 import warnings
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 import yaml
 
@@ -13,8 +13,80 @@ from operonx.core.loggings import LOGGER
 from ..errors import BOOTSTRAP_ENV_PATHS, EnvVarUnsetError, ResourceHubWarning
 from .base import ConfigStorage
 
-# Pattern to match ${VAR} or ${VAR:default}
-ENV_VAR_PATTERN = re.compile(r"\$\{([^}:]+)(?::([^}]*))?\}")
+# A reference's name: everything up to its ``:`` or its ``}``
+_ENV_NAME = re.compile(r"[^}:]+")
+
+
+class EnvRef(NamedTuple):
+    """One ``${VAR}`` or ``${VAR:default}`` in a string: ``text[start:end]`` is all of it."""
+
+    start: int
+    end: int
+    name: str
+    default: Optional[str]  # None: no colon, the variable must be set
+
+
+def env_refs(text: str) -> Iterator[EnvRef]:
+    """Every outermost ``${VAR}`` and ``${VAR:default}`` in *text*, in order.
+
+    A default may hold references of its own, ``${MF_STATE:${MF_DATA:data}/state.db}``: a
+    ``${`` inside it opens one more level, so the reference ends at its own ``}``, and its
+    default is the text between (``${MF_DATA:data}/state.db``), expanded only when it is used.
+    A lone ``{`` or ``}`` is text, as before; there is no escape (``${`` always starts a
+    reference). A ``${`` never closed is not a reference: it stays as written, and a
+    reference inside it is still found.
+    """
+    i = 0
+    while True:
+        start = text.find("${", i)
+        if start < 0:
+            return
+        name = _ENV_NAME.match(text, start + 2)
+        at = name.end() if name else len(text)
+        if name is None or at >= len(text):
+            i = start + 1
+            continue
+        if text[at] == "}":
+            yield EnvRef(start, at + 1, name.group(), None)
+            i = at + 1
+            continue
+        depth, k = 1, at + 1  # text[at] is the ':'
+        while k < len(text):
+            if text.startswith("${", k):
+                depth, k = depth + 1, k + 2
+            elif text[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+                k += 1
+            else:
+                k += 1
+        if depth:  # never closed
+            i = start + 1
+            continue
+        yield EnvRef(start, k + 1, name.group(), text[at + 1 : k])
+        i = k + 1
+
+
+def _expand(text: str, missing: Optional[List[Tuple[str, str]]], path: str) -> str:
+    """*text* with its references replaced. A variable's value is used as it is, never
+    expanded again (so nothing can loop); a default is expanded when it is used, so a
+    reference inside it counts (missing, unset) only when the outer variable is unset."""
+    out, last = [], 0
+    for ref in env_refs(text):
+        out.append(text[last : ref.start])
+        value = os.environ.get(ref.name)
+        if value is not None:
+            out.append(value)
+        elif ref.default is not None:
+            out.append(_expand(ref.default, missing, path))
+        else:
+            if missing is not None:
+                missing.append((ref.name, path))
+            out.append(text[ref.start : ref.end])  # keep literal; caller will raise
+        last = ref.end
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _interpolate_env_vars(
@@ -25,6 +97,7 @@ def _interpolate_env_vars(
     Supports:
         ${VAR}          - Required env var (collected into *missing* if not set)
         ${VAR:default}  - Optional env var with default value
+        ${A:${B:x}/y}   - A default holding references of its own (:func:`env_refs`)
 
     Args:
         value: The value to interpolate.
@@ -33,23 +106,7 @@ def _interpolate_env_vars(
         path: Current config path, used in error messages.
     """
     if isinstance(value, str):
-
-        def replace_env_var(match):
-            var_name = match.group(1)
-            default = match.group(2)
-
-            env_value = os.environ.get(var_name)
-
-            if env_value is not None:
-                return env_value
-            elif default is not None:
-                return default
-            else:
-                if missing is not None:
-                    missing.append((var_name, path))
-                return match.group(0)  # keep literal; caller will raise
-
-        return ENV_VAR_PATTERN.sub(replace_env_var, value)
+        return _expand(value, missing, path)
 
     elif isinstance(value, dict):
         return {
@@ -104,19 +161,15 @@ def _scan_unset_env_vars(data: Dict[str, Any]) -> List[Tuple[str, str]]:
     """Walk the loaded config and collect ``(var, key_path)`` for every
     ``${VAR}`` reference whose env var is currently unset.
 
-    Used at construction time to emit warning W2 — does not raise.
+    Used at construction time to emit warning W2 — does not raise. A reference
+    with a default never warns; one inside a default warns only when that
+    default is used (its outer variable unset), as interpolation reads it.
     """
     findings: List[Tuple[str, str]] = []
 
     def visit(value: Any, path: str) -> None:
         if isinstance(value, str):
-            for match in ENV_VAR_PATTERN.finditer(value):
-                var_name = match.group(1)
-                default = match.group(2)
-                if default is not None:
-                    continue  # has default — never warns
-                if os.environ.get(var_name) is None:
-                    findings.append((var_name, path))
+            _expand(value, findings, path)
         elif isinstance(value, dict):
             for k, v in value.items():
                 visit(v, f"{path}.{k}" if path else k)

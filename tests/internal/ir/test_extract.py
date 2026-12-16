@@ -260,6 +260,23 @@ class TestResources:
         assert env["required"] == ["STT_API_KEY"]
         assert env["optional"] == {"STT_VERSION": ""}
 
+    def test_a_default_holding_a_reference_names_both(self, tmp_path):
+        """``${MF_STATE:${MF_DATA:data}/state.db}``: both variables are read, each with its
+        own default (the outer's whole, not cut at the inner ``}``)."""
+        (tmp_path / "resources.yaml").write_text(
+            "store:main:\n  path: ${MF_STATE:${MF_DATA:data}/state.db}\n",
+            encoding="utf-8",
+        )
+        m = project(
+            tmp_path,
+            LINEAR,
+            '[project]\nname="d"\n[resources]\noverlay="resources.yaml"\n'
+            '[[graph]]\nname="flow"\nentry="wf:flow"\n',
+        )
+        env = extract_project(m)["resources"]["env"]
+        assert env["required"] == []
+        assert env["optional"] == {"MF_DATA": "data", "MF_STATE": "${MF_DATA:data}/state.db"}
+
     def test_secret_values_never_enter_the_ir(self, tmp_path):
         (tmp_path / "resources.yaml").write_text(
             "llm:main:\n  api_key: sk-do-not-leak\n", encoding="utf-8"
