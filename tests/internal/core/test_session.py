@@ -137,6 +137,33 @@ async def test_an_operation_that_returns_dict_literals_gives_named_outputs():
     assert (out["a_n"], out["b_first"], out.get("empty")) == (1, False, None)
 
 
+async def test_a_block_class_given_the_session_as_an_input_holds_it_by_reference():
+    """``inputs={"session": TALLY}`` on a block class: the run's live object, as
+    ``session=TALLY`` gives a function block (no node added)."""
+    from operonx.core.ops import BaseOp
+    from operonx.core.utils.common import Param
+
+    class Peek(BaseOp):
+        type = "code"
+        def __init__(self, inputs=None, **kwargs):
+            super().__init__(**kwargs)
+            self.inputs = self._merge_params({"session": Param()}, self._normalize_params(inputs))
+            self.outputs = self._merge_params({"n": Param()}, {})
+            self._set_core(self._peek)
+
+        async def _peek(self, session=None):
+            return {"n": session.counter.n}
+
+    @graph
+    def counted():
+        b = bump(by=3)
+        p = Peek(name="p", inputs={"session": TALLY})
+        p["n"] >> PARENT["n"]
+        START >> b >> p >> END
+
+    assert (await _run(counted))["n"] == 3
+
+
 def test_a_write_is_never_retried_unless_idempotent_and_nothing_is_memoised():
     with GraphOp(name="g"):
         b = bump()

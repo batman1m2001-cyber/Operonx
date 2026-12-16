@@ -166,6 +166,14 @@ def resolve_value(key: str, value: Any, parent) -> Any:
             return parent if parent else source
         return source
 
+    # A session given as an input (``inputs={"session": CALL}`` on a block class): the
+    # run's live object, by reference, as ``session=CALL`` gives a function block.
+    if not isinstance(value, Ref) and type(value).__name__ == "Session":
+        from operonx.sessions import Session
+
+        if isinstance(value, Session):
+            return value._ref
+
     # Handle Ref directly — keep transforms + streaming attrs intact
     if isinstance(value, Ref):
         _reject_ref_operands(key, value)
