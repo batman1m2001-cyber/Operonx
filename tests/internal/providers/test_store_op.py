@@ -18,7 +18,7 @@ from typing import List, Optional
 
 import pytest
 
-from operonx import END, START, ExecOp, Store, graph, op
+from operonx import END, PARENT, START, ExecOp, Store, graph, op
 from operonx.cli.blocks import blocks
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops.store import StoreOp
@@ -226,6 +226,57 @@ async def test_a_graph_writes_then_reads_a_real_file(hub):
     assert out["value"] == ["milk", "bread"]
     with sqlite3.connect(hub) as con:  # it is on disk
         assert con.execute("select count(*) from notes").fetchone()[0] == 2
+
+
+@NOTES.reads
+def counted(db, like: str = "%") -> dict:
+    """The notes' texts and how many: two outputs."""
+    rows = [r["text"] for r in db.execute("select text from notes where text like ?", (like,))]
+    if not rows:
+        return {"rows": [], "count": 0}
+    return {"rows": rows, "count": len(rows)}
+
+
+class Refused(ValueError):
+    http_status = 400
+
+
+@NOTES.writes
+def add_checked(db, text: str) -> int:
+    """A note, refused when it is empty: the project's own exception."""
+    if not text:
+        raise Refused("a note needs a text")
+    return db.execute("insert into notes (text) values (?)", (text,)).lastrowid
+
+
+async def test_an_operation_returning_a_dict_gives_named_outputs_as_a_transform(hub):
+    @graph
+    def keep(first: str):
+        a = add(text=first)
+        c = counted()
+        START >> a >> c >> END
+
+    built = keep(first=PARENT["first"])
+    node = built._ops["c"]
+    assert set(node.outputs) == {"rows", "count"}
+    assert set(built._ops["a"].outputs) == {"value"}  # any other return: `value`
+    out = await _run(keep, first="milk")
+    assert out["rows"] == ["milk"] and out["count"] == 1 and "value" not in out
+
+
+async def test_an_exception_the_project_raises_in_an_operation_passes_through_unchanged(hub):
+    @graph
+    def keep(text: str):
+        a = add_checked(text=text)
+        START >> a >> END
+
+    with pytest.raises(Exception) as got:
+        await _run(keep, text="")
+    assert type(got.value.__cause__ or got.value).__name__ in ("Refused", "OpFailed")
+    out = await _run(keep, errors="record", text="")
+    (record,) = out["$errors"].values()
+    assert record["type"] == "Refused" and record["http_status"] == 400
+    assert record["reason"] == "a note needs a text" and record["failed"] == "internal"
 
 
 async def test_outside_a_graph_an_operation_runs_on_its_own_handle(hub):

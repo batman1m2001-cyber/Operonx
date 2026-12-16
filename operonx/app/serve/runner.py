@@ -118,7 +118,9 @@ async def serve_connection(
     ``reply=True`` is the doorless shape: when the run ends without an
     unhandled error, its outputs (without the ``$`` keys) are sent to the
     session as its one reply, before the session is closed. A failed run
-    sends nothing.
+    sends nothing; nor does one that handled a refusal (a 4xx
+    ``http_status`` an ``on_error`` handler took) and sets no ``$status`` of
+    its own: the refusal is what its caller is told (``ServeRunner``).
 
     ``resume=(run_id, options)`` continues a journalled run instead of
     starting one (``engine.resume(run_id, **options)``: ``answers=``,
@@ -183,7 +185,7 @@ async def serve_connection(
                         ],
                     }
                 )
-            else:
+            elif refusal(handle.errors) is None or (isinstance(out, dict) and "$status" in out):
                 answer = plain(out)
                 if isinstance(answer, dict):
                     answer.update({k: out[k] for k in keep if k in out})
@@ -197,6 +199,16 @@ async def serve_connection(
         except Exception as exc:  # noqa: BLE001
             LOGGER.error(f"[serve] session close failed: {type(exc).__name__}: {exc}")
     return handle
+
+
+def refusal(errors: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The record of a refusal the project raised (an exception with a 4xx ``http_status``)
+    in a run's *errors*: an unhandled one first, else one an ``on_error`` handler took. A
+    handler records or cleans up after a refusal; the request was still refused, so its
+    caller is told so (§13.2 D). None when there is none."""
+    records = [r for r in (errors or {}).values() if isinstance(r, dict) and r.get("http_status")]
+    records.sort(key=lambda r: bool(r.get("handled")))
+    return records[0] if records else None
 
 
 def _note_trace_id(session: Connection, handle: Any) -> None:
@@ -497,28 +509,24 @@ class ServeRunner:
             )
         finally:
             _in_flight[0] -= 1
+            # a failed run, or one that handled a refusal and answered nothing
+            self._said_to_caller(session, handle)
             if failed:
-                self._said_to_caller(session, handle)
                 await self._report_failure(session)
             await self._finish(session, failed)
 
     def _said_to_caller(self, session: Connection, handle: Any) -> None:
         """A run that failed on an exception with a 4xx ``http_status`` (a
-        refusal the project raised: not signed in, not allowed, not found)
-        answers that status and the exception's text, not the ``500`` of a
-        run that produced nothing. Only when nothing was sent: a reply
-        already started is not taken back."""
+        refusal the project raised: not signed in, not allowed, not found),
+        or that ended in the ``on_error`` handler of one, answers that status
+        and the exception's text, not the ``500`` of a run that produced
+        nothing nor the ``200`` of the handler's outputs. Only when nothing
+        was sent: a reply already started (a door's, or a ``$status`` the
+        graph set) is not taken back."""
         refuse = getattr(session, "refuse", None)
         if refuse is None or handle is None or getattr(session, "replies", None):
             return
-        said = next(
-            (
-                r
-                for r in unhandled(handle.errors).values()
-                if isinstance(r, dict) and r.get("http_status")
-            ),
-            None,
-        )
+        said = refusal(handle.errors)
         if said is None:
             return
         body = {"error": said["reason"], "endpoint": self.spec.name}

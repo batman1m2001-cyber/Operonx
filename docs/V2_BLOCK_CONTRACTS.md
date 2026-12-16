@@ -334,7 +334,7 @@ It is for documents kept for retrieval. A project's own rows are a `store`.
 | Verbs | `read`, `write` |
 | Resource | `store:<name>`; backends in 2.0: **sqlite** (`path:`), **postgres** (`dsn:`, psycopg 3), **redis** (`dsn:`, `cluster:`, redis-py; records by key). ClickHouse is a trace sink, not a store (`V2_SYSTEM_PLAN.md` §11.2) |
 | Declared | once, in the feature's `store.py`; its location only in the resources file |
-| In / Out | the operation's own typed parameters and return |
+| In / Out | the operation's own typed parameters; its return is `value`, or, when its every `return` is a dict literal, those keys as named outputs, as a transform's (wave L) |
 | Fails | `not_found` (a missing table, or a miss the operation says is a failure), `conflict` (a unique key, a lost race), `denied` (a privilege, a read that writes), `timeout` (a lock wait past the timeout), `transport` (no connection, no file) |
 | Policy | a `read` may be retried and memoised. A `write` is retried only if declared `idempotent=True` |
 | From 1.57 | the `Store` mark (`stores.py:97`) around hand-written SQL |

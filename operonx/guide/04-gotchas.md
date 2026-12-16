@@ -56,7 +56,10 @@ is a `500 {"error": "the graph produced no output", "trace_id": ...}`; the
 traceback stays in the log and the trace, which that id finds. A refusal
 is not a failure to the caller: raise an exception whose class has
 `http_status = 403` (any 400–499) and the reply is that status with the
-exception's message; `$errors` keeps `http_status` and `reason`.
+exception's message; `$errors` keeps `http_status` and `reason`. An
+`on_error` handler that takes it (to keep it, to clean up) does not change
+that: the run answers the same status and body, unless the graph sets its
+own `$status`.
 
 ## Return a dict literal; name dynamic keys where the op is used
 

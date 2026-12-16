@@ -18,7 +18,9 @@ store (``docs/V2_BLOCK_CONTRACTS.md``, ``store``)::
 Called in a ``@graph``, ``transactions(until=...)`` is a ``StoreOp``: verb ``read`` (or
 ``write``), its resource the store's. A function marked by several stores on one resource
 (``@LEDGER.reads @INBOX.reads``) is one operation of each, on one handle. Its inputs are the function's parameters after the
-first, its one output ``value`` is what the function returns. The first parameter, the
+first. Its outputs are read as a transform's: a function whose every ``return`` is a dict
+literal (``return {"rows": ..., "total": ...}``) gives those keys as outputs; any other gives
+one output ``value``, what the function returns. The first parameter, the
 backend's handle, is given by the library when the node runs: a write runs in one database
 transaction, and an operation the function calls on the same resource (with keywords) runs on
 that handle. The backend is looked up when the node runs, and again after the hub changed. A
@@ -31,6 +33,7 @@ the run's default retry) unless it is declared ``idempotent=True``, and is never
 
 from __future__ import annotations
 
+import copy
 import inspect
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -81,13 +84,14 @@ class StoreOp(FuncOp):
         The operation's parameters after the first (the handle).
 
     Outputs:
-        value: What the operation returns.
+        The keys of the dict literals the operation returns, when every ``return`` is one;
+        else value: what the operation returns.
     """
 
     type: OpType = "code"
     kind_default = "store"
 
-    __slots__ = ["stores", "verb", "resource", "idempotent"]
+    __slots__ = ["stores", "verb", "resource", "idempotent", "_named"]
 
     def __init__(
         self,
@@ -128,7 +132,8 @@ class StoreOp(FuncOp):
     def _parse_function(
         self, code_fn: Optional[Callable], return_keys: Optional[List[str]]
     ) -> tuple:
-        """The function's parameters after the handle are the inputs; its return is ``value``."""
+        """The function's parameters after the handle are the inputs; its outputs are the keys
+        of the dict literals it returns, when its every return is one, else ``value``."""
         shape = _shape_of(code_fn)
         if not shape.inputs:
             raise TypeError(
@@ -139,12 +144,22 @@ class StoreOp(FuncOp):
             name: Param(type=ann, required=required, default=default)
             for name, ann, required, default in shape.inputs[1:]
         }
+        # read where the code is, before `__init__` sets the rest: the core needs it
+        self._named = bool(shape.static_outputs)
+        if self._named:
+            # with their `# (type) description` comments, as a transform's
+            outputs = {
+                key: copy.copy(shape.outputs[key]) if key in shape.outputs else Param()
+                for key in sorted(shape.static_outputs)
+            }
+            return inputs, outputs, shape.static_outputs
         ret = _return_annotation(code_fn)
         outputs = {SCALAR_OUTPUT: Param(type=None if ret is inspect.Signature.empty else ret)}
         return inputs, outputs, frozenset({SCALAR_OUTPUT})
 
     def _core_of(self, fn: Callable) -> Callable:
-        """The op's core: open the handle, run the operation on it, give ``value``. An
+        """The op's core: open the handle, run the operation on it, give its dict (named
+        outputs) or ``value``. An
         operation the function calls on the same resource runs on that handle. Nothing is
         looked up before the node runs: a project whose runs never open the store needs no
         location for it (``${PG_DSN}``)."""
@@ -153,6 +168,14 @@ class StoreOp(FuncOp):
         write, name, resource = self.verb == "write", fn.__name__, self.resource
 
         if inspect.iscoroutinefunction(fn):
+            if self._named:
+
+                @wraps(fn)
+                async def named_async(**inputs: Any) -> Dict[str, Any]:
+                    async with _ahandle(resource, write, name) as db:
+                        return await fn(db, **inputs) or {}
+
+                return named_async
 
             @wraps(fn)
             async def run_async(**inputs: Any) -> Dict[str, Any]:
@@ -160,6 +183,15 @@ class StoreOp(FuncOp):
                     return {SCALAR_OUTPUT: await fn(db, **inputs)}
 
             return run_async
+
+        if self._named:
+
+            @wraps(fn)
+            def named(**inputs: Any) -> Dict[str, Any]:
+                with _handle(resource, write, name) as db:
+                    return fn(db, **inputs) or {}
+
+            return named
 
         @wraps(fn)
         def run(**inputs: Any) -> Dict[str, Any]:

@@ -1199,6 +1199,21 @@ where the code decided what the item did not say:
   not win. Cost: none on dispatch; one loop over the graph's exit nodes when a check ended it, in a
   graph that holds an ending check only.
 
+- *D, built.* `providers/ops/store.py`, `app/serve/runner.py`; `test_store_op.py`,
+  `test_doorless.py`. Named outputs follow the transform's stricter rule (`static_output_keys`):
+  only when every `return` of the operation's own body is a dict literal with constant keys; any
+  other gives `value` as before (in the three projects only qc-snatcher's `apply_schema` and
+  `prune_orphans` qualify, and both are called directly, not as nodes). A refusal (an exception
+  with a 4xx `http_status`) an `on_error` handler took is still said to the caller: a one-shot
+  reply is withheld and the runner answers the refusal's status with the body an unhandled one
+  gets, unless the graph's answer sets its own `$status` or a door already replied (the reply is
+  not taken back). The rule is "a refusal the project raised is said", not "the handler is the
+  last node": an outside system's status is never `http_status` (clients use `status_code`), so a
+  handled outside 404 is not passed on. The §11.2 store mapping only reads an exception's type; a
+  project's own exception passes through unchanged (its class, `http_status`, message), with
+  failure type `internal`. Cost: none on dispatch; one pass over the run's error records at its end,
+  on the served path only.
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).

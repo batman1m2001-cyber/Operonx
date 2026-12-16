@@ -24,11 +24,11 @@ import asyncio
 
 from operonx import END, START, ExecOp, Store, bootstrap, graph
 
-NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"],
+NOTES = Store("notes", "Notes.", resource="store:main", tables=["notes"],
               schema="create table if not exists notes (text text primary key);")
 
 
-@NOTES.writes(idempotent=True)  # twice is one change
+@NOTES.writes(idempotent=True)
 def keep(db, text: str) -> int:
     db.execute("insert or ignore into notes values (?)", (text,))
     return db.execute("select count(*) from notes").fetchone()[0]
@@ -46,10 +46,11 @@ assert out["value"] == 1
 ```
 
 ## Pitfalls
-- SQL lives only in operations; a new question, a new one.
+- SQL only in operations.
 - `db` is the library's: never connect. One transaction per resource;
   redis: none, a write retried only if idempotent.
 - `schema=` runs once, at the first open.
 - Two stores, one read: stack marks.
+- Out: `value`, or the keys if every return is a dict literal.
 
 <!-- neighbours: cache, blob, session, memory -->

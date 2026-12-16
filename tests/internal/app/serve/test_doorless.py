@@ -217,6 +217,53 @@ def test_a_run_that_refuses_with_an_http_status_answers_it():
     assert fine.status_code == 200 and fine.json() == {"answer": "hi"}
 
 
+@op
+def kept(failed: dict = None) -> dict:
+    SEEN.append(("kept", failed["type"]))
+    return {"kept": True}
+
+
+@op
+def own_status(failed: dict = None) -> dict:
+    return {"$status": 200, "answer": "recovered"}
+
+
+@graph
+def handled_flow(question):
+    g = guarded(question=question)
+    k = kept()
+    g.on_error(k)
+    START >> g >> END
+    k >> END
+
+
+@graph
+def recovered_flow(question):
+    g = guarded(question=question)
+    o = own_status()
+    g.on_error(o)
+    START >> g >> END
+    o >> END
+
+
+def test_a_run_that_ends_in_the_handler_of_a_refusal_still_answers_its_status():
+    """A refusal an ``on_error`` handler took (to keep it, to clean up) is still said to the
+    caller: the same status and body as unhandled. A graph that sets its own ``$status``
+    answers that instead."""
+    SEEN.clear()
+    with TestClient(_app(ServiceOp("h", http("POST", "/h", port=8915), graph=handled_flow),
+                         ServiceOp("r", http("POST", "/r", port=8916), graph=recovered_flow))) as client:  # fmt: skip
+        refused = client.post("/h", json={"question": "secret"})
+        fine = client.post("/h", json={"question": "hi"})
+        own = client.post("/r", json={"question": "secret"})
+    assert refused.status_code == 403 and refused.json()["error"] == "only the owner reads this"
+    assert refused.json()["endpoint"] == "h"
+    assert refused.json()["trace_id"] == refused.headers["x-operonx-trace-id"]
+    assert ("kept", "internal") in SEEN  # the handler ran
+    assert fine.status_code == 200 and fine.json() == {"answer": "hi"}
+    assert own.status_code == 200 and own.json() == {"answer": "recovered"}
+
+
 def test_a_stream_reader_gets_exactly_one_event_the_outputs():
     with TestClient(_app(_chat())) as client:
         reply = client.post(
