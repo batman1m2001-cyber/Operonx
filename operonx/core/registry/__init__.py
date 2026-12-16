@@ -25,6 +25,10 @@ Extension from other packages:
 Config class requirements:
     class MyConfig(YamlModel):
         _category: ClassVar[str] = "custom"    # Category (matches key prefix)
+        _static: ClassVar[bool] = True         # optional: built once from files, never
+                                               # changed while the process runs (an
+                                               # agent's definition): a transform may
+                                               # read it (lint B2)
         ...
 """
 

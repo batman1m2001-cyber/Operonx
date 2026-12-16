@@ -1242,6 +1242,22 @@ where the code decided what the item did not say:
   literal is a `SCRATCH` marker with no key, so it rides the existing marker test); the parts
   are skipped once per schema when the input cache is built.
 
+- *G, built,* in five commits. kserve (`providers/speech/backends.py`): an embedding its shape
+  does not hold (or no shape) is `None` with a warning, the transcript kept. `verb=` on a door
+  (`@trigger(verb="schedule")`, also `@op(door=..., verb=...)`; refused on a transform): one of its
+  kind's verbs, kept on the block (`FuncOp.verb`, set only when given) and in the IR node; it
+  runs as any door. `verb=` was already the option name of every block with verbs, so no name is
+  added. B10: a hot block of kind `reply` closes no hot edge (it is hot inside; what reaches it
+  comes per turn), so the per-segment nodes before the call bot's `play` are not flagged; a node
+  between two hot non-reply blocks still is. `@operon(uses=[...])`: a project option beside
+  `middleware=`, root only, addresses looked up as a service's; the IR gains `system.uses` (a key
+  added, `IR_VERSION` stays 2). B2: a config class declares its category static with
+  `_static: ClassVar[bool] = True` beside `_category` (read from source, a module constant such as
+  the call bot's `CATEGORY` followed); a hub read whose key names that category (`"agent:x"`,
+  `f"agent:{n}"`, `f"{CATEGORY}:{n}"`) is not I/O. Helpers are followed when behind
+  `@lru_cache`/`@cache` and when called as `module.helper()` on one of the project's own modules.
+  Costs: none on dispatch (a door's verb is set at build; B2 and B10 are lint).
+
 Later waves, each its own plan: a `decide` ONNX backend (qc prefilter, the bot's denoise); the
 `memory` composite taking mr-finance's memory store; `auth` and `http` over a list with a fallback
 (Binance, the price feeds); a stream input port for the bot's audio (bench first).

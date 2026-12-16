@@ -89,6 +89,13 @@ class _Index:
     #: ``category:name`` → (file, line) of every key the resources files declare.
     resources: Dict[str, Tuple[Path, int]] = field(default_factory=dict)
     has_resources: bool = False
+    #: The categories a config class declares static (``_static = True`` beside its
+    #: ``_category``): built once from files, so reading one is reading a constant.
+    static: Set[str] = field(default_factory=set)
+    #: file → its module-level string constants (``CATEGORY = "agent"``).
+    consts: Dict[Path, Dict[str, str]] = field(default_factory=dict)
+    #: The project's own top-level modules (``agents`` for ``src/agents/ops.py``).
+    modules: Set[str] = field(default_factory=set)
 
 
 def _block_of(fn: ast.AST, path: Path) -> Optional[_Block]:
@@ -155,6 +162,8 @@ def _index(root: Path, files: Iterable[Path]) -> _Index:
         except (SyntaxError, UnicodeDecodeError):
             continue  # E00 is reported by the module rules
         ix.files.append((path, rel, source, tree))
+        parts = rel.parts[1:] if rel.parts[0] == "src" and len(rel.parts) > 1 else rel.parts
+        ix.modules.add(parts[0].removesuffix(".py"))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 block = _block_of(node, path)
@@ -162,14 +171,54 @@ def _index(root: Path, files: Iterable[Path]) -> _Index:
                     ix.blocks.setdefault(node.name, block)
                 elif _is_graph(node):
                     ix.graphs.setdefault(node.name, (path, node))
-                elif not node.decorator_list:
-                    ix.plain.setdefault(node.name, (path, node))
+                elif all(_dec(d)[0] in _CACHES for d in node.decorator_list):
+                    ix.plain.setdefault(node.name, (path, node))  # a helper, cached or not
             elif isinstance(node, ast.ClassDef):
                 ix.classes.setdefault(node.name, (path, node))
+        ix.consts[path] = _module_consts(tree)
+    for path, cls in ix.classes.values():
+        category = _static_category(cls, ix.consts.get(path, {}))
+        if category:
+            ix.static.add(category)
     for key, path, line in _resource_keys(root):
         ix.has_resources = True
         ix.resources.setdefault(key, (path, line))
     return ix
+
+
+#: Decorators that leave a function a plain helper: what it reads, its caller reads.
+_CACHES = {"lru_cache", "cache"}
+
+
+def _module_consts(tree: ast.Module) -> Dict[str, str]:
+    """The module's top-level ``NAME = "text"`` assignments."""
+    out: Dict[str, str] = {}
+    for node in tree.body:
+        target = node.targets[0] if isinstance(node, ast.Assign) and node.targets else None
+        if isinstance(node, ast.AnnAssign):
+            target = node.target
+        value = _const(getattr(node, "value", None))
+        if isinstance(target, ast.Name) and isinstance(value, str):
+            out[target.id] = value
+    return out
+
+
+def _static_category(cls: ast.ClassDef, consts: Dict[str, str]) -> Optional[str]:
+    """The category a config class declares static: ``_static = True`` beside its
+    ``_category`` (a string, or a module constant)."""
+    found: Dict[str, object] = {}
+    for node in cls.body:
+        target = node.target if isinstance(node, ast.AnnAssign) else None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        if isinstance(target, ast.Name) and target.id in ("_category", "_static"):
+            value = getattr(node, "value", None)
+            if isinstance(value, ast.Name):
+                found[target.id] = consts.get(value.id)
+            else:
+                found[target.id] = _const(value)
+    category = found.get("_category")
+    return category if found.get("_static") is True and isinstance(category, str) else None
 
 
 # ── B1: every op has a kind ─────────────────────────────────────────────────
@@ -246,16 +295,60 @@ def _takes(fn: ast.AST) -> Set[str]:
     return {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]}
 
 
-def _io_in(fn: ast.AST, imports: Dict[str, str], block: bool = False) -> Iterator[Tuple[int, str]]:
+def _hub_category(key: Optional[ast.AST], consts: Dict[str, str]) -> Optional[str]:
+    """The category of a hub key as written: ``"agent:x"``, ``f"agent:{name}"`` or
+    ``f"{CATEGORY}:{name}"`` with ``CATEGORY`` a module constant."""
+    text = _const(key)
+    if isinstance(text, str):
+        return text.partition(":")[0] if ":" in text else None
+    if not isinstance(key, ast.JoinedStr) or not key.values:
+        return None
+    head, rest = key.values[0], key.values[1:]
+    if isinstance(head, ast.Constant) and isinstance(head.value, str) and ":" in head.value:
+        return head.value.partition(":")[0]
+    if isinstance(head, ast.FormattedValue) and isinstance(head.value, ast.Name) and rest:
+        nxt = rest[0]
+        if isinstance(nxt, ast.Constant) and str(nxt.value).startswith(":"):
+            return consts.get(head.value.id)
+    return None
+
+
+def _static_reads(fn: ast.AST, static: Set[str], consts: Dict[str, str]) -> Set[int]:
+    """``id`` of each call in *fn* that reads a static category from the hub
+    (``ResourceHub.instance().get(f"{CATEGORY}:{name}")``), and of its ``instance()``."""
+    out: Set[int] = set()
+    if not static:
+        return out
+    for n in ast.walk(fn):
+        f = n.func if isinstance(n, ast.Call) else None
+        if not (isinstance(f, ast.Attribute) and f.attr == "get" and n.args):
+            continue
+        if _hub_category(n.args[0], consts) in static:
+            out.add(id(n))
+            if isinstance(f.value, ast.Call):
+                out.add(id(f.value))
+    return out
+
+
+def _io_in(
+    fn: ast.AST,
+    imports: Dict[str, str],
+    block: bool = False,
+    static: Set[str] = frozenset(),
+    consts: Optional[Dict[str, str]] = None,
+) -> Iterator[Tuple[int, str]]:
     """Each I/O *fn*'s own body does: (line, what). A *block* that takes `now` (or `seed`)
     gets it from the run, so a clock read (a draw) in it is the fallback of a call outside a
-    run, not flagged."""
+    run, not flagged. A hub read of a *static* category is reading a constant: not flagged."""
     takes = _takes(fn) if block else set()
     seeded = "seed" in takes or any(
         isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "seed"
         for n in ast.walk(fn)
     )
+    constant = _static_reads(fn, set(static), consts or {})
     for n in ast.walk(fn):
+        if id(n) in constant:
+            continue
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
             for name in names:
@@ -304,17 +397,26 @@ def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str,
     if path not in imports:
         tree = next(t for p, _r, _s, t in ix.files if p == path)
         imports[path] = _imports(tree)
-    for line, what in _io_in(fn, imports[path], block):
+    for line, what in _io_in(fn, imports[path], block, ix.static, ix.consts.get(path)):
         return path, line, what, []
     for n in ast.walk(fn):
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
-            name = n.func.id
-            if name in ix.plain and name not in seen:
-                seen.add(name)
-                hpath, helper = ix.plain[name]
-                got = _first_io(ix, helper, hpath, imports, seen, False)
-                if got:
-                    return got[0], got[1], got[2], [name, *got[3]]
+        if not isinstance(n, ast.Call):
+            continue
+        f, name = n.func, None
+        if isinstance(f, ast.Name):
+            name = f.id
+        elif (  # `prompts.load(...)`: a helper of one of the project's own modules
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and imports[path].get(f.value.id) in ix.modules
+        ):
+            name = f.attr
+        if name is not None and name in ix.plain and name not in seen:
+            seen.add(name)
+            hpath, helper = ix.plain[name]
+            got = _first_io(ix, helper, hpath, imports, seen, False)
+            if got:
+                return got[0], got[1], got[2], [name, *got[3]]
     return None
 
 

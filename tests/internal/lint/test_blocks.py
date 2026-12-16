@@ -48,12 +48,13 @@ def _line(source: str, text: str) -> int:
 def built(monkeypatch):
     """A project that imports: *source* as one module under ``src/``, by a name no other
     test has imported, and an ``@operon`` in ``app/`` that serves each of its graphs (or
-    *entries*)."""
+    *entries*). *util*: a second module beside it, ``{module}_util`` (``{module}`` in
+    *source* is the module's name)."""
     modules = []
 
-    def project(where: Path, source: str, resources: str = "", entries=None) -> Path:
+    def project(where: Path, source: str, resources: str = "", entries=None, util="") -> Path:
         module = f"blocks_{uuid.uuid4().hex[:8]}"
-        text = textwrap.dedent(source)
+        text = textwrap.dedent(source).replace("{module}", module)
         names = (
             re.findall(r"^@graph\ndef (\w+)\(", text, flags=re.M) if entries is None else entries
         )
@@ -70,6 +71,8 @@ def built(monkeypatch):
         }
         if resources:
             files["resources.yaml"] = textwrap.dedent(resources)
+        if util:
+            files[f"src/{module}_util.py"] = textwrap.dedent(util)
         root = where / "shop"
         for rel, body in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -77,7 +80,7 @@ def built(monkeypatch):
         monkeypatch.syspath_prepend(str(root.resolve()))
         for folder in ("src", "app"):
             monkeypatch.syspath_prepend(str((root / folder).resolve()))
-        modules.extend([module, f"{module}_app"])
+        modules.extend([module, f"{module}_app", f"{module}_util"])
         return root
 
     yield project
@@ -189,9 +192,24 @@ B2_GOOD = """
 import random
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import ClassVar, Optional
 
 from operonx.core import END, START, check, graph, op, transform
+from operonx.core.registry import ResourceHub
+from operonx.core.utils.yaml_model import YamlModel
+
+CATEGORY = "agent"
+
+
+class AgentConfig(YamlModel):
+    _category: ClassVar[str] = CATEGORY
+    _static: ClassVar[bool] = True  # built once from its files: reading it reads a constant
+
+    config: str = ""
+
+
+def get_agent(name):
+    return ResourceHub.instance().get(f"{CATEGORY}:{name}")
 
 
 @transform
@@ -216,26 +234,60 @@ def tag(text: str = "", now: Optional[datetime] = None, seed: int = 0) -> dict:
     return {"tag": f"{now:%Y%m%d}-{uuid.UUID(int=random.Random(seed).getrandbits(128))}"}
 
 
+@transform
+def greeting(agent_type: str = "") -> dict:
+    return {"text": get_agent(agent_type).greeting}
+
+
 @graph
 def flow(text: str = ""):
     w = words(text=text)
     c = long_enough(n=w["n"])
     p = pick(seed=1)
     t = tag(text=text)
-    START >> w >> c >> p >> t >> END
+    g = greeting(agent_type=text)
+    START >> w >> c >> p >> t >> g >> END
 """
 
 B2_BAD = """
 import time
+from functools import lru_cache
+from pathlib import Path
 
 import httpx
 
+import {module}_util as util
 from operonx.core import END, START, check, graph, op, transform
+from operonx.core.registry import ResourceHub
 
 
 def _load(path):
     with open(path) as f:
         return f.read()
+
+
+@lru_cache(maxsize=None)
+def _names(path):
+    return Path(path).read_text()
+
+
+def model_of(name):
+    return ResourceHub.instance().get(f"llm:{name}")  # not declared static: the hub
+
+
+@transform
+def names(path: str = "") -> dict:
+    return {"names": _names(path).split()}
+
+
+@transform
+def prompt(path: str = "") -> dict:
+    return {"text": util.load(path)}
+
+
+@transform
+def model(name: str = "") -> dict:
+    return {"model": model_of(name)}
 
 
 @transform
@@ -264,19 +316,37 @@ def flow(path: str = ""):
     f = fresh(at=0.0)
     p = price(sku=path)
     s = send(item=p["price"])
-    START >> w >> f >> p >> s >> END
+    n = names(path=path)
+    t = prompt(path=path)
+    m = model(name=path)
+    START >> w >> f >> p >> s >> n >> t >> m >> END
+"""
+
+B2_UTIL = """
+def load(path):
+    return open(path).read()
 """
 
 
 def test_b2_a_transform_or_a_check_doing_io_is_flagged_even_through_a_helper(tmp_path, built):
+    """A hub read of a category declared static (``_static = True`` beside ``_category``) is
+    reading a constant; a helper behind ``@lru_cache`` or in another of the project's modules
+    is followed (V2_SYSTEM_PLAN.md §13.2 G)."""
     assert _found_built(built, tmp_path / "a", B2_GOOD, "B2") == []
-    found = _found_built(built, tmp_path / "b", B2_BAD, "B2")
+    found = _found_built(built, tmp_path / "b", B2_BAD, "B2", util=B2_UTIL)
+    at = [i for i, line in enumerate(B2_BAD.splitlines()) if line == "@transform"]
     assert [(f.line, f.message.split(":")[0]) for f in found] == [
-        (_line(B2_BAD, "@transform"), "words is a transform and opens a file through _load()"),
+        (at[0] + 1, "names is a transform and touches a file (.read_text()) through _names()"),
+        (at[1] + 1, "prompt is a transform and opens a file through load()"),
+        (
+            at[2] + 1,
+            "model is a transform and reaches the hub (ResourceHub.instance()) through model_of()",
+        ),
+        (at[3] + 1, "words is a transform and opens a file through _load()"),
         (_line(B2_BAD, "time.time()"), "fresh is a check and reads the clock (time.time())"),
         (_line(B2_BAD, "httpx.get"), "price is a transform and calls httpx.get() (the network)"),
     ]  # the door may do its I/O
-    assert found[1].message.endswith(
+    assert found[4].message.endswith(
         ": take a parameter `now`, which the run gives (an aware datetime, once per run)"
     )
 
