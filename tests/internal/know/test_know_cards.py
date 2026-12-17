@@ -226,7 +226,8 @@ def test_a_card_names_only_kinds_as_neighbours():
 
 
 def test_lookup_finds_a_kind_a_recipe_and_words_and_suggests_the_nearest():
-    assert know.lookup("llm") == (True, know.card("llm"))
+    found, text = know.lookup("llm")  # the card, then the options of LLMOp it does not name
+    assert found and text.startswith(know.card("llm")) and "`LLMOp` the card does not" in text
     assert know.lookup("add an llm step") == (True, know.recipe("add an llm step"))
     assert know.lookup("Call an outside API")[0]
     found, text = know.lookup("job")

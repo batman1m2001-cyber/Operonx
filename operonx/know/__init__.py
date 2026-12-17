@@ -270,13 +270,36 @@ def _with_code(kind: str, found: Optional[Tuple[str, str, object]]) -> str:
     text = card(kind)
     if found is None:
         return text
-    from operonx.know.reference import lacking
+    from operonx.know.reference import _ascii, lacking
 
     name, _, obj = found
-    extra = lacking(text, obj)
+    extra = lacking(text, obj, skip=WIRING)
     if not extra:
         return text
-    return text + f"\n## Parameters of `{name}` the card does not name\n" + "\n".join(extra) + "\n"
+    head = f"\n## Parameters of `{name}` the card does not name\n"
+    return text + head + _ascii("\n".join(extra)) + "\n"
+
+
+def _block_class(kind: str) -> Optional[Tuple[str, str, object]]:
+    """``(name, module, class)`` of the kind's first installed block class (``LLMOp`` for
+    ``llm``), so its card shows the options it does not name; None for a decorator kind."""
+    from operonx.core.kinds import resolve_class
+
+    for kc in _kinds()[kind].classes:
+        module, _, short = kc.name.rpartition(".")
+        if kc.hidden or short == "FuncOp":
+            continue
+        try:
+            cls = resolve_class(kc.name)
+        except Exception:  # pragma: no cover — a package that fails to import
+            cls = None
+        if cls is not None:
+            return short, module, cls
+    return None
+
+
+#: A block's port mappings, which every block takes: its card's ports say them.
+WIRING = ("inputs", "outputs")
 
 
 def _answer(found: Tuple[str, str, object]) -> str:
@@ -306,7 +329,8 @@ def lookup(words: str) -> Tuple[bool, str]:
         except KeyError as e:
             return False, f"{e.args[0]}\n"
     if query in _kinds():
-        return True, _with_code(query, find(given) if given == query else None)
+        named = find(given) if given == query else None
+        return True, _with_code(query, named or _block_class(query))
     if recipe_path(query).is_file():
         return True, recipe(query)
     exact = find(given) if " " not in given else None

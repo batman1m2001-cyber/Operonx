@@ -147,3 +147,46 @@ def test_an_answer_is_made_from_the_code_at_call_time(monkeypatch):
     module = importlib.import_module("operonx.core.policy")
     monkeypatch.setattr(module.Timeout, "__doc__", "A new first line.\n\nArgs:\n    run: new.")
     assert "A new first line." in _answer("Timeout")
+
+
+# -- round r3: what arm B read the source or probed for -----------------------------------
+
+
+def test_a_class_that_hands_its_kwargs_to_its_base_shows_the_base_parameters():
+    """`JobOp(name, *, steps=None, **kwargs)` told nothing; the agent read job.py 5 times."""
+    text = _answer("JobOp")
+    for name in ("graph", "items", "key", "output", "concurrency", "on_item", "fail_run"):
+        assert f"- {name}:" in text, name
+    assert "**kwargs" not in text
+    assert know.tokens(text) <= ref.LIMIT
+
+
+def test_an_op_base_is_not_followed():
+    """`BaseOp`'s options (`sources`, `exclude`, ...) every block takes would bury the op's own."""
+    from operonx.providers.ops import LLMOp
+
+    names = [p[0] for p in ref._params(LLMOp)]
+    assert "fallback" in names and "sources" not in names and "exclude" not in names
+
+
+def test_a_kind_card_adds_the_options_its_block_class_has_and_it_does_not_name():
+    """`operonx know llm` told nothing of `fallback=`; only `operonx know LLMOp` did."""
+    text = _answer("llm")
+    assert "## Parameters of `LLMOp` the card does not name" in text
+    assert "- fallback:" in text and "- parser:" in text
+    assert "- outputs:" not in text and "- inputs:" not in text  # the ports say them
+    assert text.isascii()
+
+
+def test_string_annotations_read_short():
+    assert ref._type_text("Union[str, KeyFn, None]") == "str|KeyFn?"
+    assert ref._type_text("Optional[Callable[[Any], Any]]") == "Callable?"
+
+
+def test_a_kind_resource_whose_extra_is_missing_names_the_install(monkeypatch):
+    from operonx.core.registry import REGISTRY
+
+    real = REGISTRY.get_class
+    monkeypatch.setattr(REGISTRY, "get_class", lambda c: None if c == "embed" else real(c))
+    found, text = know.lookup("resource embed:vllm")
+    assert not found and 'uv add "operonx[providers]"' in text

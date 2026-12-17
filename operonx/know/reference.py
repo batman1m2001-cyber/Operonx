@@ -245,6 +245,12 @@ def _type_text(annotation: Any) -> str:
     text = re.sub(r"ForwardRef\('([^']*)'\)", r"\1", text)
     text = re.sub(r"\b(?:[a-z_][\w]*\.)+(?=[A-Za-z_])", "", text)  # module paths
     text = re.sub(r"Optional\[(.*)\]$", r"\1?", text)
+    union = re.fullmatch(r"Union\[(.*)\]", text)
+    if union:  # a string annotation (`from __future__ import annotations`): `str|KeyFn?`
+        parts = [p.strip() for p in re.split(r",(?![^\[]*\])", union.group(1))]
+        named = [p for p in parts if p != "None"]
+        text = "|".join(named) + ("?" if len(named) < len(parts) else "")
+    text = re.sub(r"\bCallable\[.*\]", "Callable", text)
     return text if len(text) <= 40 else text[:37] + "..."
 
 
@@ -252,14 +258,55 @@ def _default_text(value: Any) -> str:
     if isinstance(value, enum.Enum):
         return str(value.value)
     text = repr(value)
+    if re.fullmatch(r"<.* at 0x[0-9A-Fa-f]+>", text):  # a sentinel: its line says what it means
+        return ""
     return text if len(text) <= 30 else text[:27] + "..."
 
 
 def _signature(obj: Any) -> Optional[inspect.Signature]:
     try:
-        return inspect.signature(obj)
+        sig = inspect.signature(obj)
     except (TypeError, ValueError):
         return None
+    return _through_kwargs(obj, sig) if inspect.isclass(obj) else sig
+
+
+def _handed_to(cls: Any) -> List[Any]:
+    """The bases *cls* hands its ``**kwargs`` to (``JobOp`` -> ``Job``), nearest first; an
+    op's base (``BaseOp``: options every block takes) is not followed."""
+    from operonx.core.ops.base import BaseOp
+
+    return [
+        base
+        for base in cls.__mro__[1:]
+        if base is not object and "__init__" in vars(base) and not issubclass(base, BaseOp)
+    ]
+
+
+def _through_kwargs(cls: Any, sig: inspect.Signature) -> inspect.Signature:
+    """*sig* with ``**kwargs`` a base takes replaced by that base's named parameters, so
+    ``operonx know JobOp`` shows ``graph=``, ``items=``... and not ``**kwargs``."""
+    params = list(sig.parameters.values())
+    for base in _handed_to(cls):
+        rest = [p for p in params if p.kind is not p.VAR_KEYWORD]
+        if len(rest) == len(params):
+            break
+        named = {p.name for p in rest}
+        try:
+            more = list(inspect.signature(base).parameters.values())
+        except (TypeError, ValueError):
+            break
+        kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        added = [
+            p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
+            for p in more
+            if p.kind in kinds and p.name not in named
+        ]
+        params = rest + added + [p for p in more if p.kind is p.VAR_KEYWORD]
+    try:
+        return sig.replace(parameters=params)
+    except ValueError:  # pragma: no cover — an order Python refuses: as it was
+        return sig
 
 
 def _params(obj: Any) -> List[Tuple[str, str, str, str]]:
@@ -268,8 +315,12 @@ def _params(obj: Any) -> List[Tuple[str, str, str, str]]:
     if sig is None:
         return []
     doc = _own_doc(obj)
-    if inspect.isclass(obj) and "__init__" in vars(obj):
-        doc += "\n" + (inspect.getdoc(vars(obj)["__init__"]) or "")
+    owners = [obj] + (_handed_to(obj) if inspect.isclass(obj) else [])
+    for owner in owners:
+        if owner is not obj:
+            doc += "\n" + _own_doc(owner)
+        if inspect.isclass(owner) and "__init__" in vars(owner):
+            doc += "\n" + (inspect.getdoc(vars(owner)["__init__"]) or "")
     lines = _param_lines(doc)
     out = []
     for p in sig.parameters.values():
@@ -298,9 +349,12 @@ def _call_text(short: str, sig: inspect.Signature) -> str:
         if p.kind is p.KEYWORD_ONLY and not star:
             parts.append("*")
             star = True
-        parts.append(p.name if p.default is p.empty else f"{p.name}={_default_text(p.default)}")
+        default = "" if p.default is p.empty else _default_text(p.default)
+        parts.append(f"{p.name}={default}" if default else p.name)
     text = f"{short}({', '.join(parts)})"
-    return text if len(text) <= 240 else text[:236] + "...)"
+    if len(text) <= 120:
+        return text
+    return text[: text.rfind(", ", 0, 116)] + ", ...)"  # every one is on its line below
 
 
 def _what(obj: Any) -> str:
@@ -422,10 +476,14 @@ def reference(name: str, obj: Any, module: str, taught_in: Optional[str] = None)
     return _fit(tries)
 
 
-def lacking(card_text: str, obj: Any) -> List[str]:
-    """Parameter lines of *obj* whose names the card never mentions."""
+def lacking(card_text: str, obj: Any, skip: Tuple[str, ...] = ()) -> List[str]:
+    """Parameter lines of *obj* whose names the card never mentions (nor *skip* names)."""
     params = _params(obj) if (inspect.isclass(obj) or inspect.isroutine(obj)) else []
-    missing = [p for p in params if not re.search(rf"\b{re.escape(p[0])}\b", card_text)]
+    missing = [
+        p
+        for p in params
+        if p[0] not in skip and not re.search(rf"\b{re.escape(p[0])}\b", card_text)
+    ]
     return _param_text(missing, 90)
 
 
@@ -447,6 +505,13 @@ def _config_class(category: str, api_type: Optional[str]) -> Tuple[Any, str]:
     _load_builtin_categories()
     cls = REGISTRY.get_class(category)
     if cls is None:
+        from operonx.core.kinds import KINDS
+
+        if any(k.resource_category == category for k in KINDS):  # a kind's, not installed
+            raise KeyError(
+                f"resource {category!r} comes with the providers extra, not installed: "
+                '`uv add "operonx[providers]"` (pip: `pip install "operonx[providers]"`)'
+            )
         known = ", ".join(sorted(REGISTRY.categories()))
         raise KeyError(f"no resource category {category!r}; there are: {known}")
     note = ""
