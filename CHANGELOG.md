@@ -332,6 +332,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`JobOp(preflight=fn)`**: besides a list of resource keys, a function of the run's
   `inputs` (as `--set` left them) giving the keys to check, for a run that does not reach
   them all: a dry run that writes nothing needs no store. `describe()` gives its name.
+- **Token and cost totals** (step 9e, W1, `V2_SYSTEM_PLAN.md` §15.2). The llm block
+  counts every answer it gets back — a semantic re-ask, a refused primary before its
+  fallback, an empty answer retried, a stream's last frame, a batch answer — each at the
+  price of the resource that gave it. Its `usage` is their sum with one key more,
+  `requests`; `cost_usd` their price. A block that fails after spending keeps
+  `{usage, cost_usd}` as its trace row's outputs. `_normalize_usage` reads the gateways'
+  flat `cache_read_input_tokens`, `cache_creation_input_tokens` and `reasoning_tokens`
+  too. Two `llm:` resource fields, `cost_per_cached_token` and
+  `cost_per_cache_write_token` (unset: the input rate); a negative price is refused at
+  load. Two `BaseLLM` class attributes say what a client's numbers count:
+  `prompt_has_cache_writes` (`True` for `AnthropicModel`) and `completion_has_reasoning`
+  (`False` for `DatabricksGemini`). A job's record totals them: `ItemResult.usage` /
+  `cost_usd` in `items.jsonl` (every attempt of the item), the run's totals in
+  `run.json` at `finish`, `JobRun.usage` / `cost_usd` recounted from `items.jsonl`;
+  `RunsOp` read gives them. `run_cost(trace)` moves to `operonx.app.jobs.record`.
 
 ### Changed
 
@@ -430,6 +445,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`base.cache_metrics`** (used by nothing; the llm block's `usage` has both cache
+  counts), and **`tokens_in` / `tokens_out` in an eval's verdict line**: it carries
+  `usage` and `cost_usd`, as a job item does (step 9e, W1). The score store's columns
+  are unchanged.
 - **`@X.reads` / `@X.writes` on a `Store` with no `resource=`**, the 1.x mark (step
   8b, `V2_SYSTEM_PLAN.md` §10.5). It raises a `TypeError` that names `resource=` and
   `operonx migrate`; the decorators have one meaning, the operation. **A store

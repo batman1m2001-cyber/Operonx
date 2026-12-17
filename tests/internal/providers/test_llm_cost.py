@@ -153,10 +153,9 @@ class TestOutputSchema:
 
 class TestCachedTokens:
     def test_cached_prompt_tokens_bill_at_the_input_rate(self):
-        """`prompt_tokens` already includes `cached_tokens`, and operonx has
-        no cached-rate field — so a cache-heavy call reads high rather than
-        silently guessing a discount. `usage` keeps `cached_tokens` so a
-        consumer that knows its cache price can recompute.
+        """`prompt_tokens` already includes `cached_tokens`; a resource that
+        sets no `cost_per_cached_token` bills them at the input rate rather
+        than guessing a discount (the cached rate: test_llm_usage_totals).
         """
         op = _op(config=_Config(cost_in=0.000002))
         usage = {"prompt_tokens": 1000, "completion_tokens": 0, "cached_tokens": 900}

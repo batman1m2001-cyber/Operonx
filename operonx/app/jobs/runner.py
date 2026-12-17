@@ -47,6 +47,7 @@ from .record import (
     done_keys,
     last_run,
     load_results,
+    run_cost,
 )
 from .session import JobConnection
 
@@ -228,11 +229,24 @@ async def _attempt(
     await _settle(handle)
     trace = getattr(handle, "trace", None)
     trace_id = getattr(trace, "trace_id", None)
+    spent = run_cost(trace)  # what the run spent on models, ok or not
+
+    def spending(item: ItemResult) -> ItemResult:
+        item.spend(spent)
+        return item
 
     error = _first_error(trace, handle)
     if error:
-        return ItemResult(
-            key, ITEM_FAILED, error=error, trace_id=trace_id, ms=ms, sent=session.sent, trace=trace
+        return spending(
+            ItemResult(
+                key,
+                ITEM_FAILED,
+                error=error,
+                trace_id=trace_id,
+                ms=ms,
+                sent=session.sent,
+                trace=trace,
+            )
         )
 
     if doorless:
@@ -241,13 +255,15 @@ async def _attempt(
         try:
             result = _plain(await handle.result())
         except Exception as exc:  # noqa: BLE001
-            return ItemResult(
-                key,
-                ITEM_FAILED,
-                error=f"{type(exc).__name__}: {exc}",
-                trace_id=trace_id,
-                ms=ms,
-                trace=trace,
+            return spending(
+                ItemResult(
+                    key,
+                    ITEM_FAILED,
+                    error=f"{type(exc).__name__}: {exc}",
+                    trace_id=trace_id,
+                    ms=ms,
+                    trace=trace,
+                )
             )
         sent = 1 if result else 0
     else:
@@ -255,14 +271,16 @@ async def _attempt(
         result = session.sent_items[0] if sent == 1 else (session.sent_items or None)
 
     status = ITEM_OK if sent else ITEM_EMPTY
-    return ItemResult(
-        key,
-        status,
-        trace_id=trace_id,
-        ms=ms,
-        sent=sent,
-        trace=trace,
-        result=result if sent else None,
+    return spending(
+        ItemResult(
+            key,
+            status,
+            trace_id=trace_id,
+            ms=ms,
+            sent=sent,
+            trace=trace,
+            result=result if sent else None,
+        )
     )
 
 
@@ -402,9 +420,12 @@ async def _run_job(job: "Job", resume: bool) -> JobRun:
                 resume = await _resume_mode(journal, before)
                 if resume is not None:
                     run = before
+            earlier: Dict[str, Any] = {}  # what the attempts before this one spent
             for attempt in range(1, attempts + 1):
                 result = await _attempt(job, engine, raw, key, record.run_id, run, resume)
                 result.attempts = attempt
+                result.spend(earlier)
+                earlier = {"usage": result.usage, "cost_usd": result.cost_usd}
                 if result.status not in _RETRIABLE or attempt == attempts:
                     break
                 delay = job.retry.delay(attempt)

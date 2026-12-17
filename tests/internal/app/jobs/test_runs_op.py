@@ -339,8 +339,8 @@ SAID: List[str] = []
 
 
 def summary(run: Any, total: int, output_path: str) -> str:
-    """Copied from qc-snatcher ``src/jobs/report/ops.py``; the process-wide LLM usage it adds
-    when ``src.core._bootstrap`` imports is left out (it does not import here either)."""
+    """Copied from qc-snatcher ``src/jobs/report/ops.py`` as it was at 1.57; its LLM lines
+    (now ``run.usage``, ``run.cost_usd``: ``test_job_usage.py``) are left out."""
     c = run.counts
     unread = max(0, total - len(run.items))
     lines = [

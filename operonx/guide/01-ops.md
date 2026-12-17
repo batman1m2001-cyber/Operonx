@@ -648,8 +648,13 @@ asyncio.run(main())
   first `{...}` in the text, so prose around the answer is fine.
 - `validators=` takes literal values. A Ref there raises `TypeError`;
   check values that arrive at run time in an op after the LLM.
-- `cost_usd` is `None` unless the resource sets `cost_per_input_token`
-  and `cost_per_output_token`.
+- `usage` sums every answer the call got back (a re-ask, a refused primary
+  before its fallback, an empty answer retried), with `requests` saying how
+  many; `cost_usd` prices them, each at its own resource's rates, and is
+  `None` unless the resource sets `cost_per_input_token` or
+  `cost_per_output_token`. Cache reads and writes are priced by
+  `cost_per_cached_token` and `cost_per_cache_write_token` (unset: the input
+  rate). A job's record totals them: `JobRun.usage`, `JobRun.cost_usd`.
 - `tool_calls` is a list of `{"id", "name", "args"}` whichever provider
   answered; `args` is a dict, or the model's text when it is not a JSON
   object. Put them back in an assistant message as they are.

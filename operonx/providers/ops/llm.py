@@ -9,6 +9,7 @@ streaming, load balancing, fallback chains, and OpenAI Batch API mode.
 import asyncio
 import random
 import re
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 from operonx.core import LOGGER
@@ -155,6 +156,122 @@ def _is_empty_completion(result: Any) -> bool:
     return not _content_to_text(content).strip() if _textlike(content) else False
 
 
+#: The keys of an llm block's ``usage``, besides ``requests`` (the answers counted).
+USAGE_KEYS = (
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+)
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _tokens(value: Any) -> int:
+    return int(value) if _number(value) else 0
+
+
+def _usage_dump(completion: Any) -> Dict[str, Any]:
+    """An answer's raw usage as a dict (the SDK's model, extras included)."""
+    usage = getattr(completion, "usage", None)
+    if not usage:
+        return {}
+    if isinstance(usage, dict):
+        return usage
+    dump = getattr(usage, "model_dump", None)
+    out = dump() if callable(dump) else None
+    return out if isinstance(out, dict) else {}
+
+
+def price(llm: Any, usage: Optional[Dict[str, Any]]) -> Optional[float]:
+    """USD for one answer of *llm* with this normalized *usage*; ``None``
+    when its resource sets neither an input nor an output price.
+
+    ::
+
+        uncached = max(0, prompt - cached - (written if prompt_has_cache_writes else 0))
+        cost = uncached * in + cached * cached_rate + written * write_rate
+             + (completion + (0 if completion_has_reasoning else reasoning)) * out
+
+    ``cost_per_cached_token`` and ``cost_per_cache_write_token`` unset are the
+    input rate. What the numbers count is the client class's
+    (``BaseLLM.prompt_has_cache_writes``, ``completion_has_reasoning``), not
+    the resource's. Never raises: a price that is not a number is ``None``.
+    """
+    try:
+        config = getattr(llm, "config", None)
+        if config is None:
+            return None
+        cost_in = getattr(config, "cost_per_input_token", None)
+        cost_out = getattr(config, "cost_per_output_token", None)
+        if cost_in is None and cost_out is None:
+            return None
+        rate_in = 0.0 if cost_in is None else cost_in
+        rate_out = 0.0 if cost_out is None else cost_out
+        cached_rate = getattr(config, "cost_per_cached_token", None)
+        write_rate = getattr(config, "cost_per_cache_write_token", None)
+        cached_rate = rate_in if cached_rate is None else cached_rate
+        write_rate = rate_in if write_rate is None else write_rate
+        if not all(_number(r) for r in (rate_in, rate_out, cached_rate, write_rate)):
+            return None
+        u = usage if isinstance(usage, dict) else {}
+        prompt, completion = _tokens(u.get("prompt_tokens")), _tokens(u.get("completion_tokens"))
+        cached, written = _tokens(u.get("cached_tokens")), _tokens(u.get("cache_write_tokens"))
+        reasoning = _tokens(u.get("reasoning_tokens"))
+        writes_inside = getattr(llm, "prompt_has_cache_writes", False) is True
+        reasoning_inside = getattr(llm, "completion_has_reasoning", True) is not False
+        uncached = max(0, prompt - cached - (written if writes_inside else 0))
+        out = completion + (0 if reasoning_inside else reasoning)
+        return float(
+            uncached * rate_in + cached * cached_rate + written * write_rate + out * rate_out
+        )
+    except Exception:  # pragma: no cover - annotation must never fail a call
+        LOGGER.debug("cost computation failed for %s", type(llm).__name__, exc_info=True)
+        return None
+
+
+class _Spend:
+    """What one run of an llm block spent: every answer it got back, summed."""
+
+    __slots__ = ("usage", "cost", "requests")
+
+    def __init__(self) -> None:
+        self.usage: Dict[str, int] = {k: 0 for k in USAGE_KEYS}
+        self.cost: Optional[float] = None
+        self.requests = 0
+
+    def add(self, usage: Dict[str, Any], cost: Optional[float]) -> None:
+        self.requests += 1
+        for key, value in usage.items():
+            if _number(value):
+                self.usage[key] = self.usage.get(key, 0) + value
+        if cost is not None:
+            self.cost = (self.cost or 0.0) + cost
+
+    def outputs(self) -> Dict[str, Any]:
+        return {"usage": {**self.usage, "requests": self.requests}, "cost_usd": self.cost}
+
+
+#: The tally of the block run in progress (``LLMOp._generate_core``); None outside one.
+_SPEND: "ContextVar[Optional[_Spend]]" = ContextVar("operonx_llm_spend", default=None)
+
+
+def _count(completion: Any, llm: Any) -> None:
+    """Add one answer to the block run's tally, at *llm*'s own price."""
+    spend = _SPEND.get()
+    if spend is None:
+        return
+    try:
+        usage = LLMOp._normalize_usage(_usage_dump(completion))
+        spend.add(usage, price(llm, usage))
+    except Exception:  # pragma: no cover - counting must never fail a call
+        LOGGER.debug("usage count failed for %s", type(llm).__name__, exc_info=True)
+
+
 def _note_rendered_prompts(inputs: Dict[str, Any]) -> None:
     """An input that was rendered from a named prompt (``prompt(...).render``
     in an upstream op) says so on this execution's run row — the prompt a
@@ -256,7 +373,12 @@ class LLMOp(BaseOp):
             absent), whichever provider answered. ``args`` is a dict, or the model's text when
             it is not a JSON object. Sent back in an assistant message, the backends turn it
             into their own wire form.
-        usage (dict): Flat token-cost metrics.
+        usage (dict): Tokens of every answer this run got (re-asks, a refused
+            primary, retried empty answers included), summed: ``prompt_tokens``,
+            ``completion_tokens``, ``total_tokens``, ``cached_tokens``,
+            ``cache_write_tokens``, ``reasoning_tokens``, and ``requests``, how many.
+        cost_usd (float): Their price (:func:`price`), each answer at its own
+            resource's rates; None when no resource is priced.
         extras (dict): Bag of uncommon fields (``thinking_content``, ``refusal``, ``logprobs``,
             ``citations`` — a provider's native citations as spans of ``content``;
             Anthropic only for now, None elsewhere).
@@ -771,22 +893,10 @@ class LLMOp(BaseOp):
         a zero would sum into a batch total as though the call were free —
         the difference between "we did not measure" and "it cost nothing".
 
-        Cached prompt tokens bill at the input rate: `prompt_tokens` already
-        includes them and operonx has no cached-rate field, so a cache-heavy
-        workload reads high. `usage` carries `cached_tokens` separately, so a
-        consumer that knows its cache price can recompute.
+        The formula, cached and cache-write tokens included, is :func:`price`.
         """
         try:
-            config = getattr(self._llm_for_resource(resource), "config", None)
-            if config is None:
-                return None
-            cost_in = getattr(config, "cost_per_input_token", None)
-            cost_out = getattr(config, "cost_per_output_token", None)
-            if cost_in is None and cost_out is None:
-                return None
-            prompt = (usage or {}).get("prompt_tokens") or 0
-            completion = (usage or {}).get("completion_tokens") or 0
-            return prompt * (cost_in or 0.0) + completion * (cost_out or 0.0)
+            return price(self._llm_for_resource(resource), usage)
         except Exception:  # pragma: no cover - annotation must never fail a call
             LOGGER.debug("cost computation failed for %s", resource, exc_info=True)
             return None
@@ -815,12 +925,35 @@ class LLMOp(BaseOp):
 
         ``batch_mode`` changes only how one call is made (see
         :meth:`_call_once`); the structured layer sits on top either way.
+
+        Every answer this run gets back is counted (:func:`_count`): a
+        re-ask, a refused primary, an empty answer retried, each at the price
+        of the resource that gave it. ``usage`` is their sum with
+        ``requests`` (how many), ``cost_usd`` its price. A run that fails
+        after spending carries ``{usage, cost_usd}`` on its error
+        (``op_outputs``), which the trace keeps as the failed row's outputs.
         """
         llm_params = self._build_llm_params(kwargs)
 
-        if self._extract_fields is None:
-            return await self._call_once(llm_params)
-        return await self._structured_generate(llm_params)
+        spend = _Spend()
+        token = _SPEND.set(spend)
+        try:
+            if self._extract_fields is None:
+                result = await self._call_once(llm_params)
+            else:
+                result = await self._structured_generate(llm_params)
+        except Exception as exc:
+            if spend.requests:
+                try:
+                    exc.op_outputs = spend.outputs()
+                except Exception:  # pragma: no cover - an error that takes no attribute
+                    pass
+            raise
+        finally:
+            _SPEND.reset(token)
+        if spend.requests:
+            result = {**result, **spend.outputs()}
+        return result
 
     async def _call_once(self, llm_params: Dict[str, Any]):
         """One model answer: a batch submission, or a live call with fallback.
@@ -838,6 +971,7 @@ class LLMOp(BaseOp):
             if not self._batch_coordinator:
                 raise RuntimeError("Batch coordinator not initialized")
             completion = await self._batch_coordinator.submit(**llm_params)
+            _count(completion, self._llms[0])
             # The key, not ``self.resource``: a one-element list reported the
             # list itself as ``model_used`` and could not be priced.
             return self._extract_completion(completion, self._get_resource_key(self._llms[0]))
@@ -1004,18 +1138,23 @@ class LLMOp(BaseOp):
         out with an expired token. A 401 gets one more try with a token
         fetched now (operonx retries 429 / 5xx only); a literal key, or a
         second 401, propagates.
+
+        Every answer that comes back is counted into the block run's tally
+        (:func:`_count`), at *llm*'s price, whatever the caller does with it.
         """
         if llm is not None:
             refresh_token(llm)
         try:
-            return await coro_fn(**kwargs)
+            answer = await coro_fn(**kwargs)
         except Exception as e:
             if _http_status(e) != 401 or llm is None or not invalidate_token(llm):
                 raise
             LOGGER.warning(
                 "401 from %s; retrying once with a token fetched now", type(llm).__name__
             )
-            return await coro_fn(**kwargs)
+            answer = await coro_fn(**kwargs)
+        _count(answer, llm)
+        return answer
 
     def _is_refusal(self, result: Dict[str, Any]) -> bool:
         """Return True when the response looks like a provider-signalled refusal.
@@ -1179,6 +1318,8 @@ class LLMOp(BaseOp):
         now gives the answer once, and ``full_content`` reads it whole.
         """
         usage = self._normalize_usage(acc["usage_raw"])
+        spend = _Spend()  # the stream's one answer, counted as a batch call's
+        spend.add(usage, self._cost_usd(resource, usage))
         return {
             "role": "assistant",
             "final": True,
@@ -1187,8 +1328,7 @@ class LLMOp(BaseOp):
             "finish_reason": acc["finish_reason"],
             "model_used": resource,
             "tool_calls": [normalize_tool_call(tc) for tc in acc["tool_calls"]],
-            "usage": usage,
-            "cost_usd": self._cost_usd(resource, usage),
+            **spend.outputs(),
             "extras": self._build_extras(
                 thinking_content=acc["thinking_content"] or None,
                 refusal=acc["refusal"],
@@ -1270,7 +1410,7 @@ class LLMOp(BaseOp):
         if hasattr(message, "reasoning_content"):
             thinking_content = message.reasoning_content or ""
 
-        usage_raw = completion.usage.model_dump() if completion.usage else {}
+        usage_raw = _usage_dump(completion)
 
         tool_calls = [normalize_tool_call(tc) for tc in message.tool_calls or ()]
 
@@ -1414,26 +1554,40 @@ class LLMOp(BaseOp):
 
     @staticmethod
     def _normalize_usage(raw: Dict[str, Any]) -> Dict[str, int]:
-        """Flatten a Pydantic CompletionUsage dump into named cost metrics."""
-        if not raw:
-            return {
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "cached_tokens": 0,
-                "cache_write_tokens": 0,
-                "reasoning_tokens": 0,
-            }
-        prompt_details = raw.get("prompt_tokens_details") or {}
-        completion_details = raw.get("completion_tokens_details") or {}
+        """Flatten a Pydantic CompletionUsage dump into named cost metrics.
+
+        Reads both shapes the gateways give. ``cached_tokens`` from
+        ``prompt_tokens_details.cached_tokens``, else the flat
+        ``cache_read_input_tokens``; ``cache_write_tokens`` from the flat
+        ``cache_write_tokens`` (the library's Anthropic client), else
+        ``cache_creation_input_tokens``; ``reasoning_tokens`` from
+        ``completion_tokens_details``, else flat.
+        """
+        if not isinstance(raw, dict) or not raw:
+            return {k: 0 for k in USAGE_KEYS}
+        prompt_details = raw.get("prompt_tokens_details")
+        prompt_details = prompt_details if isinstance(prompt_details, dict) else {}
+        completion_details = raw.get("completion_tokens_details")
+        completion_details = completion_details if isinstance(completion_details, dict) else {}
+
+        def first(*values: Any) -> int:
+            for value in values:
+                if _tokens(value):
+                    return _tokens(value)
+            return 0
+
         return {
-            "prompt_tokens": raw.get("prompt_tokens") or 0,
-            "completion_tokens": raw.get("completion_tokens") or 0,
-            "total_tokens": raw.get("total_tokens") or 0,
-            "cached_tokens": (prompt_details.get("cached_tokens") if prompt_details else 0) or 0,
-            "cache_write_tokens": raw.get("cache_write_tokens") or 0,
-            "reasoning_tokens": (
-                (completion_details.get("reasoning_tokens") if completion_details else 0) or 0
+            "prompt_tokens": _tokens(raw.get("prompt_tokens")),
+            "completion_tokens": _tokens(raw.get("completion_tokens")),
+            "total_tokens": _tokens(raw.get("total_tokens")),
+            "cached_tokens": first(
+                prompt_details.get("cached_tokens"), raw.get("cache_read_input_tokens")
+            ),
+            "cache_write_tokens": first(
+                raw.get("cache_write_tokens"), raw.get("cache_creation_input_tokens")
+            ),
+            "reasoning_tokens": first(
+                completion_details.get("reasoning_tokens"), raw.get("reasoning_tokens")
             ),
         }
 

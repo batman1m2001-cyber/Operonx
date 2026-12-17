@@ -262,7 +262,7 @@ def test_a_cache_hit_makes_no_call(tmp_path, hub_reset):
                 ca["reason"],
             )
             assert cb["cached"] is True and "cached" not in ca
-            assert cb["cost_usd"] == 0.0 and cb["tokens_in"] == 0  # spend, not value
+            assert cb["cost_usd"] == 0.0 and cb["usage"] == {}  # spend, not value
             assert cb["judge_trace_id"] == ca["judge_trace_id"]  # the run that decided it
         j = second.meta["eval"]["judges"]["judge:on_topic"]
         assert (j["calls"], j["cached"]) == (0, 2)

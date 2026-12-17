@@ -27,6 +27,7 @@ from ..jobs.record import (
     RUN_OK,
     RUN_RUNNING,
     JobRun,
+    run_cost,
     runs_of,
 )
 from .dataset import Dataset, dataset_path
@@ -50,7 +51,7 @@ from .gate import (
 from .judges import Judging, evaluator_of
 from .publish import ScoreWriter, experiment_of, item_of, scores_of, warn_lost
 from .stats import Estimate, estimate, pass_hat_k
-from .traceview import TraceView, run_cost
+from .traceview import TraceView
 
 __all__ = ["Eval", "gate_run", "git_baseline", "numbers", "record_baseline"]
 

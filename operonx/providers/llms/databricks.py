@@ -50,6 +50,11 @@ class DatabricksAnthropic(OpenAISDKModel):
     suffix.
     """
 
+    #: The proxy reports the writes flat, as ``cache_creation_input_tokens``,
+    #: and they are taken to be outside ``prompt_tokens`` — the reading
+    #: qc-snatcher priced by. No recorded answer has settled it yet.
+    prompt_has_cache_writes = False
+
     @staticmethod
     def _count_cache_breakpoints(messages: List[ChatCompletionMessageParam]) -> int:
         n = 0
@@ -155,6 +160,10 @@ class DatabricksGemini(OpenAISDKModel):
     ``config.base_url`` must already carry the ``/ai-gateway/mlflow/v1``
     suffix.
     """
+
+    #: ``completion_tokens`` leaves the thinking out; the gateway reports it
+    #: apart, as ``reasoning_tokens``, and it bills at the output rate.
+    completion_has_reasoning = False
 
     @staticmethod
     def _flatten_message(m: dict) -> dict:

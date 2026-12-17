@@ -45,6 +45,14 @@ from operonx.core.runtime import (
 from operonx.core.states.cell import DEFAULT_CONTEXT
 
 
+def spent_outputs(error: BaseException) -> Dict[str, Any]:
+    """What an op that failed had spent, kept as its trace row's outputs: the
+    ``op_outputs`` its error carries (an llm block's ``usage`` and
+    ``cost_usd`` after its re-asks ran out). Empty for any other error."""
+    spent = getattr(error, "op_outputs", None)
+    return dict(spent) if isinstance(spent, dict) else {}
+
+
 def _attrs_of(op: Any, frame: Any) -> Dict[str, Any]:
     """What a run row says of this execution beyond its inputs and outputs:
     what the op declared of itself when it was built (``_record_attrs`` —
@@ -1509,7 +1517,7 @@ class BaseOp(ABC):
                 start_time=started,
                 end_time=ended,
                 inputs=self._trace_inputs(inputs),
-                outputs={},
+                outputs=spent_outputs(error),
                 upstreams=upstreams,
                 status=STATUS_RETRIED,
                 error="".join(traceback.format_exception(type(error), error, error.__traceback__)),
@@ -1824,6 +1832,9 @@ class BaseOp(ABC):
             # Typed here, while it is still an object (`operonx.Failed`): on
             # the failure path only, the run's success path never asks.
             caught = sys.exc_info()[1]
+            spent = spent_outputs(caught)
+            if spent:  # what the op spent before it failed (an llm block's usage)
+                _outputs = spent
             failed = failed_of(caught, attempts=frame.attempt, block=self.name, kind=self.kind)
             failed_type = failed["type"]
             # an error edge takes it: seen, but it does not fail the run

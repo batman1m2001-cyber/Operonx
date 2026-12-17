@@ -192,7 +192,9 @@ async def test_without_scores_nothing_is_written_and_the_cost_is_on_the_verdict(
     assert not (tmp_path / "runs" / "scores").exists()
     order = next(i.verdict for i in run.items if i.key == "order")
     assert order["cost_usd"] == pytest.approx(COST)
-    assert (order["tokens_in"], order["tokens_out"]) == (12, 4)
+    usage = order["usage"]
+    assert (usage["prompt_tokens"], usage["completion_tokens"], usage["requests"]) == (12, 4, 1)
+    assert "tokens_in" not in order and "tokens_out" not in order
 
 
 async def test_scores_take_a_key_or_a_spec(tmp_path, llm, monkeypatch):

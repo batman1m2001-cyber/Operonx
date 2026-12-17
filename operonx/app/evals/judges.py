@@ -45,9 +45,9 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple, Union
 from operonx.core.ops import op
 from operonx.core.workflow_trace import unhandled
 
+from ..jobs.record import run_cost
 from .evaluators import verdict_of
 from .fingerprint import canonical, config_identity, config_spec, digest, graph_spec, models_of
-from .traceview import run_cost
 
 __all__ = [
     "AVAILABLE",
@@ -287,7 +287,7 @@ async def run_judge(
         hit = await asyncio.to_thread(cache.cache_get, key)
         if hit is not None:
             # spend, not value: a hit costs nothing and used no tokens
-            return {**hit, "cached": True, "cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0}
+            return {**hit, "cached": True, "cost_usd": 0.0, "usage": {}}
 
     engine = judging.engine(ev.graph) if judging is not None else ev._untraced()
     gate = judging.limit() if judging is not None else contextlib.nullcontext()
