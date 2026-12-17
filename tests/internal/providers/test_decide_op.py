@@ -51,10 +51,11 @@ def test_its_ports_and_policies():
 def test_the_decide_kind_is_built_and_lists_its_ports():
     (kind,) = [k for k in blocks()["kinds"] if k["name"] == "decide"]
     assert kind["status"] == "built"
-    assert (kind["resource_category"], kind["verbs"]) == ("decide", ["decide"])
+    assert (kind["resource_category"], kind["verbs"]) == ("decide", ["decide", "classify"])
     (cls,) = kind["classes"]
     assert cls["name"] == "operonx.providers.ops.decision.DecisionOp"
-    assert cls["ports"] == ports_of(DecisionOp)
+    assert cls["ports"] == ports_of(DecisionOp, ["decide", "classify"])
+    assert set(cls["ports"]) == {"decide", "classify"}  # by verb
 
 
 async def _endpoint(request: web.Request) -> web.Response:

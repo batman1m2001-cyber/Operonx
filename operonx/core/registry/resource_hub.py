@@ -50,7 +50,7 @@ TOKEN_REF_PREFIXES = ("auth",)
 
 
 #: The modules that register operonx's own categories when imported:
-#: llm, embedding, reranking, vector_store, doc_store, onnx, keycloak,
+#: llm, embedding, reranking, vector_store, doc_store, decide, keycloak,
 #: oauth2 (providers); langfuse, trace_local, trace_langfuse,
 #: trace_clickhouse, run_store (telemetry).
 _BUILTIN_CATEGORY_MODULES = (

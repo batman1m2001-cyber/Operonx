@@ -271,11 +271,12 @@ As today (`EmbeddingOp`: `texts` → `embeddings`, or one `text` → one `embedd
 |---|---|
 | For | a trained model that classifies or scores; no free text out |
 | Meta | a backend may give several named scores from one run (qc-snatcher's prefilter: `main` and `doc`), and carries the model's own numbers (thresholds) as `meta`, an output port. A flow reads thresholds from there, not from a file |
-| Resource | `decide:<name>`; backends: the decision models of today, and **onnx** and **http** (new) |
-| In | as `DecisionOp` today (`state`, `questions`, `assets`) for decision models; for a classifier, `input` |
-| Out | `answers` (decision models) or `label`, `score`, `scores` (a classifier) |
-| Fails | `timeout`, `transport`, `invalid` (the input does not fit the model) |
-| From 1.57 | `DecisionOp`; hand-written onnxruntime (qc-snatcher's prefilter, the call bot's denoise classifier) |
+| Verbs | `decide` (System One questions), `classify` (a classifier); a resource answers one, the other is refused at warmup |
+| Resource | `decide:<name>`; backends: the decision models of today, and **onnx** (built: `api_type: onnx`, `model_path`, `meta`, `outputs`, `activation`, `threshold`, `threads`) and **http** (new) |
+| In | as `DecisionOp` today (`state`, `questions`, `assets`) for decision models; for a classifier, `input` (name -> array, or one array for a one-input model; each cast to the dtype the model declares) |
+| Out | `answers` (decision models) or `scores` (output name -> list), `score` (the first output when it holds one value), `label` (`score >= threshold`), `meta` (a classifier) |
+| Fails | `timeout`, `transport`, `invalid` (the input does not fit the model), `not_found` (the model file is not there) |
+| From 1.57 | `DecisionOp`; hand-written onnxruntime (qc-snatcher's prefilter, the call bot's denoise classifier). The `onnx:` category is gone |
 
 ### `speech`
 

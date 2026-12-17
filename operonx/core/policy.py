@@ -433,9 +433,9 @@ class Failed(TypedDict):
 
 
 #: The kinds whose backend is a file on disk: a ``blob``'s local folder, a job's record read
-#: as a ``store`` (``runs:<job>``), and a ``memory`` kept in its store's file. For them, and
-#: only them, a file error is typed.
-_FILE_KINDS = ("blob", "store", "memory")
+#: as a ``store`` (``runs:<job>``), a ``memory`` kept in its store's file, and a ``decide``
+#: classifier's ONNX file. For them, and only them, a file error is typed.
+_FILE_KINDS = ("blob", "store", "memory", "decide")
 
 
 def _file_type(error: BaseException) -> Optional[str]:
@@ -458,10 +458,11 @@ def failed_of(error: BaseException, *, attempts: int, block: str, kind: Optional
     Any exception a ``check`` raises is ``invalid``: a check judges data, and a
     rule that cannot be applied to it is the data's fault
     (``V2_BLOCK_CONTRACTS.md``, ``check``). A file error of a ``blob`` or ``store``
-    block is typed by :func:`_file_type`."""
+    block is typed by :func:`_file_type`, read from the error or the one it was raised from
+    (the hub's, when a backend's file is missing as it is built)."""
     found = "invalid" if kind == "check" else failure_type(error)
     if found == "internal" and kind in _FILE_KINDS:
-        found = _file_type(error) or found
+        found = _file_type(error) or _file_type(error.__cause__) or found
     text = str(error)
     name = type(error).__name__
     if found == "internal" or not text:

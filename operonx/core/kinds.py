@@ -145,7 +145,7 @@ KINDS: Tuple[Kind, ...] = (
     Kind(
         "decide",
         "primitive",
-        ("decide",),
+        ("decide", "classify"),
         "A trained model that classifies or scores; no free text out.",
         resource_category="decide",
         category_1x=("decision",),

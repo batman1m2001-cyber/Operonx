@@ -59,7 +59,13 @@ class Decision:
 
 
 class BaseDecider(ABC):
-    """A ``decision:`` resource's instance."""
+    """A ``decision:`` resource's instance.
+
+    ``verb`` is the one :class:`~operonx.providers.ops.DecisionOp` verb it answers:
+    ``decide`` (System One questions) or ``classify`` (an ONNX classifier).
+    """
+
+    verb = "decide"
 
     def __init__(self, config: Any, name: str = "") -> None:
         self.config = config

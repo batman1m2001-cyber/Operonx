@@ -671,31 +671,56 @@ def _b3_tables(ix: _Index, stores: Dict[str, Tuple[Path, ast.Call]]) -> Iterator
                 )
 
 
+#: Categories that are gone, and what took their place.
+_GONE = {"onnx": "a decide: resource with api_type: onnx (DecisionOp verb='classify')"}
+
+
+def _built_backends() -> Dict[str, Tuple[List[str], str]]:
+    """category -> (the api_types built for it, the default api_type)."""
+    from operonx.providers.decisions.config import DecisionType
+    from operonx.providers.stores.config import StoreType
+
+    return {
+        "store": ([t.value for t in StoreType], "sqlite"),
+        "decide": ([t.value for t in DecisionType], "openrouter"),
+    }
+
+
 def _b3_backends(ix: _Index) -> Iterator[Finding]:
-    """A ``store:`` resource names a backend that is built: the hub refuses any other."""
+    """A ``store:`` or ``decide:`` resource names a backend that is built, and no resource is
+    of a category that is gone: the hub refuses either."""
     import yaml
 
     from operonx.core.registry.storage.yaml import flatten_resources
-    from operonx.providers.stores.config import StoreType
 
-    built = [t.value for t in StoreType]
+    backends = _built_backends()
     configs: Dict[Path, Dict[str, object]] = {}
     for key, (path, line) in sorted(ix.resources.items()):
-        if not key.startswith("store:"):
+        category = key.split(":", 1)[0]
+        if category in _GONE:
+            yield Finding(
+                "B3",
+                path,
+                line,
+                f"{key}: the {category}: category is gone; use {_GONE[category]}",
+            )
             continue
+        if category not in backends:
+            continue
+        built, default = backends[category]
         if path not in configs:
             try:
                 configs[path] = flatten_resources(yaml.safe_load(path.read_text(encoding="utf-8")))
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 configs[path] = {}
         config = configs[path].get(key)
-        api_type = config.get("api_type", "sqlite") if isinstance(config, dict) else None
+        api_type = config.get("api_type", default) if isinstance(config, dict) else None
         if isinstance(api_type, str) and "${" not in api_type and api_type not in built:
             yield Finding(
                 "B3",
                 path,
                 line,
-                f"{key} names api_type {api_type!r}, which is not a store backend: "
+                f"{key} names api_type {api_type!r}, which is not a {category} backend: "
                 f"{', '.join(built)}",
             )
 

@@ -1030,6 +1030,17 @@ asyncio.run(main())
 - An llm in a graph and a decide block in its place: choose by a build
   parameter (`ExecOp(graph, params={"jev": "decide:jev"})` and `if jev:` in
   the graph), not by config read in the graph's body.
+- A classifier of your own in an ONNX file is a `decide:` resource too, with
+  `api_type: onnx` (`model_path`, `meta`, `outputs`, `activation: none |
+  sigmoid`, `threshold`, `threads`; paths from the resources file's folder),
+  run by the verb `classify`:
+  `DecisionOp.of(resource="decide:prefilter", verb="classify", input=features)`.
+  `input` is name → array (or one array for a one-input model), each cast
+  to the dtype the model declares; out come `scores` (output name → list),
+  `score` (the first output when it holds one value), `label`
+  (`score >= threshold`) and `meta` (the `meta:` file's numbers). The other
+  verb on a resource is refused at warmup. An input the model does not
+  take fails with `invalid`; a missing file with `not_found`.
 
 ## Doors — how a served graph meets its caller
 

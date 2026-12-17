@@ -27,10 +27,6 @@ CATEGORIES: Dict[str, Tuple[str, str]] = {
         "operonx.providers.decisions.config:DecisionConfig",
         "operonx.providers.decisions.factory:create_decision",
     ),
-    "onnx": (
-        "operonx.providers.onnx.config:OnnxInferenceConfig",
-        "operonx.providers.onnx.factory:create_onnx",
-    ),
     "auth": (
         "operonx.providers.auth.config:AuthConfig",
         "operonx.providers.auth.factory:create_auth",

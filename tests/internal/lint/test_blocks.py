@@ -525,6 +525,35 @@ def test_b3_a_store_resource_names_a_built_backend(tmp_path):
     ]
 
 
+B3_DECIDE = """
+decide:prefilter:
+  api_type: onnx
+  model_path: models/prefilter.onnx
+decide:jev:
+  model: typesafe/jev-1.14
+decide:odd:
+  api_type: torch
+onnx:old:
+  model_path: models/old.onnx
+"""
+
+
+def test_b3_a_decide_resource_names_a_built_backend_and_onnx_keys_are_gone(tmp_path):
+    found = _found(tmp_path, {"resources.yaml": B3_DECIDE, "src/store.py": B3_SCHEMA}, "B3")
+    assert [(f.line, f.message) for f in found if f.file.suffix == ".yaml"] == [
+        (
+            _line(B3_DECIDE, "decide:odd:"),
+            "decide:odd names api_type 'torch', which is not a decide backend: "
+            "typesafe, openrouter, run, fake, onnx",
+        ),
+        (
+            _line(B3_DECIDE, "onnx:old:"),
+            "onnx:old: the onnx: category is gone; use a decide: resource with api_type: onnx "
+            "(DecisionOp verb='classify')",
+        ),
+    ]
+
+
 def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path, built):
     """A job record (``runs:``) is a resource the project gives itself; a ``RunsOp`` on
     another category is refused when the graph is built (C1)."""
