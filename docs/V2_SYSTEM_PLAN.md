@@ -2880,7 +2880,7 @@ two are refused when the graph builds: a yes `Verdict` whose result is built at 
 `on_error` handler writes read where the handled block's failure never reaches (80489425). A job's record
 keeps `by_model` beside `by_kind` (572720ce); a handled failure logs one line, not a traceback (10dfa114).
 
-### 18.9 Generate, do not rewrite: the design (not built)
+### 18.9 Generate, do not rewrite: the design (built: 18.10)
 
 **Round r3, milestone 2** (a model call: gates, kid check, scanner, retry and re-ask). B 3.83M, A 3.79M
 (101 %), 54 calls, 26/26 each. Where B's tokens went, read from its transcript (a call's own context
@@ -3046,3 +3046,140 @@ from 27 calls to about 15 (about 0.3M instead of 0.5M after this round's fixes).
 one graph and a command; the rest is prompts, gates and answer reading: from about 30 calls to about
 22 (about 0.9M instead of 1.3M). Measured in round r4 or r5, after the knowledge fixes have been
 measured alone: fewer calls at no lower pass rate, or it is taken out (18.8).
+
+### 18.10 Generate, do not rewrite: what was built (branch `v2-gen`)
+
+**The governing idea (the owner, 2026-12-17).** The spec is the map between the requirement and the
+project; context is served by node, never in bulk. The library does only the deterministic part and
+calls no model; an agent writes the map. Three roles:
+
+1. `operonx gen --outline <file>` cuts the requirement into items with stable ids, one line each with
+   its size in tokens: a heading's number (`4.2`), else a slug of its first words; the document's own
+   title (its one `#` heading, first, unnumbered) is item `0`; any file also answers a line range
+   (`L120-140`) and another file's item (`other.md:4.2`). **A requirement with no heading** (a ticket,
+   an e-mail, plain text) is cut at blank lines into blocks of about 40 lines, each item `L<a>-<b>`;
+   the spec points at line ranges, and coverage is counted line by line (a block whose every
+   non-blank line some range covers is covered; else the uncovered lines are named).
+2. **The mapper session** (once, a strong model) reads the requirement and `operonx gen --explain`
+   only, and writes `gen.yaml` with `req:` pointers. No code.
+3. **Node sessions** (fresh, a weaker model allowed) each read ONE packet, fill one node and run that
+   node's test. A node that keeps failing goes to a stronger model: the router is future work, not
+   built; the packet and `operonx gen --status --json` carry what it needs (the node's kind, its
+   packet size, attempts, the last failure's line).
+
+**The spec, `gen.yaml`** (its whole vocabulary is `operonx gen --explain`, 600 tokens, made from the
+same table, `operonx/gen/schema.py`, as the checker):
+
+```yaml file=gen.yaml
+project: casescore
+program: cases.py                                   # or `app: main`: a service
+requirements: {file: REQUIREMENTS.md, ignore: [0, 13, 14]}
+retry: {max_attempts: "${CASE_MAX_ATTEMPTS:3}", initial: 1, backoff: 2, jitter: false}
+resources:
+  store:main: {api_type: sqlite, path: data/store.db, option: --store, req: [4]}
+  llm:fast: {api_type: vllm, base_url: "${CASE_MODEL_URL:http://127.0.0.1:8765}/v1", api_key: "${CASE_API_KEY:}", model: fast, req: [3.1]}
+stores:
+  examples: {resource: store:main, tables: {meta: {key: text key, value: text}}, req: [4.1],
+             reads: {version: {custom: true, returns: str, req: [4.3]}}}
+graphs:
+  screen_case:
+    in: {doc: dict, prompt: prompt}
+    out: {result: dict}
+    steps:
+      - prep: {transform: prepare, in: {doc: doc}, out: {transcript: str, small: bool}, req: [5.1, 5.3]}
+      - screen: {llm: fast, prompt: prompt, in: {transcript: prep.transcript}, if: prep.small,
+                 fields: ["result.skip as skip: str"], parser: xml, reask: 1, req: [8.2]}
+      - failed: {transform: screen_failed, handles: screen, out: {error: str}, req: [9.4]}
+      - finish: {check: finish, in: {skip: screen.skip, error: failed.error}, out: {result: dict}, req: [5.5]}
+commands:
+  score: {args: {--input: path!, --concurrency: int=4, --resume: flag}, job: score, after: score_record, exit: {failed: 2}}
+```
+
+Step kinds: `transform`, `check` (yes/no and why; a no ends the graph with `result` unless
+`ends: false`), `llm` (prompt, `fields`, `parser`, `reask`, `fallback`, `temperature`), `embed`,
+`decide`, `http`, `store` (a store operation), `graph` (another graph of the spec). Any step: `in`
+(`step.port`, a graph input, `=text`), `if` / `unless`, `handles: <step>` (its `failed`), `finally:
+true` (after END), `default` when skipped. Jobs (`items` hook, `key`, `concurrency` n or `--opt`,
+`resume`, a shared-`inputs` hook), commands (`args` as `type[(choices)][!][=default]`, `graph` |
+`job` | `do`, `before`, `inputs`, `after`, `exit`, `modes` keyed by a flag), services (`http: "POST
+/p"`, `graph`).
+
+**The checks** (each problem one line, `gen.yaml:LINE: what is wrong; the fix`; nothing is written
+while there is one): every field known (the nearest named), names are Python names (a YAML `yes`
+read as true is named so), each `req:` resolves (`did you mean 2.1?`), each step reads only what ran
+before it, a handler's output only by the step after the one it handles, connected types fit (`n
+wants int, gets str from a.m; declare a.m as int where it is made, or convert it in a transform
+between`), one function one signature, a graph's `out` given by its last step, each resource
+**parsed by its config class** as resources.yaml will hold it (a vllm embedder with no
+`dimensions`, a decision resource with no `model`: found here, not at the first run). Reported,
+not refused: the requirement items no node points at, and the custom nodes with no `req:`.
+
+**Generated and owned.** Generated, rewritten whole, first line `# generated by operonx gen from
+gen.yaml (<hash of the body>): change the spec, not this file`: `operonx.toml`, `resources.yaml`
+(the shared retry on each model, embedder, classifier and API), `.env.example`, the entry file
+(argparse, `bootstrap()`, the store option, a graph run or a `JobOp`, exit statuses) or
+`app/main.py` (`@operon` with its `JobOp`s and `ServiceOp`s), `src/<pkg>/store.py`,
+`src/<pkg>/graphs.py`, and the dummy run: `tests/<pkg>/conftest.py` (every model, embedder,
+classifier and API faked, answers made from each llm step's `fields`; each store under a temporary
+folder), `test_commands.py`, `test_graphs.py`. A generated file edited by hand is refused and named
+(`operonx gen`, `operonx gen --check`, and so `operonx check`, whose first line is now `gen` when
+the project has a `gen.yaml`). Owned, never rewritten, a typed stub appended for each new name:
+`src/<pkg>/steps.py` (transforms, checks, handlers), `hooks.py` (command and job hooks),
+`queries.py` (custom store operations), and one test per node, `tests/<pkg>/test_<node>.py`. A stub
+returns a dummy of its declared type, so `operonx check` passes before any body is written. A name
+the spec drops is named, not deleted.
+
+**Human forms, no second runtime.** What is generated is the code a person would write with the
+library: `@graph` with `>>`, `LLMOp.of(...)`, `if_(...).build()` and `.join`, `op.on_error(h)`,
+`Store` with `@X.reads` / `@X.writes(replace=True)`, `JobOp(...).run_sync(resume=...)`. Nothing reads
+`gen.yaml` at run time. It is written as `ruff format` leaves it (no formatter is run; the samples
+test runs `ruff check --isolated` and `ruff format --isolated --check` on it), and a second run
+changes nothing.
+
+**Packets and status.** `operonx gen` writes `.operonx/work/<node>.md` for each owned node;
+`operonx gen --packet NAME` prints one: the exact file and function to edit, its signature with
+where each input comes from and who reads each output, how to run it alone with its neighbours'
+typed dummy values, the requirement's exact text (its `req:` items, nothing else), the rules of its
+kind in a few lines, and the definition of done (`uv run operonx gen --test NAME` prints `NAME:
+ok`: the node's test, then every graph built). `operonx gen --status [--json]`: each node `stub`,
+`filled`, `failing` or `checked` (a recorded pass on this very body), its kind, packet size,
+attempts and last failure, and the next node. The AGENTS.md `operonx init` writes and the recipe
+`operonx know start a project from a spec` (first under the map's "Start from the task") say it in
+four lines: read the requirement once (`--outline`, `--explain`); write `gen.yaml` with `req:`; then
+work only from packets; after each node `--test`, `operonx check` and the command.
+
+**Limits, and the escape hatch.** Steps run in list order: no parallel fan-out and no loop (a graph
+written by hand, called from owned code). A ref is one level, `step.port`. One llm resource's dummy
+answer serves every step on it, XML fields then a JSON object. Store SQL is sqlite or postgres, the
+reads `from`/`where`/`order`/`one`; anything else is `custom: true` (its body in `queries.py`). No
+queue, search, cache, blob, memory or agent step yet; an app's job has no shared inputs. What the
+spec cannot say lives in owned code: a custom store operation, a hook (`do:` the whole command), a
+transform. A hook carries its command's `req:` (no pointers of its own yet; see below).
+
+**`operonx init` and `operonx add`.** `operonx add` is gone (it wrote `@op`, `ask["error"]` and
+resources without retry). `operonx init [DIR] [--app]` writes a starter `gen.yaml` (one command or
+one service, one graph, one stub), `pyproject.toml`, `.gitignore`, `README.md`, `CLAUDE.md`, the
+AGENTS.md above, then runs `operonx gen`: `operonx check` passes on it at once. The 1.x templates
+(hello, chat, agent; `--template`, `--http`, `--web`, `--deploy`) are gone.
+
+**Measured on the slice** (the neutral fixture `tests/internal/gen/specs/casescore`: the six
+milestones' structure, 158 lines of spec, about 2.0k tokens):
+
+| | |
+|---|---|
+| generated (8 files) | 581 lines: entry file 139, graphs 168, store 62, resources 50, tests 149 |
+| owned stubs (steps, hooks, queries) | 219 lines for 26 nodes, plus 285 lines of node tests |
+| packets, the fixture requirement | 26: 248 to 528 tokens, median 363 |
+| packets, the real requirement (49 items, 6.6k tokens; same spec) | 297 to 1,719, median 747; 8 over 800, all hooks or nodes pointing at whole sections (`score_record`: 2, 9.5, 10, 11.3) |
+| the mapper's input | the requirement 6.6k + its outline 0.7k + `--explain` 0.6k = 7.9k tokens, read once |
+| checks | the three samples (a program, a service with no-heading requirements, the smallest) each pass `operonx check` (gen, lint, the dummy tests, every graph built), `ruff check` and `ruff format --check` |
+
+Found on the way and fixed in the library: a branch whose arm has an `on_error` handler wired to
+the step after the join closed a cycle when that step gave the joined name (the join took it as the
+arm's last giver); `fake_embed`, `fake_decide` and an `api_type: fake` embedder for the dummy run.
+
+**To decide.** (1) A hook's own `req:` (a mapping form, `inputs: {hook: x, req: [...]}`), so a
+packet does not carry the whole command's sections; with the real requirement that is what puts 8
+packets over 800 tokens. (2) Whether a packet over a limit should name its largest item and ask the
+mapper for a finer pointer. (3) The router itself (which model for which kind and packet size, when
+to escalate), on top of `--status --json`.
