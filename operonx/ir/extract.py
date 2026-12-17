@@ -939,6 +939,19 @@ def _subgraph(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[
         }
         for edge in (_slot(g, "_edges") or {}).values()
     ]
+    # An op both after a block and its on_error handler is one edge in `_edges`; the
+    # picture draws both, the error edge as any other.
+    edges += [
+        {
+            "from": edge.from_node,
+            "to": edge.to_node,
+            "type": "error",
+            "soft": False,
+            "origin": _edge_origin(edge),
+        }
+        for edge in (_slot(g, "_edges") or {}).values()
+        if getattr(edge, "also_error", False)
+    ]
     edges = _expand_branch_edges(edges, nodes)
     for node in nodes:
         if not node["show_keys"] and not node.get("serve_role"):

@@ -2,8 +2,9 @@
 
 Each test answers one question the rewrites asked of the library:
 
-- an op that is both the next op after a block and its ``on_error`` handler: refused at build
-  (one edge joins two ops; the second used to be dropped with nothing said);
+- an op that is both the next op after a block and its ``on_error`` handler: runs once when
+  the block ends, either way (success: the block's outputs, ``error`` None; failure: the
+  outputs None, ``error`` set);
 - one handler on several blocks: runs for the first of them to fail;
 - several nodes wired to ``END``: their outputs are merged into the reply, a key two of them
   give becomes the list of both;
@@ -53,28 +54,57 @@ def handle(error: str = None, op: str = None, y: int = None) -> dict:
 # ── an op after a block and its handler at once ─────────────────────────
 
 
+def _both(handler_first: bool):
+    @graph
+    def both(x: int):
+        a = maybe_fail(x=x, name="a")
+        h = handle(y=a["y"], name="h")
+        if handler_first:
+            a.on_error(h)
+            a >> h
+        else:
+            a >> h
+            a.on_error(h)
+        h["handled"] >> PARENT["handled"]
+        h["y"] >> PARENT["y"]
+        START >> a
+        h >> END
+
+    return both
+
+
 @pytest.mark.parametrize("handler_first", [False, True])
-def test_one_op_as_the_next_and_the_handler_of_a_block_is_refused(handler_first):
-    with pytest.raises(ValueError, match=r"both the op after 'a' and its on_error handler"):
+async def test_one_op_as_the_next_and_the_handler_of_a_block_runs_once_on_success(
+    handler_first,
+):
+    SEEN.clear()
+    out = await _run(_both(handler_first), x=2)
+    assert SEEN == [(None, None)]  # once; `error` is None
+    assert out["y"] == 4  # it read the block's outputs
+    assert not _errors(out)
 
-        @graph
-        def both(x: int):
-            a = maybe_fail(x=x, name="a")
-            h = handle(y=a["y"], name="h")
-            if handler_first:
-                a.on_error(h)
-                a >> h
-            else:
-                a >> h
-                a.on_error(h)
-            START >> a
-            h >> END
 
-        ExecOp(both, params={"x": None})
+@pytest.mark.parametrize("handler_first", [False, True])
+async def test_one_op_as_the_next_and_the_handler_of_a_block_runs_once_on_failure(
+    handler_first,
+):
+    SEEN.clear()
+    out = await _run(_both(handler_first), x=-1)
+    assert len(SEEN) == 1
+    op_name, error = SEEN[0]
+    assert op_name.endswith("a") and "negative" in error  # `error` is set
+    assert out["y"] is None  # the block's outputs are None
+    assert out["handled"] == op_name
+
+
+def test_one_op_as_the_next_and_the_handler_keeps_both_edges_in_the_graph():
+    g = ExecOp(_both(False), params={"x": None}).graph
+    edges = [(e["from"], e["to"], e.get("kind")) for e in g.serialize()["edges"]]
+    assert ("a", "h", None) in edges and ("a", "h", "error") in edges
 
 
 async def test_the_form_that_runs_an_op_after_a_block_either_way():
-    """What the refusal says to write: a handler of its own, merged with the block."""
+    """The longer form, still taken: a handler of its own, merged with the block."""
 
     @op
     def sorry(error: str = None) -> dict:

@@ -23,6 +23,9 @@ class EdgeConfig(BaseModel):
                    Không được serialize sang Rust.
         pinned_hard: True nếu user gọi ``add_edge(..., hard=True)`` để opt out
                      của auto-softening. Không serialize sang Rust.
+        also_error: A normal edge that is also the source's error edge
+                    (``a >> h`` and ``a.on_error(h)``): ``h`` runs once when
+                    ``a`` ends, either way; the two count as one arrival.
     """
 
     from_node: str
@@ -31,3 +34,4 @@ class EdgeConfig(BaseModel):
     soft: bool = False
     auto_soft: bool = False
     pinned_hard: bool = False
+    also_error: bool = False

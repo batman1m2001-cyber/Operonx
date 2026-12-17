@@ -114,6 +114,7 @@ class GraphOp(BaseOp):
         "_race_vars",
         "_adj",
         "_err_adj",
+        "_err_pairs",
         "_initial_ready",
         "_stream_initial_ready",
         "_scheduler",
@@ -180,6 +181,7 @@ class GraphOp(BaseOp):
         # followed only when op fails; `vars` are the handler's unwired
         # `error` / `op` / `inputs` parameters the failure is written into.
         self._err_adj: Dict[str, tuple] = {}
+        self._err_pairs: Dict[Tuple[str, str], bool] = {}
         self._initial_ready = {}  # {op_name: ready_count}
         self._stream_initial_ready = {}  # {gen_name: {op_name: ready_count_for_stream_ctx}}
         self._scheduler = None  # set by build()
@@ -357,14 +359,13 @@ class GraphOp(BaseOp):
         )
         had = self._edges.get((source, target))
         if had is not None and (had.type == "error") != (type == "error"):
-            # One edge joins two ops: the second was dropped, so the handler ran on success
-            # only (or on failure only), with nothing said.
-            raise ValueError(
-                f"'{target}' is both the op after '{source}' and its on_error handler; one "
-                f"edge joins two ops. To run '{target}' after '{source}' whether it fails or "
-                f"not, give the failure a handler of its own and merge the two: "
-                f"{source}.on_error(handler), then [{source}, handler] >> {target}"
-            )
+            # The op after `source` and its on_error handler at once: one edge, the normal
+            # one, marked as the error edge too. `target` runs once when `source` ends.
+            if had.type == "error":
+                self._edges[source, target] = new_edge
+                had = new_edge
+            had.also_error = True
+            return
         if had is None:
             self._edges[source, target] = new_edge
             self.nexts[source].append(target)
@@ -454,7 +455,7 @@ class GraphOp(BaseOp):
             if op.type == "branch":
                 is_branch[name] = True
             elif any(
-                self._edges[(name, dst)].type == "error"
+                self._edges[(name, dst)].type == "error" or self._edges[(name, dst)].also_error
                 for dst in self.nexts.get(name, [])
                 if (name, dst) in self._edges
             ):
@@ -462,11 +463,15 @@ class GraphOp(BaseOp):
         if not is_branch:
             return None
 
-        def arm(decider: str, succ: str):
+        def arm(decider: str, succ: str) -> tuple:
+            """The arms of *decider* its edge into *succ* is on: both, for an op that is
+            the decider's successor and its handler at once."""
             edge = self._edges.get((decider, succ))
             if edge is not None and edge.type == "error":
-                return _ERROR_ARM
-            return succ if is_branch[decider] else _OK_ARM
+                return (_ERROR_ARM,)
+            if edge is not None and edge.also_error:
+                return (_OK_ARM, _ERROR_ARM)
+            return (succ if is_branch[decider] else _OK_ARM,)
 
         # successor_reachable[decider][successor] = set of ops reachable from successor
         successor_reachable: Dict[str, Dict[str, set]] = {}
@@ -507,7 +512,12 @@ class GraphOp(BaseOp):
             """
             sig: Dict[str, set] = {}
             for b, succ_reach in successor_reachable.items():
-                arms = {arm(b, succ) for succ, reach in succ_reach.items() if target_op in reach}
+                arms = {
+                    a
+                    for succ, reach in succ_reach.items()
+                    if target_op in reach
+                    for a in arm(b, succ)
+                }
                 if arms:
                     sig[b] = arms
             if (
@@ -515,7 +525,7 @@ class GraphOp(BaseOp):
                 and target_op in successor_reachable
                 and merge_name in self.nexts.get(target_op, [])
             ):
-                sig.setdefault(target_op, set()).add(arm(target_op, merge_name))
+                sig.setdefault(target_op, set()).update(arm(target_op, merge_name))
             return sig
 
         return branch_sig
@@ -627,6 +637,7 @@ class GraphOp(BaseOp):
         ready = {name: 0 for name in self._ops}
         has_soft: Dict[str, bool] = {}
         err_adj: Dict[str, list] = {}
+        err_pairs: Dict[Tuple[str, str], bool] = {}
         handlers: set = set()
 
         for (src, dst), edge in self._edges.items():
@@ -646,6 +657,17 @@ class GraphOp(BaseOp):
                     handlers.add(dst)
                     ready[dst] += 1
                 continue
+            if edge.also_error:
+                # The op after `src` and its handler: the failure arrives on this edge's
+                # own slot (the scheduler's `_on_failure`), so no arrival is added for it.
+                handler = self._ops[dst]
+                fed = tuple(
+                    var
+                    for var in ERROR_EDGE_VARS
+                    if var in handler.inputs and handler.inputs[var].value is None
+                )
+                err_adj.setdefault(src, []).append((dst, fed))
+                err_pairs[src, dst] = edge.soft
             adj[src].append(Link(dst=dst, soft=edge.soft))
             if edge.soft:
                 if not has_soft.get(dst, False):  # first soft pred: count once
@@ -657,6 +679,8 @@ class GraphOp(BaseOp):
         self._adj = adj
         self._initial_ready = ready
         self._err_adj = {src: tuple(routes) for src, routes in err_adj.items()}
+        #: (src, dst) -> soft, for an op that is both src's successor and its handler
+        self._err_pairs = err_pairs
         for name, child in self._ops.items():
             child._error_routes = name in err_adj
 
@@ -1313,6 +1337,12 @@ class GraphOp(BaseOp):
                     {"from": src, "to": dst, "soft": edge.soft}
                     | ({"kind": "error"} if edge.type == "error" else {})
                     for (src, dst), edge in self._edges.items()
+                ]
+                # An op that is also its predecessor's handler: its error edge as well.
+                + [
+                    {"from": src, "to": dst, "soft": False, "kind": "error"}
+                    for (src, dst), edge in self._edges.items()
+                    if edge.also_error
                 ],
                 "entries": list(self.entries),
                 "exits": list(self.exits),

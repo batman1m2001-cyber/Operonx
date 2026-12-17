@@ -1220,7 +1220,9 @@ class Scheduler:
             (as ``_flush_collect`` writes a collect's lists); then the error
             edge counts as an arrival, like any hard edge. The error edges into one handler
             are one arrival between them: a handler of several ops runs for the first of
-            them to fail at a context, and the others' failures are in ``$errors`` only.
+            them to fail at a context, and the others' failures are in ``$errors`` only. An
+            op that is also the failed op's successor (``a >> h`` and ``a.on_error(h)``)
+            counts the failure on that edge's own slot: it runs once, either way.
             """
             rc = ready.get(event.ctx)
             if rc is None:
@@ -1233,16 +1235,25 @@ class Scheduler:
                 "failed": event.failed,
             }
             schema = state.schema
+            pairs = g._err_pairs
             for dst, fed in err_adj.get(event.op, ()):
-                mark = ("on_error", dst)
-                if dst not in rc or mark in rc:
+                if dst not in rc:
                     continue
-                rc[mark] = 1
+                paired = pairs.get((event.op, dst)) if pairs else None
+                if paired is None:
+                    mark = ("on_error", dst)
+                    if mark in rc:
+                        continue
+                    rc[mark] = 1
                 dst_name = g._ops[dst].full_name
                 for var in fed:
                     state._write_cell(schema.get_index(dst_name, var), event.ctx, payload[var])
-                rc[dst] -= 1
-                if rc[dst] == 0:
+                if paired is None:
+                    rc[dst] -= 1
+                    if rc[dst] == 0:
+                        _route(event.op, dst, event.ctx, {})
+                elif _count(rc, dst, paired):
+                    # Also the op after it: the failure arrives on that edge's slot.
                     _route(event.op, dst, event.ctx, {})
 
         def _count(rc: Dict[str, int], dst: str, soft: bool) -> bool:

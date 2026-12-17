@@ -292,6 +292,12 @@ asyncio.run(main())
   served request, or turn the trace's status to `error`.
 - On a per-item op the handler runs per failed item, in that item's
   context.
+- One op may be both the op after a block and its handler
+  (`look >> after` and `look.on_error(after)`): it runs once when `look`
+  ends, either way. After a success it reads `look`'s outputs and `error`
+  is `None`; after a failure those outputs are `None` and `error` is set.
+  Give the parameters a default (`status: str = None, error: str = None`):
+  the one not given is left to it.
 
 ## `errors="raise"` — end the run at the first failure
 

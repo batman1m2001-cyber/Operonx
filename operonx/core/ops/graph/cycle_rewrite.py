@@ -506,6 +506,7 @@ def _synthesize_loop(
                 type=edge.type,
                 soft=edge.soft,
                 pinned_hard=edge.pinned_hard,
+                also_error=edge.also_error,
             )
             hidden.nexts[src].append(dst)
             hidden.prevs[dst].append(src)
@@ -530,6 +531,7 @@ def _synthesize_loop(
                 type=edge.type,
                 soft=edge.soft,
                 pinned_hard=edge.pinned_hard,
+                also_error=edge.also_error,
             )
             outer.nexts[loop_name].append(dst)
             outer.prevs[dst].append(loop_name)
@@ -565,6 +567,7 @@ def _synthesize_loop(
                 type=edge.type,
                 soft=edge.soft,
                 pinned_hard=edge.pinned_hard,
+                also_error=edge.also_error,
             )
             outer.nexts[src].append(loop_name)
             outer.prevs[loop_name].append(src)

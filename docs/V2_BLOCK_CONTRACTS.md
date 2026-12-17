@@ -51,7 +51,10 @@ a typed value in place of the raw error. It is not a second mechanism.
   goes on; with `errors="raise"` the run fails. A `reply` that cannot be sent never fails the run.
 - **A handler is wired**, with `block.on_error(next)` as today (there is no second way to write it):
   the failure is still recorded in `$errors`, marked handled, it does not fail the run even with
-  `errors="raise"`, and the run goes on along that edge. The handler gets one value, `failed`:
+  `errors="raise"`, and the run goes on along that edge. The handler may also be the block's next op
+  (`block >> next` and `block.on_error(next)`): it then runs once when the block ends, either way,
+  with the block's outputs and no failure, or the outputs `None` and the failure. The handler gets
+  one value, `failed`:
 
 ```python
 {"type": "timeout", "message": "...", "attempts": 3, "block": "detect_card", "kind": "llm"}
