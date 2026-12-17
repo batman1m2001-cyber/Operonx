@@ -572,6 +572,31 @@ def test_b3_a_store_resource_names_a_built_backend(tmp_path):
     ]
 
 
+B3_BESIDE = """
+store:main:
+  path: state.db
+blob:ok:
+  api_type: local
+  beside: store:main
+  root: ok
+blob:lost:
+  api_type: local
+  beside: store:gone
+  root: lost
+"""
+
+
+def test_b3_beside_names_a_declared_resource(tmp_path):
+    found = _found(tmp_path, {"resources.yaml": B3_BESIDE, "src/m.py": "x = 1\n"}, "B3")
+    assert [(f.line, f.message) for f in found if f.file.suffix == ".yaml"] == [
+        (
+            _line(B3_BESIDE, "blob:lost:"),
+            "blob:lost: beside: store:gone is not declared: name the resource whose file this "
+            "one sits by",
+        )
+    ]
+
+
 B3_DECIDE = """
 decide:prefilter:
   api_type: onnx

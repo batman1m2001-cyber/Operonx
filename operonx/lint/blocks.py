@@ -780,15 +780,25 @@ def _b3_backends(ix: _Index) -> Iterator[Finding]:
                 f"{key}: the {category}: category is gone; use {_GONE[category]}",
             )
             continue
-        if category not in backends:
-            continue
-        built, default = backends[category]
         if path not in configs:
             try:
                 configs[path] = flatten_resources(yaml.safe_load(path.read_text(encoding="utf-8")))
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 configs[path] = {}
         config = configs[path].get(key)
+        beside = config.get("beside") if isinstance(config, dict) else None
+        if isinstance(beside, str) and "${" not in beside and not _declared(ix, beside):
+            # `beside:` is a hub key on every category, as `rate_limit:` is: it names a resource
+            yield Finding(
+                "B3",
+                path,
+                line,
+                f"{key}: beside: {beside} is not declared: name the resource whose file this "
+                "one sits by",
+            )
+        if category not in backends:
+            continue
+        built, default = backends[category]
         api_type = config.get("api_type", default) if isinstance(config, dict) else None
         if isinstance(api_type, str) and "${" not in api_type and api_type not in built:
             yield Finding(

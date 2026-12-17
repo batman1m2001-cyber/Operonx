@@ -373,6 +373,9 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
   resources file's folder); the `Store` says what; the library opens. The backend is looked up at the
   first handle, not at load (a project whose tests never open a store needs no `${PG_DSN}`), and again
   when `ResourceHub.revision` moves: a test points a store elsewhere by registering its resource again.
+  A file that lives with the store's (`blob:proofs: {api_type: local, beside: store:main, root: proofs}`)
+  says so with `beside:`, a hub key like `rate_limit:`: its relative file fields are read from the folder
+  of `store:main`'s file, and load again when `store:main` is registered again.
 - `schema=` is DDL safe to run twice (`create table if not exists`). At the first handle a backend
   opens, under a lock and on a write connection, the library runs the `schema` of every `Store`
   declared on that resource, once per backend; a read on a new store then returns no rows. A store
