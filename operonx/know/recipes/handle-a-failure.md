@@ -15,11 +15,15 @@ depends on it.
    (`START >> ask >> nxt`, `h >> nxt`); `nxt` reads both with defaults
    (`content=ask["content"], err=h["err"]`, `def nxt(content=None, err=None)`) and runs
    after whichever ran. Also when `ask` sits in a branch: `nxt` is the block after the
-   join. Not a declared cell: after a failed block nothing runs, so nothing reads it.
+   join. Not a declared cell: after a failed block nothing runs, so nothing reads it
+   (`operonx check` refuses that form at the reader's line).
 5. [hard] Branch on `failed["type"]`: timeout, transport, refused, denied, limit,
    not_found, conflict, invalid, internal.
 6. [easy] In a test or a batch script, `ExecOp(g, errors="raise")` raises at the first
    failure no handler takes.
+7. [easy] The log: a failure a handler takes, or an attempt a job runs again, is one line
+   (`Op ask failed, and its on_error handler takes it: ...`); an unhandled one, and an
+   item's last attempt, its traceback. Every failure's traceback is in its trace node.
 
 ```python
 import asyncio

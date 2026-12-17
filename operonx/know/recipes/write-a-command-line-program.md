@@ -21,7 +21,10 @@
    `schema=` makes its tables in any file it opens: to check a file someone gave, leave
    `schema=` out and make the tables in the write.
 6. [easy] Messages go to `LOGGER` (`from operonx.core.loggings import LOGGER`).
-7. [easy] `operonx check`: lint and the tests; nothing to build or serve without an app.
+7. [easy] `operonx check` after every wiring change: lint, the tests, and every graph the
+   program defines built (its entry file imported, its `__main__` not run; and `src/`).
+   Each wiring error is one line, `path:line: graph <name>: what is wrong, and the fix`:
+   found there, not by a batch run.
 
 ```toml file=operonx.toml
 [project]

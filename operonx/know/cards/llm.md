@@ -34,7 +34,7 @@ def intent(message):
         resource="assistant",
         prompt={"system": "Name the intent.", "user": "{message}, as <intent>x</intent>"},
         fields=["intent: str"],  # out["intent"]
-        max_retries=1, retry_hint=False,  # unparsed: sent again as it was
+        max_retries=1, retry_hint=False,  # unparsed: asked again
         message=message,
     )
     START >> ask >> END
@@ -47,6 +47,6 @@ assert out["intent"] == "refund"
 
 ## Pitfalls
 - Still unparsed: `invalid`; any failure: `ask.on_error(h)`.
-- `usage` sums every request, re-asks too.
+- `usage` sums all requests, re-asks too.
 
 <!-- neighbours: decide, agent, check -->

@@ -2874,6 +2874,12 @@ primary fingerprints holding the context, so a wrongly filled prompt gets the 40
 The generator (18.9) would have taken the wiring mistakes, not the BRD readings or the usage threading;
 it waits for r5 to show what wiring still costs after the fixes above.
 
+Built since, before r5: `operonx check` and `lint --build` build a command-line program's graphs (its
+entry file imported, never run, and `src/`), each wiring error one line at `path:line` with the fix; M3's
+two are refused when the graph builds: a yes `Verdict` whose result is built at run time, a cell only an
+`on_error` handler writes read where the handled block's failure never reaches (80489425). A job's record
+keeps `by_model` beside `by_kind` (572720ce); a handled failure logs one line, not a traceback (10dfa114).
+
 ### 18.9 Generate, do not rewrite: the design (not built)
 
 **Round r3, milestone 2** (a model call: gates, kid check, scanner, retry and re-ask). B 3.83M, A 3.79M

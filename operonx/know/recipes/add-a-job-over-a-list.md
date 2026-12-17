@@ -16,6 +16,10 @@ One run per item, with a record on disk and resume.
 5. [easy] `output="out/x.jsonl"` or `output=fn` (`fn(key, outputs)`) exports each success
    as it ends; `reduce=graph` runs once at the end with every result.
 6. [easy] Never name a graph parameter `name`: a job builds the graph with `name=`.
+7. [easy] What the models spent, counted by the library: `run.usage` and `run.cost_usd`,
+   per kind of block `run.by_kind["llm"]`, per model `run.by_model["flash"]` (each
+   `{"usage", "cost_usd"}`; a fallback's answers under its own name); each item's too
+   (`run.items`), in `run.json` and `items.jsonl`. Never pass usage along the blocks.
 
 ```python
 from operonx import END, START, graph, transform
@@ -38,4 +42,4 @@ run = job.run_sync()
 assert run.results["a"]["words"] == 2 and "b" in run.errors
 ```
 
-<!-- also: JobOp, JobRun, ItemResult, run_sync, results, on_item, fail_run, concurrency, resume, batch -->
+<!-- also: JobOp, JobRun, ItemResult, run_sync, results, on_item, fail_run, concurrency, resume, batch, usage, cost, cost_usd, by_kind, by_model, tokens -->

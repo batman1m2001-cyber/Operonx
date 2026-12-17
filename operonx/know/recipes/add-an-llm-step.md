@@ -20,7 +20,8 @@ A model call inside a graph, with its failure rules. The card: `operonx know llm
    failure`). With no handler, what depends on `ask` does not run, and in a job the item
    fails with `<block>: <what happened>`: name the block after the stage (`scanner = ...`).
 7. [easy] `ask["usage"]` sums every request of the block (re-asks, fallback) with
-   `requests`; a job item's `usage` sums its blocks.
+   `requests`, `ask["by_model"]` the same per model; a job item's `usage` and
+   `by_model` sum its blocks (`operonx know add a job over a list`).
 8. [easy] Test with a fake model: `api_type: fake` in the test's resources, or
    `operonx.testing.fake_model(...)`. Never call a real model in a test.
 
