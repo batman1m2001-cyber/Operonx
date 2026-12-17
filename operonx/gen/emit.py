@@ -79,6 +79,8 @@ def _toml(spec: Spec) -> str:
         lines.append(f'app = "app.{spec.app}:{spec.pkg}"')
         if spec.resources:  # a program's bootstrap() reads resources.yaml; an app is told
             lines += ["", "[resources]", 'overlay = "resources.yaml"']
+    if spec.lint_root:  # folders the project is given (C16)
+        lines += ["", "[lint]", f"root = {lit(spec.lint_root)}"]
     return "\n".join(lines) + "\n"
 
 
@@ -225,9 +227,10 @@ def _read(st: Store, op) -> List[str]:
         return f"r[{i}]"
 
     items = [f"{lit(c)}: {value(i, c, t)}" for i, (c, t, _) in enumerate(cols)]
-    if op.one:
+    if op.one:  # one output, `value` (the row or None), as gen.yaml's checks read it
         lines += ["    if row is None:", "        return None", "    r = row"]
-        lines += _dict_return("    return ", items)
+        lines += _dict_return("    value = ", items)
+        lines.append("    return value")
     else:
         lines += _dict_return("    return [", items, tail=" for r in rows]")
     return lines
@@ -459,6 +462,12 @@ def _assign_dict(var: str, pairs: List[tuple], indent: int = 4) -> List[str]:
     return [f"{pad}{var} = {{", *(f'{pad}    "{k}": {v},' for k, v in pairs), f"{pad}}}"]
 
 
+def _failed_print(name: str, r: Run) -> List[str]:
+    """What a command says when its run failed for good: `exit: {message}` first, if any."""
+    said = [lit(r.message)] if r.message else []
+    return call("print", [*said, f'f"{name} failed: {{e}}"', "file=sys.stderr"], indent=8)
+
+
 def _run_body(spec: Spec, name: str, r: Run) -> List[str]:
     out: List[str] = []
     if r.do:
@@ -470,10 +479,7 @@ def _run_body(spec: Spec, name: str, r: Run) -> List[str]:
             f"        first = run({r.before}, {{}})",
             "    except Exception as e:  # noqa: BLE001 (a block failed for good)",
         ]
-        out += [
-            f'        print(f"{name} failed: {{e}}", file=sys.stderr)',
-            f"        return {r.failed}",
-        ]
+        out += _failed_print(name, r) + [f"        return {r.failed}"]
         first = ", first"
     if r.graph:
         g = spec.graphs[r.graph]
@@ -488,7 +494,7 @@ def _run_body(spec: Spec, name: str, r: Run) -> List[str]:
         out.append("    try:")
         out.append(f"        out = run({r.graph}, inputs)")
         out.append("    except Exception as e:  # noqa: BLE001 (a block failed for good)")
-        out.append(f'        print(f"{name} failed: {{e}}", file=sys.stderr)')
+        out += _failed_print(name, r)
         out.append(f"        return {r.failed}")
         if r.after:
             out.append(f"    return hooks.{r.after}(args, inputs, out)")
@@ -813,7 +819,9 @@ def _commands_test(spec: Spec) -> str:
         if k.startswith("store:") and v.get("option")
     }
     lines = [
-        '"""Every command of gen.yaml runs end to end on the dummies (conftest.py)."""',
+        '"""Every command of gen.yaml runs end to end on the dummies (conftest.py): it ends with',
+        "an exit status, never a traceback. Which status is the requirement's: the dummies are no",
+        'real input, so a filled hook may refuse them (1, 2)."""',
         "",
         f"from {module} import main",
     ]
@@ -828,7 +836,7 @@ def _commands_test(spec: Spec) -> str:
             fn = f"test_{c.name.replace('-', '_')}" + (f"_{dest}" if dest else "") + "_runs"
             lines += ["", "", f"def {fn}(dummies):"]
             lines += _assign_list("argv", argv)
-            lines.append("    assert main(argv) == 0")
+            lines.append("    assert isinstance(main(argv), int)")
     return "\n".join(lines) + "\n"
 
 

@@ -176,3 +176,54 @@ def test_a_packet_names_the_file_the_signature_and_the_test(notes, capsys):
     assert (notes / ".operonx/work/note_row.md").read_text(encoding="utf-8") == text
     assert main(["gen", "--packet", "nobody", str(notes)]) == 2
     assert "the nodes:" in capsys.readouterr().err
+
+
+def test_a_given_folder_in_lint_root_is_no_c16(notes, capsys):
+    (notes / "assets").mkdir()
+    from operonx.lint.shape import lint_shape
+
+    def c16():
+        return [f for f in lint_shape(notes, []) if f.rule == "C16"]
+
+    found = c16()
+    assert found and "`lint: {root: [assets]}`" in found[0].message
+    edit_spec(notes, "program: notes.py\n", "program: notes.py\nlint: {root: [assets]}\n")
+    assert main(["gen", str(notes)]) == 0
+    assert 'root = ["assets"]' in (notes / "operonx.toml").read_text(encoding="utf-8")
+    assert c16() == []
+
+
+def test_a_one_row_read_gives_value_and_a_failure_says_its_message(notes, capsys):
+    edit_spec(
+        notes,
+        "  drop:\n    in: {id: str}\n",
+        "  look:\n    in: {id: str}\n    steps:\n      - got: {store: notes.one, in: {id: id}}\n"
+        "      - said: {transform: said_row, in: {row: got.value}, out: {line: str}}\n"
+        "  drop:\n    in: {id: str}\n",
+    )
+    edit_spec(notes, "    exit: {failed: 3}", '    exit: {failed: 3, message: "nothing dropped"}')
+    assert main(["gen", str(notes)]) == 0
+    store = (notes / "src/notes/store.py").read_text(encoding="utf-8")
+    assert "    return value\n" in store
+    entry = (notes / "notes.py").read_text(encoding="utf-8")
+    assert '"nothing dropped"' in entry and 'f"drop failed: {e}"' in entry
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
+        cwd=notes,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stdout[-2000:]
+
+
+def test_packets_by_stage_and_budget_and_every_node_retested(notes, capsys):
+    assert main(["gen", "--packet", "--budget", "1", str(notes)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("# Work packet: `") and "more node(s) not checked" in out
+    assert out.count("# Work packet:") == 1
+    assert main(["gen", "--packet", "note_row,shown", str(notes)]) == 0
+    assert capsys.readouterr().out.count("# Work packet:") == 2
+    code = main(["gen", str(notes), "--test"])
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0 and len(lines) > 2 and all(x.endswith(": ok") for x in lines), lines

@@ -188,6 +188,7 @@ class Run:
     inputs: str = ""
     after: str = ""
     failed: int = 1
+    message: str = ""  # said before the error when the run fails (`exit: {message: ...}`)
     line: int = 0
 
 
@@ -233,6 +234,7 @@ class Spec:
     services: Dict[str, Service] = field(default_factory=dict)
     hooks: Dict[str, Hook] = field(default_factory=dict)
     outlines: Dict[str, Outline] = field(default_factory=dict)
+    lint_root: List[str] = field(default_factory=list)  # folders the root may also hold (C16)
     text: str = ""
 
     @property
@@ -476,6 +478,7 @@ class _Checker:
         if sp.app and not _IDENT.match(sp.app):
             self.err(("app",), f"app {sp.app!r}: a module name (app/<name>.py)")
         self._requirements(top.get("requirements"))
+        self._lint(top.get("lint"))
         self._retry(top.get("retry"))
         self._resources(top.get("resources") or {})
         for name, value in (top.get("stores") or {}).items():
@@ -544,6 +547,22 @@ class _Checker:
         self.spec.requirements = path
         self.spec.outlines[path.name] = outline(path)
         self.spec.ignore = flatten(value.get("ignore") or [])
+
+    def _lint(self, value: Any) -> None:
+        if value is None:
+            return
+        root = value.get("root") if isinstance(value, dict) else None
+        if not isinstance(value, dict) or set(value) - {"root"} or not isinstance(root, list):
+            self.err(
+                ("lint",),
+                "lint: {root: [assets]}: the folders the project is given that its root may hold",
+            )
+            return
+        for name in root:
+            if not isinstance(name, str) or not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$", name):
+                self.err(("lint", "root"), f"lint root: {name!r} is a folder name, as assets")
+                return
+        self.spec.lint_root = list(root)
 
     def _retry(self, value: Any) -> None:
         if value is None:
@@ -926,6 +945,12 @@ class _Checker:
                 self.err(
                     where + ("out",),
                     f"step {st.name}: a check with `ends: false` only says ok/reason; drop out:",
+                )
+            taken = [k for k in st.out if k in ("ok", "reason")]
+            if taken:
+                self.err(
+                    where + ("out",),
+                    f"step {st.name}: `{taken[0]}` is the check's own output (ok, reason); name it otherwise, as {st.name}_{taken[0]}",
                 )
             st.ports = {"ok": "bool", "reason": "str", **st.out}
         elif k == "llm":
@@ -1440,6 +1465,8 @@ class _Checker:
         r.failed = (
             int((v.get("exit") or {}).get("failed", 1)) if isinstance(v.get("exit"), dict) else 1
         )
+        if isinstance(v.get("exit"), dict) and v["exit"].get("message") is not None:
+            r.message = str(v["exit"]["message"])
         dests = {a.dest: a for a in cmd.args}
         if v.get("do"):
             r.do = self._hook(v["do"], "do", label, where + ("do",))
@@ -1487,6 +1514,18 @@ class _Checker:
                             where,
                             f"{label}: graph {g.name} needs `{p}`, which no option gives: add `--{p.replace('_', '-')}` to args, or an `inputs: <hook>` that makes the graph's inputs",
                         )
+                    elif dests[p].type == "path":
+                        no_io = [
+                            s
+                            for s in g.steps
+                            if s.kind in ("transform", "check")
+                            and any(isinstance(x, Ref) and x == Ref("", p) for x in s.ins.values())
+                        ]
+                        if no_io:
+                            self.err(
+                                where,
+                                f"{label}: {dests[p].opt} is a path and graph {g.name} gives `{p}` to {no_io[0].name} ({no_io[0].kind}), which opens no file: add `inputs: <hook>` that reads it and returns the graph's inputs",
+                            )
         else:
             r.job = str(v["job"])
             j = self.spec.jobs.get(r.job)
@@ -1510,11 +1549,11 @@ class _Checker:
                     )
         for k in v:
             if k == "exit" and isinstance(v[k], dict):
-                bad = set(v[k]) - {"failed"}
+                bad = set(v[k]) - {"failed", "message"}
                 if bad:
                     self.err(
                         where + ("exit",),
-                        f"{label}: exit takes `failed: n` (the status when the run fails); the others are the `after` hook's to return",
+                        f"{label}: exit takes `failed: n` (the status when the run fails) and `message:` (said before the error); the others are the `after` hook's to return",
                     )
         return r
 
@@ -1689,8 +1728,14 @@ def load(path: Path) -> Loaded:
     c = _Checker(path, data, lines)
     c._later = []
     c.unexplained, c.uncovered = [], []
-    spec = c.run()
-    if not c.problems:
-        c.parse_resources(spec)
+    try:
+        spec = c.run()
+        if not c.problems:
+            c.parse_resources(spec)
+    except ModuleNotFoundError as e:  # the providers extra: llm fields, resource configs
+        raise SpecError(
+            f"{path.name}: checking it needs `{e.name}`, which operonx's providers extra brings: "
+            f'`uv add "operonx[providers]"`, then `operonx gen` again'
+        ) from e
     spec.text = text
     return Loaded(spec, c.problems, c.notes, c.uncovered, c.unexplained)

@@ -31,7 +31,16 @@ from operonx.gen.outline import split_pointer, tokens
 from operonx.gen.pysrc import lit
 from operonx.gen.spec import Graph, Lit, Ref, Spec, Step, base, optional
 
-__all__ = ["node_tests", "packet", "packets", "record_test", "status", "STATUS_FILE"]
+__all__ = [
+    "batch",
+    "input_origin",
+    "node_tests",
+    "packet",
+    "packets",
+    "record_test",
+    "status",
+    "STATUS_FILE",
+]
 
 STATUS_FILE = ".operonx/gen/status.json"
 WORK_DIR = ".operonx/work"
@@ -68,8 +77,9 @@ RULES = {
         "`replace=True` emptied the tables already; write the new rows.",
     ],
     "hook": [
-        "Plain Python around the run: read files and options, write outputs, print. "
-        "Messages go to `LOGGER` (`from operonx.core.loggings import LOGGER`).",
+        "Plain Python around the run: read files and options, write outputs. "
+        "Messages go to `LOGGER` (`from operonx.core.loggings import LOGGER`); what the "
+        "requirement says the command prints goes to `sys.stdout.write(...)` (no `print`: C8).",
         "Never call a model or the store from here: that is the graph's.",
     ],
 }
@@ -176,11 +186,48 @@ def _readers(spec: Spec, st: Step) -> Dict[str, List[str]]:
     return out
 
 
+def input_origin(spec: Spec, g: Graph, port: str) -> List[str]:
+    """Where graph *g*'s input *port* comes from: a command's option, a hook, a job's item, a
+    step of another graph, a request."""
+    out: List[str] = []
+    for c in spec.commands.values():
+        for r in [c.run, *c.modes.values()]:
+            if r.graph != g.name:
+                continue
+            if r.inputs:
+                out.append(f"made by hook {r.inputs}")
+                continue
+            a = next((a for a in c.args if a.dest == port), None)
+            if a is not None:
+                what = "a path: the file's name, not its text" if a.type == "path" else a.type
+                out.append(f"`{a.opt}` of `{spec.program} {c.name}` ({what})")
+    for j in spec.jobs.values():
+        if j.graph == g.name:
+            out.append(
+                f"hook {j.inputs} (shared by every item)"
+                if port in j.shared and j.inputs
+                else f"each item of hook {j.items}"
+            )
+    for other in spec.graphs.values():
+        for s in other.steps:
+            if s.kind == "graph" and s.target == g.name and port in s.ins:
+                out.append(
+                    f"step {s.name} of graph {other.name} ({_source(spec, other, s.ins[port])})"
+                )
+    out += [
+        f"the request of {sv.method} {sv.path}"
+        for sv in spec.services.values()
+        if sv.graph == g.name
+    ]
+    return list(dict.fromkeys(out))
+
+
 def _source(spec: Spec, g: Graph, v: Any) -> str:
     if isinstance(v, Lit):
         return f"the value {lit(v.value)}"
     if not v.step:
-        return f"graph {g.name}'s input `{v.port}`"
+        origin = input_origin(spec, g, v.port)
+        return f"graph {g.name}'s input `{v.port}`" + (f": {'; '.join(origin)}" if origin else "")
     src = next(s for s in g.steps if s.name == v.step)
     return (
         f"`{src.name}.{v.port}` ({src.kind}{' ' + src.target if src.kind != 'transform' else ''})"
@@ -461,9 +508,18 @@ def _hook_context(spec: Spec, name: str) -> List[str]:
                     "Return the graph's inputs as a dict, or an int to end the command with that status."
                 )
             elif h.role == "after":
-                out.append(
-                    f"Gets the inputs given and `out` ({'the JobRun: .results[key], .errors[key], .items, .usage, .by_model' if j else 'the graph outputs, a dict'}); return the exit status (exit codes: the requirement)."
+                shape = (
+                    "{" + ", ".join(f'"{k}": {t}' for k, t in (g.out or {}).items()) + "}"
+                    if g
+                    else "{}"
                 )
+                out.append(
+                    f"Gets the inputs given and `out` ({'the JobRun: .results[key], .errors[key] (an item that failed for good), .items, .usage, .by_model' if j else 'the graph outputs, a dict'}); return the exit status (exit codes: the requirement)."
+                )
+                if g is not None and g.out:
+                    out.append(
+                        f"{'Each `.results[key]` is' if j else '`out` is'} the graph's whole output, `{shape}`: unwrap it."
+                    )
             elif h.role == "items":
                 out.append(
                     f"Return a list of dicts, each one run of {j.graph}: its inputs but {', '.join(j.shared) or 'none'}; `{j.key}` names it."
@@ -568,6 +624,26 @@ def status(spec: Spec, root: Optional[Path] = None, stage: Optional[str] = None)
         "done": sum(r["state"] == "checked" for r in rows),
         "total": len(rows),
     }
+
+
+def batch(
+    spec: Spec,
+    root: Optional[Path] = None,
+    stage: Optional[str] = None,
+    budget: Optional[int] = None,
+) -> Tuple[List[str], List[str]]:
+    """The nodes to fill next, as one batch: those not ``checked`` (of *stage*, when given),
+    in status order, while their packets fit *budget* tokens (the first always). Returns
+    ``(names in the batch, names left)``."""
+    rows = [r for r in status(spec, root, stage=stage)["nodes"] if r["state"] != "checked"]
+    names: List[str] = []
+    used = 0
+    for r in rows:
+        if names and budget is not None and used + r["packet_tokens"] > budget:
+            break
+        names.append(r["node"])
+        used += r["packet_tokens"]
+    return names, [r["node"] for r in rows[len(names) :]]
 
 
 def render_status(st: Dict[str, Any]) -> str:

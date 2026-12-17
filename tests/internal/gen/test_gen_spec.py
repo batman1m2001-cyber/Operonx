@@ -14,7 +14,7 @@ from operonx.gen import load
 from operonx.gen.emit import owned_nodes
 from operonx.gen.outline import outline, tokens
 from operonx.gen.packets import packet
-from operonx.gen.schema import SECTIONS, STEP_KINDS, explain
+from operonx.gen.schema import EXAMPLE, SECTIONS, STEP_KINDS, explain
 
 pytestmark = pytest.mark.unit
 
@@ -86,6 +86,14 @@ def test_a_good_spec_has_no_problem(tmp_path):
         ),
         ("- b: {transform: show,", "- yes: {transform: show,", 11, "quote it"),
         ("--n: int!", "--n: integer!", 13, "int"),
+        (
+            "- a: {transform: twice, in: {n: n}, out: {m: int}",
+            "- a: {check: twice, in: {n: n}, out: {m: int, reason: str}",
+            10,
+            "`reason` is the check's own output",
+        ),
+        ("--n: int!", "--n: path!", 13, "--n is a path and graph double gives `n` to a"),
+        ("graph: double,", "graph: double, exit: {failed: 2, says: x},", 13, "`message:`"),
     ],
 )
 def test_each_problem_is_one_line_with_its_place_and_fix(tmp_path, old, new, line, says):
@@ -188,12 +196,31 @@ def test_line_ranges_cover_a_block_line_by_line(tmp_path):
 
 def test_the_vocabulary_is_small_and_names_every_field():
     text = explain()
-    assert tokens(text) <= 620
+    words, _, example = text.partition("## A whole spec")
+    assert tokens(words) <= 760 and tokens(text) <= 1500
     for section in SECTIONS.values():
         for f in section:
-            assert f.name in text
+            assert f.name in words
     for kind in STEP_KINDS.values():
-        assert f"- {kind.name}: <{kind.target}>" in text
+        assert f"- {kind.name}: <{kind.target}>" in words
+    assert EXAMPLE.strip() in example
+
+
+EXAMPLE_REQ = (
+    "# Reviews\n\n## 1. Words\n\nA review.\n\n## 2. Ingest\n\nBuild.\n\n### 2.1 Texts\n\n"
+    + "Texts.\n\n## 3. Score\n\nScore.\n\n"
+    + "".join(f"### 3.{n} Part\n\nPart {n}.\n\n" for n in range(1, 5))
+    + "## 4. Report\n\nSum.\n"
+)
+
+
+def test_the_example_explain_ends_with_passes_gen(tmp_path):
+    (tmp_path / "REQUIREMENTS.md").write_text(EXAMPLE_REQ, encoding="utf-8")
+    (tmp_path / "gen.yaml").write_text(EXAMPLE, encoding="utf-8")
+    loaded = load(tmp_path / "gen.yaml")
+    assert loaded.problems == [] and loaded.uncovered == []
+    assert loaded.spec.lint_root == ["assets"]
+    assert loaded.spec.commands["score"].run.message == "the store is not built: run ingest"
 
 
 def test_every_packet_of_the_slice_fits_a_small_session():
@@ -322,3 +349,28 @@ def test_a_packet_over_the_limit_is_named_with_its_largest_item(tmp_path, capsys
     out = capsys.readouterr().out
     assert "warning: packet show: " in out
     assert "its largest item 2.1 (" in out and "point to a finer item" in out
+
+
+def test_a_missing_providers_extra_is_one_line(tmp_path, monkeypatch):
+    import operonx.gen.spec as spec_mod
+
+    def missing(fields):
+        raise ModuleNotFoundError("No module named 'httpx'", name="httpx")
+
+    monkeypatch.setattr(spec_mod, "llm_fields", missing)
+    spec = GOOD.replace(
+        "graphs:\n",
+        "resources:\n  llm:fast: {api_type: vllm, base_url: http://x/v1, api_key: k, model: m}\ngraphs:\n",
+    ).replace(
+        "- b: {transform: show,",
+        "- c: {llm: fast, prompt: {system: s, user: u}, fields: ['x as x: str']}\n      - b: {transform: show,",
+    )
+    with pytest.raises(spec_mod.SpecError, match=r"needs `httpx`.*operonx\[providers\]"):
+        problems(tmp_path, spec)
+
+
+def test_a_packet_says_where_a_graph_input_comes_from(tmp_path):
+    (tmp_path / "REQ.md").write_text(REQ, encoding="utf-8")
+    (tmp_path / "gen.yaml").write_text(GOOD, encoding="utf-8")
+    text = packet(load(tmp_path / "gen.yaml").spec, "twice")
+    assert "- n: int <- graph double's input `n`: `--n` of `thing.py run` (int)" in text

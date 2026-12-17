@@ -25,6 +25,7 @@ __all__ = [
     "STEP_KINDS",
     "TYPES",
     "ARG_TYPES",
+    "EXAMPLE",
     "StepKind",
     "explain",
     "kind_says",
@@ -81,7 +82,7 @@ ARG_TYPES = ("str", "path", "int", "float", "flag", "choice")
 COMMON_STEP: Tuple[Field, ...] = (
     Field("in", "{port: ref}; a ref is `step.port` or a graph input, `=x` a text"),
     Field("if", "bool ref: runs only then (`unless`: if false)"),
-    Field("handles", "step: runs when it fails, gets `failed`"),
+    Field("handles", "step: a transform run when that step failed for good, given `failed`"),
     Field("finally", "true: runs after END"),
     Field("default", "{port: value} when skipped"),
 )
@@ -100,7 +101,7 @@ STEP_KINDS: Dict[str, StepKind] = {
             "check",
             "function",
             (
-                Field("out", "{name: type} on yes"),
+                Field("out", "{name: type} on yes; not ok or reason, its own"),
                 Field("ends", "default true: a no ends the graph with `result`"),
             ),
             True,
@@ -153,6 +154,7 @@ SECTIONS: Dict[str, Tuple[Field, ...]] = {
         Field("program", "x.py: a command line"),
         Field("app", "main: a service"),
         Field("requirements", "file | {file, ignore: [ids]}"),
+        Field("lint", "{root: [folders the project is given, as assets]}"),
         Field("retry", "{max_attempts, initial, backoff, jitter} for each model/http"),
         Field("resources", "`cat:name: {resources.yaml fields}`, `${VAR:default}`"),
         Field("stores", ""),
@@ -204,7 +206,11 @@ SECTIONS: Dict[str, Tuple[Field, ...]] = {
         Field("items", "hook", True),
         Field("key", "", True),
         Field("concurrency", "n | --opt"),
-        Field("resume", "--flag"),
+        Field(
+            "resume",
+            "--flag: skips the items the job's last run finished (a failure a handler took "
+            "counts as finished); a rule of your own goes in the items hook instead",
+        ),
         Field("inputs", "hook"),
         Field("shared", "[in the inputs hook gives]"),
     ),
@@ -216,7 +222,7 @@ SECTIONS: Dict[str, Tuple[Field, ...]] = {
         Field("before", "graph run first; the inputs hook gets its out"),
         Field("inputs", "hook: args -> graph in"),
         Field("after", "hook: -> exit status"),
-        Field("exit", "{failed: n}"),
+        Field("exit", "{failed: n, message: said before the error}"),
         Field("modes", "{--flag: {same fields}}"),
     ),
     "service": (
@@ -224,6 +230,53 @@ SECTIONS: Dict[str, Tuple[Field, ...]] = {
         Field("graph", "", True),
     ),
 }
+
+
+#: One complete spec that passes ``operonx gen`` (a test holds it to that): what
+#: ``--explain`` ends with, so the vocabulary is seen used once, whole.
+EXAMPLE = """\
+project: reviews
+program: reviews.py
+requirements: {file: REQUIREMENTS.md, ignore: [0, 1]}   # ids: `operonx gen --outline REQUIREMENTS.md`
+lint: {root: [assets]}                                   # a folder the requirement gives
+retry: {max_attempts: "${RV_MAX_ATTEMPTS:3}", initial: 1, backoff: 2, jitter: false}
+resources:                                               # fields: `operonx know resource llm:vllm`
+  store:main: {api_type: sqlite, path: data/reviews.db, option: --store}
+  llm:fast: {api_type: vllm, base_url: "${RV_URL:http://127.0.0.1:8765}/v1", api_key: "${RV_KEY:}", model: fast, timeout: 60}
+  embed:vec: {api_type: vllm, base_url: "${RV_URL:http://127.0.0.1:8765}/v1", model: bge, dimensions: 1024}
+stores:
+  kb:
+    resource: store:main
+    tables: {notes: {id: text key, text: text, vector: json}, meta: {key: text key, value: text}}
+    writes: {rebuild: {fill: [notes, meta], replace: true}}
+    reads: {version: {from: meta, where: [key], one: true}}          # gives `value`: the row or None
+graphs:
+  ingest:
+    in: {notes: list, version: str}
+    steps:
+      - texts: {transform: note_texts, in: {notes: notes}, out: {texts: list}, req: [2.1]}
+      - vecs: {embed: vec, in: {texts: texts.texts}}                # gives embeddings
+      - rows: {transform: note_rows, in: {notes: notes, vectors: vecs.embeddings, version: version}, out: {notes: list, meta: list}, req: [2]}
+      - saved: {store: kb.rebuild, in: {notes: rows.notes, meta: rows.meta}}
+  stored:
+    steps:
+      - held: {store: kb.version, in: {key: "=version"}}
+  review:
+    in: {review_id: str, text: str, prompt: prompt}
+    out: {result: dict}
+    steps:
+      - gate: {check: long_enough, in: {text: text}, out: {words: int}, req: [3.1]}   # a no ends with `result`
+      - ask: {llm: fast, prompt: prompt, in: {text: text}, fields: ["result.label as label: str"], parser: json, reask: 1, req: [3.2]}
+      - failed: {transform: ask_failed, handles: ask, out: {error: str}, req: [3.3]}
+      - final: {transform: finish, in: {review_id: review_id, label: ask.label, error: failed.error}, out: {result: dict}, req: [3.4]}
+jobs:
+  score: {graph: review, items: list_reviews, key: review_id, concurrency: --concurrency, inputs: shared_prompt, shared: [prompt], req: [3]}
+commands:
+  ingest: {args: {--store: path!, --notes: path=assets/notes.yaml}, inputs: read_notes, graph: ingest, exit: {failed: 2}, req: [2]}
+  score: {args: {--input: path!, --output: path!, --store: path!, --concurrency: int=4}, before: stored, job: score,
+          after: write_outputs, exit: {failed: 2, message: "the store is not built: run ingest"}, req: [3]}
+  report: {args: {--run: path!}, do: make_report, req: [4]}
+"""
 
 
 def kind_says(kind: str) -> str:
@@ -258,4 +311,11 @@ def explain() -> str:
     out.append(_line("command", "commands.X"))
     out.append(_line("service", "services.X (app)"))
     out.append("a hook: `name` or `{hook: name, req, stage}` (else its user's). Bodies are yours.")
+    out.append(
+        "A transform or check does no I/O: a file a command names is read by its inputs hook. "
+        "Every problem `operonx gen` finds is listed at once, each with its fix."
+    )
+    out.append("")
+    out.append("## A whole spec (it passes `operonx gen`)")
+    out.append(EXAMPLE.rstrip("\n"))
     return "\n".join(out)

@@ -42,7 +42,7 @@ from operonx.lint.rules import (
     is_entry_script,
 )
 
-__all__ = ["ROOT_ALLOWED", "lint_shape"]
+__all__ = ["ROOT_ALLOWED", "given_folders", "lint_shape"]
 
 #: What a project's root may hold besides dotfiles, ``*.md`` and ``*.sh`` (C16).
 ROOT_ALLOWED = {
@@ -204,9 +204,27 @@ def _c20(tree: ast.AST, path: Path) -> Iterator[Finding]:
                 yield Finding("C20", path, n.lineno, f"calls {f.attr}(): {hint}")
 
 
+def given_folders(root: Path) -> Set[str]:
+    """``[lint] root`` of *root*'s operonx.toml: the folders the project is given (a
+    requirement's ``assets/``) that its root may hold besides the allow-list (C16)."""
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib  # type: ignore[no-redef]
+    try:
+        raw = tomllib.loads((root / "operonx.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    names = raw.get("lint", {}).get("root", [])
+    return {str(n) for n in names} if isinstance(names, list) else set()
+
+
 def _c16(root: Path) -> Iterator[Finding]:
+    given = given_folders(root)
     for p in sorted(root.iterdir()):
         if p.name.startswith(".") or p.name in ROOT_ALLOWED or p.name.startswith("LICENSE"):
+            continue
+        if p.name in given and p.is_dir():
             continue
         if p.is_file() and (p.suffix in (".md", ".sh") or is_entry_script(p)):
             continue
@@ -216,7 +234,13 @@ def _c16(root: Path) -> Iterator[Finding]:
             p,
             1,
             f"{p.name}: a {kind} the root does not hold; code goes in src/ or app/, "
-            "what runs write in data/ or out/",
+            "what runs write in data/ or out/"
+            + (
+                f'; a folder the project is given: `[lint] root = ["{p.name}"]` in '
+                f"operonx.toml (with gen.yaml: `lint: {{root: [{p.name}]}}`)"
+                if p.is_dir()
+                else ""
+            ),
         )
 
 

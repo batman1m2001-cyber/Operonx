@@ -6,8 +6,11 @@
     operonx gen --outline FILE      the requirements cut into items, for `req:` to point at
     operonx gen --status [--json]   each node: stub, filled, failing or checked; the next one
     operonx gen --status --stage M2 the nodes of one stage (`stage:` in gen.yaml)
-    operonx gen --packet NAME       the work packet of one node: all a session needs to fill it
-    operonx gen --test NAME         that node's test and every graph built; recorded
+    operonx gen --packet NAME[,NAME] the work packet of a node: all a session needs to fill it
+    operonx gen --packet --stage M2 --budget 6000
+                                    the next nodes not checked, their packets up to the budget
+    operonx gen --test NAME[,NAME]  the node's test and every graph built; recorded
+    operonx gen --test --stage M2   every node not checked (of the stage): tested and recorded
 
 Every problem of the spec is one line, ``gen.yaml:<line>: what is wrong; the fix``. A
 generated file edited by hand is refused and named: move the change into gen.yaml, or into
@@ -132,10 +135,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     what.add_argument("--explain", action="store_true", help="the spec's vocabulary")
     what.add_argument("--outline", metavar="FILE", help="the requirements cut into items")
     what.add_argument("--status", action="store_true", help="each node's state and the next")
-    what.add_argument("--packet", metavar="NAME", help="one node's work packet")
-    what.add_argument("--test", metavar="NAME", help="one node's test and the build")
+    what.add_argument(
+        "--packet",
+        metavar="NAME",
+        nargs="?",
+        const="",
+        help="work packets: the nodes named (a,b), else the next ones not checked",
+    )
+    what.add_argument(
+        "--test",
+        metavar="NAME",
+        nargs="?",
+        const="",
+        help="node tests and the build, recorded: the nodes named (a,b), else every one not checked",
+    )
     ap.add_argument("--json", action="store_true", help="with --status: JSON for a harness")
-    ap.add_argument("--stage", metavar="LABEL", help="with --status: only that stage's nodes")
+    ap.add_argument(
+        "--stage", metavar="LABEL", help="with --status, --packet, --test: that stage's nodes"
+    )
+    ap.add_argument(
+        "--budget",
+        type=int,
+        metavar="TOKENS",
+        help="with --packet and no name: packets up to this many tokens (the first always)",
+    )
     args = ap.parse_args(argv)
     try:  # a requirement's text in any script, piped too
         sys.stdout.reconfigure(encoding="utf-8")
@@ -164,7 +187,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not lines:
             print("gen: the spec and the files agree")
         return 1 if lines else 0
-    if args.status or args.packet or args.test:
+    if args.status or args.packet is not None or args.test is not None:
         from operonx.gen import packets
 
         loaded, error = _load(root)
@@ -172,19 +195,54 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(error or loaded.problems[0], file=sys.stderr)
             return 2
         spec = loaded.spec
+        name = ""
         try:
-            if args.packet:
-                print(packets.packet(spec, args.packet, root), end="")
+            if args.packet is not None:
+                names, rest = (
+                    (args.packet.split(","), [])
+                    if args.packet
+                    else packets.batch(spec, root, args.stage, args.budget)
+                )
+                if not names:
+                    print(
+                        "every node is checked" + (f" (stage {args.stage})" if args.stage else "")
+                    )
+                    return 0
+                texts = []
+                for name in names:
+                    texts.append(packets.packet(spec, name, root))
+                print("\n---\n\n".join(texts), end="")
+                if len(names) > 1:
+                    print(f"\n---\nThese {len(names)} packets: fill and test each node in turn.")
+                if rest:
+                    opts = (("stage", args.stage), ("budget", args.budget))
+                    again = "".join(f" --{k} {v}" for k, v in opts if v)
+                    print(
+                        f"\n---\n{len(rest)} more node(s) not checked: {', '.join(rest)}; "
+                        f"once these are checked, `operonx gen --packet{again}` gives the next"
+                    )
                 return 0
-            if args.test:
-                ok, line = packets.record_test(spec, args.test, root)
-                print(f"{args.test}: {'ok' if ok else line}")
-                return 0 if ok else 1
+            if args.test is not None:
+                names = (args.test.split(",") if args.test else []) or [
+                    r["node"]
+                    for r in packets.status(spec, root, stage=args.stage)["nodes"]
+                    if r["state"] != "checked"
+                ]
+                bad = 0
+                for name in names:
+                    ok, line = packets.record_test(spec, name, root)
+                    print(f"{name}: {'ok' if ok else line}")
+                    bad += not ok
+                if not names:
+                    print(
+                        "every node is checked" + (f" (stage {args.stage})" if args.stage else "")
+                    )
+                return 1 if bad else 0
         except KeyError:
             from operonx.gen.emit import owned_nodes
 
             names = ", ".join(n for n, _, _ in owned_nodes(spec))
-            print(f"no node {args.packet or args.test}; the nodes: {names}", file=sys.stderr)
+            print(f"no node {name}; the nodes: {names}", file=sys.stderr)
             return 2
         st = packets.status(spec, root, stage=args.stage)
         if args.stage is not None and not st["nodes"]:
