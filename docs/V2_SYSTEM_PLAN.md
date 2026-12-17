@@ -2400,6 +2400,29 @@ resources at a closed local port and blank the key.
 - The projects read the library by a local path and the library still says `1.57.0`: both end
   at the release.
 
+### 16.5 Later the same day: the four items of 16.4 that were "not done, by decision"
+
+The owner asked for them after all. Library at `00ac7b77` (4867 passed, the same 49 Windows
+failures); nothing pushed.
+
+| Item | What was done | Checked |
+|---|---|---|
+| qc-snatcher preflight (Q4c) | reachability is the jobs' own `preflight=`; the config check and the routing print stay. A service that is down stops the job before the routing prints; the probe waits 2 s, not 3 | 2523 passed |
+| mr-finance price fetches (M3) | the six sources call through the library's http client, one `http:` resource per host; the loop over sources stays in code. For it the library follows redirects (not across hosts when the resource has `auth:`) and `Outside.call` raises the failure | 259 passed, 1 old failure |
+| mr-finance memory (M1) | section 17: `Memory` is a store the library writes; the project's SQL is gone, its table and rows unchanged | same run |
+| call bot noise gate (B1) | `asp_input` (a check) -> `DecisionOp` classify on `decide:asp` -> `noise_filter` as successor and handler; the sigmoid runs in float64 so the scores equal the old ones. 3 more nodes per speech segment | 429 passed, 1 skipped; parity 4 passed |
+
+**The call bot under load again** (head 5d8a655, library 631173e5, against 1.56 and 942eda1; 20
+and 100 calls, 0 errors and 0 no reply in all eight runs): at 20 calls, both valid, reply
+832/899/980 ms against 841/889/1179 for 1.56. At 100 calls p95 is 1256 to 1320 ms against 1268
+to 1282 (1.56) and 1225 to 1258 (942eda1), worker CPU 80 to 82 % for all; one of the six
+100-call runs is valid by the client rule. The three extra nodes per segment do not show. The
+trace is back to 1.56's size: 459 to 468 MB per run against 468 (1.56) and 492 to 501 (942eda1).
+
+Still open from this: a wrong kind on `Memory.keep` fails `internal`, not `invalid`; the agents
+package's MCP tests hang on Windows and were not judged; mr-finance's GETs to the price hosts
+are now retried up to 3 times.
+
 ## 17. The memory composite as a store
 
 **Why.** M1 (14.3) found that the `memory` composite does not fit the one project that keeps a
