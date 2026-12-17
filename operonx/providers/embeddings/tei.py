@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Tuple, Union
 
 import aiohttp
 from aiohttp.client_exceptions import ClientError, ClientResponseError
@@ -66,10 +66,12 @@ class TEIEmbedding(RemoteEmbedder):
         if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
             raise ValueError("Input must be a string or list of strings")
         timeout = kwargs.get("timeout", self._timeout)
-        return {"embeddings": await self._batches(texts, lambda b: self._post(b, timeout))}
+        return await self._batches(texts, lambda b: self._post(b, timeout))
 
-    async def _post(self, texts: List[str], timeout: float) -> List[List[float]]:
-        """One request: the vectors of *texts*, in order."""
+    async def _post(
+        self, texts: List[str], timeout: float
+    ) -> Tuple[List[List[float]], Dict[str, Any]]:
+        """One request: the vectors of *texts*, in order (TEI reports no usage)."""
         try:
             payload = json.dumps({"inputs": texts})
 
@@ -102,7 +104,7 @@ class TEIEmbedding(RemoteEmbedder):
                     raise ValueError("Invalid embedding format in response")
                 # embeddings.append([float(x) for x in embedding])
                 embeddings.append(embedding)
-            return embeddings
+            return embeddings, {}
         except (json.JSONDecodeError, ValueError) as e:
             # a reply that is not embeddings: its failure type is `invalid`
             bad = ParserError("not a list of embeddings", str(result)[:500], "json", e)
@@ -113,8 +115,6 @@ class TEIEmbedding(RemoteEmbedder):
         read ``self.output_dim``, which nothing set."""
         return self.config.dimensions
 
-
-from typing import Tuple
 
 import numpy as np
 

@@ -25,6 +25,11 @@ class EmbeddingOp(BaseOp):
         embeddings (list[list[float]]): Embedding vectors, one per text.
         embedding (list[float]): The one text's vector (``text`` given; ``embeddings`` is
             then a list of that one).
+        usage (dict): What the service reported, summed over its answers
+            (``prompt_tokens``, ``total_tokens``), with ``requests``: how many answered.
+            Only from a backend that calls a server; a job's record counts it under
+            ``by_kind["embed"]`` and the resource's name in ``by_model``.
+        cost_usd (None): Embeddings are not priced.
 
     Example::
 
@@ -51,6 +56,9 @@ class EmbeddingOp(BaseOp):
             "out": {
                 "embeddings": Param(type=list, description="One vector per text, in order"),
                 "embedding": Param(type=list, description="The vector of `text`"),
+                "usage": Param(type=dict, description="What the service reported, with `requests`"),
+                "cost_usd": Param(type=float, description="None: embeddings are not priced"),
+                "by_model": Param(type=dict, description="`usage` under the resource's name"),
             },
         }
 
@@ -121,20 +129,44 @@ class EmbeddingOp(BaseOp):
         text_list = [texts] if isinstance(texts, str) else texts
         try:
             result = await self.backend.run(texts)
-            # backend.run() returns {"embeddings": [[...], [...], ...]}
-            if self._one:
-                vectors = result.get("embeddings") or [None]
-                return {**result, "embedding": vectors[0]}
-            return result
-        except EmbeddingError:
+        except EmbeddingError as e:
+            self._carry_spent(e, e)
             raise  # Already wrapped
         except Exception as e:
-            raise EmbeddingError(
+            wrapped = EmbeddingError(
                 message="Embedding backend failed",
                 resource=self.resource or "unknown",
                 text_count=len(text_list),
                 original_error=e,
-            ) from e
+            )
+            self._carry_spent(e, wrapped)
+            raise wrapped from e
+        # backend.run() returns {"embeddings": [[...], ...]}, and "usage" when it calls a server
+        out = {"embeddings": result.get("embeddings")}
+        if self._one:
+            out["embedding"] = (out["embeddings"] or [None])[0]
+        if isinstance(result.get("usage"), dict):
+            out.update(self._spent(result["usage"]))
+        return out
+
+    def _spent(self, usage: Dict[str, Any]) -> Dict[str, Any]:
+        """``usage`` as a block's spending (``usage``, ``cost_usd``, ``by_model``), the
+        form a job's record sums (``run_cost``): under ``by_kind["embed"]``, and under the
+        resource's name (``bge`` for ``embed:bge``) in ``by_model``."""
+        spent = {"usage": dict(usage), "cost_usd": None}
+        name = str(self.resource or "").split(":", 1)[-1]
+        return {**spent, "by_model": {name: spent}} if name else spent
+
+    def _carry_spent(self, cause: BaseException, error: BaseException) -> None:
+        """What the backend had spent before it failed (``op_outputs``), on *error*: the
+        trace keeps it as the failed row's outputs, as an llm block's."""
+        said = getattr(cause, "op_outputs", None)
+        usage = said.get("usage") if isinstance(said, dict) else None
+        if isinstance(usage, dict) and "cost_usd" not in said:
+            try:
+                error.op_outputs = self._spent(usage)
+            except Exception:  # pragma: no cover - an error that takes no attribute
+                pass
 
     @shorthand
     def of(cls, resource=None, **kwargs) -> "EmbeddingOp":

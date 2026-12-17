@@ -23,7 +23,7 @@ own retries are off (``max_retries=0``), so the declared ``retry:`` is the only 
 from __future__ import annotations
 
 import warnings
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from openai import AsyncAzureOpenAI, AsyncOpenAI
 
@@ -77,7 +77,8 @@ class OpenAIEmbedding(RemoteEmbedder):
         )
 
     async def run(self, texts: Union[str, List[str]], **kwargs: Any) -> Dict[str, Any]:
-        """Embed ``texts``; returns ``{"embeddings": [[float, ...], ...]}`` in input order."""
+        """Embed ``texts``; returns ``{"embeddings": [[float, ...], ...], "usage": {...}}``:
+        the vectors in input order, the usage the API reported summed, with ``requests``."""
         if isinstance(texts, str):
             texts = [texts]
         if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
@@ -86,15 +87,16 @@ class OpenAIEmbedding(RemoteEmbedder):
             kwargs.setdefault("dimensions", self.config.dimensions)
         kwargs.setdefault("timeout", self._timeout)
 
-        async def send(batch: List[str]) -> List[List[float]]:
+        async def send(batch: List[str]) -> Tuple[List[List[float]], Dict[str, Any]]:
             response = await self.client.embeddings.create(
                 model=self.config.model, input=batch, **kwargs
             )
             vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
             _check(vectors, len(batch), self.config.dimensions, self.config.model)
-            return vectors
+            usage = getattr(response, "usage", None)
+            return vectors, (usage.model_dump() if usage is not None else {})
 
-        return {"embeddings": await self._batches(texts, send)}
+        return await self._batches(texts, send)
 
     def get_output_dim(self) -> int:
         """The configured ``dimensions`` — the width every reply is checked against."""

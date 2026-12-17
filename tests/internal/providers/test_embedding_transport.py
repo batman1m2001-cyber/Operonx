@@ -3,6 +3,10 @@
 retry, openai the SDK's own two silent retries).
 
 A real local aiohttp server answers like vLLM, TEI and OpenAI; the faults are scripted.
+
+Each also says what the service answered (round r5: B patched the vllm reply class to count
+the embedding service's usage for its run record): ``usage`` summed over the answered
+requests, with ``requests``; a failed attempt is not one.
 """
 
 import asyncio
@@ -33,6 +37,7 @@ async def server():
         elif fault is not None:
             return web.Response(status=fault, text="busy")
         vectors = [[float(len(t)), 1.0] for t in texts]
+        tokens = sum(len(t) for t in texts)
         if request.path.endswith("/tei"):
             return web.json_response(vectors)
         data = [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vectors)]
@@ -41,7 +46,7 @@ async def server():
                 "object": "list",
                 "model": "m",
                 "data": data,
-                "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                "usage": {"prompt_tokens": tokens, "total_tokens": tokens},
             }
         )
 
@@ -134,3 +139,26 @@ def test_the_openai_client_retries_nothing_itself():
     embedder = create_embedding(config)
     assert embedder.client.max_retries == 0
     assert embedder.client.timeout.read == 7
+
+
+@pytest.mark.parametrize("kind", ["vllm", "openai"])
+async def test_usage_sums_the_answered_requests(kind, server):
+    server["faults"] = [503]  # the first attempt fails: not an answer
+    out = await _embedder(kind, server["root"], retry=FAST, embed_batch_size=2).run(
+        ["a", "bb", "ccc"]
+    )
+    assert out["usage"] == {"requests": 2, "prompt_tokens": 6, "total_tokens": 6}
+
+
+async def test_tei_reports_no_tokens_only_the_requests(server):
+    out = await _embedder("tei", server["root"], embed_batch_size=2).run(["a", "bb", "ccc"])
+    assert out["usage"] == {"requests": 2}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_failure_after_an_answer_carries_what_was_spent(kind, server):
+    server["faults"] = [None, 400]  # the first batch answered, the second refused
+    embedder = _embedder(kind, server["root"], retry=FAST, embed_batch_size=1)
+    with pytest.raises(Exception) as caught:
+        await embedder.run(["ab", "c"])
+    assert caught.value.op_outputs["usage"]["requests"] == 1
