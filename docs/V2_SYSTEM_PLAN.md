@@ -2747,3 +2747,39 @@ result change with the model?
 ### 18.6 Rounds
 
 None yet.
+
+### 18.7 What round r2 changed in the library
+
+Round r2 (qc-snatcher, milestone 1) found B reading the library's source 22 times and
+writing workarounds for gaps in the library. Each gap was fixed in the library, by design:
+
+- **P1, one walk of an error's causes.** `TRANSIENT` now reads an error through its
+  `__cause__` chain the way `failure_type` does, with one shared walk (`policy._chain`),
+  also used for the retried mark and `Retry-After`. An `EmbeddingError` raised from a 503
+  is retried; one wrapping an error an inner layer already retried is not retried again.
+- **P2, embedders honour the resource.** vllm, tei, openai and azure read `timeout:`,
+  `retry:` and `embed_batch_size` as triton does (`RemoteEmbedder`): each batch under the
+  declared retry, `TRANSIENT` only; the openai client's own retries are off (`max_retries=0`).
+  Default: `timeout: 30` per request, 3 attempts, the whole list in one request.
+- **P3, `${VAR}` numbers.** A substituted `retry:` value is read as its `Retry` field's
+  type; a value that is not fails as `ResourceConfigError` (a `KeyError`, failure type
+  `invalid`) naming the resource and the field, one `field: why (got value)` line each.
+- **P4, a command-line program.** No new kind: an `operonx.toml` with `[project] name` and
+  no `app` is a command-line program. `operonx check` runs lint and the tests and says there
+  is nothing to build or serve. A root `.py` ending in `if __name__ == "__main__":` is its
+  entry file: the root may hold it (C16) and it may print (C8). A store at an option's path
+  stays `hub.register(StoreConfig(path=...), persist=False)`; settings and numbers come from
+  `${VAR}` in `resources.yaml`, never `os.environ` in code.
+- **P5, a store replaced as a whole.** `@STORE.writes(replace=True)` empties the store's
+  `tables=` in the write's own transaction (sqlite `BEGIN IMMEDIATE`, postgres
+  `conn.transaction()`) before the function writes the new rows: all or nothing, readers
+  see the old rows until the commit. It is idempotent; redis, with no transaction, refuses it.
+- **P6, a reference read from the code.** `operonx know <Name>` answers any public name
+  (`operonx`, `operonx.app`, `operonx.providers.ops`, `operonx.stores`, `operonx.testing`,
+  `StoreConfig`; `Store.writes` for a member) with its signature, first docstring line and
+  a line per parameter; `operonx know resource <category>[:<api_type>]` lists every
+  resources.yaml field with type, default and one line. Read when asked, so it cannot go
+  stale; each answer at most 450 tokens; a card of the same name wins, with only the
+  parameters it does not name added. The map's first line: ask, do not read the source.
+
+The embed card and the failure, store and command-line recipes show these forms.
