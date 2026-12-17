@@ -18,7 +18,8 @@ PARSERS = ("json", "text", "bytes")
 
 
 class HttpClient:
-    """Calls one API: the resource's ``base_url``, headers, timeout and ``auth`` (a bearer token).
+    """Calls one API: the resource's ``base_url``, headers, timeout and ``auth`` (an ``auth:``
+    resource whose ``apply(request)`` is called on every request: a bearer token, a signature).
 
     A status the call does not count as success (by default anything but 2xx) raises
     ``httpx.HTTPStatusError``, whose status the failure map reads (``401`` is ``denied``,
@@ -28,8 +29,10 @@ class HttpClient:
 
     bound = "io"
 
-    def __init__(self, config: HttpConfig):
+    def __init__(self, config: HttpConfig, transport: Any = None):
         self.config = config
+        #: An ``httpx`` transport in place of the network (``operonx.testing.fake_http``).
+        self.transport = transport
         self._clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Any]" = (
             weakref.WeakKeyDictionary()
         )
@@ -40,7 +43,9 @@ class HttpClient:
         loop = asyncio.get_running_loop()
         client = self._clients.get(loop)
         if client is None:
-            limits = {}
+            limits: Dict[str, Any] = {}
+            if self.transport is not None:
+                limits["transport"] = self.transport
             if self.config.keepalive is not None:
                 limits["limits"] = httpx.Limits(
                     max_connections=max(100, self.config.keepalive),
@@ -78,14 +83,18 @@ class HttpClient:
         url = path.format_map({k: quote(str(v), safe="") for k, v in (params or {}).items()})
         if not url:
             url = self.config.base_url
-        response = await self._client().request(
+        client = self._client()
+        request = client.build_request(
             method.upper(),
             url,
             params=query,
             json=json,
             content=body,
-            headers={**self._auth(), **self.config.headers, **(headers or {})},
+            headers={**self.config.headers, **(headers or {})},
         )
+        if self.config.auth:
+            request = self._auth().apply(request)
+        response = await client.send(request)
         status = response.status_code
         good = (status in set(ok)) if ok is not None else 200 <= status < 300
         if not good:
@@ -96,14 +105,14 @@ class HttpClient:
             )
         return {"status": status, "body": _read(response, parse), "headers": dict(response.headers)}
 
-    def _auth(self) -> Dict[str, str]:
-        """The bearer header of the resource's ``auth:``, from its provider's current token."""
-        if not self.config.auth:
-            return {}
+    def _auth(self) -> Any:
+        """The resource's ``auth:`` backend, from the hub (it gives ``apply(request)``)."""
         from operonx.core.registry import ResourceHub
 
-        token = ResourceHub.instance().get(self.config.auth).get_token()
-        return {"Authorization": f"Bearer {token}"}
+        backend = ResourceHub.instance().get(self.config.auth)
+        if not getattr(backend, "name", None):
+            backend.name = self.config.auth  # for its error messages
+        return backend
 
     async def aclose(self) -> None:
         """Close the client of the running loop."""

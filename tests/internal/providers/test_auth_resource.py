@@ -30,6 +30,8 @@ from operonx.core.registry import REGISTRY, ResourceHub
 from operonx.providers.auth import (
     AuthConfig,
     AuthType,
+    HmacConfig,
+    HmacSigner,
     KeycloakTokenConfig,
     OAuth2TokenConfig,
     OAuth2TokenProvider,
@@ -37,6 +39,7 @@ from operonx.providers.auth import (
 )
 from operonx.providers.http import HttpConfig
 from operonx.providers.ops.http import HttpOp
+from operonx.testing import fake_http
 
 pytestmark = pytest.mark.unit
 
@@ -135,7 +138,7 @@ def test_an_auth_resource_names_its_backend_by_api_type():
         {"api_type": "keycloak", "url": "u", "name": "n", "secret": "s"}
     )
     assert type(made) is KeycloakTokenConfig and made.api_type is AuthType.KEYCLOAK
-    with pytest.raises(ValueError, match="api_type: keycloak or oauth2"):
+    with pytest.raises(ValueError, match="api_type: keycloak, oauth2 or hmac"):
         AuthConfig.create_config(common)
     # under its 1.57 category a backend's config needs no api_type
     assert OAuth2TokenConfig.create_config(common).api_type is AuthType.OAUTH2
@@ -209,3 +212,112 @@ async def test_a_token_the_endpoint_refuses_is_denied_on_the_error_edge(
     installed(tmp_path, _qc_resources(server, client_id="not-qc"))
     out = await ExecOp(list_jobs, errors="raise").invoke({})
     assert out["type"] == "denied"
+
+
+# ─── api_type: hmac (mr-finance's Binance calls, V2_SYSTEM_PLAN.md 14.3 M2) ─
+
+
+BINANCE = """
+    auth:binance:
+      api_type: hmac
+      key: k-123
+      secret: s-456
+      key_header: X-MBX-APIKEY
+      timestamp_param: timestamp
+      params: {recvWindow: 10000}
+      signature_param: signature
+    http:binance:
+      base_url: https://api.binance.com
+      auth: auth:binance
+    auth:nokey:
+      api_type: hmac
+      key: ""
+      secret: s-456
+    http:nokey:
+      base_url: https://api.binance.com
+      auth: auth:nokey
+"""
+
+
+def _signed_as_binance_does(params: dict, now_ms: int, secret: str) -> str:
+    """mr-finance's ``binance._signed``: the query, then timestamp and recvWindow, then the
+    signature over it."""
+    import hashlib
+    import hmac
+    import urllib.parse
+
+    q = urllib.parse.urlencode({**params, "timestamp": now_ms, "recvWindow": 10000})
+    return f"{q}&signature={hmac.new(secret.encode(), q.encode(), hashlib.sha256).hexdigest()}"
+
+
+def _trades(method: str):
+    @graph
+    def trades():
+        got = HttpOp.of(
+            resource="http:binance",
+            method=method,
+            path="/api/v3/myTrades",
+            query={"symbol": "BTCUSDT"},
+        )
+        got["body"] >> PARENT["body"]
+        START >> got >> END
+
+    return trades
+
+
+def test_an_hmac_resource_is_a_signer():
+    made = AuthConfig.create_config({"api_type": "hmac", "key": "k", "secret": "s"})
+    assert type(made) is HmacConfig and made.api_type is AuthType.HMAC
+    assert (made.signature_param, made.params, made.key_header) == ("signature", {}, None)
+    assert type(create_auth(made)) is HmacSigner
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_hmac_signs_the_query_as_binance_does(installed, tmp_path, monkeypatch, method):
+    from operonx.providers.auth import hmac as signer
+
+    monkeypatch.setattr(signer, "_now_ms", lambda: 1_700_000_000_000)
+    installed(tmp_path, BINANCE)
+    answers = {f"{method} /api/v3/myTrades": [{"id": 1}]}
+    with fake_http("binance", answers) as api:
+        out = await ExecOp(_trades(method), errors="raise").invoke({})
+    assert out["body"] == [{"id": 1}]
+    (sent,) = api.requests
+    assert sent.method == method and sent.headers["X-MBX-APIKEY"] == "k-123"
+    assert sent.url.query.decode() == _signed_as_binance_does(
+        {"symbol": "BTCUSDT"}, 1_700_000_000_000, "s-456"
+    )
+    assert "s-456" not in str(sent.url) and "Authorization" not in sent.headers
+
+
+@graph
+def unkeyed():
+    got = HttpOp.of(resource="http:nokey", method="GET", path="/api/v3/account")
+    handler = told()
+    got.on_error(handler)
+    handler["type"] >> PARENT["type"]
+    START >> got >> END
+
+
+async def test_an_empty_key_or_secret_fails_denied_before_anything_is_sent(installed, tmp_path):
+    installed(tmp_path, BINANCE)
+    with fake_http("nokey", {"GET /api/v3/account": {}}) as api:
+        out = await ExecOp(unkeyed, errors="raise").invoke({})
+    assert out["type"] == "denied"
+    assert api.requests == []  # nothing was sent
+
+
+def test_a_token_backend_applies_its_bearer_unless_the_request_has_one():
+    import httpx
+
+    class Provider(OAuth2TokenProvider):
+        def __init__(self):  # no token server: get_token is all apply needs
+            pass
+
+        def get_token(self):
+            return "tok-9"
+
+    req = Provider().apply(httpx.Request("GET", "https://x/a"))
+    assert req.headers["Authorization"] == "Bearer tok-9"
+    own = httpx.Request("GET", "https://x/a", headers={"Authorization": "Basic abc"})
+    assert Provider().apply(own).headers["Authorization"] == "Basic abc"

@@ -554,6 +554,31 @@ def test_b3_a_decide_resource_names_a_built_backend_and_onnx_keys_are_gone(tmp_p
     ]
 
 
+B3_AUTH = """
+auth:binance:
+  api_type: hmac
+  key: ${BINANCE_API_KEY:}
+  secret: ${BINANCE_API_SECRET:}
+auth:databricks:
+  api_type: oauth2
+  token_url: https://t/token
+  client_id: c
+  client_secret: s
+auth:odd:
+  api_type: jwt
+"""
+
+
+def test_b3_an_auth_resource_names_a_built_backend(tmp_path):
+    found = _found(tmp_path, {"resources.yaml": B3_AUTH, "src/store.py": B3_SCHEMA}, "B3")
+    assert [(f.line, f.message) for f in found if f.file.suffix == ".yaml"] == [
+        (
+            _line(B3_AUTH, "auth:odd:"),
+            "auth:odd names api_type 'jwt', which is not an auth backend: keycloak, oauth2, hmac",
+        ),
+    ]
+
+
 def test_b3_an_io_block_names_a_declared_resource_of_its_category(tmp_path, built):
     """A job record (``runs:``) is a resource the project gives itself; a ``RunsOp`` on
     another category is refused when the graph is built (C1)."""

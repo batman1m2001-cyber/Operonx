@@ -5,6 +5,7 @@ Who may call, and the token to call out with. PLANNED: no block yet. Today it is
 
 ## Use when
 - An API takes a token it hands out itself (OAuth2, Keycloak).
+- An API wants each request signed with a shared secret: `api_type: hmac`.
 
 ## Not when
 - A fixed key in a header: `headers:` on the `http:` resource.
@@ -40,5 +41,7 @@ def jobs():
 ## Pitfalls
 - The token is fetched and refreshed for you; never fetch it in code.
 - A model resource names it the same way: `api_key: auth:<name>`.
+- hmac: an empty `key` or `secret` fails `denied` before anything is sent.
+- Tests: `operonx.testing.fake_http(key, answers)` keeps the signed requests.
 
 <!-- neighbours: http -->

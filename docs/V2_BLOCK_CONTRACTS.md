@@ -577,6 +577,14 @@ as a node: in `text` → out `ok`, `reason`, `text` (which may be redacted). Fai
 Who may call, and the token to call out with. *As today* (the keycloak and oauth2 token providers), as a
 resource `auth:<name>` that a `trigger` or an `http` resource names. It is rarely a node.
 
+Every backend gives `apply(request) -> request`, which an `http:` resource's client calls on each
+request: keycloak and oauth2 add `Authorization: Bearer` (their `get_token()` stays, for a model's
+`api_key: auth:x`); **hmac** (`key`, `secret`, `key_header`, `timestamp_param`, `params`,
+`signature_param`) appends the timestamp and `params` to the query string as sent, signs it with
+HMAC-SHA256 and appends the signature, and sends the key as a header. An empty key or secret fails
+`denied` before anything is sent. In tests `operonx.testing.fake_http(key, answers)` answers an
+`http:` resource from recorded answers by method and path and keeps the requests sent (signed).
+
 ## 9. Pure
 
 ### `transform`

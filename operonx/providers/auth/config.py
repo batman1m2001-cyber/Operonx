@@ -1,8 +1,9 @@
 """Configuration of an ``auth:<name>`` resource: the token to call out with.
 
 One category, ``auth`` (operonx 2, ``docs/V2_BLOCK_CONTRACTS.md``, ``auth``), whose
-``api_type`` names the backend: ``keycloak`` (:class:`KeycloakTokenConfig`) or ``oauth2``
-(:class:`OAuth2TokenConfig`).
+``api_type`` names the backend: ``keycloak`` (:class:`KeycloakTokenConfig`), ``oauth2``
+(:class:`OAuth2TokenConfig`) or ``hmac`` (:class:`HmacConfig`). Each backend gives
+``apply(request)``, which an ``http:`` resource's client calls on every request.
 """
 
 from enum import Enum
@@ -16,6 +17,7 @@ class AuthType(Enum):
 
     KEYCLOAK = "keycloak"
     OAUTH2 = "oauth2"
+    HMAC = "hmac"
 
 
 class AuthConfig(YamlModel):
@@ -31,8 +33,8 @@ class AuthConfig(YamlModel):
           client_secret: ${DATABRICKS_CLIENT_SECRET}
 
     Attributes:
-        api_type: Which backend: ``keycloak`` or ``oauth2``. The other fields are that
-            backend's.
+        api_type: Which backend: ``keycloak``, ``oauth2`` or ``hmac``. The other fields are
+            that backend's.
     """
 
     _category: ClassVar[str] = "auth"
@@ -46,9 +48,15 @@ class AuthConfig(YamlModel):
             return cls.model_validate(config_data)
         api_type = config_data.get("api_type")
         if api_type is None:
-            raise ValueError("an auth: resource names its backend: api_type: keycloak or oauth2")
+            raise ValueError(
+                "an auth: resource names its backend: api_type: keycloak, oauth2 or hmac"
+            )
         kind = api_type if isinstance(api_type, AuthType) else AuthType(api_type)
-        backend = KeycloakTokenConfig if kind is AuthType.KEYCLOAK else OAuth2TokenConfig
+        backend = {
+            AuthType.KEYCLOAK: KeycloakTokenConfig,
+            AuthType.OAUTH2: OAuth2TokenConfig,
+            AuthType.HMAC: HmacConfig,
+        }[kind]
         return backend.model_validate(config_data)
 
 
@@ -134,3 +142,43 @@ class OAuth2TokenConfig(AuthConfig):
     refresh_interval: float = 3600.0
     refresh_buffer: float = 300.0
     verify_ssl: bool = False
+
+
+class HmacConfig(AuthConfig):
+    """A request signed with a shared secret (HMAC-SHA256), as Binance's signed endpoints ask.
+
+    Each request's query string, as sent, gets ``timestamp_param`` (ms since the epoch) and
+    ``params`` added, then ``signature_param``: the hex HMAC-SHA256 of that query string with
+    ``secret``. The key goes in the ``key_header`` header. An empty ``key`` or ``secret``
+    fails the call ``denied`` before anything is sent.
+
+    Attributes:
+        key: The API key, sent as the ``key_header`` header.
+        secret: The secret the query string is signed with. Never sent.
+        key_header: The header the key is sent as (``X-MBX-APIKEY``); none when unset.
+        timestamp_param: The query parameter given the time in ms, added before signing;
+            none when unset.
+        params: Query parameters added to every request before signing
+            (``{recvWindow: 10000}``), after the timestamp.
+        signature_param: The query parameter the signature is sent as, last.
+
+    Example YAML::
+
+        auth:binance:
+          api_type: hmac
+          key: ${BINANCE_API_KEY:}
+          secret: ${BINANCE_API_SECRET:}
+          key_header: X-MBX-APIKEY
+          timestamp_param: timestamp
+          params: {recvWindow: 10000}
+          signature_param: signature
+        http:binance: {base_url: https://api.binance.com, auth: auth:binance}
+    """
+
+    api_type: AuthType = AuthType.HMAC
+    key: str = ""
+    secret: str = ""
+    key_header: Optional[str] = None
+    timestamp_param: Optional[str] = None
+    params: Dict[str, Any] = {}
+    signature_param: str = "signature"

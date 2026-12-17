@@ -675,20 +675,22 @@ def _b3_tables(ix: _Index, stores: Dict[str, Tuple[Path, ast.Call]]) -> Iterator
 _GONE = {"onnx": "a decide: resource with api_type: onnx (DecisionOp verb='classify')"}
 
 
-def _built_backends() -> Dict[str, Tuple[List[str], str]]:
-    """category -> (the api_types built for it, the default api_type)."""
+def _built_backends() -> Dict[str, Tuple[List[str], Optional[str]]]:
+    """category -> (the api_types built for it, the default api_type; None: it has none)."""
+    from operonx.providers.auth.config import AuthType
     from operonx.providers.decisions.config import DecisionType
     from operonx.providers.stores.config import StoreType
 
     return {
         "store": ([t.value for t in StoreType], "sqlite"),
         "decide": ([t.value for t in DecisionType], "openrouter"),
+        "auth": ([t.value for t in AuthType], None),
     }
 
 
 def _b3_backends(ix: _Index) -> Iterator[Finding]:
-    """A ``store:`` or ``decide:`` resource names a backend that is built, and no resource is
-    of a category that is gone: the hub refuses either."""
+    """A ``store:``, ``decide:`` or ``auth:`` resource names a backend that is built, and no
+    resource is of a category that is gone: the hub refuses either."""
     import yaml
 
     from operonx.core.registry.storage.yaml import flatten_resources
@@ -720,7 +722,8 @@ def _b3_backends(ix: _Index) -> Iterator[Finding]:
                 "B3",
                 path,
                 line,
-                f"{key} names api_type {api_type!r}, which is not a {category} backend: "
+                f"{key} names api_type {api_type!r}, which is not "
+                f"{'an' if category[0] in 'aeiou' else 'a'} {category} backend: "
                 f"{', '.join(built)}",
             )
 

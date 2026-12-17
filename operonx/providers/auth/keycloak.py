@@ -225,6 +225,13 @@ class KeycloakTokenProvider:
             # Fetch new token
             return self._fetch_token()
 
+    def apply(self, request):
+        """Give *request* (an ``httpx.Request``) ``Authorization: Bearer`` with the current
+        token, unless it already carries an ``Authorization`` header; give it back."""
+        if "Authorization" not in request.headers:
+            request.headers["Authorization"] = f"Bearer {self.get_token()}"
+        return request
+
     def invalidate(self):
         """Force token refresh on next get_token() call."""
         with self._lock:
