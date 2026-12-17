@@ -466,16 +466,29 @@ def queued_when_ended(n: int):
     s >> END
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="step 4's known limit: an item parked on a sequential edge when a check ends the "
-    "graph is started when the item before it finishes. The scheduler hands it on from its "
-    "edge queue (`seq_queues`), not through `_route`, where an ended graph is looked at; the "
-    "check and its exit node cannot reach that queue. Fixing it is a change to the "
-    "scheduler's dispatch path.",
-)
 async def test_an_item_queued_when_the_graph_ends_does_not_start():
+    # Items 1 and 2 wait on the sequential edge when the check ends the graph;
+    # the edge's advance skips them (they are unparked, not started).
     WORKED.clear()
     out = await _run(queued_when_ended, n=3)
     assert out["decided"] is True
     assert WORKED == [0]  # item 0 was running when the check ended the graph
+
+
+@graph
+def bounded_when_ended(n: int):
+    it = items(n=n)
+    w = work(item=it["item"].sequential(max_pending=1))
+    s = stop_soon(n=n)
+    START >> [it, s]
+    it >> w >> END
+    s >> END
+
+
+async def test_skipped_items_give_their_room_back_to_a_waiting_producer():
+    # The producer waits on a full edge; the skipped item's place wakes it, and
+    # what it yields after the end is not started either: the run finishes.
+    WORKED.clear()
+    out = await asyncio.wait_for(_run(bounded_when_ended, n=6), timeout=5)
+    assert out["decided"] is True
+    assert WORKED == [0]

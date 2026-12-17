@@ -1053,6 +1053,22 @@ class Scheduler:
                 queued_n.pop(ctx, None)
             return queued_at.pop((key, ctx), None)
 
+        def _skip_ended(key: tuple, q: deque, ctx: tuple) -> Optional[tuple]:
+            """The first of *ctx* and edge *key*'s parked items not under a context a check ended.
+
+            An item under an ended context never starts (as `_route` refuses
+            it): it is unparked and freed, and its place gives back room on
+            the edge. None when no such item is left.
+            """
+            while True:
+                if not any(ctx[: len(e)] == e for e in ended):
+                    return ctx
+                _unpark(key, ctx)
+                _release_if_done(ctx)
+                if not q:
+                    return None
+                ctx = q.popleft()
+
         def _waited(key: tuple, ctx: tuple) -> None:
             """An item leaves an edge's queue for its consumer: note its wait."""
             parked = _unpark(key, ctx)
@@ -1507,9 +1523,14 @@ class Scheduler:
                 q = seq_queues.get(key)
                 if q:
                     next_ctx = q.popleft()
-                    _waited(key, next_ctx)
-                    seq_origins[(dst, next_ctx)] = key
-                    dispatch(dst, next_ctx)
+                    if ended:
+                        next_ctx = _skip_ended(key, q, next_ctx)
+                    if next_ctx is not None:
+                        _waited(key, next_ctx)
+                        seq_origins[(dst, next_ctx)] = key
+                        dispatch(dst, next_ctx)
+                    else:
+                        seq_running[key] -= 1
                     if wait_bounds and src in bp_waiters:
                         _bp_wake(src)
                 else:
@@ -1735,8 +1756,10 @@ class Scheduler:
                 for gone in q:
                     if _is_descendant_or_equal(gone, ctx_prefix):
                         _unpark(seq_key, gone)
-                if kept:
-                    next_ctx = kept.popleft()
+                next_ctx = kept.popleft() if kept else None
+                if ended and next_ctx is not None:
+                    next_ctx = _skip_ended(seq_key, kept, next_ctx)
+                if next_ctx is not None:
                     _waited(seq_key, next_ctx)
                     seq_queues[seq_key] = kept
                     seq_origins[(dst, next_ctx)] = seq_key
