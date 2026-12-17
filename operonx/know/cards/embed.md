@@ -19,31 +19,29 @@ embed:bge:  # an OpenAI-style server
   api_key: ${EMBED_API_KEY:}
   model: bge-m3
   dimensions: 1024  # vllm needs it
+  timeout: ${EMBED_TIMEOUT:30}  # seconds per request
+  embed_batch_size: 32  # texts per request; unset: the whole list
+  retry:  # each request; only timeouts, 429, 5xx, no connection
+    max_attempts: ${EMBED_ATTEMPTS:3}
+    initial: 1
 ```
 
 ## Example
 ```python norun
-from operonx import END, START, Retry, Timeout, graph
-from operonx.core.policy import failure_type
+from operonx import END, START, graph
 from operonx.providers.ops import EmbeddingOp
-
-AGAIN = ("timeout", "transport", "limit")  # no answer, 5xx, 429
 
 
 @graph
 def vectors(texts):
-    emb = EmbeddingOp.of(resource="embed:bge", texts=texts,  # out: embeddings
-                         retry=Retry(max_attempts=3, initial=1, jitter=False,
-                                     on=lambda e: failure_type(e) in AGAIN),
-                         timeout=Timeout(run=30))  # per attempt
+    emb = EmbeddingOp.of(resource="embed:bge", texts=texts)  # out: embeddings
     START >> emb >> END
 ```
 
 ## Pitfalls
-- Retry, timeout: on the block (the resource's: `triton` only), `on=` as above:
-  plain `Retry()` misses a 5xx inside the op's error.
-- One request per run (`triton` batches): cut the list yourself.
-- `openai` retries twice itself: `vllm` when attempts count.
+- Retry, timeout and batches are the resource's, the same on every `api_type`;
+  `operonx know resource embed:vllm` lists every field.
+- A block's `retry=` does not retry an error the resource already retried.
 - `text=` gives one `embedding`.
 
 <!-- neighbours: search, rerank -->

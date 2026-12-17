@@ -16,18 +16,21 @@ The project's records, read and written by named operations. The card: `operonx 
 3. [easy] A read: `@LEDGER.reads def name(db, ...) -> ...:` with a docstring. `db` is
    the backend's handle (sqlite: a connection with `sqlite3.Row` rows; postgres: a
    psycopg connection). An `async def` operation gets the async handle.
-4. [hard] A write: `@LEDGER.writes`. Add `idempotent=True` only when the same call twice
-   is one change; else it is never retried. Never open a connection yourself (lint C21,
-   C22).
-5. [hard] Keep all SQL in `store.py`. A new question to the data is a new operation.
+4. [hard] A write: `@LEDGER.writes`, one transaction: a raise keeps nothing of it. Add
+   `idempotent=True` only when the same call twice is one change; else it is never
+   retried. Never open a connection yourself (lint C21, C22).
+5. [easy] A rebuild (all the rows from a file, the old ones kept if it fails):
+   `@LEDGER.writes(replace=True)`. Every table in `tables=` is emptied in the write's own
+   transaction, then the function writes the new rows. No temporary file, no swap.
+6. [hard] Keep all SQL in `store.py`. A new question to the data is a new operation.
    An operation may call another on the same resource, of any store: one transaction.
    A view that needs several reads and logic is a graph of reads and transforms.
-6. [easy] In a graph, call it with keywords: `rows = transactions(until=day)`. Its output
+7. [easy] In a graph, call it with keywords: `rows = transactions(until=day)`. Its output
    is `rows["value"]`.
-7. [easy] Test the operation once, outside a graph: `transactions(until="2026-01-01")`.
-8. [easy] Vectors in the project's own sqlite file (a few thousand rows, exact scores):
+8. [easy] Test the operation once, outside a graph: `transactions(until="2026-01-01")`.
+9. [easy] Vectors in the project's own sqlite file (a few thousand rows, exact scores):
    keep each as JSON text in a column, read the rows with an operation and rank them in a
    `transform`. `search` is for a `vector:` index (faiss, pgvector, qdrant).
 
-<!-- also: StoreConfig, Store, sqlite, sqlite3, database, db, schema, ResourceHub, register, hub.register, table, tables -->
+<!-- also: StoreConfig, Store, sqlite, sqlite3, database, db, schema, ResourceHub, register, hub.register, table, tables, replace, rebuild, os.replace -->
 
