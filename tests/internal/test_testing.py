@@ -10,7 +10,7 @@ import operonx
 from operonx import END, PARENT, START, ExecOp, graph
 from operonx.providers.ops import LLMOp
 from operonx.providers.ops.http import HttpOp
-from operonx.testing import fake_http, fake_model
+from operonx.testing import fake_http, fake_model, fresh_app
 
 pytestmark = pytest.mark.unit
 
@@ -168,3 +168,108 @@ def test_fake_http_with_no_hub_installs_one_for_the_block():
         assert operonx.ResourceHub._instance is None
     finally:
         operonx.ResourceHub.set_instance(before)
+
+
+# -- fresh_app (V2_SYSTEM_PLAN.md 15.5, W4) ------------------------------
+
+_PROJECT = '''
+from operonx import END, START, graph
+from operonx.app import ServiceOp, http, operon
+from operonx.app.serve import egress, ingress
+from operonx.core.registry.resource_hub import ResourceHub
+
+@graph
+def door(label):
+    src = ingress()
+    out = egress(item=src["item"])
+    START >> src >> out >> END
+
+@operon("fresh")
+def fresh():
+    key = ResourceHub._instance._load_config("auth:binance").key
+    ServiceOp("sync", http("POST", "/sync", port=8131), graph=door, variants={key or "none": dict(label="x")})
+'''
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    import sys
+    import uuid
+
+    from operonx.app import Application
+
+    name = f"fresh_{uuid.uuid4().hex[:8]}"
+    (tmp_path / f"{name}.py").write_text(_PROJECT, encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "fresh"\napp = "{name}:fresh"\n', encoding="utf-8"
+    )
+    (tmp_path / "resources.yaml").write_text("auth:binance:\n  api_type: hmac\n  key: old\n  secret: s\n")
+    before = operonx.ResourceHub._instance
+    operonx.ResourceHub.set_instance(operonx.ResourceHub.from_yaml(tmp_path / "resources.yaml"))
+    monkeypatch.chdir(tmp_path)
+    yield Application, tmp_path
+    operonx.ResourceHub.set_instance(before)
+    sys.modules.pop(name, None)
+    sys.path[:] = [p for p in sys.path if not p.startswith(str(tmp_path))]
+
+
+def _variants(app):
+    return list(app.service("sync").variants)
+
+
+def test_fresh_app_builds_with_the_blocks_resources_and_find_keeps_its_object(project):
+    Application, root = project
+    first = Application.find(root)
+    assert _variants(first) == ["old"]
+    with fresh_app(root, resources={"auth:binance": {"key": "new"}}) as app:
+        assert app is not first and _variants(app) == ["new"]
+        assert app.service("sync").graph.__name__ == "door"
+    assert Application.find(root) is first and _variants(first) == ["old"]
+    assert operonx.ResourceHub._instance._load_config("auth:binance").key == "old"
+
+
+def test_fresh_app_puts_env_and_resources_back_when_the_block_raises(project, monkeypatch):
+    import os
+
+    _, root = project
+    monkeypatch.setenv("FRESH_A", "1")
+    monkeypatch.delenv("FRESH_B", raising=False)
+    rev = operonx.ResourceHub.revision
+    with pytest.raises(RuntimeError):
+        with fresh_app(root, env={"FRESH_A": None, "FRESH_B": "2"}, resources={"auth:binance": {"key": "k"}}):
+            assert "FRESH_A" not in os.environ and os.environ["FRESH_B"] == "2"
+            raise RuntimeError("boom")
+    assert os.environ["FRESH_A"] == "1" and "FRESH_B" not in os.environ
+    assert operonx.ResourceHub._instance._load_config("auth:binance").key == "old"
+    assert operonx.ResourceHub.revision > rev
+
+
+def test_fresh_app_refusals(project, tmp_path):
+    _, root = project
+    with pytest.raises(KeyError, match="auth:nope"):
+        with fresh_app(root, resources={"auth:nope": {"key": "k"}}):
+            pass
+    with pytest.raises(ValueError, match="no field.*colour"):
+        with fresh_app(root, resources={"auth:binance": {"colour": "k"}}):
+            pass
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "operonx.toml").write_text('[project]\nname = "bare"\n', encoding="utf-8")
+    from operonx.app import ManifestError
+
+    with pytest.raises(ManifestError, match="no \\[project\\] app"):
+        with fresh_app(bare):
+            pass
+
+
+def test_fresh_app_inside_an_operon_build_is_a_type_error(project):
+    from operonx.core.utils.context import _current_operon
+
+    _, root = project
+    token = _current_operon.set(object())
+    try:
+        with pytest.raises(TypeError, match="inside an @operon build"):
+            with fresh_app(root):
+                pass
+    finally:
+        _current_operon.reset(token)
