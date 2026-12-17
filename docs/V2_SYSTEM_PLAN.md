@@ -2618,5 +2618,15 @@ As written, with these differences found in the code:
   paramstyle, the tools), `test_memory_op.py` (the node, the IR, the picture's `kind`),
   `test_agent_block.py` (Ong on `Memory`), lint `test_blocks.py` (B7, B8). The card's example runs
   in `tests/internal/know/test_know_cards.py`.
-- Not done yet: mr-finance (17.8), the package README/CHANGELOG, and the other docs that still
-  name `memory:assistant` (`docs/contracts/ir.md`, `V2_BLOCKS_PLAN.md`, the agents guide).
+- The docs: `CHANGELOG.md`, the agents guide (`operonx_agents/guide/01-agents.md`), the memory
+  card, the contract; the examples of a bare `on:` key (`docs/contracts/ir.md`,
+  `V2_BLOCKS_PLAN.md`, `tests/internal/ir/test_extract.py`) are a `notify` now.
+- mr-finance (17.8, `ba15ae2` on `operonx-v2`): as written. `MEMORY = Memory(...)` with the
+  seven kinds, `id_length=12`, `refresh_expires=True`; its SQL is gone (`memory.py` 60 lines
+  fewer); `items`, `add`, `delete` are plain helpers over the operations; the nine stacked
+  operations and `keep_answer` unchanged but for the calls. The routes: `show_memory_flow`
+  store · read (1 node) → memory · recall, transform; `forget_flow` store · write → memory ·
+  forget, transform; `save_memory_flow` store · write → store · read (`judged_item`, the
+  ontology's rules), memory · keep, transform. A row written by the old SQL (12-hex id) is read,
+  refreshed and forgotten as it is (a test). Its suite: 259 passed (257 and two new), the one
+  old failure; the real data file unchanged.
