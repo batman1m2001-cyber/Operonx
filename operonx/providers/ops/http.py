@@ -26,6 +26,7 @@ from operonx.core.configs import OpType
 from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, split_shorthand_kwargs
 from operonx.core.policy import Retry
+from operonx.core.registry.resource_hub import ResourceHub
 from operonx.core.utils.common import Param
 from operonx.providers.http.client import PARSERS
 from operonx.providers.ops._runtime_resource import RESOURCE_PARAM, per_call, take_resource
@@ -67,6 +68,7 @@ class HttpOp(BaseOp):
         "_initialized",
         "_dynamic",
         "_bound",
+        "_hub_revision",
     ]
 
     type: OpType = "http"
@@ -160,6 +162,7 @@ class HttpOp(BaseOp):
 
         self.backend = None
         self._initialized = False
+        self._hub_revision = None  # the hub's revision when the client was taken from it
         self._set_core(per_call(self, "_process") if self._dynamic else self._process)
 
     def warmup(self) -> None:
@@ -169,11 +172,15 @@ class HttpOp(BaseOp):
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> None:
-        if self._initialized:
+        """The client from the hub at the first call, and again after the hub changed (a
+        resource registered again: ``operonx.testing.fake_http``), as a model's is."""
+        if self._initialized and self._hub_revision == ResourceHub.revision:
             return
+        revision = ResourceHub.revision
         key = self.resource if ":" in (self.resource or "") else f"http:{self.resource}"
         self.backend = resolve_hub().get(key)
         self._initialized = True
+        self._hub_revision = revision
 
     async def _process(
         self,

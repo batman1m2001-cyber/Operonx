@@ -30,7 +30,7 @@ def hub(tmp_path):
     before = operonx.ResourceHub._instance
     p = tmp_path / "resources.yaml"
     p.write_text("llm:assistant:\n  api_type: fake\n  script:\n    - echo: 'Echo: '\n")
-    operonx.bootstrap(resources=p, env=False)
+    operonx.ResourceHub.set_instance(operonx.ResourceHub.from_yaml(p))  # bootstrap keeps a hub
     yield operonx.ResourceHub._instance
     operonx.ResourceHub.set_instance(before)
 
@@ -127,6 +127,34 @@ def test_fake_http_keeps_a_declared_resource_and_puts_it_back(tmp_path):
         assert str(api.requests[0].url).startswith("https://api.example.com/v1/")
         assert api.requests[0].headers["X-Key"] == "k"
         assert hub.get("http:api").transport is None  # the real one is back
+    finally:
+        operonx.ResourceHub.set_instance(before)
+
+
+def test_fake_http_reaches_an_op_warmed_before_the_block(tmp_path):
+    """An engine built before the block (``ExecOp`` warms every op) takes the fake inside it:
+    no request reaches the real client; after the block, the real one is back."""
+    import httpx
+
+    before = operonx.ResourceHub._instance
+    p = tmp_path / "resources.yaml"
+    p.write_text("http:api:\n  base_url: https://api.example.com/v1\n")
+    hub = operonx.ResourceHub.from_yaml(p)
+    operonx.ResourceHub.set_instance(hub)
+    real_sent = []
+
+    def real(request):  # the real client's network: it must see nothing in the block
+        real_sent.append(request)
+        return httpx.Response(200, json={"real": True})
+
+    try:
+        hub.get("http:api").transport = httpx.MockTransport(real)
+        engine = ExecOp(missing, errors="record")  # warmed: the op holds the real client
+        with fake_http("http:api", {"GET /v1/nowhere": {"fake": True}}) as api:
+            assert asyncio.run(engine.run(inputs={}))["body"] == {"fake": True}
+        assert len(api.requests) == 1 and real_sent == []
+        assert asyncio.run(engine.run(inputs={}))["body"] == {"real": True}
+        assert len(real_sent) == 1 and len(api.requests) == 1
     finally:
         operonx.ResourceHub.set_instance(before)
 

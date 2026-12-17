@@ -124,7 +124,9 @@ def fake_http(key: str, answers: Mapping[str, Any]) -> Iterator[FakeHttp]:
     ``httpx.Response``, or a function of the request giving any of these. A request with no
     answer gets a 404 that names it. When the hub declares *key*, its config is kept
     (``base_url``, headers, ``auth:``), so the requests are signed as they would be; else it
-    is ``http://fake.test``. Nothing goes over the network. Yields a :class:`FakeHttp`
+    is ``http://fake.test``. Nothing goes over the network. Ops that already ran (an engine
+    built before the block warms them) take the fake inside the block and what was there
+    after it, as with :func:`fake_model`. Yields a :class:`FakeHttp`
     whose ``requests`` are the requests sent.
     """
     import httpx
