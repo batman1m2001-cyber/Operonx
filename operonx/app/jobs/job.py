@@ -43,6 +43,8 @@ __all__ = ["Job", "ON_ERROR", "default_record_dir"]
 ON_ERROR = ("skip", "stop")
 
 KeyFn = Callable[[Any], Any]
+#: ``preflight=`` as a function: the run's inputs in, the resource keys to check out.
+PreflightFn = Callable[[Dict[str, Any]], Sequence[str]]
 
 #: ``keep_runs=`` left unsaid: a job on a clock keeps :data:`KEEP_ON_A_CLOCK`
 #: runs, any other job every run.
@@ -154,7 +156,10 @@ class Job:
         timeout: Seconds one item's run may take; past it, the run is
             cancelled and the item recorded ``timeout``.
         preflight: Resource keys (``"llm:x"``) that must answer before any
-            item runs, so a dead endpoint fails the job once, in seconds.
+            item runs, so a dead endpoint fails the job once, in seconds. Or
+            a function of the run's ``inputs`` (after ``--set``) giving those
+            keys, for a run that does not reach them all: a dry run that
+            writes nothing needs no store.
         steps: Instead of ``graph``: jobs to run in order, as one command.
             The first step whose run is not ``ok`` stops the rest.
         trace: Trace consumers for the runs (``[tracing]`` in operonx.toml
@@ -206,7 +211,7 @@ class Job:
         on_error: str = "skip",
         retry: Optional[Retry] = None,
         timeout: Optional[float] = None,
-        preflight: Optional[Sequence[str]] = None,
+        preflight: Union[Sequence[str], PreflightFn, None] = None,
         steps: Optional[Sequence["Job"]] = None,
         trace: Any = None,
         keep_results: bool = True,
@@ -276,7 +281,9 @@ class Job:
         self.journal: Any = None
         self.durability: str = "async"
         self.timeout = float(timeout) if timeout is not None else None
-        self.preflight: List[str] = list(preflight or [])
+        self.preflight: Union[List[str], PreflightFn] = (
+            preflight if callable(preflight) else list(preflight or [])
+        )
         self.trace = trace
         self.keep_results = bool(keep_results)
         if keep_runs is _UNSAID:
@@ -549,7 +556,9 @@ class Job:
             "on_error": self.on_error,
             "retry": self.retry.max_attempts if self.retry is not None else None,
             "timeout": self.timeout,
-            "preflight": list(self.preflight) or None,
+            "preflight": getattr(self.preflight, "__name__", "fn")
+            if callable(self.preflight)
+            else list(self.preflight) or None,
             "description": self.description,
         }
         if clock:

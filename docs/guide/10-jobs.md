@@ -227,6 +227,7 @@ JobOp(..., on_error="stop")                    # start nothing new after a failu
 JobOp(..., retry=Retry(max_attempts=3))        # a failed or timed-out item runs again, with backoff
 JobOp(..., timeout=30)                         # seconds per item; past it the run is cancelled → `timeout`
 JobOp(..., preflight=["llm:gpt"])              # these resources must answer before any item runs
+JobOp(..., preflight=lambda inputs: [] if inputs.get("dry_run") else ["store:x"])  # what this run reaches
 ```
 
 `concurrency` (default 4) bounds items in flight; a slow item never

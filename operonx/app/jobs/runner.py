@@ -340,7 +340,10 @@ async def _run_job(job: "Job", resume: bool) -> JobRun:
         job.reducer()  # a reduce graph that cannot compile fails before any item
     root = job.records()
 
-    unreachable = preflight_error(job.preflight)
+    preflight = job.preflight
+    if callable(preflight):  # the keys this run reaches, from its inputs
+        preflight = list(preflight(dict(job.inputs)) or [])
+    unreachable = preflight_error(preflight)
     if unreachable:
         LOGGER.error(f"[job:{job.name}] {unreachable}")
         return RunRecord(root, job.name, meta=_run_meta(job)).finish(RUN_FAILED, error=unreachable)

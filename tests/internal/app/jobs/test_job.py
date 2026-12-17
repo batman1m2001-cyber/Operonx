@@ -448,6 +448,31 @@ def test_unreachable_preflight_fails_before_any_item(tmp_path, monkeypatch):
     assert run.status == RUN_FAILED and CALLS == [] and "llm:x" in run.meta["error"]
 
 
+def test_a_preflight_function_checks_only_what_the_run_reaches(tmp_path, monkeypatch):
+    """A dry run that writes nothing needs no store: the function reads the
+    run's inputs, as `--set` left them, and gives the keys to check."""
+    from operonx.app.jobs import runner
+
+    checked = []
+
+    def down(keys):
+        checked.append(list(keys))
+        return "preflight: store:x is down" if keys else None
+
+    def writes(inputs):
+        return [] if inputs.get("dry_run") else ["store:x"]
+
+    monkeypatch.setattr(runner, "preflight_error", down)
+    job = JobOp("j", graph=pw, items=[2], inputs={"p": 2, "dry_run": True}, preflight=writes)
+    assert _run(job, tmp_path).status == RUN_OK and checked == [[]]
+    assert job.describe()["preflight"] == "writes"
+    job.inputs["dry_run"] = False
+    run = _run(job, tmp_path)
+    assert (
+        run.status == RUN_FAILED and checked[-1] == ["store:x"] and "store:x" in run.meta["error"]
+    )
+
+
 # -- steps --------------------------------------------------------------------
 
 

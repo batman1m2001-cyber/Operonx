@@ -329,6 +329,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **B10** a node wired between two hot blocks (transient=True, and the library's
     ingress), directly or through other nodes that are not hot (V2_BLOCK_CONTRACTS.md
     §1.8).
+- **`JobOp(preflight=fn)`**: besides a list of resource keys, a function of the run's
+  `inputs` (as `--set` left them) giving the keys to check, for a run that does not reach
+  them all: a dry run that writes nothing needs no store. `describe()` gives its name.
 
 ### Changed
 
