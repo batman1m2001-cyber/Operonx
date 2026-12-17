@@ -1445,3 +1445,494 @@ about 7 % bigger on disk (500 MB against 467 and 474 MB per run).
 - Second wave, not started: qc-snatcher l4, ingest, preflight, reports on `runs:`; mr-finance
   memory composite, `auth` and `http` for Binance and prices; call bot `DenoiseClassifier` on
   an ONNX `decide`, the stream input port.
+
+## 14. The second wave (step 9d): what is left of 13, item by item
+
+Read-only survey, 2026-12-17. Library at `v2-step9-fixes` (7afacf6a); qc-snatcher `operonx-v2`
+(b433413); mr-finance `operonx-v2` (500014f; `data/` never opened); call bot local copy
+`educa-reminder-agent-v2` `operonx-v2` (942eda1). The call bot's working tree had uncommitted
+changes when read (`src/call/{graph,ops,_terminal}.py`, `src/call/vad/ops.py` and four test
+files: the `stt` input and its trace, someone else's work in progress). Nothing below depends on
+those lines. Paths are under each repository's root.
+
+### 14.1 Verdicts at a glance
+
+| # | Item | Library gains | Verdict |
+|---|---|---|---|
+| Q1 | qc: the stage file by `finalize_row` | none needed; one small rule for a check after `END` (L3) | **do now** |
+| Q2 | qc: reports on `runs:` put | none | main `report`: **do now** (a read only). qc_eval / jev_eval reports: **do now, once the owner accepts** `report/` moving to `files/report/` |
+| Q3 | qc: prefilter on an ONNX `decide` | verb `classify` and `api_type: onnx` on `decide:`; the `onnx:` category removed (L1) | **do now** |
+| Q4a | qc: l4 | one op as both successor and handler (L2) | **do now** |
+| Q4b | qc: ingest | none | **do after a measurement**: the live postgres path run once, and Q5's cold deploy |
+| Q4c | qc: preflight | none | **do not do** |
+| Q5 | qc: duplicate embedding at cold deploy | none | **measure, then the owner chooses** (options below) |
+| M1 | mr-finance: memory on the `memory` composite | none now | **do not do** |
+| M2 | mr-finance: `sync_binance_flow` on `auth` + `http` | `auth:` `api_type: hmac` (signs a request); `fake_http` for tests (L4) | **do now**, last in its wave |
+| M3 | mr-finance: the price fetches | none | **do not do** |
+| B1 | call bot: `DenoiseClassifier` on ONNX `decide` | (L1 would serve it) | **do not do** |
+| B2 | call bot: the audio as a stream input | an edge `.stream()` (L5) | **do after a measurement** (profile, then a prototype bench) |
+| B3 | call bot: the scheduler half of debt 10.1 | parked items skip an ended graph (L6) | **do now**, gated by a microbench |
+
+### 14.2 qc-snatcher
+
+**Q1. The stage file.** *Today.* `finalize_row` (`src/jobs/score/ops.py:31-78`) is the last node
+of `score_call` (`src/jobs/score/graph.py:51-57`: `START >> call >> qc_flow >> row >> END`). It
+pops `traces` from the first `Sentiment` entry, writes `<trace_root>/<trace_id>.json` with
+`write_text` (envelope `request_id, workflow_name "qc_flow", session_id, cost_usd None, traces`;
+`json.dumps(..., ensure_ascii=False, indent=2)`), logs an `OSError` and goes on, and returns the
+three reply fields. `trace_root` and `session_id` are job inputs (`app/_score.py:91`); `trace_id`
+comes with the item (`src/jobs/score/_calls.py:36`). The block exists only when the build
+parameter `include_traces` is on (default off, `docs/MLE.md:94`).
+
+*What the library already has.* Checked in this order, as asked:
+
+- `SCRATCH` (`core/ops/_edges.py:447`): the side store the contract replaces by a session
+  (`V2_BLOCK_CONTRACTS.md`, `session`, "From 1.57"); reading it in an op is lint. Refused.
+- A session field: a `Session` holds state several blocks share during a run. Here one value goes
+  from one pure block to one writer; a session would hide that edge. Refused.
+- **The chain after `END` serves, as it is.** `END >> a >> b` is one chain, run in order once the
+  run is over, however it ended (`core/ops/_edges.py:240-266`, `Scheduler._run_finals`,
+  `core/ops/graph/task_scheduler.py:551-591`). Ops in it are not exits
+  (`graph_op.py:_setup_endpoints`, `:773-780`), so their outputs never reach the reply; they may
+  read any cell of the run and each other's outputs; a failure is "recorded as handled and
+  logged, the run's status and answer stay what the run made" (`_drive_final`, `:164-181`).
+  That is today's "a write error is only logged", without the try/except.
+
+So no new feature for the value itself. One gap: the chain cannot stop quietly. A failed call
+(`qc_flow` raised) still runs the chain, and the pure block that builds the file has nothing to
+build: today that is silent, in the chain it would log an ERROR per failed call (traces on only).
+L3 closes it.
+
+*Target.*
+
+```python
+row = finalize_row(call_scoring=qc_flow["call_scoring"])            # transform: the 3 reply fields
+START >> call >> qc_flow >> row >> END
+if include_traces:                                                    # build parameter (C10 passes)
+    stages = stage_file(call_scoring=qc_flow["call_scoring"],         # check: False when no block
+                        trace_id=call["trace_id"], session_id=session_id)
+    kept = BlobOp.of(resource="blob:stages", verb="put",
+                     key=stages["key"], data=stages["data"])
+    END >> stages >> kept
+```
+
+`stage_file` is a `@check -> Verdict` whose `result` carries `key` (`<trace_id>.json`) and `data`
+(the same `json.dumps(...)` encoded UTF-8). `blob:stages: {api_type: local, root:
+${PIPELINE_TRACER_LOCAL_DIR:traces}}`; `trace_root` leaves the job's inputs. Nodes 3 → 3 plus a
+chain of 2 after `END` (B2 on `finalize_row` goes).
+
+Two things to check while building: (1) a relative blob `root` is read from `resources.yaml`'s
+folder (`providers/blob/config.py:28-30`), `./traces` today from the working directory: equal on
+the pods if they start in the repository root, else give an absolute default. (2) `write_text`
+on Windows writes `\r\n`; the blob writes bytes, so the file equals the Linux file on every
+machine (only Windows test runs see a difference).
+
+*Proof.* `tests/contract/test_score_job_output.py` (9 tests: block to file, input untouched, no
+block no file, root made, unwritable root does not fail the call, no `call_scoring` fails, the
+job's file byte for byte), rewritten for the chain; the snapshot (`tests/_snapshot.py`, 103
+calls, `trace_files` pins `E_..._<id>.json`); a byte compare of all 103 stage files against
+`b433413` on Linux. *Risk* low. **Do now.**
+
+**Q2. Reports on `runs:`.** *Today.* main's `report` step (`src/jobs/report/ops.py:51-70`, graph
+`:10-18`) writes no file: it reads `last_run(record_dir, "score")`, lists the input folder again
+(`Calls(...).paths()`), reads the process-wide `USAGE_TOTAL` that `src/core/_bootstrap.py:152,
+427-433` fills by patching the library's `OpenAISDKModel.generate`, and prints. The files are
+written by the tooling jobs: `qc_eval` (`write_report` `src/jobs/qc_eval/ops.py:374-419`,
+`_write_round` `:287-317`, `write_replay_report` `:514-579`) and `jev_eval` (four writers,
+`src/jobs/jev_eval/ops.py:443-450, 621-630, 730-740, 903-911`), into another job's run folder:
+`.runs/<score job>/<run>/report/...` (json, txt, csv, a copied `corpus.yaml`, an xlsx). Later runs
+read earlier reports back by glob (`_previous`, `qc_eval/ops.py:231-235`).
+
+*Library.* `RunsOp` (`app/jobs/runs.py`, wave L E): `read`, and `put` / `get` / `list` with
+`run_id=` into any run of the job, under `<record>/<job>/<run>/files/`. Nothing to add.
+
+*Target.*
+- main `report`: `scored = RunsOp.of(resource="runs:score")` (store, read) → `summarize`
+  (transform, takes `run`). 1 → 2 nodes; the thread score → report is drawn (plan §2.3). The
+  input listing and `USAGE_TOTAL` stay in `summarize`: the record has no usage totals (checked:
+  `JobRun` fields, `app/jobs/record.py:129-138`), and moving the project's cost formula into the
+  library is its own plan (below, "found").
+- each eval report: `scored` (`runs:<score job>`, read) → `report` (transform: every file as
+  bytes in one dict; the xlsx through `BytesIO`) → `kept` (`map_` over the files, a
+  `RunsOp` put with `run_id=`). `_previous` becomes a `RunsOp` `list` + `get`. 6 graphs, 1 → 4
+  nodes each.
+
+*Visible change.* The eval reports move from `<run>/report/...` to `<run>/files/report/...`;
+READMEs (`src/jobs/qc_eval/README.md:93,105`, `src/jobs/jev_eval/README.md:13,87,132`) follow;
+old runs' reports are not found by `_previous` unless it also reads the old place once. The
+owner decides; v2 keeps no old forms, so the proposal is: move, and say so.
+
+*Proof.* `tests/contract/test_main_front_door.py:185-204`; `tests/graphs/test_qc_eval.py`,
+`tests/unit/test_jev_eval.py`, `test_scan_report_xlsx.py`; a recorded run's report folder made
+before and after, compared file by file (xlsx by cell values). *Risk* low (dev tooling).
+**main `report`: do now. The eval reports: do now once the owner accepts the folder.**
+
+**Q3. The prefilter on an ONNX `decide`.** *Today.* `prefilter_turns`
+(`src/cases/sentiment_agent/l1_gates/prefilter/graph.py:24-33`): `turns` → [`scores`, `rules`] →
+`verdict`, 4 nodes, then the `prefilter_kept` check in l1. `scores` and `verdict` read
+`config.PREFILTER_DIR` at run time and open their own `ort.InferenceSession` (`_model.py:93-110`,
+`intra_op_num_threads=1`, CPU) on hashed n-gram counts (`idx` int64, `cnt` float32), outputs
+`main` and `doc` per turn; thresholds from `prefilter.json` (`cut_main` by setting, `cut_doc`).
+An empty turn list is answered without running the model.
+
+*Library.* `DecisionOp` (`providers/ops/decision.py`) speaks System One only (`state`,
+`questions` → `answers`). An `onnx:` category exists (`providers/onnx/*`,
+`OnnxInferenceBackend`: MLP or attention over embeddings, sigmoid), registered in
+`providers/registry/__init__.py:30-33`, used by no op, no test of its own, and by none of the
+three projects (grep). It does not take named inputs or give named outputs. The contract already
+says what is missing (`V2_BLOCK_CONTRACTS.md`, `decide`): backends **onnx** and http, "for a
+classifier, `input`", out `label`, `score`, `scores`, and `meta` ("qc-snatcher's prefilter:
+`main` and `doc`").
+
+*Design (L1).* One verb more on the kind, one `api_type` more on the resource; no new class.
+
+```yaml
+decide:prefilter:
+  api_type: onnx
+  model_path: knowledge/sentiment_agent/built/prefilter/prefilter.onnx   # from resources.yaml's folder
+  meta: knowledge/sentiment_agent/built/prefilter/prefilter.json         # numbers handed out as `meta`
+  outputs: [main, doc]          # which outputs to run; default all
+  activation: none              # or sigmoid
+  threshold: null               # when set: label = score >= threshold
+  threads: 1
+```
+
+```python
+scores = DecisionOp.of(resource="decide:prefilter", verb="classify", input=turns["features"])
+```
+
+| | |
+|---|---|
+| Kind, verb | `decide`, new verb `classify` (`core/kinds.py` decide verbs `("decide", "classify")`). `static_ports(verb)`: `decide` as today; `classify` in `input` (a dict name → array, or one array for a one-input model), out `scores` (output name → list), `score` (the first output when it holds one value, else `None`), `label` (with `threshold`), `meta` |
+| Backend | `DecisionType.ONNX`; the session made at warmup (a missing file fails the build, `not_found`), CPU, `intra_op` = `threads`, run in a worker thread (`bound="cpu"`). Each input is cast to the dtype the model declares. A batch whose first dimension is 0 gives empty lists without running the model |
+| Refused | `verb="classify"` on a System One resource and the reverse, at warmup, naming the other verb |
+| Failure | input names or shapes the model does not take: `invalid`; file missing: `not_found` |
+| IR, picture | a `decide` node, verb `classify`, resource `decide:prefilter`; `meta` is a port |
+| Lint | B3 knows `api_type: onnx` as built; `onnx:` keys are refused (the category is gone) |
+| Removed | the `onnx:` category, `providers/onnx/` and its registration. `providers/_utils/onnx.py` stays (embed and rerank use it) |
+
+*Target.* `turns` (transform: the agent turns and their features, `counts` + `padded` moved in:
+one input builder) → [`scores` (decide, classify), `rules` (transform)] → `verdict` (transform;
+thresholds from `scores["meta"]`, the setting a build parameter as now). 4 → 4 nodes; kinds
+transform 4 → 3, decide 0 → 1; the run-time config read and the hidden session go.
+
+*Proof.* `tests/unit/test_prefilter_model.py` (pins three sentences' scores: they must stay
+equal to the float), `tests/graphs/test_prefilter.py`, `test_l1_gates_end_to_end.py`, the
+snapshot (`routing_as_committed`: prefilter on "95"). *Risk* low (a batch job; same session
+options). **Do now.**
+
+**Q4a. l4.** *Today* (`src/cases/sentiment_agent/l4_verify/graph.py:58-189`), shipped build
+(cards on, Jev off): 14 nodes (26 with retrieval's inside): `revive`, `primary_gate`, branch,
+`retrieval`, `pools`, `rules`, `primary_llm`, `apply_primary`, `soften_gate`, branch,
+`soften_llm`, `soften_failed`, `apply_soften`, `prune`. With Jev on 18 (30): `jev_request`,
+`jev`, `jev_failed`, `jev_verdict`. `apply_soften` reads `config.SOFTEN_LLM_RESOURCE_KEY` at run
+time (`ops.py:487`). §13.3 expected "31 → 26, `soften_failed` and `jev_failed` go": the 31 is
+not what the branch builds, and the two handlers cannot go today, because wave L's fix V(1)
+refuses an op that is both a block's successor and its handler (`graph_op.py:363-366`).
+
+*Library (L2): one op as successor and handler.* `a >> h` with `a.on_error(h)` is taken: `h`
+runs once, when `a` ends either way, the two edges counted as one arrival (as error edges into
+one handler already are, V(2)); on success `h` reads `a`'s outputs and `error` is `None`, on
+failure `a`'s outputs are `None` and `error` is set. Nothing on the dispatch path; one more case
+where the arrival count is built. The V(1) refusal goes; `tests/internal/core/test_v2_unknowns.py`
+gets the two runs (success, failure) in its place. No new name.
+
+*Target.* `jev >> jev_verdict` and `jev.on_error(jev_verdict)`; `soften_llm >> apply_soften` and
+`soften_llm.on_error(apply_soften)`. `jev_failed_fn` and `soften_failed_fn` go. The soften model
+key is a build parameter given to `apply_soften` as a literal. Both branches stay (the data
+chooses, rule 3 of 13.1 does not apply: their else arm is the merge, not an exit). Shipped 14 → 13
+(26 → 25); with Jev 18 → 16 (30 → 28). Model node names unchanged (`primary_llm`, `rules`,
+`soften_llm`, `jev`), so the replay keys hold.
+
+*Proof.* The snapshot (outputs and every model node's prompt hash), `test_replay_equivalence.py`,
+`tests/repo/test_graph_signature.py` (fixture changes only by the two handlers),
+`test_soften_failure.py`, `test_jev_shadow.py`, `test_cards_primary.py`. *Risk* low. **Do now**
+(after L2).
+
+**Q4b. ingest.** *Today* (`src/jobs/ingest/graph.py:11-24`), 3 nodes, each mixing kinds:
+`read_store` (hub config, a file hash, a store read, a classification), `seed_store` (a hidden
+keep / seed / refuse branch, a file read, a hidden embedding through
+`ResourceHub.get("embed:...").run` with prints and a clock, `seed_under_lock`), `verify` (hub,
+a tokenizer file's sha, a store read, a raise).
+
+*Library.* Everything needed is built: `BlobOp` get, `EmbeddingOp` (texts), the corpus store's
+operations (`seeded_batches`, `seed_under_lock`, `check_seeded_rows`), checks with a result (C).
+
+*Target.* `corpus` (blob get, `blob:knowledge`) → `plan` (transform: parse, sha, rows, texts) →
+`seeded` (store read) → `needs_seed` (`@check -> Verdict`: keep and dry run end with their report,
+refuse raises as today) → `embed` (`EmbeddingOp` on the retrieval embedding, a build parameter)
+→ `seed` (store write `seed_under_lock`) → `written` (store read `check_seeded_rows`) →
+`rows_match` (check). The embedder identity and `CORPUS.where` are build parameters read at load.
+3 → 8 nodes. `create_schema` is left alone. Check while building: `_seed.embed` sends slices of 16
+that the client cuts to 8, in order; `EmbeddingOp` must send the same 299 requests of 8 and not
+more at once (Triton is shared with live retrieval).
+
+*Proof.* `tests/unit/test_ingest_job.py` (37, fake postgres, the embedder replaced: now a fake
+`embed:` resource), `test_store.py`, `test_schema_matches_partner_ddl.py`. *Risk* medium: this is
+what each pod runs at start, and the live postgres path of the v2 store was never run (13.6).
+**Do after a measurement:** one run of today's v2 ingest against a scratch postgres (the live
+path), then Q5's timing; rebuild after both.
+
+**Q4c. preflight.** 3 nodes (`src/jobs/preflight/graph.py:15-20`): print the routing, check the
+hub's configs, open sockets (`ResourceHub.require_reachable`). It moves no data; it tests the
+deploy. No kind is "is this resource up"; one made for this would have one user. **Do not do**;
+its B2 findings stay in the baseline.
+
+**Q5. The duplicate embedding at cold deploy.** *Today* `seed_store` embeds before it takes the
+lock (`src/jobs/ingest/ops.py:62-67, 83-86`); `seed_under_lock` (`_store.py:171-219`) takes
+`pg_advisory_xact_lock`, checks again and writes only if still stale. So every pod that finds the
+corpus stale embeds it; one writes.
+
+*Cost.* The corpus is 2,389 variant rows today (1,048 positives, 1,341 carve-outs, counted from
+`corpus.yaml`): 299 Triton requests of 8 per pod (`embed:corpus-triton`, bge-m3,
+`embed_batch_size 8`). No money (self-hosted); N pods send N × 299 requests at once to the
+Triton that live retrieval also uses, and each pod's start waits for its own. Not measured.
+
+| Option | Cost | Note |
+|---|---|---|
+| A. keep (today) | N × 299 requests; each pod's start waits its own embedding | nothing to build |
+| B. a claim row with an expiry | one table made by `create_schema`; the losers poll `seeded_batches` | one pod embeds; a dead claimer delays the others by the expiry |
+| C. seed once, before the pods | the deploy runs `ingest --seed` once; pods start with seed off and refuse a stale corpus | no code in the pods; a deploy step more |
+| D. hold the lock while embedding | — | refused already: a transaction held across the model (`ops.py:62-67`) |
+
+**Measure first**, on a cold staging deploy: seconds of embedding per pod, pods that embed, live
+retrieval p95 during it. Proposal: A if a pod's embedding is under a minute and retrieval does
+not move; else C if the deploy can run a step, else B. **The owner chooses.**
+
+### 14.3 mr-finance
+
+**M1. The memory store on the `memory` composite.** *Today.* `MEMORY` and `TURN_STORE`
+(`src/assistant/memory.py:37-39`) on `store:main`, the library's own table
+`operonx_agents_memory` written in the project's SQL: `items` (all owners, newest first, not
+expired), `add` (same text of the same kind folded is that item, refreshed with the new expiry;
+id `uuid4().hex[:12]`; confidence 1.0 told, 0.5 inferred), `change` (owner, kind, text),
+`delete`. The memory store is also read inside six stacked reads (`ong_context`, `household`,
+`ledger_rows`, `review`, `review_import`, `words`) and written inside `keep_answer` with
+`EXCHANGES`, one transaction.
+
+*Library.* `MemoryOp` (`packages/operonx-agents/operonx_agents/memory/op.py`): verbs recall,
+keep, forget on `memory:<name> {on: store:<sqlite>}`. It does not fit:
+
+| the project needs | the composite does |
+|---|---|
+| recall all owners at once | one owner per call (`owner` required) |
+| the item back, with its id | `keep` gives `done` only |
+| change an item's owner | `keep` with a key cannot |
+| seven kinds from the ontology | four fixed kinds, others refused (`store.py` `KINDS`, `_checked`) |
+| refresh sets the new expiry; 12-hex ids (they are in the prompt) | refresh keeps the expiry; 32-hex ids |
+| one transaction with the exchange, and stacked reads with five stores | its own `SQLite` connection (`SQLiteMemoryStore`), outside the store's per-resource handle (§11.2) |
+
+Making it fit is a rework: the composite as a `Store` whose operations the library writes (so it
+stacks and shares the handle), kinds declared, owner optional, the item returned. Its gain here:
+three route nodes (`show_memory_flow`, `forget_flow`, `save_memory_flow`) drawn as `memory`
+instead of `store`, and about 50 lines of SQL. The composite exists to give an agent its memory
+tools; Ong uses none (`docs/ONG_MEMORY_PLAN.md:22`: claude-code refuses `tools=`) and puts every
+item in the prompt. **Do not do.** Found on the way, for the library's own list: the composite
+opening its own sqlite connection beside a `Store` on the same file is the lock risk §11.1 names;
+it is fixed when an agent project needs the composite.
+
+**M2. `sync_binance_flow` on `auth` + `http`.** *Today.* One node: `sync`
+(`src/connectors/ops.py:113`) calls `sync_with` (`:49-110`), which mixes five store reads, the
+project's own urllib client (`src/connectors/binance.py`, `src/prices/sources.py:60-64`), HMAC
+signing with keys from `os.environ` (`src/_shared/config.py:6-8`; `AGENTS.md:129-131` says keys
+live in `resources.yaml` and no client is built in code), a price call inside the ontology read's
+callback (`household(use=each)`), and four writes in four transactions. The calls: account
+(GET), funding (POST), Simple Earn flexible and locked (GET, paged by 100), myTrades per held
+coin × USDT/USDC/FDUSD (GET; `-1121` skipped), deposits and withdrawals (GET, one 89-day window),
+klines for a price (public, GET). No retry. `fetch.catalogue()` (reads `data/prices.json`) is
+passed to `_asset` and not used there (`:44-46`): a dead read.
+
+*Library.* `HttpOp` and `Outside(..., resource="http:...").call(...)` (`stores.py:508-539`),
+`map_`, store reads and writes, `now` from the run (A). `HttpConfig.auth` names an `auth:`
+resource, but `HttpClient._auth` only adds `Authorization: Bearer` (`providers/http/client.py`);
+`auth:` has `keycloak` and `oauth2` only; no HMAC anywhere (grep). Tests can fake a model
+(`operonx.testing.fake_model`) but not an http resource.
+
+*Design (L4).*
+
+```yaml
+auth:binance:
+  api_type: hmac
+  key: ${BINANCE_API_KEY:}
+  secret: ${BINANCE_API_SECRET:}
+  key_header: X-MBX-APIKEY        # the key sent as this header
+  timestamp_param: timestamp      # ms since the epoch, added before signing
+  params: {recvWindow: 10000}     # added before signing
+  signature_param: signature      # sha256 over the query string as sent
+http:binance:          {base_url: https://api.binance.com, auth: auth:binance}
+http:binance_market:   {base_url: https://api.binance.com}       # public klines, unsigned
+```
+
+| | |
+|---|---|
+| Kind | `auth` (a resource, not a node, as the contract says: "rarely a node") |
+| How | an `auth:` backend gives `apply(request) -> request`; keycloak and oauth2 add the bearer header (their `get_token()` stays for a model's `api_key: auth:x`), hmac builds the query string itself and appends the signature. `HttpClient` calls `apply` in place of `_auth()` |
+| Failure | an empty key or secret fails `denied` before anything is sent |
+| Picture, IR | the `http:binance` thread notes its `auth:`; no new node |
+| Lint | B3 knows `api_type: hmac` |
+| Tests | `operonx.testing.fake_http(key, answers)`: registers `http:<key>` with recorded answers by method and path, and keeps the requests sent (to assert the signing). The one new public name beside `fake_model` |
+
+*Target.* The route's missing-key 400 stays where it is decided today, before any request: a
+build parameter `has_key` (the `JobOp` is already declared only with a key,
+`app/connectors.py:24`); without it the graph is one node that raises the same `BadRequest`.
+
+| # | Block | Kind, verb |
+|---|---|---|
+| 1 | `state`: accounts, transactions, cursor and seen refs, proofs, assets | store read |
+| 2 | `plan`: the account (its 400s), coins held, `now_ms` from `now` | transform |
+| 3-6 | `spot`, `funding` (POST, `idempotent=True`: a read), `earn_flexible`, `earn_locked` | http |
+| 7 | `balances`: the four merged, stablecoins as USD; raises if an Earn total is above the 100 rows read (paging becomes a loud failure, not a loop: a graph has no loop) | transform |
+| 8 | first sync or not | branch (the data chooses; the first sync asks nothing more, as today) |
+| 9 | `trades`: `map_` over coin × quote, inside: myTrades (`ok=[200, 400]`) → `trades_of` (`-1121` is none, any other code raises) | map (http + transform) |
+| 10-11 | `deposits`, `withdrawals` | http |
+| 12 | `events`: unseen events, alike-held split, the balance match, new assets, the (coin, day) pairs that need a price | transform |
+| 13 | `prices`: `map_` over the pairs, inside: klines on `http:binance_market` → `price_of` (successor and handler, L2: a failure is no price, as today) | map (http + transform) |
+| 14 | `checked`: the ontology's rules (`household(use=...)`) and `legs.guard` | store read |
+| 15 | `kept`: assets, transactions, held, cursor | store write |
+
+1 → 15 top-level nodes (19 with the two maps' inside). One behaviour changes and is the owner's
+to accept: the four writes become one transaction (a failure no longer leaves a half sync). Two
+smaller: GETs are retried by the library's default (`Retry()` on timeout, transport, 429), and
+Earn paging beyond 100 positions fails loudly instead of reading on.
+
+*Proof.* `tests/test_binance.py` (three syncs: rows written 2, 5, 0; a deleted row does not come
+back; balances count Funding and Earn; the route; no key 400; the signing: header, `timestamp=`,
+`&signature=`, GET and POST, `-1121`) on `fake_http` with the same recorded answers; a fixed
+`now` and secret give the same signature as `binance._signed`. `tests/test_evidence.py:93-126`.
+`operonx extract`: the ledger store keeps its readers and writers, `http:binance` appears. The
+real data file is never opened. *Risk* medium: the family's ledger, written daily; the recorded
+tests are strong. **Do now**, last in mr-finance's wave, after L2 and L4.
+
+**M3. The price fetches.** *Today* `src/prices/sources.py` (six adapters: VNDirect, Vietcap, MSN
+with a key fetched and cached a day, Binance klines paged by 1000, VCB and PNJ one request per
+day), run by `fetch.run_job` (`src/prices/fetch.py:109`): per series, its sources tried in the
+order `data/prices.json` gives, the first with points wins; a per-run memo and a 0.15 s pause in
+a backfill. Called from two one-node graphs (`pull`, `backfill`).
+
+*Why not.* The fallback is per series, its order data read at run time, across APIs whose
+requests and parsing differ. The contract's `fallback=` (`V2_BLOCK_CONTRACTS.md` §1.4) is the same
+call on another resource of the category, which does not cover it; a static graph would need a
+"try these graphs in this order" block, a new library feature for one project. Daily-dated
+sources make hundreds of requests per backfill, each a node run and a trace record. The thread
+to the outside is already drawn (`@MARKETS.calls`). Gain small, risk to a working daily job
+real. **Do not do.** (No `fallback=` on `HttpOp` either: no project would use it.)
+
+### 14.4 The call bot
+
+**B1. `DenoiseClassifier` on an ONNX `decide`.** *Today* `src/call/denoise/ops.py:21` is already a
+resource-backed block of kind `decide` (`kind_default = "decide"`, `denoise:asp` resolved through
+the hub, warmup at start), run once per speech segment after `stt`. Its model code
+(`_model.py:46-116`) squeezes, standardizes, shapes by the model's input rank (ASP and an old
+gipformer), feeds the natural length, applies a sigmoid and fails open (`1.0`) on any error.
+
+With L1 it would become a pure `asp_input` (squeeze, standardize, shape) → `DecisionOp` classify on
+`decide:asp` (`activation: sigmoid`, `threshold: 0.383291`) with a fail-open handler: one node more
+per segment, or ASP's preparation as options of a library config. What a caller hears does not
+change; the only gain is one project class fewer and the category named after its kind
+(`denoise:` is not a kind's name, §1.5). On the production call path, against a bench run per
+step (13.5). **Do not do.** Revisit if the bot gains a second classifier.
+
+**B2. The audio as a stream input.** *Today* per packet (50 a second per call): `receive_audio`
+(`src/call/ops.py:74`, a transient `@trigger`, yields one `chunk`) and `detect_speech`
+(`vad_stream`, `src/call/vad/ops.py:20`), wired `audio_in["chunk"].sequential(max_pending=64)`
+(`src/call/graph.py:138-140`). `vad_stream` is invoked about 1,800 times a call and yields about
+three. Per packet the scheduler routes a yield, parks or dispatches, and the run keeps a trace
+record of each invocation. At about 30 calls a worker the loop is the limit, operonx dispatch
+about 18 % of it (`docs/CCU_CAPACITY_PLAN.md`, phase 9); going below 4 workers for 100 calls
+needs about 25 % off the loop.
+
+*Library.* Edges are `.sequential()`, `.parallel()`, `.collect()` (`core/states/ref.py:237-294`);
+nothing hands a consumer the producer's items as a live iterator.
+
+*Design (L5): an edge `.stream(max_pending=)`.* The smallest form: the door stays (it parses the
+telco's messages, ends on a hangup, logs gaps); the edge changes.
+
+```python
+detect_speech = vad_stream(chunks=audio_in["chunk"].stream(max_pending=64))
+# vad_stream: `async for chunk in chunks: ... yield {"frame": ...}`
+```
+
+| | |
+|---|---|
+| Meaning | the consumer starts once per producer context and gets an async iterator of the producer's items; it ends when the producer ends. Per item: a bounded queue put and get; no scheduler event, no dispatch, no trace record (the node's record counts the items) |
+| Bound | `max_pending` as today: the producer waits for room (`on_full="wait"` only) |
+| Refused | into a graph, a non-generator op, or with `.collect()` / `.parallel()` |
+| Failure | the consumer's failure ends its stream and cancels the producer for that context. Today one bad packet loses one packet; with a stream the block must catch per item itself (it is one hot block, §1.8) |
+| IR, picture | edge mode `stream`; drawn as a stream edge |
+| Lint | B10: a `.stream()` edge is hot; nothing may sit on it |
+
+Per packet: scheduler work 2 → 1 (the door's yield only); node count unchanged (37).
+
+*Measurement first.* (1) Profile one worker at 25 to 30 calls, VAD in process mode: the loop's
+share spent routing `audio_in`'s yields and running `detect_speech` per packet, trace records
+included. (2) If that share is 8 % or more, prototype L5 on a library branch and run the
+per-packet microbench, then the 20-call run (valid only with the client under 50 ms late, 12.5)
+and the 100-call run on 4 workers. Go on only if the loop's CPU per packet falls by 10 % or more
+and reply p95 is not worse. *Proof then.* The 412 tests, the parity replay on the four bots
+(`tests/oracles/test_parity.py`), the VAD oracle (same segments), the egress oracle. *Risk* high:
+the per-packet path of a bot serving production calls. **Do after a measurement.**
+
+**B3. The scheduler half of debt 10.1.** *Today* `_route` skips a context a check ended
+(`core/ops/graph/task_scheduler.py:1349-1357`); a parked item leaves `seq_queues` at the EOF
+advance (`:1505-1515`) and in the cancel sweep (`:1715-1745`) without that test. The strict xfail
+`tests/internal/core/ops/test_check.py:469-481` shows it. No project ends a graph with a check on
+a sequential stream (grep: the call bot has no `@check`; the trigger of 10.1 is not met).
+
+*Design (L6).* At both places, take the next parked context that is not under an ended prefix;
+those skipped are unparked (`_unpark`) and give their slot back. When no check ended the graph,
+`ended` is empty and the added test is one falsy list test per advance. The xfail becomes a test.
+
+*Measurement as gate.* This advance runs once per audio packet on the call bot's sequential edge.
+A microbench in the library: 100,000 items through a `.sequential()` edge into a no-op block,
+5 runs before and after, medians within 2 %; then the call bot's suite and the parity replay on
+the new library. *Risk* low. **Do now.** (If L5 ships, the call bot no longer uses this path per
+packet.)
+
+### 14.5 Library additions proposed (the whole list)
+
+| # | Addition | New public name | Size | For |
+|---|---|---|---|---|
+| L1 | `decide`: verb `classify`, `api_type: onnx`; the `onnx:` category removed | verb value `classify` | small-medium | Q3 |
+| L2 | one op as a block's successor and its handler | none | small | Q4a, M2 |
+| L3 | in the chain after `END`, a check that says no stops the chain quietly (not a failure, not logged as an error) | none | small | Q1 |
+| L4 | `auth:` `api_type: hmac`; `auth:` backends give `apply(request)`; `operonx.testing.fake_http` | `fake_http` | small | M2 |
+| L5 | edge `.stream(max_pending=)` | `.stream()` | medium | B2, only after its measurement |
+| L6 | parked items skip an ended graph | none | small | B3 |
+
+Each with tests in the library, the contract and cards updated (`decide`, `auth`, `http`,
+`check`), `operonx know` and `operonx blocks --json` showing the new verb.
+
+### 14.6 Order of work
+
+| Wave | Work | In parallel |
+|---|---|---|
+| L | L6 then L2 (one agent: both are scheduler code, microbench before and after each); L1; L3; L4 | three tracks: {L6, L2}, {L1}, {L3, L4} |
+| M (no build) | qc: one live run of v2 ingest on a scratch postgres, and the cold-deploy timing (Q5). Call bot: the per-packet profile (B2 step 1) | beside wave L |
+| P-qc | Q1 (after L3); Q3 (after L1); Q4a (after L2); Q2 main `report`; Q2 eval reports once the owner accepts the folder; Q4b after its measurement and the owner's Q5 choice. One commit per item, the snapshot the proof of each | beside P-mf |
+| P-mf | M2 (after L2, L4) | beside P-qc |
+| P-bot | B3's proof on the bot (suite, parity) with the new library; L5 and the bot's edge only if B2's numbers pass | after L |
+
+### 14.7 Found on the way (not in this wave)
+
+- qc-snatcher patches the library's `OpenAISDKModel.generate` to total tokens and cost
+  (`src/core/_bootstrap.py:140-160, 400-440`, its own cache multipliers). The contract has the
+  llm block record tokens and cost (§1.6); a job run's record totalling them would let the main
+  `report` drop the global. Its own plan.
+- §13.3's row "l4 31 → 26" does not match the branch (14 or 18 top-level by build parameter).
+- `CLAUDE.md` in qc-snatcher still says "operonx 1.32" (`:7`, `:11`); `src/cases/sentiment_agent/CLAUDE.md`
+  says the tests replay with the prefilter off, while the snapshot runs it on.
+- `docs/ONG_MEMORY_PLAN.md:149` (mr-finance) still names `[stores.memory]` in `operonx.toml`.
+
+### 14.8 Decided after review (2026-12-17)
+
+| Item | Decision |
+|---|---|
+| L6, L2, L1, L3 | build now, on a branch `v2-step9d-wave2` in its own worktree, in that order |
+| L4 (`hmac`, `fake_http`) | not built: its one user, M2, waits for the owner |
+| L5 (`.stream()`) | not built before the measurement of B2 |
+| Q1, Q3, Q4a, Q2 main `report` | build after the library, one commit each |
+| Q2 eval reports | waits for the owner: the folder moves to `<run>/files/report/` |
+| Q4b ingest, Q5 | wait for a scratch postgres and a cold deploy; the owner chooses in Q5 |
+| M2 Binance sync | waits for the owner: four writes become one transaction, GETs are retried, and Earn above 100 positions would fail where today it reads on. The last is a loss and must be designed away first (a `map_` over a fixed number of pages) |
+| M1, M3, Q4c, B1 | not done, for the reasons given above |
+| B3 | its proof on the bot (suite, parity replay) once L6 is on the server |
