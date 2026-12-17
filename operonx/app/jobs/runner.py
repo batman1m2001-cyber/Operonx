@@ -99,9 +99,9 @@ def _first_error(trace: Any, handle: Any = None) -> Optional[str]:
 
 
 def _as_item_error(op_name: str, error: Optional[str]) -> str:
-    text = (error or "").strip()
-    last = text.splitlines()[-1] if text else "error"
-    return f"{op_name}: {last}"
+    from operonx.core.policy import error_line
+
+    return f"{op_name}: {error_line(error or '') or 'error'}"
 
 
 def _trace_metadata(job: "Job", run_id: str, key: Optional[str]) -> dict:

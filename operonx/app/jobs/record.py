@@ -143,7 +143,8 @@ def run_cost(trace: Any) -> Dict[str, Any]:
     ``{"usage": {...}, "cost_usd": ..., "by_kind": {kind: {"usage", "cost_usd"}},
     "by_model": {model: {"usage", "cost_usd"}}}``, the sum of every traced ``usage`` of
     a row that reports ``cost_usd`` (an llm block's, a failed one's too, a decide
-    block's), and the same sum for each kind of block and for each model. ``usage`` has
+    block's, an embed block's: what its service answered, unpriced), and the same sum
+    for each kind of block and for each model. ``usage`` has
     the llm block's keys and ``requests``, the answers counted; a row whose usage does
     not say is one. A model is an llm resource's name (``flash``), each answer under the
     resource that gave it (the row's ``by_model``: a fallback's are its own), else the

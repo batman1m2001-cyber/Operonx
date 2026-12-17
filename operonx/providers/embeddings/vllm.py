@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 import uuid
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Tuple, Union
 
 import aiohttp
 from aiohttp.client_exceptions import ClientError, ClientResponseError
@@ -89,7 +89,9 @@ class VLLMEmbedding(RemoteEmbedder):
             **kwargs: ``timeout`` (seconds) overrides the resource's for this call.
 
         Returns:
-            Dict of List of embedding vectors, where each vector is a list of floats
+            ``{"embeddings": [[float, ...], ...], "usage": {...}}``: the vectors in input
+            order, and the ``prompt_tokens``/``total_tokens`` the server reported, summed,
+            with ``requests``.
         """
         # Handle single string input
         if isinstance(texts, str):
@@ -98,10 +100,12 @@ class VLLMEmbedding(RemoteEmbedder):
         if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
             raise ValueError("Input must be a string or list of strings")
         timeout = kwargs.get("timeout", self._timeout)
-        return {"embeddings": await self._batches(texts, lambda b: self._post(b, timeout))}
+        return await self._batches(texts, lambda b: self._post(b, timeout))
 
-    async def _post(self, texts: List[str], timeout: float) -> List[List[float]]:
-        """One request: the vectors of *texts*, in order."""
+    async def _post(
+        self, texts: List[str], timeout: float
+    ) -> Tuple[List[List[float]], Dict[str, Any]]:
+        """One request: the vectors of *texts*, in order, and the usage it reported."""
         try:
             payload = json.dumps({"model": self.config.model, "input": texts})
             async with aiohttp.ClientSession() as session:
@@ -118,7 +122,7 @@ class VLLMEmbedding(RemoteEmbedder):
                     except ValueError as e:  # a reply that is not embeddings: `invalid`
                         bad = ParserError("not an embeddings reply", str(result)[:500], "json", e)
                         raise ValueError(f"Invalid response format: {e}") from bad
-                    return embedding_response.embeddings()
+                    return embedding_response.embeddings(), embedding_response.usage.model_dump()
         except asyncio.TimeoutError as e:
             raise TimeoutError("Request timed out") from e
         except ClientError as e:
@@ -136,8 +140,6 @@ class VLLMEmbedding(RemoteEmbedder):
         """
         return self.config.dimensions
 
-
-from typing import Tuple
 
 import numpy as np
 

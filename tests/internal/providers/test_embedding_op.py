@@ -136,6 +136,9 @@ async def test_one_text_gives_one_embedding_beside_the_list_form():
     assert list(one.inputs) == ["texts", "text"] and list(one.outputs) == [
         "embeddings",
         "embedding",
+        "usage",
+        "cost_usd",
+        "by_model",
     ]
     with pytest.raises(ValueError, match="not both"):
         EmbeddingOp.of(resource="embed:x", text="a", texts=["b"])

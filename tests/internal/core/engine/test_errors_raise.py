@@ -193,3 +193,27 @@ async def test_errors_raise_on_a_subgraph_timeout():
         await engine.run({"x": 1})
     assert caught.value.op == f"{engine.name}.sub"
     assert isinstance(caught.value.__cause__, TimeoutError)
+
+
+def test_the_failure_line_is_the_errors_own_with_its_cause():
+    """An op error's message ends in context lines (``  text_count: 1``): the line that says
+    what failed is the exception's own, with the cause its ``Error:`` line names (round r5:
+    a job item's error read ``embed:   text_count: 1``)."""
+    from operonx.core.exceptions import EmbeddingError
+    from operonx.core.policy import error_line
+    from operonx.core.utils.tracebacks import user_traceback
+
+    try:
+        try:
+            raise ConnectionError("503 Service Unavailable")
+        except ConnectionError as cause:
+            raise EmbeddingError("Embedding backend failed", "embed:bge", 1, cause) from cause
+    except EmbeddingError as error:
+        recorded = user_traceback(error)
+        message = str(error)
+    assert error_line(recorded).endswith(
+        "EmbeddingError: [EMBEDDING] Embedding backend failed: 503 Service Unavailable"
+    )
+    assert error_line(message) == "[EMBEDDING] Embedding backend failed: 503 Service Unavailable"
+    assert error_line("ValueError: one line") == "ValueError: one line"
+    assert str(OpFailed("g.embed", recorded)).endswith("failed: " + error_line(recorded))

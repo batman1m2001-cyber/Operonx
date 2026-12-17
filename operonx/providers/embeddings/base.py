@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 
 
 class BaseEmbedder(ABC):
@@ -90,14 +90,36 @@ class RemoteEmbedder(BaseEmbedder):
         self._label = f"embed {config.model or config.api_type.value}"
 
     async def _batches(
-        self, texts: List[str], send: Callable[[List[str]], Awaitable[List[Any]]]
-    ) -> List[Any]:
-        """``send(batch)`` for each batch of *texts*, retried; the rows, in order."""
+        self,
+        texts: List[str],
+        send: Callable[[List[str]], Awaitable[Tuple[List[Any], Dict[str, Any]]]],
+    ) -> Dict[str, Any]:
+        """``send(batch)`` for each batch of *texts*, retried; it gives the batch's rows
+        and the usage its answer reported (``{}`` when it says none).
+
+        Returns ``{"embeddings": rows in order, "usage": {...}}``: the reported usage
+        summed over the answered requests, with ``requests``, how many answered (a
+        failed attempt is not one). A failure after some answers carries that
+        ``usage`` on its error (``op_outputs``), as an llm block's does."""
         from operonx.core.policy import retry_call
 
         size = self._batch or max(len(texts), 1)
         rows: List[Any] = []
+        usage: Dict[str, Any] = {"requests": 0}
         for i in range(0, len(texts), size):
             batch = texts[i : i + size]
-            rows.extend(await retry_call(lambda: send(batch), self._retry, label=self._label))
-        return rows
+            try:
+                got, said = await retry_call(lambda: send(batch), self._retry, label=self._label)
+            except Exception as exc:
+                if usage["requests"]:
+                    try:
+                        exc.op_outputs = {"usage": usage}
+                    except Exception:  # pragma: no cover - an error that takes no attribute
+                        pass
+                raise
+            rows.extend(got)
+            usage["requests"] += 1
+            for key, value in (said or {}).items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    usage[key] = usage.get(key, 0) + value
+        return {"embeddings": rows, "usage": usage}

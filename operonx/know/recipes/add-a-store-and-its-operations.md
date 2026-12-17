@@ -27,7 +27,9 @@ The project's records, read and written by named operations. The card: `operonx 
    A view that needs several reads and logic is a graph of reads and transforms.
 7. [easy] In a graph, call it with keywords: `rows = transactions(until=day)`. Its output
    is `rows["value"]`.
-8. [easy] Test the operation once, outside a graph: `transactions(until="2026-01-01")`.
+8. [easy] Outside a graph (a test, a check in the entry file) it is a plain call that
+   returns the function's own value, with no `["value"]`: `transactions(until="2026-01-01")`
+   is the list. `bootstrap()` (and the store's `hub.register`) first.
 9. [easy] Vectors in the project's own sqlite file (a few thousand rows, exact scores):
    keep each as JSON text in a column, read the rows with an operation and rank them in a
    `transform`. `search` is for a `vector:` index (faiss, pgvector, qdrant).

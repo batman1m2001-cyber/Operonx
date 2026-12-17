@@ -43,6 +43,8 @@ def vectors(texts):
   `operonx know resource embed:vllm` lists every field.
 - A block's `retry=` does not retry an error the resource already retried.
 - `text=` gives one `embedding`.
+- `emb["usage"]`: the service's `prompt_tokens`, `requests`; a job sums it in
+  `by_kind["embed"]`.
 
 <!-- neighbours: search, rerank -->
-<!-- also: EmbeddingOp, EmbeddingConfig, embedding, embeddings, vectors -->
+<!-- also: EmbeddingOp, EmbeddingConfig, embedding, embeddings, vectors, embedding usage -->
