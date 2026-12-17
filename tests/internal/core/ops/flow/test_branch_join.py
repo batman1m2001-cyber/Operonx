@@ -277,3 +277,45 @@ def test_a_branch_with_no_join_is_built_as_before():
     g.build()
     assert set(g._ops) == {"d", "t", "routed", "s"}
     assert g._ops["routed"].default == "t"
+
+
+@op
+def risky(x: int):
+    RAN.append("risky")
+    if x > 100:
+        raise ValueError("too big")
+    return {"y": x + 1}
+
+
+@op
+def told(failed: dict):
+    RAN.append("told")
+    return {"why": failed["type"]}
+
+
+@op
+def finish(y: int = None, why: str = None):
+    RAN.append("finish")
+    return {"y": (y, why)}
+
+
+@graph
+def handled_arm(x: int):
+    r = risky(x=x)
+    routed = if_(PARENT["x"] > 10, r).build()
+    h = told()
+    r.on_error(h)
+    f = finish(y=routed.join("y", default=None), why=h["why"])
+    f["y"] >> PARENT["y"]
+    START >> routed >> f >> END
+    h >> f
+
+
+async def test_an_arm_whose_handler_leads_past_the_join_ends_at_its_own_op():
+    """The block after the join also gives ``y``; the handler's edge reaches it,
+    yet it is no giver of the arm (it runs after the join)."""
+    assert (await _run(handled_arm, x=20))["y"] == (21, None)
+    assert RAN == ["risky", "finish"]
+    assert (await _run(handled_arm, x=3))["y"] == (None, None)
+    out = await ExecOp(handled_arm, params={"x": None}).invoke({"x": 500})
+    assert out["y"] == (None, "internal")

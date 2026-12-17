@@ -376,7 +376,10 @@ def wire_joins(graph) -> None:
     for join in joins:
         branch = join.of
         arms = [t for t in dict.fromkeys(branch.candidates) if t != join.name]
-        regions = {t: reach(t, join.name) for t in arms}
+        # An arm ends where the join's readers start: an op after the join
+        # (reached from an arm only by an on_error handler's edge) is no giver.
+        after = reach(join.name, "") - {join.name}
+        regions = {t: reach(t, join.name) - after for t in arms}
         for t in arms:
             if t not in graph._ops:
                 raise ValueError(f"{branch.name}.join(...): arm {t!r} is not an op of the graph")
