@@ -1848,7 +1848,7 @@ def _specs_with_variants(manifest: Manifest) -> List[Tuple[GraphSpec, List[Tuple
     A parameter some variant binds is a build parameter: the unbound build
     gives it the graph function's default when it has one (a Python ``if``
     on it takes that branch); one without a default stays a runtime input."""
-    if not manifest.app:
+    if not manifest.app and not manifest.program:
         return [(g, []) for g in manifest.graphs]
     from operonx.app import Application
 

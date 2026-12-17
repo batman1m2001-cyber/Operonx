@@ -411,6 +411,10 @@ class GraphOp(BaseOp):
         self._setup_endpoints()
 
         result = self.validate()
+        if result.has_errors:
+            from operonx.core.ops.graph.validation import locate
+
+            locate(result, self)  # file:line of each error, where the @graph wires it
         result.raise_if_errors()
 
         self._auto_soften_edges()

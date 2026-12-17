@@ -217,11 +217,63 @@ def named_yes(text: str):
     START >> c >> END
 
 
-async def test_a_yes_result_with_keys_it_does_not_name_says_how_to_name_them():
-    out = await _run(unnamed_yes, text="x")
+async def test_a_yes_result_built_at_run_time_is_refused_when_the_graph_builds():
+    """Round r4: refused at build time, at the Verdict's line, with the form that works."""
+    from operonx.core.ops.graph.validation import GraphValidationError
+
+    with pytest.raises(GraphValidationError) as caught:
+        ExecOp(unnamed_yes, params={"text": None})
+    issue = caught.value.result.errors[0]
+    assert issue.category == "Check result"
+    assert issue.file == __file__
+    line = built_at_run_time.__wrapped__.__code__.co_firstlineno + 4
+    assert issue.line == line, (issue.line, line)
+    assert f"{__file__}:{line}: check 'built_at_run_time' says yes with result=state" in str(
+        caught.value
+    )
+    assert "Verdict(True, result={'state': state}) and read c['state']" in issue.message
+    assert (await _run(named_yes, text="x"))["state"] == {"exit": "go", "text": "x"}
+
+
+@check
+def computed_yes(text: str) -> Verdict:
+    """A yes decided at run time with a dict built at run time: the run says so."""
+    state = {"exit": "go", "text": text}
+    return Verdict(len(text) > 0, result=state)
+
+
+@graph
+def computed_unnamed_yes(text: str):
+    c = computed_yes(text=text)
+    h = why()
+    c.on_error(h)
+    h["why"] >> PARENT["why"]
+    START >> c >> END
+
+
+async def test_a_computed_yes_with_keys_it_does_not_name_fails_the_run_saying_how():
+    out = await _run(computed_unnamed_yes, text="x")
     assert "said yes with a result holding 'exit'" in out["why"]
     assert "Verdict(True, result={'state': value})" in out["why"]
-    assert (await _run(named_yes, text="x"))["state"] == {"exit": "go", "text": "x"}
+
+
+@check
+def spread_yes(text: str) -> Verdict:
+    """A ** spread names no key either."""
+    state = {"text": text}
+    return Verdict(True, result={**state})
+
+
+def test_a_spread_yes_result_is_refused_too():
+    from operonx.core.ops.graph.validation import GraphValidationError
+
+    @graph
+    def spread(text: str):
+        c = spread_yes(text=text)
+        START >> c >> END
+
+    with pytest.raises(GraphValidationError, match=r"says yes with result=\{\*\*state\}"):
+        ExecOp(spread, params={"text": None})
 
 
 async def test_a_check_not_declared_verdict_cannot_end_its_graph():

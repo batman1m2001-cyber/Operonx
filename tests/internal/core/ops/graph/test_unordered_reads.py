@@ -259,3 +259,119 @@ async def test_a_handlers_value_is_read_through_an_edge_not_a_cell():
     assert "PARENT.declare" not in text
     out = await ExecOp(handler_read_ordered, params={"x": None}).run({"x": 1})
     assert out["row"] == [None, "RuntimeError: down"]
+
+
+# -- a cell only a handler writes, read where the handled block's failure never reaches --
+
+
+@op
+def need(x: int) -> dict:
+    return {"yes": x > 0}
+
+
+@op
+def soften(x: int) -> dict:
+    if x == 2:
+        raise RuntimeError("model down")
+    return {"text": f"soft {x}"}
+
+
+@op
+def finish(text: str = None, err: str = None) -> dict:
+    return {"row": [text, err]}
+
+
+@graph
+def handler_cell(x):
+    """Round r4, milestone 3: the handler's value through a declared cell."""
+    n = need(x=x)
+    s = soften(x=x)
+    PARENT.declare(err=None)
+    h = noted()
+    s.on_error(h)
+    h["err"] >> PARENT["err"]
+    route = if_(n["yes"] == True, s).build()  # noqa: E712
+    fin = finish(text=route.join("text", default=None), err=PARENT["err"])
+    START >> n >> route >> fin >> END
+
+
+@graph
+def handler_edge(x):
+    """The form the message names: the handler's edge into the reader."""
+    n = need(x=x)
+    s = soften(x=x)
+    h = noted()
+    s.on_error(h)
+    route = if_(n["yes"] == True, s).build()  # noqa: E712
+    fin = finish(text=route.join("text", default=None), err=h["err"])
+    START >> n >> route >> fin >> END
+    h >> fin
+
+
+async def test_a_cell_only_a_handler_writes_read_after_the_handled_block_is_refused():
+    """``fin`` comes after ``s``: when ``s`` fails it does not run, when ``s`` succeeds
+    ``h`` does not; refused at ``fin``'s line, naming the edge."""
+    with pytest.raises(GraphValidationError) as caught:
+        ExecOp(handler_cell, params={"x": None})
+    issue = caught.value.result.errors[0]
+    assert issue.category == "Handler value never read"
+    assert issue.op_name == "fin"
+    assert issue.file == __file__
+    import inspect
+
+    lines, first = inspect.getsourcelines(handler_cell.__wrapped__)
+    assert lines[issue.line - first].strip().startswith("fin = finish("), issue.line
+    assert "only 'h' writes" in issue.message
+    assert "Draw h >> fin, read h['err'] in 'fin'" in issue.message
+    engine = ExecOp(handler_edge, params={"x": None})
+    assert (await engine.run({"x": 2}))["row"] == [None, "RuntimeError: model down"]
+    assert (await engine.run({"x": 1}))["row"] == ["soft 1", None]
+    assert (await engine.run({"x": 0}))["row"] == [None, None]
+
+
+@op
+def also_writes(x: int) -> dict:
+    return {"err": None}
+
+
+@graph
+def handler_cell_shared(x):
+    """Another op writes the cell too: a reader may see its value, not reported."""
+    s = soften(x=x)
+    PARENT.declare(err=None, allow_race=True)
+    h = noted()
+    s.on_error(h)
+    h["err"] >> PARENT["err"]
+    o = also_writes(x=x)
+    o["err"] >> PARENT["err"]
+    fin = finish(text=s["text"], err=PARENT["err"])
+    START >> o >> s >> fin >> END
+
+
+@graph
+def handler_cell_after_handler(x):
+    """The reader comes after the handler too: it runs when ``s`` failed."""
+    s = soften(x=x)
+    PARENT.declare(err=None)
+    h = noted()
+    s.on_error(h)
+    h["err"] >> PARENT["err"]
+    fin = finish(text=s["text"], err=PARENT["err"])
+    START >> s >> fin >> END
+    h >> fin
+
+
+@graph
+def handler_cell_out(x):
+    """The handler's cell is only the graph's output: nothing reads it inside."""
+    s = soften(x=x)
+    PARENT.declare(err=None)
+    h = noted()
+    s.on_error(h)
+    h["err"] >> PARENT["err"]
+    START >> s >> END
+
+
+def test_a_handler_cell_another_writes_or_a_reader_after_the_handler_reads_builds():
+    for g in (handler_cell_shared, handler_cell_after_handler, handler_cell_out):
+        ExecOp(g, params={"x": None})

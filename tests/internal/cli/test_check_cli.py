@@ -214,8 +214,144 @@ def test_a_command_line_program_is_checked_without_an_app(tmp_path):
     got = _check(root, "--no-tests")
     assert got.returncode == 0, got.stdout + got.stderr
     assert "ok    lint" in got.stdout
-    assert "--    build                  no app in operonx.toml" in got.stdout
+    assert "ok    build                  the program defines no graph" in got.stdout
     assert "--    routes" in got.stdout
+
+
+PROGRAM_FLOW = '''"""The program's graph: two wiring mistakes of round r4."""
+from operonx import END, PARENT, START, Verdict, check, graph, op
+from operonx.core.ops import if_
+
+
+@op
+def prepare(text: str) -> dict:
+    return {"state": {"text": text}, "long": len(text) > 3}
+
+
+@check
+def gate(state: dict) -> Verdict:
+    """Too short ends the call."""
+    if not state["text"]:
+        return Verdict(False, "empty", result={"exit": "empty"})
+    new = {**state, "gated": True}
+    return Verdict(True, result=new)
+
+
+@op
+def soften(text: str) -> dict:
+    return {"soft": text.lower()}
+
+
+@op
+def soften_failed(failed: dict = None) -> dict:
+    return {"err": failed["message"]}
+
+
+@op
+def finish(soft: str = None, err: str = None) -> dict:
+    return {"result": {"soft": soft, "err": err}}
+
+
+@graph
+def score(text):
+    prep = prepare(text=text)
+    ok = gate(state=prep["state"])
+    s = soften(text=text)
+    PARENT.declare(soften_err=None)
+    sfail = soften_failed()
+    s.on_error(sfail)
+    sfail["err"] >> PARENT["soften_err"]
+    route = if_(prep["long"] == True, s).build()  # noqa: E712
+    fin = finish(soft=route.join("soft", default=None), err=PARENT["soften_err"])
+    START >> prep >> ok >> route >> fin >> END
+'''
+
+PROGRAM_MAIN = """import sys
+from pathlib import Path
+
+from operonx import END, START, graph, op
+
+from src.flow import score  # noqa: F401
+
+
+@op
+def shout(text: str) -> dict:
+    return {"loud": text.upper()}
+
+
+@graph
+def loud(text):
+    s = shout(text=text)
+    START >> s >> END
+
+
+def main():
+    Path("ran.txt").write_text("main ran")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+"""
+
+
+def _program(tmp_path: Path, flow: str) -> Path:
+    root = tmp_path / "qc"
+    (root / "src").mkdir(parents=True)
+    (root / "operonx.toml").write_text('[project]\nname = "qc"\n')
+    (root / "qc.py").write_text(PROGRAM_MAIN)
+    (root / "src" / "flow.py").write_text(flow)
+    return root
+
+
+def _line(text: str, start: str) -> int:
+    return next(i for i, x in enumerate(text.splitlines(), 1) if x.strip().startswith(start))
+
+
+def test_a_command_line_programs_graphs_are_built_and_its_wiring_errors_named(tmp_path):
+    """Round r4, milestone 3: a 40-block graph's wiring mistakes showed only when the batch
+    ran, because check built no graph of a command-line program. Its graphs are those its
+    entry file and src/ define (the entry's __main__ never runs), and each wiring error is
+    one line, path:line and the fix: a yes result built at run time, and a cell only an
+    on_error handler writes read after the handled block."""
+    root = _program(tmp_path, PROGRAM_FLOW)
+    got = _check(root, "--no-tests")
+    out = got.stdout
+    assert got.returncode == 1, out + got.stderr
+    assert "FAIL  build                  1 of 2 graph(s) build; fix:" in out, out
+    gate_at = _line(PROGRAM_FLOW, "return Verdict(True, result=new)")
+    fin_at = _line(PROGRAM_FLOW, "fin = finish(")
+    assert f"src/flow.py:{gate_at}: graph score: check 'gate' says yes with result=new" in out, out
+    assert "Write Verdict(True, result={'new': new}) and read ok['new']" in out
+    assert f"src/flow.py:{fin_at}: graph score: op 'fin' reads PARENT['soften_err'], " in out
+    assert "Draw sfail >> fin, read sfail['err'] in 'fin'" in out
+    assert "--    routes                 no service: a command-line program" in out
+    assert not (root / "ran.txt").exists()  # imported, never run
+    assert "Traceback" not in out + got.stderr
+
+    fixed = (
+        PROGRAM_FLOW.replace("return Verdict(True, result=new)", "return Verdict(True)")
+        .replace("    PARENT.declare(soften_err=None)\n", "")
+        .replace('    sfail["err"] >> PARENT["soften_err"]\n', "")
+        .replace('err=PARENT["soften_err"])', 'err=sfail["err"])')
+        .replace(
+            "START >> prep >> ok >> route >> fin >> END",
+            "START >> prep >> ok >> route >> fin >> END\n    sfail >> fin",
+        )
+    )
+    (root / "src" / "flow.py").write_text(fixed)
+    got = _check(root, "--no-tests")
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "ok    build                  2 graph(s) build offline" in got.stdout
+    assert not (root / "ran.txt").exists()
+    lint = subprocess.run(
+        [sys.executable, "-m", "operonx.cli.main", "lint", "--build", "."],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert "2/2 graph(s) build offline" in lint.stdout, lint.stdout + lint.stderr
 
 
 def test_a_stale_guide_is_one_line_and_check_writes_nothing(tmp_path):

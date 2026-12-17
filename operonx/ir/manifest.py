@@ -268,6 +268,9 @@ class Manifest:
     #: `[project] app = "module:APP"`: the application is declared in
     #: Python; graphs and services come from that object, not this file.
     app: str | None = None
+    #: A command-line program (no `app`, an entry file at the root): its graphs are
+    #: what its code defines (`operonx.app.program`), found by importing it.
+    program: bool = False
 
     @classmethod
     def load(cls, root: str | Path) -> "Manifest":
@@ -297,11 +300,15 @@ class Manifest:
         if not core.project.get("name"):
             raise ManifestError(f"{path}: [project] name is required")
         app_ref = core.app_entry
-        if not core.graphs and not core.serves and not app_ref:
+        from operonx.app.program import is_program
+
+        program = is_program(core)
+        if not core.graphs and not core.serves and not app_ref and not program:
             # a manifest nothing can be loaded from is still worth refusing
             raise ManifestError(
-                f"{path}: nothing to load — [project] app (the Application, its services) "
-                f"or a [[graph]]"
+                f"{path}: nothing to load — [project] app (the Application, its services), "
+                f"a [[graph]], or a command-line program's entry file (a root .py ending in "
+                f'`if __name__ == "__main__":`)'
             )
         src = tuple(core.src)
         graphs = []
@@ -349,6 +356,7 @@ class Manifest:
             serves=tuple(serves),
             src=src,
             app=str(app_ref) if app_ref else None,
+            program=program,
         )
 
     def graph(self, name: str) -> GraphSpec:

@@ -33,9 +33,18 @@ class ValidationIssue:
     target_name: Optional[str] = None
     available_nodes: List[str] = field(default_factory=list)
     suggestions: List[str] = field(default_factory=list)
+    #: Where to fix it: the file and line of the op's assignment in its ``@graph``, or of
+    #: the code the message names (a check's ``Verdict``). Filled by ``GraphOp.build``.
+    file: Optional[str] = None
+    line: Optional[int] = None
+
+    @property
+    def where(self) -> str:
+        """``file:line: `` when known, else ``""``: the prefix of a printed issue."""
+        return f"{self.file}:{self.line}: " if self.file and self.line else ""
 
     def __str__(self) -> str:
-        lines = [f"[{self.level.value.upper()}] {self.category}: {self.message}"]
+        lines = [f"[{self.level.value.upper()}] {self.category}: {self.where}{self.message}"]
 
         if self.op_name:
             location = f"  Location: {self.op_name}"
@@ -114,7 +123,7 @@ class GraphValidationError(Exception):
 
     def __init__(self, result: ValidationResult):
         self.result = result
-        details = "\n".join(f"- {issue.message}" for issue in result.errors)
+        details = "\n".join(f"- {issue.where}{issue.message}" for issue in result.errors)
         super().__init__(
             f"Graph '{result.graph_name}' validation failed with "
             f"{len(result.errors)} error(s):\n{details}"
@@ -172,9 +181,11 @@ def validate_graph(
     result.issues.extend(_validate_reachability(wired, nexts, prevs, entries, exits))
     result.issues.extend(_validate_refs(ops, name, ancestor_names, descendant_names, sibling_names))
     result.issues.extend(_validate_output_keys(ops))
+    result.issues.extend(_validate_check_results(ops))
     if graph is not None:
         result.issues.extend(_validate_concurrent_writers(graph, ops, nexts, arm_sig))
         result.issues.extend(_validate_ordered_reads(graph, ops, prevs))
+        result.issues.extend(_validate_handler_reads(graph, ops, edges, prevs, nexts, entries))
 
     for issue in result.warnings:
         LOGGER.warning("Graph '%s': %s", name, issue.message)
@@ -718,3 +729,233 @@ def _validate_ordered_reads(
                 if issue is not None:
                     issues.append(issue)
     return issues
+
+
+def _validate_check_results(ops: Dict[str, "BaseOp"]) -> List[ValidationIssue]:
+    """A check says yes with a result built at run time: ``Verdict(True, result=state)``.
+
+    A yes result's keys are the check's outputs, and outputs are named when the graph is
+    built: from a dict literal written in the ``Verdict`` call (``check._yes_results``).
+    A variable, a call or a ``**`` spread names none, so every key it holds fails the
+    run when the check says yes. Refused here, at the ``Verdict``'s line.
+    """
+    issues: List[ValidationIssue] = []
+    seen: Set[tuple] = set()
+    for name, child in ops.items():
+        if getattr(child, "kind", None) != "check":
+            continue
+        fn = getattr(child, "code_fn", None)
+        for file, line, text in getattr(fn, "_check_yes_built", None) or ():
+            if (file, line) in seen:
+                continue
+            seen.add((file, line))
+            key = text if text.isidentifier() else "value"
+            declare = "" if _declared_verdict(fn) else f", and declare {fn.__name__} `-> Verdict`"
+            issues.append(
+                ValidationIssue(
+                    level=ValidationLevel.ERROR,
+                    category="Check result",
+                    message=(
+                        f"check '{fn.__name__}' says yes with result={text}, a dict built at "
+                        f"run time: a yes result's keys are the check's outputs, named when "
+                        f"the graph is built from a dict written in the Verdict call, so "
+                        f"every key it holds would fail the run. Write "
+                        f"Verdict(True, result={{'{key}': {text}}}) and read "
+                        f"{name}['{key}']{declare}; or return Verdict(True) and build the "
+                        f"value in a transform after the check."
+                    ),
+                    op_name=name,
+                    file=file,
+                    line=line,
+                )
+            )
+    return issues
+
+
+def _declared_verdict(fn: Callable) -> bool:
+    from operonx.core.ops.transform.check import _ends_graph
+
+    try:
+        return _ends_graph(fn)
+    except Exception:  # noqa: BLE001 — only the message's wording depends on it
+        return True
+
+
+def _validate_handler_reads(
+    graph: "BaseOp",
+    ops: Dict[str, "BaseOp"],
+    edges: dict,
+    prevs: dict,
+    nexts: dict,
+    entries: list,
+) -> List[ValidationIssue]:
+    """An op reads a declared cell that only an ``on_error`` handler writes, and the op
+    cannot run when the handled block fails.
+
+    ``soften.on_error(h)``, ``h["err"] >> PARENT["err"]``, ``fin(err=PARENT["err"])``
+    with ``fin`` after ``soften``: ``h`` runs only when ``soften`` fails, and then what
+    comes after ``soften`` does not run, so ``fin`` never runs with ``h``'s value; when
+    ``soften`` succeeds ``h`` does not run. ``fin`` always reads the declared default, and
+    a failure of ``soften`` ends the run with no result (round r4, milestone 3).
+
+    Decided from the edges, soundly: ``fin`` is reported only when no path from the
+    graph's entries reaches it once the failed block's normal edges are taken away
+    (its error edges stay: an op after the handler does run), and, for each branch every
+    path to the failed block passes through, the arms that do not lead to it (the
+    branch took the arm the failed block is on). A cell another op writes too, or an op
+    reached from the handler, is not reported.
+    """
+    shared = getattr(graph, "_shared_vars", None) or {}
+    if not shared or not edges:
+        return []
+    # a handler only: every edge into it is an error edge
+    failing: Dict[str, List[str]] = defaultdict(list)
+    for (src, dst), edge in edges.items():
+        if edge.type == "error":
+            failing[dst].append(src)
+    handlers = {
+        h: srcs
+        for h, srcs in failing.items()
+        if all(getattr(edges.get((p, h)), "type", None) == "error" for p in prevs.get(h, []))
+    }
+    if not handlers:
+        return []
+
+    writers: Dict[str, Dict[str, str]] = defaultdict(dict)
+    for name, child in ops.items():
+        for var, _label in _writes_into(graph, child, set(shared)):
+            writers[var].setdefault(name, var)
+    finals = set(getattr(graph, "_finals", None) or ())
+    roots = [n for n in ops if n in entries or not prevs.get(n)]
+    full_reach: Dict[str, Set[str]] = {}
+
+    def reach_of(name: str) -> Set[str]:
+        if name not in full_reach:
+            full_reach[name] = reachable([name], nexts)
+        return full_reach[name]
+
+    def without(adj: Dict[str, List[str]], cut: Set[tuple]) -> Dict[str, List[str]]:
+        return {s: [d for d in ds if (s, d) not in cut] for s, ds in adj.items()}
+
+    dead_cache: Dict[str, Set[str]] = {}
+
+    def dead_if_fails(s: str) -> Set[str]:
+        """The ops that cannot run when *s* fails."""
+        if s in dead_cache:
+            return dead_cache[s]
+        cut = {
+            (s, d)
+            for d in nexts.get(s, [])
+            if getattr(edges.get((s, d)), "type", None) != "error"
+            and not getattr(edges.get((s, d)), "also_error", False)
+        }
+        for b, op in ops.items():
+            if getattr(op, "type", None) != "branch" or b == s:
+                continue
+            # every path to s passes through b: b took an arm s is on
+            if s in reachable(
+                [r for r in roots if r != b], without(nexts, {(b, d) for d in nexts.get(b, [])})
+            ):
+                continue
+            arms = [d for d in nexts.get(b, []) if d == s or s in reach_of(d)]
+            if arms:
+                cut |= {(b, d) for d in nexts.get(b, []) if d not in arms}
+        alive = reachable(roots, without(nexts, cut)) if roots else set()
+        dead_cache[s] = set(ops) - alive
+        return dead_cache[s]
+
+    issues: List[ValidationIssue] = []
+    for h, srcs in handlers.items():
+        h_op = ops.get(h)
+        for var, wrote in writers.items():
+            if set(wrote) != {h}:
+                continue
+            out = next(
+                (
+                    o
+                    for o, p in (getattr(h_op, "outputs", None) or {}).items()
+                    if isinstance(getattr(p, "value", None), Ref)
+                    and p.value.raw_source is graph
+                    and p.value.var == var
+                ),
+                var,
+            )
+            for reader, child in ops.items():
+                if reader == h or reader in finals or not _reads_cell(child, graph, var):
+                    continue
+                if not all(reader in dead_if_fails(s) for s in srcs):
+                    continue
+                s = srcs[0]
+                issues.append(
+                    ValidationIssue(
+                        level=ValidationLevel.ERROR,
+                        category="Handler value never read",
+                        message=(
+                            f"op '{reader}' reads PARENT['{var}'], which only '{h}' writes, "
+                            f"and '{h}' runs only when '{s}' fails (its on_error handler). "
+                            f"When '{s}' fails, what comes after it does not run, '{reader}' "
+                            f"included; when it succeeds, '{h}' does not run. So '{reader}' "
+                            f"always reads the declared default, and a failure of '{s}' ends "
+                            f"the run with no result. Draw {h} >> {reader}, read "
+                            f"{h}['{out}'] in '{reader}' with a default (None) for it and for "
+                            f"each value it reads from '{s}''s side, so '{reader}' runs after "
+                            f"whichever of them ran; drop the cell."
+                        ),
+                        op_name=reader,
+                        target_name=h,
+                    )
+                )
+    return issues
+
+
+def _reads_cell(child: "BaseOp", graph: "BaseOp", var: str) -> bool:
+    """Does *child* read the declared cell *var* of *graph* (``PARENT[var]``)?"""
+    for param in (child.inputs or {}).values():
+        value = getattr(param, "value", None)
+        if isinstance(value, Ref):
+            for ref in value.get_all_refs():
+                if ref.raw_source is graph and ref.var == var:
+                    return True
+    return False
+
+
+def locate(result: ValidationResult, graph: "BaseOp") -> None:
+    """Give each issue of *result* without a place the file and line where its op is
+    assigned in *graph*'s ``@graph`` function (a hidden join or exit: its op's line)."""
+    fn = getattr(graph, "_built_by", None)
+    if fn is None:
+        return
+    lines = _assignment_lines(fn)
+    if not lines:
+        return
+    file = getattr(getattr(fn, "__code__", None), "co_filename", None)
+    for issue in result.issues:
+        if issue.file or not issue.op_name:
+            continue
+        name = issue.op_name.split("__", 1)[0] or issue.op_name
+        line = lines.get(issue.op_name) or lines.get(name)
+        if line:
+            issue.file, issue.line = file, line
+
+
+def _assignment_lines(fn: Callable) -> Dict[str, int]:
+    """``{variable: line}`` of each ``name = ...`` in *fn*'s body, the first one each."""
+    import ast
+    import inspect
+    import textwrap
+
+    try:
+        source, first = inspect.getsourcelines(fn)
+        tree = ast.parse(textwrap.dedent("".join(source)))
+    except (OSError, TypeError, SyntaxError):
+        return {}
+    out: Dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                if isinstance(t, ast.Name):
+                    line = first + node.lineno - 1
+                    if t.id not in out or line < out[t.id]:
+                        out[t.id] = line
+    return out

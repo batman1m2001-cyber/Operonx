@@ -76,18 +76,33 @@ def _result_keys(fn: Callable) -> list:
     a ``Verdict`` that may say yes carries as its ``result`` (``Verdict(True, result={"key":
     ...})``), in their order. A ``Verdict(False, ..., result=...)`` ends the graph and names
     none; a result built at run time names none."""
+    return _yes_results(fn)[0]
+
+
+def _yes_results(fn: Callable) -> tuple:
+    """``(keys, built)`` of a check declared ``-> Verdict``: ``keys`` as
+    :func:`_result_keys` gives them; ``built``, one ``(file, line, text)`` for each
+    ``Verdict(True, result=...)`` whose result is not a dict literal of named keys (a
+    variable, a call, a ``**`` spread). Its keys are known only at run time, so they can
+    be no output of the check: the graph refuses to build (``validation``,
+    "Check result")."""
     import ast
     import textwrap
 
     from operonx.core.ops.transform.func_op import _NESTED_SCOPES, _source_of
 
     try:
-        tree = ast.parse(textwrap.dedent(_source_of(fn)))
+        source = textwrap.dedent(_source_of(fn))
+        tree = ast.parse(source)
     except (OSError, TypeError, SyntaxError):
-        return []
+        return [], []
     if not tree.body or not isinstance(tree.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return []
+        return [], []
+    code = getattr(fn, "__code__", None)
+    first = code.co_firstlineno if code is not None else 1
+    file = code.co_filename if code is not None else "?"
     keys: list = []
+    built: list = []
     pending = list(tree.body[0].body)
     while pending:
         node = pending.pop(0)
@@ -109,7 +124,20 @@ def _result_keys(fn: Callable) -> list:
                 if isinstance(key, ast.Constant) and isinstance(key.value, str):
                     if key.value not in keys:
                         keys.append(key.value)
-    return keys
+        sure_yes = isinstance(said, ast.Constant) and said.value is True
+        if sure_yes and result is not None and not _named_dict(result):
+            text = ast.get_source_segment(source, result) or "..."
+            built.append((file, first + node.lineno - 1, text))
+    return keys, built
+
+
+def _named_dict(node: Any) -> bool:
+    """A dict literal whose every key is a string written there (no ``**`` spread)."""
+    import ast
+
+    return isinstance(node, ast.Dict) and all(
+        isinstance(k, ast.Constant) and isinstance(k.value, str) for k in node.keys
+    )
 
 
 def _answer(node: BaseOp, got: Any, ends: bool) -> dict:
@@ -194,7 +222,10 @@ def check(fn: Optional[Callable] = None, **options: Any) -> Any:
     if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
         raise TypeError(f"@check {fn.__name__}: a check answers once; it cannot be a generator")
     ends = _ends_graph(fn)
-    named = _result_keys(fn) if ends else []
+    named, built = _yes_results(fn)
+    named = named if ends else []
+    # read by the graph's validation ("Check result"): it refuses to build such a graph
+    fn._check_yes_built = tuple(built)
     clash = [k for k in named if k in _ANSWER + _ENDING]
     if clash:
         raise TypeError(

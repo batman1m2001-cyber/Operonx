@@ -39,6 +39,7 @@ from .declare import (
 )
 from .manifest import Manifest, ManifestError, ServeSpec
 from .origin import stamp_process
+from .program import program_refs, resources_of
 from .tracing import check_sinks, resettle
 
 __all__ = ["Application", "GraphRef"]
@@ -139,7 +140,7 @@ class Application:
             path = str((self.root / src).resolve())
             if path not in sys.path:
                 sys.path.insert(0, path)
-        overlay = self.manifest.resources_overlay
+        overlay = resources_of(self.manifest)
         if overlay and (self.root / overlay).exists():
             import operonx
 
@@ -160,8 +161,11 @@ class Application:
     @property
     def graphs(self) -> List[GraphRef]:
         """Every graph the application names, once each, with who uses it
-        (:func:`graph_refs`: the manifest's, then what the jobs run)."""
-        return [GraphRef(*ref) for ref in graph_refs(self.manifest, self._jobs.values())]
+        (:func:`graph_refs`: the manifest's, then what the jobs run). A command-line
+        program's are what its code defines (:func:`operonx.app.program.program_refs`):
+        its modules are imported, its entry files' ``__main__`` never run."""
+        refs = graph_refs(self.manifest, self._jobs.values())
+        return [GraphRef(*ref) for ref in program_refs(self, refs)]
 
     @property
     def jobs(self) -> List[Any]:

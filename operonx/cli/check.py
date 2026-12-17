@@ -23,8 +23,12 @@ in this process and binds no port, so run it in the project's environment
   values.
 
 A project whose ``operonx.toml`` names no ``app`` (a command-line program: ``[project]``
-and its ``name``, nothing more) has no graph to build and no route to reach: those two
-lines say so, and lint and the tests are its check.
+and its ``name``, nothing more) has no route to reach. Its graphs are what its code
+defines (:mod:`operonx.app.program`): its entry file is imported under its own name, so
+its ``__main__`` block never runs, and so is every module under ``src/``; every
+module-level ``@graph`` and job graph is built as an application's is. A wiring error is
+one line each, ``path:line: graph <name>: what is wrong and the fix``, so run it after
+every wiring change rather than finding them when the batch runs.
 
 When ``.operonx/guide/`` is stale (an operonx package was added, removed or
 upgraded), one more line says so and names ``operonx guide``; check itself
@@ -34,6 +38,7 @@ never writes it.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
 import subprocess
@@ -65,14 +70,17 @@ def _hint(leaf: Any) -> str:
 
 @dataclass
 class Line:
-    """One printed check: ``ok``, ``FAIL`` or ``--`` (skipped)."""
+    """One printed check: ``ok``, ``FAIL`` or ``--`` (skipped), and the lines under it
+    (``more``: a build's wiring errors, one each)."""
 
     state: str
     what: str
     detail: str = ""
+    more: Tuple[str, ...] = ()
 
     def __str__(self) -> str:
-        return f"  {self.state:5} {self.what:22} {self.detail}".rstrip()
+        head = f"  {self.state:5} {self.what:22} {self.detail}".rstrip()
+        return "\n".join([head, *(f"        {x}" for x in self.more)])
 
 
 def _first(text: str) -> str:
@@ -140,16 +148,34 @@ def _tests(root: Path) -> Line:
 # -- build ------------------------------------------------------------------
 
 
-def _build(root: Path) -> Tuple[Line, bool]:
-    """The build line, and whether the application loaded at all."""
+def _build(root: Path, program: bool = False) -> Tuple[Line, bool]:
+    """The build line, and whether the application loaded at all. A graph's errors
+    that have a place are listed under it, one each (``BuildReport.issues``)."""
+    from operonx.core.loggings import LOGGER
     from operonx.lint.build import check_build
 
-    reports = check_build(root)
+    level = LOGGER.level
+    LOGGER.setLevel(logging.CRITICAL)  # a failed build's log says what its line says
+    try:
+        reports = check_build(root)
+    finally:
+        LOGGER.setLevel(level)
+    what = "the program" if program else "the application"
     if len(reports) == 1 and reports[0].graph == "application" and not reports[0].ok:
-        return Line("FAIL", "build", f"the application: {_first(reports[0].error or '')}"), False
+        r = reports[0]
+        return Line("FAIL", "build", f"{what}: {_first(r.error or '')}", tuple(r.issues)), False
     bad = [r for r in reports if not r.clean]
     if not bad:
+        if program and not reports:
+            return Line("ok", "build", "the program defines no graph"), True
         return Line("ok", "build", f"{len(reports)} graph(s) build offline"), True
+    issues = tuple(x for r in bad if not r.network for x in r.issues)
+    if issues:
+        built = len(reports) - len(bad)
+        return (
+            Line("FAIL", "build", f"{built} of {len(reports)} graph(s) build; fix:", issues),
+            True,
+        )
     r = bad[0]
     why = f"reached the network: {r.network[0]}" if r.network else _first(r.error or "")
     more = f" (+{len(bad) - 1} more)" if len(bad) > 1 else ""
@@ -377,8 +403,8 @@ def run_check(root: Path, *, tests: bool = True, call: bool = False) -> Tuple[Li
     lines = [_lint(root)]
     lines.append(_tests(root) if tests else Line("--", "tests", "--no-tests"))
     if not _has_app(root):
-        lines.append(Line("--", "build", "no app in operonx.toml: a command-line program"))
-        lines.append(Line("--", "routes", "no service"))
+        lines.append(_build(root, program=True)[0])
+        lines.append(Line("--", "routes", "no service: a command-line program"))
         return lines, 1 if any(x.state == "FAIL" for x in lines) else 0
     build, loaded = _build(root)
     lines.append(build)

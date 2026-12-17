@@ -170,6 +170,10 @@ def _report_build(root: Path) -> int:
             for attempt in r.network:
                 print(f"      {attempt}")
             print("      Building must be cheap: defer this to the first run.")
+        elif r.issues:
+            print(f"  {r.graph:32} [C1] does not build:")
+            for issue in r.issues:
+                print(f"      {issue}")
         else:
             print(f"  {r.graph:32} [C1] {r.error}")
     built = [r for r in reports if r.ok]

@@ -68,6 +68,10 @@ class BuildReport:
     seconds: float = 0.0
     error: Optional[str] = None
     network: List[NetworkAttempt] = field(default_factory=list)
+    #: Each error as ``path:line: message``, the path relative to the project: a wiring
+    #: error per line (the graph's validation), else the failure at the project's frame
+    #: that raised it. Empty when it built, or when no place is known.
+    issues: List[str] = field(default_factory=list)
 
     @property
     def clean(self) -> bool:
@@ -229,6 +233,7 @@ def _build_all(Application: Any, root: Path) -> List[BuildReport]:
                 error=f"{type(exc).__name__}: {exc}",
                 seconds=time.perf_counter() - started,
                 network=attempts,
+                issues=_issues(exc, root),
             )
         ]
     reports: List[BuildReport] = []
@@ -242,7 +247,37 @@ def _build_all(Application: Any, root: Path) -> List[BuildReport]:
             report.ok = True
         except Exception as exc:  # any project failure is a finding
             report.error = f"{type(exc).__name__}: {exc}"
+            report.issues = _issues(exc, root)
         report.seconds = time.perf_counter() - t0
         report.network = attempts
         reports.append(report)
     return reports
+
+
+def _shown(file: str, root: Path) -> str:
+    try:
+        return str(Path(file).resolve().relative_to(root)).replace("\\", "/")
+    except (OSError, ValueError):
+        return str(file)
+
+
+def _issues(exc: BaseException, root: Path) -> List[str]:
+    """*exc* as ``path:line: message`` lines (see ``BuildReport.issues``)."""
+    from operonx.core.ops.graph.validation import GraphValidationError
+
+    if isinstance(exc, GraphValidationError):
+        return [
+            (f"{_shown(i.file, root)}:{i.line}: " if i.file and i.line else "")
+            + f"graph {exc.result.graph_name}: {i.message}"
+            for i in exc.result.errors
+        ]
+    import traceback
+
+    where = ""
+    for frame in traceback.extract_tb(exc.__traceback__):
+        shown = _shown(frame.filename, root)
+        if not Path(shown).is_absolute() and not any(
+            part in (".venv", "venv", "site-packages") for part in Path(shown).parts
+        ):
+            where = f"{shown}:{frame.lineno}: "
+    return [f"{where}{type(exc).__name__}: {exc}"] if where else []
