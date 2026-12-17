@@ -2399,3 +2399,61 @@ resources at a closed local port and blank the key.
   M1, M3, B1; B2 waits for its profile.
 - The projects read the library by a local path and the library still says `1.57.0`: both end
   at the release.
+
+## 18. The rebuild measurement (part of step 11; the owner's, 2026-12-17)
+
+Step 11 measures 30 changes to projects that exist (`V2_BLOCKS_PLAN.md`, "How it is measured").
+This adds a second measurement, of building from nothing: the same requirements document given to
+two fresh agents, one on 1.x and one on 2.0, to see whether 2.0 with its knowledge (`operonx know`)
+makes the work cheaper. If it does not, the work stops there, the cause is found and fixed, and
+the run starts again from the beginning in new sessions.
+
+### 18.1 The arms
+
+| Arm | Library | Knowledge given | Runs |
+|---|---|---|---|
+| A | operonx 1.57 (the release) | its guide and `AGENTS.md` template | every round |
+| B | operonx 2.0 (the branch) | the map, the cards and recipes through `operonx know` | every round |
+| C | none: plain Python | nothing | once per requirements document, as a cross-check |
+
+Same model (Sonnet), same requirements document, same grader. Each arm is a new session in its
+own folder outside `Work/`, holding only the document, the given assets and its library. An arm
+does not read the other arms, the existing projects or this plan; its transcript is checked for
+that after the run, and a run that did is thrown away.
+
+### 18.2 The projects, in this order
+
+| # | Project | Why | What it tells |
+|---|---|---|---|
+| 1 | qc-snatcher | large; the cards and several library features were written while moving it | the ceiling: if 2.0 does not win here, on the work it was shaped for, stop and fix before anything else |
+| 2 | qc-analyze (about 1,600 lines, on `hush` today, never used to write a card) | unseen | the honest number, the one the release is decided on |
+
+The document is written from the project's 1.x behaviour and holds no code: what goes in, what
+comes out, the outside services, the rules for failures (retry, timeout, a model answer that
+cannot be parsed, a store that is down), and the given assets (prompts, knowledge files, recorded
+model answers). Arm C is only fair if the grader checks those failure rules.
+
+### 18.3 Milestones and the stop rule
+
+The document is cut into 4 to 6 milestones, each with its own hidden grader (black-box tests the
+agents never see, run by the harness on what the agent built). After each milestone, for A and B:
+input tokens, output tokens, turns, wall time, grader tests passed.
+
+- **Stop** at the first milestone where B is not clearly ahead of A: B's cumulative input tokens
+  above 80 % of A's, or B's grader result below A's. Read both transcripts for where B spent
+  (what it looked up, what it read instead of the cards, where it went wrong and came back),
+  change the cards, recipes or library, and start again from milestone 1, new sessions, both arms.
+- **Pass** for a project: every milestone done, B's input tokens at most half of A's, B's grader
+  result not below A's (the bar of `V2_BLOCKS_PLAN.md`).
+- Every round is recorded here: the numbers per milestone, the cause found, what was changed.
+
+### 18.4 The kit (built before the first run, kept in the library repository)
+
+`bench/rebuild/<project>/`: the requirements document, the assets, the milestones, the hidden
+grader, and the harness that starts an arm in a new headless session, feeds it one milestone at
+a time, runs the grader and writes the numbers. The harness reads token counts from the
+session's own usage report, not from an estimate.
+
+### 18.5 Rounds
+
+None yet.
