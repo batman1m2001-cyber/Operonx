@@ -11,9 +11,13 @@ depends on it.
    `timeout=Timeout(run=30)` on the block (each attempt).
 3. [easy] Another path on failure: `block.on_error(handler)`. The handler takes `failed`:
    `type`, `message`, `attempts`, `block`, `kind`.
-4. [hard] Branch on `failed["type"]`: timeout, transport, refused, denied, limit,
+4. [hard] Go on after the failure: wire the handler to the block's next one too
+   (`START >> ask >> nxt`, `h >> nxt`); `nxt` reads both with defaults
+   (`content=ask["content"], err=h["err"]`, `def nxt(content=None, err=None)`) and runs
+   after whichever ran.
+5. [hard] Branch on `failed["type"]`: timeout, transport, refused, denied, limit,
    not_found, conflict, invalid, internal.
-5. [easy] In a test or a batch script, `ExecOp(g, errors="raise")` raises at the first
+6. [easy] In a test or a batch script, `ExecOp(g, errors="raise")` raises at the first
    failure no handler takes.
 
 ```python

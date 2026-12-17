@@ -4,17 +4,20 @@ One run per item, with a record on disk and resume.
 
 1. [easy] Write the graph for one item. A dict item fills its parameters by name, and
    every field must be one (the key too); `input="case"` hands the whole item to one.
-2. [easy] Declare it in the `@operon`: `JobOp("score", graph=score_one, items=...,
-   key="id")`. `items` is a list, a function that yields dicts, or a `.jsonl` path.
-3. [easy] `output="out/x.jsonl"` exports each success. `reduce=graph` runs once at the
-   end with every result.
-4. [easy] Run it: `operonx run score`; `operonx run score --resume` skips done keys.
-5. [hard] A per-item failure: `on_error="skip"` goes on with the next item.
+2. [easy] `JobOp("score", graph=score_one, items=..., key="id", concurrency=4)`: in the
+   `@operon`, or in a command-line program's `main`. `items` is a list, a function that
+   yields dicts, or a `.jsonl` path.
+3. [easy] Run it: `operonx run score` (`--resume` skips done keys), or in a program
+   `run = job.run_sync(resume=False)`. `run.results[key]` is that item's graph outputs,
+   `run.errors[key]` a failed item's error, `run.items` each item's `key`, `status`, `error`.
+4. [hard] An item that fails does not stop the others (`on_error="skip"`, the default).
+   Its error reads `<block>: <what happened>`; a block is named after its variable, so
+   `scanner = LLMOp.of(...)` fails as `scanner: ...`. `fail_run=False`: the run is ok anyway.
+5. [easy] `output="out/x.jsonl"` or `output=fn` (`fn(key, outputs)`) exports each success
+   as it ends; `reduce=graph` runs once at the end with every result.
 6. [easy] Never name a graph parameter `name`: a job builds the graph with `name=`.
 
 ```python
-import asyncio
-
 from operonx import END, START, graph, transform
 from operonx.app import JobOp
 
@@ -30,7 +33,9 @@ def count(id, text):
     START >> w >> END
 
 
-job = JobOp("count", graph=count, items=[{"id": "a", "text": "one two"}], key="id")
-run = asyncio.run(job.run())
-assert run.status == "ok" and run.results["a"]["words"] == 2
+job = JobOp("count", graph=count, items=[{"id": "a", "text": "one two"}, {"id": "b"}], key="id")
+run = job.run_sync()
+assert run.results["a"]["words"] == 2 and "b" in run.errors
 ```
+
+<!-- also: JobOp, JobRun, ItemResult, run_sync, results, on_item, fail_run, concurrency, resume, batch -->

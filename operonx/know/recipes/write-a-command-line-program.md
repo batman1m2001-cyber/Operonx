@@ -7,8 +7,8 @@
    ends in `if __name__ == "__main__":`; it may `print` its result (lint C16, C8).
 2. [easy] It holds argparse and the exit status. Each command runs one graph:
    `await ExecOp(g, params={...}, errors="raise").run(inputs=...)`; an error out of it is
-   the failed exit status. Many calls: one `asyncio.run` of an `async def` that awaits
-   the same `ExecOp` in a loop.
+   the failed exit status. A batch (many items, in parallel, resumable): a `JobOp` made
+   in `main` and `job.run_sync()` (`operonx know add a job over a list`).
 3. [easy] Every outside thing and every number that tunes it in `resources.yaml`, from
    the environment: `base_url: ${QC_EMBED_URL:${QC_MODEL_URL:http://127.0.0.1:8765}}`,
    `timeout: ${QC_TIMEOUT:30}`, `retry:` with `max_attempts: ${QC_ATTEMPTS:3}`. Never
