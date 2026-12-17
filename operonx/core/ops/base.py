@@ -1342,19 +1342,42 @@ class BaseOp(ABC):
         """
         core_fn = self.core
         _wrap = self._as_result_dict
-        if self.bound == "sync":
-            if self.is_gen:
-                for result in core_fn(**inputs):
+        try:
+            if self.bound == "sync":
+                if self.is_gen:
+                    for result in core_fn(**inputs):
+                        yield _wrap(result)
+                else:
+                    yield _wrap(core_fn(**inputs))
+            elif self.bound == "cpu" and not self.is_gen and not inspect.iscoroutinefunction(core_fn):
+                yield _wrap(await asyncio.to_thread(core_fn, **inputs))
+            elif self.is_gen:
+                async for result in core_fn(**inputs):
                     yield _wrap(result)
             else:
-                yield _wrap(core_fn(**inputs))
-        elif self.bound == "cpu" and not self.is_gen and not inspect.iscoroutinefunction(core_fn):
-            yield _wrap(await asyncio.to_thread(core_fn, **inputs))
-        elif self.is_gen:
-            async for result in core_fn(**inputs):
-                yield _wrap(result)
-        else:
-            yield _wrap(await core_fn(**inputs))
+                yield _wrap(await core_fn(**inputs))
+        except TypeError:
+            missing = self._missing_inputs(inputs)
+            if not missing:
+                raise
+            raise TypeError(
+                f"{self.name}: no value for {', '.join(repr(m) for m in missing)}: what feeds "
+                "it gave None or did not run, and a None is no value. Give the parameter a "
+                f"default ({missing[0]}=None) or send a value."
+            ) from None
+
+    def _missing_inputs(self, inputs: Dict[str, Any]) -> List[str]:
+        """The parameters without a default that the core needs and *inputs* lacks."""
+        try:
+            sig = inspect.signature(self.core)  # through @wraps to the user's function
+        except (TypeError, ValueError):
+            return []
+        named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        return [
+            p.name
+            for p in sig.parameters.values()
+            if p.kind in named and p.default is p.empty and p.name not in inputs
+        ]
 
     def _as_result_dict(self, result: Any) -> Any:
         """Wrap a bare return value in the op's single output.
