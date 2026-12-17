@@ -149,13 +149,19 @@ def run_cost(trace: Any) -> Dict[str, Any]:
     not say is one. A model is an llm resource's name (``flash``), each answer under the
     resource that gave it (the row's ``by_model``: a fallback's are its own), else the
     row's ``model_used``. The cost is ``None`` when nothing was priced. Empty for a run
-    with no model call."""
+    with no model call. A nested graph's own row (and a nested run's root) passes its
+    last block's outputs on, ``cost_usd`` too: its spending is its blocks' rows, so it
+    is left out, never counted twice."""
+    from operonx.core.nested import NESTED_RUN
+    from operonx.core.workflow_trace import SUBGRAPH
     from operonx.providers.ops.llm import model_name
 
     total: Dict[str, Any] = {}
     for node in getattr(trace, "nodes", None) or ():
         out = node.outputs
         if not isinstance(out, dict) or "cost_usd" not in out:
+            continue
+        if getattr(node, "op_type", None) in (SUBGRAPH, NESTED_RUN):
             continue
         usage = out.get("usage") if isinstance(out.get("usage"), dict) else {}
         if "requests" not in usage:

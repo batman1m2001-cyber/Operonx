@@ -131,6 +131,35 @@ def test_costs_add_and_none_stays_unknown():
 
 
 @graph
+def ask_inside(n: int):
+    s = LLMOp.of(resource="t9e_usage", prompt="item {item}", item=n)
+    START >> s >> END
+
+
+@graph
+def ask_nested(n: int):
+    inner = ask_inside(n=n)
+    a = after(n=n, content=inner["content"])
+    START >> inner >> a >> END
+
+
+def test_a_block_inside_a_nested_graph_is_counted_once(tmp_path, model):
+    """Round r6: the nested graph's own row passed its llm block's outputs on and was
+    counted as a second answer (flash 10 requests for 7 sent), so the agent moved the
+    block out of its graph to make the run record match what the service answered."""
+    run = JobOp("t9e_nested", graph=ask_nested, items=[{"n": 1}, {"n": 2}], key="n").run_sync(
+        record_dir=tmp_path / "rec"
+    )
+    assert run.status == "ok", run.items
+    assert len(model.calls) == 2
+    assert [i.usage["requests"] for i in run.items] == [1, 1]
+    assert run.usage["requests"] == 2 and run.usage["prompt_tokens"] == 200
+    assert run.by_kind["llm"]["usage"]["requests"] == 2 and set(run.by_kind) == {"llm"}
+    assert run.by_model["t9e_usage"]["usage"]["requests"] == 2
+    assert run.cost_usd == pytest.approx(2 * ONE)
+
+
+@graph
 def read_usage(record_dir: str):
     r = RunsOp.of(resource="runs:t9e_usage", record_dir=record_dir)
     r["run"] >> PARENT["run"]
