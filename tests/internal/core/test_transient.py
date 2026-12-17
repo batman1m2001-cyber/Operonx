@@ -170,3 +170,73 @@ async def test_the_llm_transport_still_lets_a_bad_request_through():
     with pytest.raises(ValueError):
         await _Op()._call_with_retry(call, llm=_llm())
     assert len(calls) == 1
+
+
+# -- the cause chain: one walk, shared with failure_type (round r2 of the rebuild) --
+
+
+def _status(code):
+    return openai.APIStatusError(
+        "x", response=httpx.Response(code, request=httpx.Request("POST", "http://h")), body=None
+    )
+
+
+def _wrapped(cause):
+    from operonx.core.exceptions import EmbeddingError
+
+    try:
+        raise EmbeddingError(
+            message="Embedding backend failed", resource="bge", text_count=1, original_error=cause
+        ) from cause
+    except EmbeddingError as e:
+        return e
+
+
+@pytest.mark.parametrize(
+    "cause, worth",
+    [
+        (_status(503), True),
+        (_status(429), True),
+        (TimeoutError(), True),
+        (_status(400), False),
+        (ValueError("x"), False),
+    ],
+)
+def test_a_wrapper_is_read_through_its_cause(cause, worth):
+    from operonx.core.policy import failure_type
+
+    error = _wrapped(cause)
+    assert TRANSIENT(error) is worth
+    # the same walk: what TRANSIENT retries is what failure_type calls timeout/transport/limit
+    assert (failure_type(error) in ("timeout", "transport", "limit")) is worth
+
+
+def test_the_first_link_that_decides_wins():
+    try:
+        raise _Grpc("INVALID_ARGUMENT") from TimeoutError()
+    except _Grpc as e:
+        assert not TRANSIENT(e)  # the top says "refused"; the timeout under it is history
+
+
+def test_a_wrapped_error_an_inner_layer_retried_is_not_retried_again():
+    from operonx.core.policy import mark_retried
+
+    error = _wrapped(mark_retried(_status(503)))
+    assert TRANSIENT(error) and not Retry().retries(error)
+
+
+def test_retry_after_is_read_through_the_wrapper():
+    cause = openai.APIStatusError(
+        "x",
+        response=httpx.Response(
+            429, headers={"retry-after": "2"}, request=httpx.Request("POST", "http://h")
+        ),
+        body=None,
+    )
+    assert Retry(max_interval=10).delay(1, _wrapped(cause)) == 2.0
+
+
+def test_a_cycle_in_the_chain_ends():
+    a, b = ValueError("a"), ValueError("b")
+    a.__cause__, b.__cause__ = b, a
+    assert not TRANSIENT(a)

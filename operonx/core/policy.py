@@ -113,6 +113,32 @@ def _grpc_code(error: BaseException) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def _chain(error: Optional[BaseException]):
+    """*error*, then the error it was raised from, and so on down its ``__cause__``
+    chain (each once). The one walk every reading of an error takes:
+    :data:`TRANSIENT`, :func:`failure_type`, the retried mark and ``Retry-After``.
+    A wrapper (``EmbeddingError``, ``RerankError``) raised ``from`` a 503 is read
+    as the 503."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        yield error
+        error = error.__cause__
+
+
+def _first(error: BaseException, row: Callable[[BaseException], Any]) -> Any:
+    """The first answer *row* gives along *error*'s chain (:func:`_chain`), or None.
+    A row that raises on a strange error is no answer."""
+    for link in _chain(error):
+        try:
+            found = row(link)
+        except Exception:  # noqa: BLE001 — a strange error is still a failure
+            found = None
+        if found is not None:
+            return found
+    return None
+
+
 class _Transient:
     """Is this error worth another attempt? The one answer every retry asks.
 
@@ -124,7 +150,9 @@ class _Transient:
 
     ``httpx`` and ``openai`` transport errors count as connection failures
     when those packages are already imported; this module never imports
-    them. Asked on the failure path only.
+    them. An error none of these decide is read again through its
+    ``__cause__`` chain, as :func:`failure_type` reads it (:func:`_chain`).
+    Asked on the failure path only.
     """
 
     __slots__ = ("_types", "_names")
@@ -186,6 +214,10 @@ class _Transient:
         return bool(self._types) and isinstance(error, self._types)
 
     def __call__(self, error: BaseException) -> bool:
+        return bool(_first(error, self._row))
+
+    def _row(self, error: BaseException) -> Optional[bool]:
+        """The answer for *error* itself; None when nothing here decides it."""
         if isinstance(error, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
             return True
         if self.added(error):
@@ -200,7 +232,7 @@ class _Transient:
         if openai is not None and isinstance(error, openai.APIConnectionError):
             return True
         code = _grpc_code(error)
-        return code in _GRPC_CODES if code else False
+        return code in _GRPC_CODES if code else None
 
     def __repr__(self) -> str:
         return "TRANSIENT"
@@ -411,17 +443,7 @@ def failure_type(error: BaseException) -> str:
     wrapper (``EmbeddingError``, ``RerankError``) raised ``from`` a timeout
     is a timeout. Nothing matches: ``"internal"``.
     """
-    seen = set()
-    while error is not None and id(error) not in seen:
-        try:
-            found = _row(error)
-        except Exception:  # noqa: BLE001 — a strange error is still a failure
-            found = None
-        if found is not None:
-            return found
-        seen.add(id(error))
-        error = error.__cause__
-    return "internal"
+    return _first(error, _row) or "internal"
 
 
 class Failed(TypedDict):
@@ -488,7 +510,7 @@ def _is_exception_type(value: Any) -> bool:
 def _retry_after(error: BaseException) -> Optional[float]:
     """Seconds a rate-limited server asked to wait, from the error's response
     (``retry-after-ms`` or ``retry-after`` in seconds), or None."""
-    headers = getattr(getattr(error, "response", None), "headers", None)
+    headers = _first(error, lambda e: getattr(getattr(e, "response", None), "headers", None))
     if headers is None:
         return None
     try:
@@ -575,8 +597,8 @@ class Retry:
 
     def retries(self, error: BaseException) -> bool:
         """Is *error* one this policy retries (attempts left aside)?"""
-        if getattr(error, _RETRIED_ATTR, False):
-            return False
+        if _first(error, lambda e: getattr(e, _RETRIED_ATTR, None) or None):
+            return False  # an inner layer (or one it wraps) already retried it
         on = self.on
         if isinstance(on, (type, tuple)):
             return isinstance(error, on)
