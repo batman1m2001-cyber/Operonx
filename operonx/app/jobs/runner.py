@@ -29,6 +29,7 @@ from operonx.app.doors import plain as _plain
 from operonx.app.serve.protocol import RunRequest
 from operonx.app.serve.runner import RunTimeout, serve_connection
 from operonx.core.loggings import LOGGER
+from operonx.core.policy import TRIED_AGAIN
 from operonx.core.workflow_trace import STATUS_ERROR, unhandled
 
 from .items import iter_items
@@ -422,7 +423,16 @@ async def _run_job(job: "Job", resume: bool) -> JobRun:
                     run = before
             earlier: Dict[str, Any] = {}  # what the attempts before this one spent
             for attempt in range(1, attempts + 1):
-                result = await _attempt(job, engine, raw, key, record.run_id, run, resume)
+                # an attempt the job tries again if it fails logs its failure in one line
+                again = TRIED_AGAIN.set(
+                    f"the job tries {key!r} again (attempt {attempt} of {attempts})"
+                    if attempt < attempts
+                    else None
+                )
+                try:
+                    result = await _attempt(job, engine, raw, key, record.run_id, run, resume)
+                finally:
+                    TRIED_AGAIN.reset(again)
                 result.attempts = attempt
                 result.spend(earlier)
                 earlier = result.spent()

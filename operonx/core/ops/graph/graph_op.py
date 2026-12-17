@@ -1166,17 +1166,29 @@ class GraphOp(BaseOp):
         except Exception:
             import sys
 
+            from operonx.core.policy import handled_how, one_line
+
+            how = handled_how(self)
+            if how is not None:  # one line: the trace node keeps the traceback
+                LOGGER.warning(
+                    "[title]\\[%s][/title] Op [highlight]%s[/highlight] failed, and %s: %s",
+                    request_id,
+                    self.name,
+                    how,
+                    one_line(sys.exc_info()[1]),
+                )
             error_msg = (
                 traceback.format_exc()
                 if LOGGER.isEnabledFor(40)
                 else f"{type(sys.exc_info()[1]).__name__}: {sys.exc_info()[1]}"
             )
-            LOGGER.error(
-                "[title]\\[%s][/title] Error in op [highlight]%s[/highlight]:\n%s",
-                request_id,
-                self.name,
-                error_msg.rstrip(),
-            )
+            if how is None:
+                LOGGER.error(
+                    "[title]\\[%s][/title] Error in op [highlight]%s[/highlight]:\n%s",
+                    request_id,
+                    self.name,
+                    error_msg.rstrip(),
+                )
             # A child's failure is caught in the child's own `BaseOp.run`;
             # this is the subgraph failing around its children. Same record.
             # A graph is never retried: one attempt.

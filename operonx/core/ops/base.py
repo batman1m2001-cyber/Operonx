@@ -1846,6 +1846,8 @@ class BaseOp(ABC):
 
             import sys
 
+            from operonx.core.policy import handled_how, one_line
+
             said = getattr(sys.exc_info()[1], "http_status", None)
             if isinstance(said, int) and not isinstance(said, bool) and 400 <= said < 500:
                 # The project refusing the caller (a 404, a 409), answered with that status: one
@@ -1857,6 +1859,18 @@ class BaseOp(ABC):
                         name=self.name,
                         status=said,
                         error=str(sys.exc_info()[1]),
+                    ),
+                )
+            elif handled_how(self) is not None:
+                # handled (an on_error handler), or an attempt the job tries again: one
+                # line; the traceback is in the trace node, and an unhandled failure logs it
+                LOGGER.warning(
+                    format_event(
+                        "op_handled",
+                        request_id=state.request_id or "unknown",
+                        name=self.name,
+                        how=handled_how(self),
+                        error=one_line(sys.exc_info()[1]),
                     ),
                 )
             else:

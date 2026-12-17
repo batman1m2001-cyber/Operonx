@@ -968,6 +968,27 @@ class _Slots:
 #: The running scheduler's slots; set per scheduler run, inherited by its pumps.
 _SLOTS: ContextVar[Optional[_Slots]] = ContextVar("operonx_slots", default=None)
 
+#: Set by a job while it runs an attempt of an item that it tries again if this one fails
+#: (``operonx.app.jobs.runner``): how the one line a failure is logged with says so.
+TRIED_AGAIN: ContextVar[Optional[str]] = ContextVar("operonx_tried_again", default=None)
+
+
+def handled_how(op: Any) -> Optional[str]:
+    """How *op*'s failure is taken care of, when it is: its ``on_error`` handler takes it,
+    or the job tries the item again (:data:`TRIED_AGAIN`). Such a failure is logged in one
+    line, its traceback kept in the trace node; ``None``, an unhandled failure, keeps the
+    traceback in the log."""
+    if getattr(op, "_error_routes", False):
+        return "its on_error handler takes it"
+    return TRIED_AGAIN.get()
+
+
+def one_line(error: Any) -> str:
+    """``Type: message``, the message's first line."""
+    text = str(error).strip().splitlines()
+    head = text[0] if text else ""
+    return f"{type(error).__name__}: {head}" if isinstance(error, BaseException) else head
+
 
 def _handed_off(name: str, ctx: tuple) -> bool:
     """Is op *name* at *ctx* run inline by its scheduler's main loop?

@@ -187,3 +187,92 @@ def test_a_block_waiting_on_its_resource_is_never_called_slow(caplog, monkeypatc
         asyncio.run(ExecOp(g, params={"x": None}).run(inputs={"x": 1}))
     slow = [r.getMessage() for r in caplog.records if "Slow op" in r.getMessage()]
     assert len(slow) == 1 and "g.b" in slow[0], slow
+
+
+# -- a handled failure is one line; an unhandled one keeps its traceback ---------------
+
+
+def _logged(caplog, g, **inputs):
+    import asyncio
+    import logging
+
+    from operonx import ExecOp
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="operonx"):
+        asyncio.run(ExecOp(g, params={k: None for k in inputs}).run(inputs=inputs))
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_a_failure_an_on_error_handler_takes_is_one_line(caplog):
+    """Round r4: a step whose failure its handler took logged a whole traceback, read
+    again by every later model call of the agent running the batch."""
+    from operonx import END, START, graph, op
+
+    @op
+    def falls(x: int) -> dict:
+        raise RuntimeError("model down\nsecond line")
+
+    @op
+    def noted(failed: dict = None) -> dict:
+        return {"why": failed["message"]}
+
+    @graph
+    def handled(x):
+        f = falls(x=x)
+        h = noted()
+        f.on_error(h)
+        START >> f >> END
+
+    @graph
+    def unhandled(x):
+        f = falls(x=x)
+        START >> f >> END
+
+    lines = _logged(caplog, handled, x=1)
+    failed = [m for m in lines if "falls" in m or "f " in m]
+    assert any(
+        "Op f failed, and its on_error handler takes it: RuntimeError: model down" in m
+        for m in lines
+    ), lines
+    assert not any("Traceback" in m or "second line" in m for m in lines), failed
+    lines = _logged(caplog, unhandled, x=1)
+    assert any("Error in op f" in m and "Traceback" in m for m in lines), lines
+
+
+def test_an_item_the_job_tries_again_logs_its_failure_in_one_line(caplog, tmp_path):
+    """The attempt the job runs again is one line; the last attempt, failing, keeps the
+    traceback."""
+    import asyncio
+    import logging
+
+    from operonx import END, START, graph, op
+    from operonx.app import JobOp
+    from operonx.core.policy import Retry
+
+    seen: list = []
+
+    @op
+    def flaky(n: int) -> dict:
+        seen.append(n)
+        if n == 2 and seen.count(2) == 1 or n == 3:
+            raise RuntimeError(f"item {n} fails")
+        return {"n": n}
+
+    @graph
+    def g(n: int):
+        f = flaky(n=n)
+        START >> f >> END
+
+    retry = Retry(max_attempts=2, initial=0.01, jitter=False)
+    job = JobOp("t3_again", graph=g, items=[{"n": 2}, {"n": 3}], key="n", retry=retry)
+    with caplog.at_level(logging.WARNING, logger="operonx"):
+        run = asyncio.run(job.run(record_dir=tmp_path / "rec"))
+    by = {i.key: i.status for i in run.items}
+    assert by == {"2": "ok", "3": "failed"}, by
+    lines = [r.getMessage() for r in caplog.records]
+    again = [m for m in lines if "the job tries" in m]
+    assert any("'2' again (attempt 1 of 2): RuntimeError: item 2 fails" in m for m in again)
+    assert any("'3' again (attempt 1 of 2): RuntimeError: item 3 fails" in m for m in again)
+    tracebacks = [m for m in lines if "Traceback" in m]
+    assert len(tracebacks) == 1 and "item 3 fails" in tracebacks[0], tracebacks
