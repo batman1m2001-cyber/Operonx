@@ -18,8 +18,11 @@ def test_no_words_prints_the_map(capsys):
 
 
 def test_a_kind_prints_its_card(capsys):
+    """The card, then the options of its block (`LLMOp`) the card does not name."""
     assert main(["llm"]) == 0
-    assert capsys.readouterr().out == know.card("llm")
+    out = capsys.readouterr().out
+    assert out == know.lookup("llm")[1]
+    assert out.startswith(know.card("llm")) and "`LLMOp` the card does not name" in out
 
 
 def test_a_recipe_by_its_words(capsys):
