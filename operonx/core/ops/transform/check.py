@@ -153,9 +153,10 @@ def _core(fn: Callable, node: BaseOp, ends: bool) -> Callable:
     return answer
 
 
-def check(fn: Callable) -> Callable:
+def check(fn: Optional[Callable] = None, **options: Any) -> Any:
     """Turn a function into a check: a block of kind ``check`` with outputs ``ok`` and
-    ``reason``.
+    ``reason``. Bare (``@check``) or with what ``@op`` takes (``@check(exclude={"trace":
+    ["call_code"]})``, ``retry=``…) but ``door=``, ``verb=`` and ``session=``.
 
     ::
 
@@ -176,6 +177,11 @@ def check(fn: Callable) -> Callable:
     """
     from operonx.core.ops.transform.func_op import op
 
+    if fn is None:
+        return lambda f: check(f, **options)
+    taken = [k for k in ("door", "verb", "session") if k in options]
+    if taken:
+        raise TypeError(f"@check takes no {taken[0]}=: the name says what the block is")
     if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
         raise TypeError(f"@check {fn.__name__}: a check answers once; it cannot be a generator")
     ends = _ends_graph(fn)
@@ -187,7 +193,7 @@ def check(fn: Callable) -> Callable:
             f"check's own output; name it otherwise"
         )
     keys = list(_ANSWER) + (list(_ENDING) if ends else []) + named
-    make = op(fn)
+    make = op(fn, **options)
 
     @wraps(fn)
     def wrapper(**kwargs):
