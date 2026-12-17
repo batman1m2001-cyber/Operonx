@@ -2381,8 +2381,12 @@ resources at a closed local port and blank the key.
 
 - Not run against the real thing: the Binance sync, the live postgres path of qc-snatcher, the
   call bot's trace size after the samples left the trace (needs a load run).
-- The Binance sync: a timeout while connecting now fails the sync (before, that coin had no
-  price); 8 more signed GETs per sync (five Earn pages each).
+- Settled after (09a804fa, mr-finance 008930e): a timeout while connecting is `transport`, so
+  that coin has no price as before; two Earn pages by default, 2 more signed GETs per sync.
+  The server clone is still at `d58cd815`; the call bot does not branch on these types.
+- The bench runs wrote nothing to the ClickHouse traces database (checked read-only: no row
+  with an id `ccu-...` or the environment `bench` in `runs`, `nodes`, `op_rollups`, `scores`,
+  `experiment_items`). Their requests to the shared STT, TTS and LLM hosts carry no mark.
 - W1: whether the gateway's `prompt_tokens` counts cache writes is not settled by any recording;
   qc-snatcher's formula is kept. The rest of the `generate` patch (deadline, token refresh, the
   wait when Databricks refuses) stays, its own item.
