@@ -64,8 +64,8 @@ a typed value in place of the raw error. It is not a second mechanism.
 
 | type | means |
 |---|---|
-| `timeout` | the deadline passed |
-| `transport` | the network or the backend did not answer |
+| `timeout` | the deadline passed (while writing or reading; a connection that was never made is `transport`) |
+| `transport` | the network or the backend did not answer, or the connection could not be made in time |
 | `refused` | the other side said no (a model's refusal, a content filter, HTTP 4xx that is not below) |
 | `denied` | not allowed (401, 403, a permission in the database) |
 | `limit` | rate or quota (429) |

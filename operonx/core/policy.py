@@ -260,10 +260,16 @@ def _row(error: BaseException) -> Optional[str]:
         return "timeout"
     httpx = sys.modules.get("httpx")
     openai = sys.modules.get("openai")
-    # A timeout that is also a transport error is a timeout.
+    # A timeout that is also a transport error is a timeout, except one while
+    # connecting: the request never reached the other side, as with a refusal.
+    if httpx is not None and isinstance(error, httpx.ConnectTimeout):
+        return "transport"
     if httpx is not None and isinstance(error, httpx.TimeoutException):
         return "timeout"
     if openai is not None and isinstance(error, openai.APITimeoutError):
+        # the openai client wraps the httpx timeout; the cause says where it passed
+        if httpx is not None and isinstance(error.__cause__, httpx.ConnectTimeout):
+            return "transport"
         return "timeout"
     status = _http_status(error)
     code = None if status is not None else _grpc_code(error)

@@ -381,7 +381,7 @@ up at step 3.
 - **The map.** `core/policy.py` already sorts errors for retry (`_http_status` at `:71`, the gRPC
   status, `_Transient` at `:113-199`); the map is built on it, not beside it. It maps only what the
   code raises today. Rows are tried from the top, so a timeout that is also a transport error
-  (`httpx.TimeoutException`) is a `timeout`. An exception that matches no row is looked up again
+  (`httpx.TimeoutException`) is a `timeout`, except `httpx.ConnectTimeout` (the request never reached the other side): `transport`. An exception that matches no row is looked up again
   through its `__cause__` chain, because `EmbeddingError` and `RerankError` wrap every error
   (`providers/ops/embedding.py:105-111`, `rerank.py:164`):
 

@@ -102,12 +102,26 @@ def test_a_timeout_that_is_also_a_transport_error_is_a_timeout():
     assert failure_type(httpx.ConnectError("refused")) == "transport"
 
 
+def test_a_connect_timeout_is_transport_a_pool_timeout_stays_timeout():
+    httpx = pytest.importorskip("httpx")
+    assert failure_type(httpx.ConnectTimeout("connect")) == "transport"
+    assert failure_type(httpx.ReadTimeout("read")) == "timeout"
+    assert failure_type(httpx.WriteTimeout("write")) == "timeout"
+    assert failure_type(httpx.PoolTimeout("pool")) == "timeout"
+    wrapped = RuntimeError("wrapped")
+    wrapped.__cause__ = httpx.ConnectTimeout("connect")
+    assert failure_type(wrapped) == "transport"
+
+
 def test_openai_timeout_and_connection_errors():
     openai = pytest.importorskip("openai")
     httpx = pytest.importorskip("httpx")
     request = httpx.Request("POST", "https://example.invalid/v1")
     assert failure_type(openai.APITimeoutError(request=request)) == "timeout"
     assert failure_type(openai.APIConnectionError(request=request)) == "transport"
+    late = openai.APITimeoutError(request=request)
+    late.__cause__ = httpx.ConnectTimeout("connect")
+    assert failure_type(late) == "transport"
 
 
 def test_a_wrapper_is_read_through_its_cause_chain():
