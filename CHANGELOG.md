@@ -345,7 +345,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `prompt_has_cache_writes` (`True` for `AnthropicModel`) and `completion_has_reasoning`
   (`False` for `DatabricksGemini`). A job's record totals them: `ItemResult.usage` /
   `cost_usd` in `items.jsonl` (every attempt of the item), the run's totals in
-  `run.json` at `finish`, `JobRun.usage` / `cost_usd` recounted from `items.jsonl`;
+  `run.json` at `finish`, `JobRun.usage` / `cost_usd` recounted from `items.jsonl`, over every
+  row that spends (a decide block's too) and by kind of block in `by_kind` (`llm`, `decide`);
   `RunsOp` read gives them. `run_cost(trace)` moves to `operonx.app.jobs.record`.
 
 ### Changed

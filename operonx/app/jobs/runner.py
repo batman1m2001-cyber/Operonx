@@ -425,7 +425,7 @@ async def _run_job(job: "Job", resume: bool) -> JobRun:
                 result = await _attempt(job, engine, raw, key, record.run_id, run, resume)
                 result.attempts = attempt
                 result.spend(earlier)
-                earlier = {"usage": result.usage, "cost_usd": result.cost_usd}
+                earlier = result.spent()
                 if result.status not in _RETRIABLE or attempt == attempts:
                     break
                 delay = job.retry.delay(attempt)

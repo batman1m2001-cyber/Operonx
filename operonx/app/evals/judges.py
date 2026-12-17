@@ -316,7 +316,7 @@ async def run_judge(
     verdict["judge_trace_id"] = handle.trace.trace_id
     spent = run_cost(handle.trace)
     if spent:
-        verdict.update(spent)
+        verdict.update(usage=spent["usage"], cost_usd=spent["cost_usd"])
     if key is not None and not verdict.get("error"):
         await asyncio.to_thread(cache.cache_put, key, verdict)
     return verdict

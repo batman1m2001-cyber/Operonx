@@ -681,7 +681,7 @@ def recorded_verdict(
     verdict.update(case=case, repeat=repeat, case_hash=digest)
     if cluster is not None:
         verdict["cluster"] = cluster
-    verdict.update(run_cost(trace))
+    verdict.update({k: v for k, v in run_cost(trace).items() if k != "by_kind"})
     return verdict
 
 
