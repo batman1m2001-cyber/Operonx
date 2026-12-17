@@ -2816,3 +2816,170 @@ follows a template, so that the repeated parts cost one call and come out right 
 A custom op gets only its shell (signature and ports); its body is the agent's. Before building:
 see what `operonx init` and its templates already cover, and take from r3's M2-M6 which parts
 repeat most. Measured by round r4: fewer model calls at no lower pass rate.
+
+### 18.9 Generate, do not rewrite: the design (not built)
+
+**Round r3, milestone 2** (a model call: gates, kid check, scanner, retry and re-ask). B 3.83M, A 3.79M
+(101 %), 54 calls, 26/26 each. Where B's tokens went, read from its transcript (a call's own context
+plus what it adds to every later call):
+
+| cause | tokens | the question, and why `operonx know` did not settle it |
+|---|---|---|
+| the SDK's own retries | 0.67M | a 503 sent 3 times per declared attempt: the llm clients kept the openai SDK's `max_retries=2` (embedders were fixed in P2). B read the provider source 4 times and patched `openai.AsyncOpenAI.__init__` (the `import openai` the harness caught). A library bug, fixed |
+| the job's API and its result | 0.55M + 0.6M | `operonx know JobOp` answered `JobOp(name, *, steps=None, **kwargs)`: 5 source reads; then 9 calls on an item's key field, a `None` output reaching a check as Python's "missing positional argument", and a check `result` wrapped twice |
+| probing LLMOp | 0.45M | three probe scripts: what a `messages` call returns, how to go on after a failed call. `operonx know llm` showed none of `max_retries` (the re-ask), `retry_hint`, `fallback`, `parser`, the `prompt={"system", "user"}` form or `usage`; B rebuilt the re-ask from two LLMOps (85 lines) |
+| knowledge carried | 0.9M | 15k tokens of pages (map, cli, llm, job, failure, branch twice, check, transform, session, declare, two resources, `--list` twice) through 45 calls; about half not needed for the task |
+| the whole BRD | 0.62M | 11.5k tokens through 53 calls; the milestone names under half of it |
+| `with_fake.py -- .venv/Scripts/python` | 0.16M | a kit bug: on Python 3.11 the relative program was not found (also 0.23M in M1) |
+
+Both arms by phase (model calls / input tokens; a call is put under the first of: library source,
+knowledge, writing, running, reading):
+
+| phase | A M1 | B M1 | A M2 | B M2 |
+|---|---|---|---|---|
+| orient, requirements, own code | 8 / 0.36M | 3 / 0.05M | 7 / 0.45M | 3 / 0.11M |
+| knowledge (guide, `operonx know`) | 3 / 0.13M | 6 / 0.18M | 3 / 0.15M | 4 / 0.13M |
+| library source | 11 / 0.66M | 0 | 11 / 0.67M | 11 / 0.74M |
+| write | 4 / 0.32M | 2 / 0.08M | 7 / 0.36M | 10 / 0.62M |
+| run and test | 16 / 1.51M | 10 / 0.44M | 19 / 1.25M | 14 / 1.09M |
+| fix after a run | 4 / 0.44M | 3 / 0.15M | 7 / 0.62M | 8 / 0.71M |
+| lint, finish | 1 / 0.12M | 3 / 0.15M | 3 / 0.30M | 4 / 0.43M |
+| all; context at the first and last call | 47 / 3.54M; 8k-116k | 27 / 1.07M; 8k-52k | 57 / 3.79M; 8k-99k | 54 / 3.83M; 8k-107k |
+
+In M1 the cards answered B's questions (the store, the embedding resource, its retry: what r2 fixed),
+so B read no source, wrote once and kept its context at half of A's. In M2 B's questions (the model
+call's retry, re-ask and answer form, the job's API and result, going on after a failure) were not
+on the pages it read, and one was a library bug: B read the source as often as A (11 calls each) and
+debugged as long. The milestone is also larger (26 tests, a fault matrix), so the context passes
+100k and each extra call costs twice what it did in M1. Plain Python did M1 in 10 calls, 0.31M (r1);
+a plain M2 would take about 20-25 calls, 0.8-1.3M. Of B's 3.83M, about 2M is what the library and
+its knowledge can remove, about 0.5M habits and the kit, and about 1.2M what any agent pays.
+
+What remained wasted in r3's M1 (1.07M): the same kit bug and a refused `export` line (0.23M), the
+providers extra missing behind "no resource category 'embed'" (0.08M), the BRD (0.29M carried, a fifth
+of it needed), and knowledge
+pages it did not need (llm, declare the project, three resource lookups: about 0.1M).
+
+Changed for r4: the llm clients retry nothing themselves; a block whose input got no value names it
+and the fix; `operonx know <kind>` adds its block class's options; a class handing `**kwargs` to a base
+shows the base's parameters (`JobOp` -> `Job`); a missing extra names its install; the llm card and
+the llm, job, check, failure and command-line recipes answer each question above on the page B read;
+the kit's `with_fake.py` starts the venv's python, and B's `AGENTS.md` says to read a long document by
+its sections. Expected from these alone: B's M1 about 0.5M (15 % of A), M2 about 1.3M (35 %).
+
+**What generation would take over.** What is there today:
+
+- `operonx init` makes a service project (templates hello, chat, agent: `app/`, a root `@operon`,
+  `src/_shared/config.py` reading the environment). It has no command-line program, no store and no
+  resource with `retry:` or `timeout:`, and its `AGENTS.md` still speaks 1.x ("ops", "no Python `if`",
+  "config.py is the only file that reads the environment", against P4).
+- `operonx add route|job|llm|page` writes only into such a project (it refuses one without a root
+  `@operon`) and in 1.x forms (`@op`, `ask["error"]`, a resource without retry).
+
+Neither covers what B wrote. B's r3 code (M1 and M2), 911 lines:
+
+| part | lines | templated |
+|---|---|---|
+| `operonx.toml`, `resources.yaml` (4 resources, each `timeout:` and `retry:` from `${QC_*}`), `.env.example` | 65 | all |
+| the entry file: imports, argparse for 3 commands, `bootstrap()` and the store option, running a graph or a job and turning its failure into an exit status | 145 of 292 | half; the rest reads the corpus file, lists the input, writes the run record |
+| the store: declaration, schema, a write that replaces all, two reads | 25 of 62 | the shells and the SQL that follows from the columns |
+| 5 graphs wiring EmbeddingOp, store operations, LLMOp, checks | 45 | all: wiring |
+| 10 transforms and checks, 25 helpers | 25 of 330 | the signatures, docstrings and outputs; the bodies are the project's |
+| library features rebuilt by hand (the SDK patch, the re-ask, the `{place}` filler) | 123 | none: removed by this round's knowledge fixes |
+
+About 300 lines (a third), some 12k of B's 48k output tokens, follow a template. Output is not the cost; calls
+are. Of B's 81 calls, 24 went to the templated parts: 9 to read their pages (map, cli, store, declare
+the project, resources, JobOp, the job recipe) and 15 to write and correct them (resources twice,
+`.env.example` after lint, the command wiring, the job's key and result shape, the providers extra).
+
+**The command: `operonx gen`**, reading `gen.yaml` at the project root (neither name exists today).
+One spec and one command, not a series of `operonx add` calls: each `add` is a call of its own and
+does not see the others, a spec is written once (one Write), run once (one Bash), and changed the same
+way. `operonx add` is rewritten on the same generator (it adds a section to `gen.yaml` and runs it);
+its 1.x forms go.
+
+```yaml file=gen.yaml
+project: qcscore
+program: qc.py                       # a command-line program; `app: main` makes a service instead
+env: QC                              # ${QC_...} names; each has its default here
+retry: {max_attempts: QC_MAX_ATTEMPTS=3, initial: QC_RETRY_BASE_SECONDS=1, backoff: 2, jitter: false}
+resources:
+  store:main: {api_type: sqlite, path: data/store.db, option: --store}
+  embed:bge: {api_type: vllm, url: QC_EMBED_URL|QC_MODEL_URL=http://127.0.0.1:8765, model: bge-m3, timeout: QC_EMBED_TIMEOUT_SECONDS=30}
+  llm:flash: {api_type: vllm, url: QC_MODEL_URL, model: flash, timeout: QC_MODEL_TIMEOUT_SECONDS=60}
+stores:
+  corpus:
+    resource: store:main
+    tables:
+      entries: {id: text, side: text, content: text, severity: text, description: text, vector: json}
+      meta: {key: text key, value: text}
+    writes: {rebuild: {replace: true, rows: entries}}
+    reads: {side_entries: {from: entries, where: [side]}, version: {custom: true}}
+graphs:
+  ingest:
+    in: [entries, corpus_version]
+    steps:
+      - texts: {transform: contents, entries: entries}          # custom: a shell in steps.py
+      - emb: {embed: bge, texts: texts.texts}
+      - w: {store: corpus.rebuild, entries: entries, vectors: emb.embeddings, version: corpus_version}
+  score_call:
+    in: [doc, stem, templates]
+    steps:
+      - prep: {transform: prepare, doc: doc, stem: stem, templates: templates}
+      - gate: {check: gates, call_id: prep.call_id, gate: prep.gate}
+      - kid: {llm: flash, prompt: prep.kid_prompt, transcript: prep.transcript,
+              fields: ["result: dict"], parser: json, reask: 1, if: prep.small}
+      - kg: {check: kid_gate, call_id: prep.call_id, kid: kid.result}
+      - scanner: {llm: flash, prompt: prep.scanner_prompt, transcript: prep.transcript,
+                  fields: ["result: dict"], parser: json, reask: 1}
+      - sg: {check: scan_gate, call_id: prep.call_id, scan: scanner.result}
+commands:
+  ingest: {args: [--corpus=assets/knowledge/corpus.yaml, --check], graph: ingest, exit: {failed: 2}}
+  score:
+    args: [--input!, --output!, --corpus=assets/knowledge/corpus.yaml, --concurrency=4, --resume]
+    job: {graph: score_call, items: hooks.score_items, key: stem, concurrency: --concurrency, resume: --resume}
+    after: hooks.score_record
+```
+
+What it writes:
+
+- `operonx.toml`, `resources.yaml` (each resource with `timeout:` and the shared `retry:`, every
+  number as `${QC_X:default}`), `.env.example` (every name), `tests/conftest.py` with fake resources.
+- The entry file: argparse from `commands:`, `bootstrap()`, the store registered at its option, each
+  command running its graph (`ExecOp(..., errors="raise")`) or its job (`JobOp(...).run_sync(resume=...)`)
+  with the exit statuses of `exit:`; what is the project's own (`hooks.score_items`, the record) is
+  called by name.
+- `src/<project>/store.py`: the `Store` with `tables=` and `schema=` from the columns; a write per
+  `writes:` (`replace: true` is `@X.writes(replace=True)`, inserting the rows column by column); a read
+  per `reads:` with its `select` from `from:` and `where:`; `custom: true` gets a shell.
+- `src/<project>/graphs.py`: each graph from its steps, in their order: a library block with its options
+  (`reask: 1` is `max_retries=1, retry_hint=False`; `fallback:`, `fields:`, `parser:`), a store
+  operation, a custom transform or check by name, `if:` as a branch with its join, `on_error:` as a
+  handler wired to the next step.
+- `src/<project>/steps.py` and `hooks.py`, the project's own: a shell for each custom transform, check
+  or hook not there yet: the signature from its ports, a one-line docstring, a body returning its
+  outputs empty, so `operonx check` passes before a body is written.
+
+**Generated and hand-written code side by side.** The generator owns whole files (`operonx.toml`,
+`resources.yaml`, `.env.example`, the entry file, `store.py`, `graphs.py`), each starting with
+`# generated by operonx gen from gen.yaml (<hash>): change the spec, not this file`, and rewrites them
+whole. A file whose hash no longer matches was edited by hand: `operonx gen` refuses to overwrite it
+and says to move the change into the spec or into an owned file, and lint names it. The project's own
+code is only in `steps.py` and `hooks.py`, to which `gen` adds shells for new names and never changes
+what is there (as `operonx add` does today). Generated code calls owned code by name; no edited regions
+are merged.
+
+**Lint-clean.** A test runs `operonx gen` on sample specs (this one, a service, a job over a queue),
+then `operonx lint`, `ruff check`, `ruff format --check` and the graphs' build on what it wrote. The
+output is deterministic (fixed order, sorted keys), so a second run changes nothing, and
+`operonx check` runs `operonx gen --check` (the spec and the files agree).
+
+**Knowledge.** One recipe, `operonx know gen` (the spec's fields, one example, under 450 tokens); the
+map's "Start from the task" names it first; the cli, store and job recipes shrink to what the spec
+does not say (the bodies).
+
+**Expected saving.** M1: the spec, `operonx gen`, then the two custom reads and the corpus loading:
+from 27 calls to about 15 (about 0.3M instead of 0.5M after this round's fixes). M2: the spec grows by
+one graph and a command; the rest is prompts, gates and answer reading: from about 30 calls to about
+22 (about 0.9M instead of 1.3M). Measured in round r4 or r5, after the knowledge fixes have been
+measured alone: fewer calls at no lower pass rate, or it is taken out (18.8).
