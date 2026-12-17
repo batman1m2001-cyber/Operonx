@@ -3056,7 +3056,10 @@ calls no model; an agent writes the map. Three roles:
 1. `operonx gen --outline <file>` cuts the requirement into items with stable ids, one line each with
    its size in tokens: a heading's number (`4.2`), else a slug of its first words; the document's own
    title (its one `#` heading, first, unnumbered) is item `0`; any file also answers a line range
-   (`L120-140`) and another file's item (`other.md:4.2`). **A requirement with no heading** (a ticket,
+   (`L120-140`) and another file's item (`other.md:4.2`). An item whose own text passes 200 tokens is
+   also cut into pieces, so a finer pointer exists: each paragraph, list item and table row is
+   `<id>.p<n>` (`5.8.p3`), listed under its item with its lines and size; a piece's excerpt comes
+   with its section's heading. **A requirement with no heading** (a ticket,
    an e-mail, plain text) is cut at blank lines into blocks of about 40 lines, each item `L<a>-<b>`;
    the spec points at line ranges, and coverage is counted line by line (a block whose every
    non-blank line some range covers is covered; else the uncovered lines are named).
@@ -3154,7 +3157,7 @@ answer serves every step on it, XML fields then a JSON object. Store SQL is sqli
 reads `from`/`where`/`order`/`one`; anything else is `custom: true` (its body in `queries.py`). No
 queue, search, cache, blob, memory or agent step yet; an app's job has no shared inputs. What the
 spec cannot say lives in owned code: a custom store operation, a hook (`do:` the whole command), a
-transform. A hook carries its command's `req:` (no pointers of its own yet; see below).
+transform.
 
 **`operonx init` and `operonx add`.** `operonx add` is gone (it wrote `@op`, `ask["error"]` and
 resources without retry). `operonx init [DIR] [--app]` writes a starter `gen.yaml` (one command or
@@ -3170,16 +3173,20 @@ milestones' structure, 158 lines of spec, about 2.0k tokens):
 | generated (8 files) | 581 lines: entry file 139, graphs 168, store 62, resources 50, tests 149 |
 | owned stubs (steps, hooks, queries) | 219 lines for 26 nodes, plus 285 lines of node tests |
 | packets, the fixture requirement | 26: 248 to 528 tokens, median 363 |
-| packets, the real requirement (49 items, 6.6k tokens; same spec) | 297 to 1,719, median 747; 8 over 800, all hooks or nodes pointing at whole sections (`score_record`: 2, 9.5, 10, 11.3) |
-| the mapper's input | the requirement 6.6k + its outline 0.7k + `--explain` 0.6k = 7.9k tokens, read once |
+| packets, the real requirement (49 items, 70 pieces, 6.6k tokens) | the same spec: 297 to 1,719, median 747, 12 over 800 (hooks carrying their command's whole sections, two steps pointing at all of 5.8); with each hook's own `req:` and pieces (`2.p8`, `5.8.p1`): 297 to 786, median 503, none over 800 |
+| the mapper's input | the requirement 6.6k + its outline 1.0k (with the pieces) + `--explain` 0.6k = 8.2k tokens, read once |
 | checks | the three samples (a program, a service with no-heading requirements, the smallest) each pass `operonx check` (gen, lint, the dummy tests, every graph built), `ruff check` and `ruff format --check` |
 
 Found on the way and fixed in the library: a branch whose arm has an `on_error` handler wired to
 the step after the join closed a cycle when that step gave the joined name (the join took it as the
 arm's last giver); `fake_embed`, `fake_decide` and an `api_type: fake` embedder for the dummy run.
 
-**To decide.** (1) A hook's own `req:` (a mapping form, `inputs: {hook: x, req: [...]}`), so a
-packet does not carry the whole command's sections; with the real requirement that is what puts 8
-packets over 800 tokens. (2) Whether a packet over a limit should name its largest item and ask the
-mapper for a finer pointer. (3) The router itself (which model for which kind and packet size, when
-to escalate), on top of `--status --json`.
+**Decided (the coordinator, inside the owner's direction, 2026-12-17), and built.** (1) Any node
+takes its own `req:`; a hook too, as `inputs: {hook: x, req: [...], stage: M2}`; with none it takes
+its command's or its job's. (2) `operonx gen` warns for each packet over 800 tokens, naming the
+node, its size and the largest item it points at, with the fix "point to a finer item or split the
+node"; `--outline` gives the finer items (the pieces above). (3) The router stays as designed, not
+built. (4) Requirements often come in stages: any node or command may say `stage: M2` (a free
+label; a step takes its graph's, a hook its command's or job's, a custom store operation its
+store's); `--status --json` shows it and `operonx gen --status --stage M2` lists that stage's nodes
+and its next. (5) `bench/token_ab` is removed: its arm A was `operonx init`'s 1.x service template.

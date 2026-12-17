@@ -6,10 +6,13 @@ one node at a time from its packet. Read the requirement once, never again in bu
 
 1. [easy] `operonx gen --outline REQUIREMENTS.md`: the requirement cut into items, one line
    each (`4.2`, a heading's number; a slug; `L10-20` lines in a file with no heading), with
-   its size. `operonx gen --explain`: the whole vocabulary of `gen.yaml`, one page.
+   its size; a long item's paragraphs, list items and table rows are `4.2.p3`.
+   `operonx gen --explain`: the whole vocabulary of `gen.yaml`, one page.
 2. [easy] Write `gen.yaml`: resources, stores, graphs as step lists of block kinds, jobs,
-   commands. Each node says `req: [ids]`. A step reads `step.port` of a step before it or a
-   graph input; `if:` / `unless:` runs it on a bool; `handles: step` gets its `failed`.
+   commands. Each node says `req: [ids]`, the finest that holds what it does, and may say
+   `stage: M2` (a staged requirement); a hook `{hook: name, req: [ids]}` (else its
+   command's). A step reads `step.port` of a step before it or a graph input; `if:` /
+   `unless:` runs it on a bool; `handles: step` gets its `failed`.
 3. [easy] `operonx gen`: each problem is one line, `gen.yaml:LINE: what; the fix`; nothing is
    written until there is none. It lists the items no node points at (point one, or
    `requirements: {file, ignore: [ids]}`) and the custom nodes with no `req:`.
@@ -21,7 +24,8 @@ one node at a time from its packet. Read the requirement once, never again in bu
 6. [easy] Then node by node: `operonx gen --status` names the next; `operonx gen --packet
    NAME` holds all it needs (its requirement's text, signature, readers, the rules of its
    kind, the test); fill the body, add the requirement's cases to its test, then
-   `operonx gen --test NAME` until it prints `NAME: ok`. `--status --json` for a harness.
+   `operonx gen --test NAME` until it prints `NAME: ok`. `--status --json` for a harness,
+   `--status --stage M2` for one stage. A packet over 800 tokens is warned: point finer.
 7. [hard] What the spec cannot say goes in owned code: a custom store operation
    (`custom: true`, its SQL in `queries.py`), a hook (`do:` the whole command). Steps run
    in list order; a fan-out or a loop is a graph of your own (`operonx know branch`).
