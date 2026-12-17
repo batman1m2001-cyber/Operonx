@@ -80,7 +80,7 @@ ARG_TYPES = ("str", "path", "int", "float", "flag", "choice")
 
 COMMON_STEP: Tuple[Field, ...] = (
     Field("in", "{port: ref}; a ref is `step.port` or a graph input, `=x` a text"),
-    Field("if", "bool ref: runs only then (`unless`: only if false)"),
+    Field("if", "bool ref: runs only then (`unless`: if false)"),
     Field("handles", "step: runs when it fails, gets `failed`"),
     Field("finally", "true: runs after END"),
     Field("default", "{port: value} when skipped"),
@@ -142,7 +142,7 @@ STEP_KINDS: Dict[str, StepKind] = {
             False,
             "in the operation's args",
         ),
-        StepKind("graph", "graph", (), False, "a graph of the spec as a step"),
+        StepKind("graph", "graph", (), False, "another graph of the spec"),
     )
 }
 
@@ -162,8 +162,9 @@ SECTIONS: Dict[str, Tuple[Field, ...]] = {
         Field("services", ""),
     ),
     "node": (
-        Field("req", "[item ids of `operonx gen --outline FILE`]"),
+        Field("req", "[ids from `operonx gen --outline FILE`]"),
         Field("says", "one line"),
+        Field("stage", "a label (`--status --stage M2`)"),
     ),
     "resource": (Field("option", "--flag that moves this store"),),
     "store": (
@@ -249,12 +250,12 @@ def explain() -> str:
         _line("resource", "resources.store:x"),
         _line("store", "stores.X"),
         _line("graph", "graphs.X"),
-        "a step: `- name: {kind: target, ...}` (target defaults to name):",
+        "a step: `- name: {kind: target, ...}` (target: default name):",
     ]
     out += [f"- {kind_says(k)}" for k in STEP_KINDS]
     out.append("any step: " + "; ".join(f"{f.name} {f.says}" for f in COMMON_STEP))
     out.append(_line("job", "jobs.X"))
     out.append(_line("command", "commands.X"))
     out.append(_line("service", "services.X (app)"))
-    out.append("transform/check/hook/custom op bodies are yours (typed stubs).")
+    out.append("a hook: `name` or `{hook: name, req, stage}` (else its user's). Bodies are yours.")
     return "\n".join(out)

@@ -5,6 +5,7 @@
     operonx gen --explain           the spec's whole vocabulary (under 600 tokens)
     operonx gen --outline FILE      the requirements cut into items, for `req:` to point at
     operonx gen --status [--json]   each node: stub, filled, failing or checked; the next one
+    operonx gen --status --stage M2 the nodes of one stage (`stage:` in gen.yaml)
     operonx gen --packet NAME       the work packet of one node: all a session needs to fill it
     operonx gen --test NAME         that node's test and every graph built; recorded
 
@@ -65,7 +66,7 @@ def check_lines(root: Path) -> List[str]:
 
 
 def _generate(root: Path) -> int:
-    from operonx.gen.packets import status, write_packets
+    from operonx.gen.packets import oversized, status, write_packets
     from operonx.gen.write import apply, plan
 
     loaded, error = _load(root)
@@ -105,6 +106,8 @@ def _generate(root: Path) -> int:
     for s in p.stale:
         print(f"  note: {s} is no longer in gen.yaml; delete it when done")
     sizes = write_packets(spec, root)
+    for line in oversized(spec, sizes):
+        print(f"  warning: {line}")
     for line in loaded.uncovered:
         print(f"  uncovered: {line}")
     if loaded.uncovered:
@@ -132,7 +135,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     what.add_argument("--packet", metavar="NAME", help="one node's work packet")
     what.add_argument("--test", metavar="NAME", help="one node's test and the build")
     ap.add_argument("--json", action="store_true", help="with --status: JSON for a harness")
+    ap.add_argument("--stage", metavar="LABEL", help="with --status: only that stage's nodes")
     args = ap.parse_args(argv)
+    try:  # a requirement's text in any script, piped too
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError, OSError):
+        pass
 
     if args.explain:
         from operonx.gen.schema import explain
@@ -178,7 +186,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             names = ", ".join(n for n, _, _ in owned_nodes(spec))
             print(f"no node {args.packet or args.test}; the nodes: {names}", file=sys.stderr)
             return 2
-        st = packets.status(spec, root)
+        st = packets.status(spec, root, stage=args.stage)
+        if args.stage is not None and not st["nodes"]:
+            stages = sorted({r["stage"] for r in packets.status(spec, root)["nodes"]} - {""})
+            print(
+                f"no node of stage {args.stage!r}; the stages: {', '.join(stages) or 'none'}",
+                file=sys.stderr,
+            )
+            return 2
         print(json.dumps(st, indent=1) if args.json else packets.render_status(st))
         return 0
     return _generate(root)

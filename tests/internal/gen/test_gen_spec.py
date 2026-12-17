@@ -202,3 +202,123 @@ def test_every_packet_of_the_slice_fits_a_small_session():
     sizes = [tokens(packet(loaded.spec, n)) for n, _, _ in owned_nodes(loaded.spec)]
     assert len(sizes) == 26
     assert max(sizes) < 800 and statistics.median(sizes) < 500
+
+
+LONG = (
+    """\
+# Long
+
+## 1. Rules
+
+The first paragraph says what the rules are for, at some length, so the section is long enough
+to be cut: """
+    + "words " * 120
+    + """
+
+- the first rule, on one line
+- the second rule,
+  on two lines
+  - a nested point of the second
+
+| case | answer |
+|---|---|
+| a | yes |
+| b | no |
+"""
+)
+
+
+def test_a_long_item_is_cut_into_paragraphs_list_items_and_rows(tmp_path):
+    (tmp_path / "REQ.md").write_text(LONG, encoding="utf-8")
+    ol = outline(tmp_path / "REQ.md")
+    pieces = [i for i in ol.items if i.piece]
+    assert [p.id for p in pieces] == ["1.p1", "1.p2", "1.p3", "1.p4", "1.p5", "1.p6"]
+    assert [p.title[:12] for p in pieces[1:]] == [
+        "- the first ", "- the second", "| case | ans", "| a | yes |", "| b | no |"
+    ]  # fmt: skip
+    assert (
+        ol.excerpt("1.p3")
+        == "## 1. Rules\n(...)\n- the second rule,\n  on two lines\n  - a nested point of the second"
+    )
+    assert "1.p1" not in [i.id for i in ol.wanting()]
+    shown = ol.render()
+    assert "p2 L" in shown and "1.p2 " not in shown  # listed under the item, compactly
+
+
+def test_pieces_cover_their_item_line_by_line(tmp_path):
+    spec = GOOD.replace("req: [1, 2]", "req: [1.p1, 1.p2, 1.p3, 1.p4, 1.p5]")
+    for old in ("[2]", "[2.1]", "[1]"):
+        spec = spec.replace(f"req: {old}", "req: [1.p1]")
+    assert problems(tmp_path, spec, LONG) == []
+    assert [u.split(" (")[1].split(",")[0] for u in load(tmp_path / "gen.yaml").uncovered] == [
+        "lines L16"
+    ]
+
+
+HOOKED = """\
+project: thing
+program: thing.py
+requirements: REQ.md
+graphs:
+  double:
+    req: [1]
+    stage: M1
+    in: {n: int}
+    out: {result: str}
+    steps:
+      - a: {transform: twice, in: {n: n}, out: {result: str}, req: [2], stage: M2}
+commands:
+  run:
+    req: [1, 2]
+    stage: M1
+    args: {--n: int!}
+    graph: double
+    inputs: {hook: run_inputs, req: [2.1]}
+    after: run_done
+"""
+
+
+def test_a_hook_takes_its_own_req_else_its_commands(tmp_path):
+    assert problems(tmp_path, HOOKED) == []
+    spec = load(tmp_path / "gen.yaml").spec
+    own = packet(spec, "run_inputs")
+    assert "[REQ.md 2.1]" in own and "[REQ.md 1]" not in own
+    inherited = packet(spec, "run_done")
+    assert "[REQ.md 1]" in inherited and "[REQ.md 2]" in inherited
+    bad = HOOKED.replace("{hook: run_inputs, req: [2.1]}", "{hook: run_inputs, req: [2.9]}")
+    assert any("req 2.9" in p for p in problems(tmp_path, bad))
+
+
+def test_status_names_each_node_stage_and_filters_by_it(tmp_path, capsys):
+    from operonx.cli.main import main
+
+    (tmp_path / "REQ.md").write_text(REQ, encoding="utf-8")
+    (tmp_path / "gen.yaml").write_text(HOOKED, encoding="utf-8")
+    assert main(["gen", str(tmp_path)]) == 0
+    capsys.readouterr()
+    assert main(["gen", "--status", "--json", "--stage", "M1", str(tmp_path)]) == 0
+    import json
+
+    st = json.loads(capsys.readouterr().out)
+    assert st["stage"] == "M1"
+    assert {r["node"]: r["stage"] for r in st["nodes"]} == {"run_inputs": "M1", "run_done": "M1"}
+    assert main(["gen", "--status", "--stage", "M2", str(tmp_path)]) == 0
+    assert "twice " in capsys.readouterr().out
+    assert main(["gen", "--status", "--stage", "M7", str(tmp_path)]) == 2
+    assert "the stages: M1, M2" in capsys.readouterr().err
+    assert any(
+        "stage is a label" in p
+        for p in problems(tmp_path, HOOKED.replace("stage: M2", "stage: [M2]"))
+    )
+
+
+def test_a_packet_over_the_limit_is_named_with_its_largest_item(tmp_path, capsys):
+    from operonx.cli.main import main
+
+    big = REQ.replace("As JSON.", "As JSON. " + "Every detail of the format. " * 160)
+    (tmp_path / "REQ.md").write_text(big, encoding="utf-8")
+    (tmp_path / "gen.yaml").write_text(GOOD, encoding="utf-8")
+    assert main(["gen", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "warning: packet show: " in out
+    assert "its largest item 2.1 (" in out and "point to a finer item" in out

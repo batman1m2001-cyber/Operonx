@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -94,6 +95,65 @@ def _excerpt(spec: Spec, req: List[str]) -> str:
             continue
         parts.append(f"[{file} {pid}]\n{text}")
     return "\n\n".join(parts)
+
+
+def _hook_commands(spec: Spec, name: str) -> list:
+    """The commands and jobs that call the hook *name*."""
+    out: list = []
+    for c in spec.commands.values():
+        for r in [c.run, *c.modes.values()]:
+            if name in (r.do, r.inputs, r.after) and c not in out:
+                out.append(c)
+    out += [j for j in spec.jobs.values() if name in (j.items, j.inputs)]
+    return out
+
+
+def _hook_users_req(spec: Spec, name: str) -> List[str]:
+    """A hook with no ``req:`` of its own takes its commands' and jobs'."""
+    req: List[str] = []
+    for u in _hook_commands(spec, name):
+        req += [r for r in u.req if r not in req]
+    return req
+
+
+def node_stage(spec: Spec, name: str, kind: str) -> str:
+    """The node's ``stage:``, else the one of what holds it (graph, command, job, store)."""
+    if kind.startswith("hook"):
+        h = spec.hooks[name]
+        return h.stage or next((u.stage for u in _hook_commands(spec, name) if u.stage), "")
+    if kind.startswith("store"):
+        for st in spec.stores.values():
+            for o in st.ops.values():
+                if o.name == name and o.custom:
+                    return o.stage or st.stage
+        return ""
+    for st in _uses(spec, name):
+        if st.stage or spec.graphs[st.graph].stage:
+            return st.stage or spec.graphs[st.graph].stage
+    return ""
+
+
+PACKET_LIMIT = 800  # tokens: a packet over it is reported with its largest item
+
+
+def oversized(spec: Spec, sizes: Dict[str, int]) -> List[str]:
+    """A line for each packet over PACKET_LIMIT: the node, its size, its largest item."""
+    out = []
+    for name, size in sizes.items():
+        if size <= PACKET_LIMIT:
+            continue
+        items = []
+        for m in re.finditer(r"^\[(\S+) (\S+)\]$", packet(spec, name), re.M):
+            ol = spec.outlines.get(m.group(1))
+            if ol is not None:
+                items.append((tokens(ol.excerpt(m.group(2))), m.group(2)))
+        big = max(items, default=(0, ""))
+        top = f"; its largest item {big[1]} ({big[0]} tokens)" if big[1] else ""
+        out.append(
+            f"packet {name}: {size} tokens, over {PACKET_LIMIT}{top}: point to a finer item "
+            f"(`operonx gen --outline` lists the pieces) or split the node"
+        )
+    return out
 
 
 def _uses(spec: Spec, fn: str) -> List[Step]:
@@ -310,20 +370,7 @@ def packet(spec: Spec, name: str, root: Optional[Path] = None) -> str:
         out.append(f"`{name}.__wrapped__({call_args(spec, st)})`")
     elif kind.startswith("hook"):
         h = spec.hooks[name]
-        req = (
-            sorted(
-                {
-                    r
-                    for c in spec.commands.values()
-                    for r in c.req
-                    if f"command {c.name}" in " ".join(h.users)
-                }
-            )
-            or []
-        )
-        for j in spec.jobs.values():
-            if name in (j.items, j.inputs):
-                req += [r for r in j.req if r not in req]
+        req = list(h.req) or _hook_users_req(spec, name)
         params, ret = emit.hook_signature(spec, name)
         out.append(f"# Work packet: `{name}` ({kind}), for {', '.join(h.users)}")
         out.append(f"Edit only `{name}` in {rel} (helpers beside it are fine). It is a stub now.")
@@ -476,12 +523,16 @@ def _body(root: Path, rel: str, name: str) -> Optional[str]:
     return None
 
 
-def status(spec: Spec, root: Optional[Path] = None) -> Dict[str, Any]:
-    """Each node's state and what a router needs, and the next one to work on."""
+def status(spec: Spec, root: Optional[Path] = None, stage: Optional[str] = None) -> Dict[str, Any]:
+    """Each node's state and what a router needs, and the next one to work on; with
+    *stage*, only the nodes of that stage (``stage:`` in gen.yaml)."""
     root = Path(root or spec.root)
     record = _load_status(root)
     rows = []
     for name, kind, rel in emit.owned_nodes(spec):
+        node_st = node_stage(spec, name, kind)
+        if stage is not None and node_st != stage:
+            continue
         body = _body(root, rel, name)
         rec = record.get(name, {})
         if body is None:
@@ -497,6 +548,7 @@ def status(spec: Spec, root: Optional[Path] = None) -> Dict[str, Any]:
             {
                 "node": name,
                 "kind": kind,
+                "stage": node_st,
                 "file": rel,
                 "state": state,
                 "packet": f"{WORK_DIR}/{name}.md",
@@ -510,6 +562,7 @@ def status(spec: Spec, root: Optional[Path] = None) -> Dict[str, Any]:
     pending = [r for r in rows if r["state"] != "checked"]
     nxt = min(pending, key=lambda r: order.get(r["state"], 9))["node"] if pending else None
     return {
+        "stage": stage,
         "nodes": rows,
         "next": nxt,
         "done": sum(r["state"] == "checked" for r in rows),
@@ -518,12 +571,16 @@ def status(spec: Spec, root: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def render_status(st: Dict[str, Any]) -> str:
-    out = [f"{st['done']} of {st['total']} nodes checked"]
+    out = [
+        f"{st['done']} of {st['total']} nodes checked"
+        + (f" (stage {st['stage']})" if st.get("stage") else "")
+    ]
     w = max([len(r["node"]) for r in st["nodes"]] + [4])
     for r in st["nodes"]:
         tail = f"  last: {r['last_failure']}" if r["last_failure"] else ""
+        stage = f" {r['stage']}" if r["stage"] and not st.get("stage") else ""
         out.append(
-            f"  {r['node']:<{w}}  {r['state']:<8} {r['kind']:<14} {r['packet_tokens']:>4}t  {r['attempts']} tries{tail}"
+            f"  {r['node']:<{w}}  {r['state']:<8} {r['kind']:<14} {r['packet_tokens']:>4}t  {r['attempts']} tries{stage}{tail}"
         )
     if st["next"]:
         out.append(f"next: operonx gen --packet {st['next']}")

@@ -13,6 +13,9 @@ How a document is cut, deterministically (no model reads it):
   own title (its one ``#`` heading, first, with no number) is item ``0``.
 * A document with no heading (plain text, a ticket, an e-mail) is cut at blank lines into
   blocks of about 40 lines, each an item ``L<first>-<last>``.
+* An item whose own text is over PIECE_TOKENS is also cut into pieces, so a node can point
+  at the part it answers: each paragraph, each item of a list, each row of a table is
+  ``<id>.p<n>`` (``5.8.p3``). A piece's text comes with its section's heading.
 * Any document also answers a line range, ``L120-140``, and another file's items are
   ``other.md:4.2``.
 """
@@ -31,6 +34,10 @@ _NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _RANGE = re.compile(r"^L(\d+)(?:-(\d+))?$")
 BLOCK_LINES = 40
+PIECE_TOKENS = 200  # an item's own text over this is cut into pieces too
+_LIST = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+")
+_ROW = re.compile(r"^\s*\|")
+_RULE_ROW = re.compile(r"^\s*\|[\s:|-]+\|?\s*$")
 
 
 def tokens(text: str) -> int:
@@ -58,6 +65,7 @@ class Item:
     own_tokens: int = 0
     all_tokens: int = 0
     children: List[str] = field(default_factory=list)
+    piece: bool = False  # a paragraph, list item or table row of a long item
 
 
 @dataclass
@@ -105,6 +113,11 @@ class Outline:
 
     def excerpt(self, pointer: str) -> str:
         first, last = self.span(pointer)
+        item = self.by_id.get(pointer)
+        if item is not None and item.piece:  # its section's heading, then the piece
+            head = self.by_id[item.parent].first if item.parent else 0
+            if head and self.lines[head - 1].lstrip().startswith("#"):
+                return self.lines[head - 1] + "\n(...)\n" + self.text(first, last)
         return self.text(first, last)
 
     def covered_by(self, pointer: str) -> Set[str]:
@@ -133,21 +146,29 @@ class Outline:
         }
 
     def wanting(self) -> List[Item]:
-        """The items with text of their own (a heading alone wants nothing)."""
-        return [i for i in self.items if i.own_tokens > 0]
+        """The items with text of their own (a heading alone wants nothing; a piece is
+        counted in its item, line by line)."""
+        return [i for i in self.items if i.own_tokens > 0 and not i.piece]
 
     def render(self) -> str:
         total = tokens("\n".join(self.lines))
+        whole = [i for i in self.items if not i.piece]
         out = [
-            f"{self.name}: {len(self.lines)} lines, ~{total} tokens, {len(self.items)} items. "
-            f"Point at them with `req: [id]` (a line range: L10-20)."
+            f"{self.name}: {len(self.lines)} lines, ~{total} tokens, {len(whole)} items. "
+            f"Point at them with `req: [id]` (a line range: L10-20); a long item's pieces "
+            f"(paragraph, list item, table row) are `<id>.p<n>`, listed under it with lines and size."
         ]
-        width = max((len(i.id) for i in self.items), default=2) + 2
-        for i in self.items:
+        width = max((len(i.id) for i in whole), default=2) + 2
+        for i in whole:
             pad = "  " * max(0, i.level - 1)
             size = f"{i.all_tokens:>6}" if i.children else f"{i.own_tokens:>6}"
             where = f"L{i.first}-{i.end}"
             out.append(f"{i.id:<{width}} {where:<11}{size}  {pad}{i.title}")
+            parts = [self.by_id[c] for c in i.children if self.by_id[c].piece]
+            if parts:
+                cells = [f"{p.id.rsplit('.', 1)[1]} L{p.first}" + (f"-{p.last}" if p.last > p.first else "")
+                         + f" {p.own_tokens}" for p in parts]  # fmt: skip
+                out.append(f"{'':<{width}} {'':<11}{'':>6}  {pad}  " + ", ".join(cells))
         return "\n".join(out)
 
 
@@ -249,7 +270,69 @@ def outline(path: Path) -> Outline:
         own = lines[i.first : i.last] if heads else lines[i.first - 1 : i.last]
         i.own_tokens = tokens(_content(own))
         i.all_tokens = tokens(_content(lines[i.first - 1 : i.end]))
+    if heads:
+        cut: List[Item] = []
+        for i in items:
+            cut.append(i)
+            if i.own_tokens > PIECE_TOKENS:
+                parts = _pieces(lines, i)
+                if len(parts) > 1:
+                    cut += parts
+                    i.children += [p.id for p in parts]
+        items = cut
+        by_id = {i.id: i for i in items}
     return Outline(path, lines, items, by_id)
+
+
+def _pieces(lines: List[str], item: Item) -> List[Item]:
+    """The paragraphs, list items and table rows of *item*'s own text, as items."""
+    spans: List[Tuple[int, int]] = []
+    fenced = False
+    start: Optional[int] = None
+    indent: Optional[int] = None
+    for n in range(item.first + 1, item.last + 1):
+        line = lines[n - 1]
+        if fenced:  # a code block stays in its piece
+            fenced = not _FENCE.match(line)
+            continue
+        if not line.strip() or line.strip() in ("---", "***"):
+            if start is not None:
+                spans.append((start, n - 1))
+                start = None
+            continue
+        if _FENCE.match(line):
+            fenced = True
+        elif _RULE_ROW.match(line):
+            continue  # a table's rule belongs to its header row
+        elif start is not None and _starts_piece(line, indent):
+            spans.append((start, n - 1))
+            start = None
+        if start is None:
+            start = n
+            m = _LIST.match(line)
+            indent = len(m.group(1)) if m else (-1 if _ROW.match(line) else None)
+    if start is not None:
+        spans.append((start, item.last))
+    out = []
+    for k, (a, b) in enumerate(spans, 1):
+        while b > a and not lines[b - 1].strip():
+            b -= 1
+        text = _content(lines[a - 1 : b])
+        if not text:
+            continue
+        title = " ".join(text.split())[:50]
+        p = Item(f"{item.id}.p{k}", title, item.level + 1, a, b, b, parent=item.id, piece=True)
+        p.own_tokens = p.all_tokens = tokens(text)
+        out.append(p)
+    return out
+
+
+def _starts_piece(line: str, indent: Optional[int]) -> bool:
+    """Does *line* start a new list item or table row (at the first item's indent)?"""
+    if indent == -1:
+        return bool(_ROW.match(line)) and not _RULE_ROW.match(line)
+    m = _LIST.match(line)
+    return bool(m) and (indent is None or len(m.group(1)) <= indent)
 
 
 def split_pointer(pointer: str, default: str) -> Tuple[str, str]:

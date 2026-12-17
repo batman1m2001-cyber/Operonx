@@ -101,6 +101,7 @@ class Node:
     line: int
     req: List[str] = field(default_factory=list)
     says: str = ""
+    stage: str = ""  # a label of the requirement's stage (M2); `operonx gen --status --stage M2`
 
 
 @dataclass
@@ -246,7 +247,7 @@ class Spec:
         for g in self.graphs.values():
             out += [g, *g.steps]
         out += list(self.jobs.values()) + list(self.commands.values())
-        out += list(self.services.values())
+        out += list(self.services.values()) + list(self.hooks.values())
         return out
 
     def functions(self) -> Dict[str, List[Step]]:
@@ -380,7 +381,7 @@ class _Checker:
         if not isinstance(value, dict):
             self.err(where, f"{what}: a mapping, got {type(value).__name__}")
             return {}
-        names = [f.name for f in allowed] + ["req", "says"]
+        names = [f.name for f in allowed] + ["req", "says", "stage"]
         for key in value:
             if key not in names:
                 import difflib
@@ -400,6 +401,12 @@ class _Checker:
             else flatten([value["req"]])
         )
         n.says = str(value.get("says") or "")
+        stage = value.get("stage")
+        if stage is not None and (
+            not isinstance(stage, (str, int, float)) or isinstance(stage, bool)
+        ):
+            self.err(where + ("stage",), f"{n.name}: stage is a label (M2), got {stage!r}")
+        n.stage = str(stage) if stage is not None else ""
         self._req_at[id(n)] = where
 
     def ident(self, where: tuple, name: Any, what: str) -> bool:
@@ -576,7 +583,7 @@ class _Checker:
             except KeyError as e:
                 self.err(where + ("<key>",), f"{key}: {str(e).strip(chr(34)).strip(chr(39))}")
                 continue
-            known |= {"rate_limit", "beside", "req", "says"}
+            known |= {"rate_limit", "beside", "req", "says", "stage"}
             if cat == "store":
                 known.add("option")
             for f in fields:
@@ -1303,8 +1310,14 @@ class _Checker:
     # -- entries ---------------------------------------------------------------------------
 
     def _hook(self, name: Any, role: str, user: str, where: tuple, before: bool = False) -> str:
+        """A hook named (``after: score_record``) or with its own node fields (``after:
+        {hook: score_record, req: [11.3], stage: M3}``); with no ``req:`` it takes its user's."""
         if name is None:
             return ""
+        own: dict = {}
+        if isinstance(name, dict):
+            own = self.fields(where, name, (schema.Field("hook", "", True),), f"{role} hook")
+            name = own.get("hook")
         if not self.ident(where, name, "hook"):
             return ""
         h = self.spec.hooks.get(name)
@@ -1312,7 +1325,10 @@ class _Checker:
             h = self.spec.hooks[name] = Hook(
                 name=name, line=self.line(where), role=role, before=before
             )
-        elif h.role != role or h.before != before:
+            self.node(h, where, own)
+        elif own:
+            self.node(h, where, own)
+        if h.role != role or h.before != before:
             self.err(
                 where,
                 f"hook {name} is used elsewhere with another signature (as `{h.role}`{', after a before: graph' if h.before else ''}); name another",
@@ -1561,6 +1577,8 @@ class _Checker:
                     continue  # a library block is explained by its graph
                 if isinstance(n, (Op,)) and not n.custom:
                     continue
+                if isinstance(n, Hook):
+                    continue  # it takes its command's or its job's
                 if sp.requirements is not None:
                     unexplained.append(
                         f"{self.path.name}:{self.line(where)}: {type(n).__name__.lower()} {n.name} has no req:"

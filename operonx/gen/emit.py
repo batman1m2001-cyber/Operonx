@@ -85,7 +85,7 @@ def _toml(spec: Spec) -> str:
 def _resources(spec: Spec) -> str:
     out: Dict[str, Dict] = {}
     for key, fields in spec.resources.items():
-        f = {k: v for k, v in fields.items() if k not in ("option", "req", "says")}
+        f = {k: v for k, v in fields.items() if k not in ("option", "req", "says", "stage")}
         cat = key.partition(":")[0]
         if cat in ("llm", "embed", "decide", "http") and spec.retry and "retry" not in f:
             f["retry"] = dict(spec.retry)
@@ -754,7 +754,10 @@ def _conftest(spec: Spec) -> str:
     lines += docstring(
         "The project's resources, every outside one faked, the stores under tmp_path."
     )
-    lines += ["    monkeypatch.chdir(ROOT)", "    hub = bootstrap()" if stores else "    bootstrap()"]
+    lines += [
+        "    monkeypatch.chdir(ROOT)",
+        "    hub = bootstrap()" if stores else "    bootstrap()",
+    ]
     for key in stores:
         lines.append(f'    path = str(tmp_path / "{key.partition(":")[2]}.db")')
         lines.append(f'    hub.register(StoreConfig(path=path), "{key}", persist=False)')

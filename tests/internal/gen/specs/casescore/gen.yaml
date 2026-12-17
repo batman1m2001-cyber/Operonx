@@ -44,6 +44,7 @@ stores:
 graphs:
   ingest:
     req: [4.2]
+    stage: M1
     in: {entries: list, texts: list, meta: list}
     steps:
       - embed: {embed: bge, in: {texts: texts}}
@@ -52,11 +53,13 @@ graphs:
 
   store_version:
     req: [4.3]
+    stage: M1
     steps:
       - held: {store: examples.version}
 
   search:
     req: [4.4]
+    stage: M1
     in: {text: str, side: str, top_k: int}
     steps:
       - query: {embed: bge, in: {text: text}}
@@ -65,6 +68,7 @@ graphs:
 
   retrieve:
     req: [6.1]
+    stage: M3
     in: {query: str}
     out: {positives: list, carveouts: list}
     steps:
@@ -75,6 +79,7 @@ graphs:
 
   score_case:
     req: [5]
+    stage: M2
     in: {stem: str, doc: dict, fixes: str, patterns: str, screen_prompt: prompt, scan_prompt: prompt,
          filter_prompt: prompt, judge_prompt: prompt, soften_prompt: prompt}
     out: {result: dict}
@@ -100,7 +105,7 @@ graphs:
       - filtered: {check: filtered, in: {state: flagged.state, answer: filter.result, positives: f_pool.positives,
                    carveouts: f_pool.carveouts}, out: {state: dict}, req: [5.7, 8.5]}
       - j_in: {transform: judge_input, in: {state: filtered.state, turns: prep.turns},
-               out: {query: str, evidence: str, context: str, ai_reason: str}, req: [5.8, 6.3]}
+               out: {query: str, evidence: str, context: str, ai_reason: str}, req: [5.8, 6.3], stage: M4}
       - j_pool: {graph: retrieve, in: {query: j_in.query}}
       - j_shown: {transform: render_pools, in: {positives: j_pool.positives, carveouts: j_pool.carveouts},
                   out: {positives: str, carveouts: str}, req: [6.2]}
@@ -119,40 +124,46 @@ graphs:
 jobs:
   score:
     graph: score_case
-    items: score_items
+    items: {hook: score_items, req: [11.1, 9.6]}
     key: stem
     concurrency: --concurrency
-    inputs: score_shared
+    inputs: {hook: score_shared, req: [7, 9.5]}
     shared: [fixes, patterns, screen_prompt, scan_prompt, filter_prompt, judge_prompt, soften_prompt]
     req: [11.1, 11.2, 9.6, 7]
+    stage: M5
 
 commands:
   ingest:
     req: [2, 4.1, 4.2]
+    stage: M1
     args: {--store: path!, --corpus: path=assets/knowledge/corpus.yaml, --check: flag}
     graph: ingest
-    inputs: ingest_inputs
-    after: ingest_done
+    inputs: {hook: ingest_inputs, req: [4.1, 4.2]}
+    after: {hook: ingest_done, req: [4.2]}
     exit: {failed: 2}
     modes:
-      --check: {graph: store_version, inputs: check_inputs, after: ingest_current, exit: {failed: 1}}
+      --check: {graph: store_version, inputs: {hook: check_inputs, req: [4.3]},
+                after: {hook: ingest_current, req: [4.3]}, exit: {failed: 1}}
   search:
     req: [2, 4.4]
+    stage: M1
     args: {--store: path!, --text: str!, --side: "choice(positives,carveouts)=positives", --top-k: int=10}
     before: store_version
     graph: search
-    inputs: search_inputs
-    after: print_hits
+    inputs: {hook: search_inputs, req: [4.4]}
+    after: {hook: print_hits, req: [4.4]}
     exit: {failed: 2}
   score:
     req: [2, 9.5, 11.3, 10]
+    stage: M5
     args: {--input: path!, --output: path!, --store: path!, --corpus: path=assets/knowledge/corpus.yaml,
            --concurrency: int=4, --resume: flag}
     before: store_version
     job: score
-    after: score_record
+    after: {hook: score_record, req: [11.3]}
     exit: {failed: 2}
   report:
     req: [2, 12]
+    stage: M6
     args: {--run: path!}
-    do: report
+    do: {hook: report, req: [12]}
