@@ -868,8 +868,7 @@ class OpFailed(Exception):
     def __init__(self, op: str, error: str) -> None:
         self.op = op
         self.error = error
-        last = error.strip().splitlines()[-1] if error and error.strip() else error
-        super().__init__(f"{op} failed: {last}")
+        super().__init__(f"{op} failed: {error_line(error) if error else error}")
 
 
 class _FailFast(BaseException):
@@ -981,6 +980,32 @@ def handled_how(op: Any) -> Optional[str]:
     if getattr(op, "_error_routes", False):
         return "its on_error handler takes it"
     return TRIED_AGAIN.get()
+
+
+def error_line(text: str) -> str:
+    """The one line that says what failed, from a recorded error (a traceback, or an
+    error's message): the last exception's own line, ``Type: message``, and when that
+    error's message names its cause on an indented ``Error:`` line (an op error's
+    ``[EMBEDDING] Embedding backend failed`` / ``  Error: ...``), the cause after it.
+    Never a context line (``  text_count: 1``) nor a traceback frame."""
+    lines = (text or "").strip().splitlines()
+    if not lines:
+        return ""
+    frames = [i for i, line in enumerate(lines) if line.startswith("  File ")]
+    at = frames[-1] + 1 if frames else 0
+    # past the last frame's own source lines (indented) to the exception's line
+    while at < len(lines) and (not lines[at].strip() or lines[at][0].isspace()):
+        at += 1
+    if at >= len(lines):
+        return lines[-1].strip()
+    head = lines[at].strip()
+    for line in lines[at + 1 :]:
+        if line.strip() and not line[0].isspace():
+            break  # the message's own lines end here
+        said = line.strip()
+        if said.startswith("Error: "):
+            return f"{head}: {said[len('Error: ') :]}"
+    return head
 
 
 def one_line(error: Any) -> str:

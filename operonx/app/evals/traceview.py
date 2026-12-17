@@ -34,6 +34,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from operonx.core.policy import error_line
 from operonx.core.workflow_trace import SUBGRAPH, child_parent_id, superseded_ids
 from operonx.telemetry.consumer import Consumer
 from operonx.telemetry.runs.model import RunSummary, rows_of_trace, summarize
@@ -443,9 +444,7 @@ class TraceView:
                 continue
             out = json.dumps(r.outputs, ensure_ascii=False, default=str)
             out = out if len(out) <= 200 else out[:199] + "…"
-            err = (
-                f" error={r.error.strip().splitlines()[-1]}" if r.error and r.error.strip() else ""
-            )
+            err = f" error={error_line(r.error)}" if r.error and r.error.strip() else ""
             lines.append(
                 f"{r.op_name} ({r.op_type}) {r.status} {r.duration_ms:.0f} ms{err} → {out}"
             )
