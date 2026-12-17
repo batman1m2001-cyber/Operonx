@@ -71,6 +71,47 @@ def _ends_graph(fn: Callable) -> bool:
     return ann is Verdict or (isinstance(ann, str) and ann.rsplit(".", 1)[-1] == "Verdict")
 
 
+def _result_keys(fn: Callable) -> list:
+    """The named outputs of a check declared ``-> Verdict``: the keys of each dict literal
+    a ``Verdict`` that may say yes carries as its ``result`` (``Verdict(True, result={"key":
+    ...})``), in their order. A ``Verdict(False, ..., result=...)`` ends the graph and names
+    none; a result built at run time names none."""
+    import ast
+    import textwrap
+
+    from operonx.core.ops.transform.func_op import _NESTED_SCOPES, _source_of
+
+    try:
+        tree = ast.parse(textwrap.dedent(_source_of(fn)))
+    except (OSError, TypeError, SyntaxError):
+        return []
+    if not tree.body or not isinstance(tree.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return []
+    keys: list = []
+    pending = list(tree.body[0].body)
+    while pending:
+        node = pending.pop(0)
+        if isinstance(node, _NESTED_SCOPES):
+            continue
+        pending.extend(ast.iter_child_nodes(node))
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if (f.id if isinstance(f, ast.Name) else getattr(f, "attr", None)) != "Verdict":
+            continue
+        given = {k.arg: k.value for k in node.keywords}
+        said = node.args[0] if node.args else given.get("ok")
+        if isinstance(said, ast.Constant) and said.value is False:
+            continue
+        result = node.args[2] if len(node.args) > 2 else given.get("result")
+        if isinstance(result, ast.Dict):
+            for key in result.keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    if key.value not in keys:
+                        keys.append(key.value)
+    return keys
+
+
 def _answer(node: BaseOp, got: Any, ends: bool) -> dict:
     """A check's outputs from what its function returned."""
     if isinstance(got, bool):
@@ -81,6 +122,9 @@ def _answer(node: BaseOp, got: Any, ends: bool) -> dict:
             f"or a Verdict(ok, reason, result=...)"
         )
     out = {"ok": bool(got.ok), "reason": got.reason}
+    if got.ok and isinstance(got.result, dict):
+        # a yes with a result: its keys are the check's named outputs (`_result_keys`)
+        out.update({k: v for k, v in got.result.items() if k not in _ANSWER + _ENDING})
     if not got.ok and got.result is not _NO_RESULT:
         if not ends:
             raise TypeError(
@@ -135,7 +179,14 @@ def check(fn: Callable) -> Callable:
     if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
         raise TypeError(f"@check {fn.__name__}: a check answers once; it cannot be a generator")
     ends = _ends_graph(fn)
-    keys = list(_ANSWER) + (list(_ENDING) if ends else [])
+    named = _result_keys(fn) if ends else []
+    clash = [k for k in named if k in _ANSWER + _ENDING]
+    if clash:
+        raise TypeError(
+            f"@check {fn.__name__}: a yes Verdict's result names {clash[0]!r}, which is the "
+            f"check's own output; name it otherwise"
+        )
+    keys = list(_ANSWER) + (list(_ENDING) if ends else []) + named
     make = op(fn)
 
     @wraps(fn)

@@ -598,9 +598,19 @@ def _validate_ordered_reads(
             ancestors_cache[name] = reachable([name], prevs)
         return ancestors_cache[name]
 
-    # the chain after END, in order: an op there reads the ops before it
+    # the chain after END, in order: an op there reads the ops before it, and the run's
     chain = list(getattr(graph, "_finals", None) or ())
     finals = set(chain)
+
+    def mints(op) -> bool:
+        """A generator, or a graph with one inside: what follows it runs per item."""
+        if getattr(op, "is_gen", False):
+            return True
+        children = getattr(op, "_ops", None)
+        return bool(children) and any(mints(c) for c in children.values())
+
+    def per_item(name: str) -> bool:
+        return any(mints(ops.get(n)) for n in {name, *ancestors(name)} if n in ops)
 
     def check(reader: str, producer_op, var: str, how: str):
         producer = owner.get(id(producer_op))
@@ -633,20 +643,23 @@ def _validate_ordered_reads(
                 )
             return None
         if reader in finals:
-            return ValidationIssue(
-                level=ValidationLevel.ERROR,
-                category="Read after END",
-                message=(
-                    f"op '{reader}' runs after END and {how} '{producer}'['{var}']. An op "
-                    f"after END runs however the run ended — '{producer}' may never have "
-                    f"run. It reads graph parameters, declared cells (PARENT[...]), "
-                    f"SCRATCH[...] and the ops before it after END: share the value "
-                    f"through a declared cell, "
-                    f"PARENT.declare({var}=None), {producer}['{var}'] >> PARENT['{var}']."
-                ),
-                op_name=reader,
-                target_name=producer,
-            )
+            # An op of the run: its value as the run ended it, None if it never ran or
+            # failed. Only a value per item has none to give: an item's ops run in the
+            # item's context, which is gone when the chain runs.
+            if per_item(producer):
+                return ValidationIssue(
+                    level=ValidationLevel.ERROR,
+                    category="Read after END",
+                    message=(
+                        f"op '{reader}' runs after END and {how} '{producer}'['{var}'], "
+                        f"but '{producer}' runs once per item (it is, or comes after, a "
+                        f"generator): its values are per item and reach no one after END. "
+                        f"Reduce them in the run (a map's result) and read that."
+                    ),
+                    op_name=reader,
+                    target_name=producer,
+                )
+            return None
         if producer in ancestors(reader):
             return None
         return ValidationIssue(

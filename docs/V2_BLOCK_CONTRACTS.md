@@ -562,7 +562,7 @@ over one a block running beside it wrote after (wave L, `V2_SYSTEM_PLAN.md` §13
 |---|---|
 | For | a rule on the data: yes or no, and why |
 | Declared | `@check def digit_count(text: str) -> bool`, which only answers; or `-> Verdict(ok, reason, result=…)`, whose no ends the graph; it raises for a no that is an error |
-| Out | `ok`, `reason`; the data passes through unchanged |
+| Out | `ok`, `reason`; the data passes through unchanged. A `-> Verdict` check that says yes with a `result` dict (`Verdict(True, result={"key": …, "data": …})`) also gives its keys as named outputs (`c["key"]`), declared from the dict literals of its yes `Verdict`s; `None` on a no. The same in the normal flow and in the chain after `END`, where the next op reads them (`END >> stage_file >> kept`, `V2_SYSTEM_PLAN.md` §14.2 Q1) |
 | When no | a `bool` check, or a `Verdict` without `result`: nothing ends; a `branch` on `ok` picks the path. A `Verdict` with `result`: the graph it is in ends there with that result (see `graph`, ending early). This replaces the `exit` constants. In the chain after `END` (`END >> c >> b`) a no, with or without `result`, stops the chain quietly: not a failure, not logged as an error; it ends nothing (the run is over) |
 | When fail | any exception raised in a check is a failure of type `invalid`, handled as §1.3 says. For a state that must not happen (qc-snatcher's `merge_sides` when both pools are empty), where 1.57 raises |
 | Rule | no I/O (B2), it does not change its input, and it writes no session state |
