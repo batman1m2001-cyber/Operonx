@@ -15,7 +15,7 @@ The use: mr-finance's assistant, Ong (``src/assistant``): what it remembers abou
 typing goes into its instructions, it looks something up when what it was given is not enough
 (in mr-finance an ontology query, answered and sent back to the model: ``ask``, ``look``, the
 model again), and it proposes what to remember, which is kept. Here the memory is
-``memory:assistant`` on ``store:main``, the look-up a store read handed to the agent as its
+a ``Memory`` on ``store:main``, the look-up a store read handed to the agent as its
 tool, and the model scripted.
 """
 
@@ -31,7 +31,7 @@ from operonx.core.ops import GraphOp
 from operonx.core.policy import failure_type
 from operonx.core.registry import ResourceHub
 
-from operonx_agents import Agent, AgentOp, MemoryOp, Model, tool
+from operonx_agents import Agent, AgentOp, Memory, Model, tool
 from operonx_agents.errors import ModelError, ModelRefused, ModelTimeout, OutputInvalid
 from operonx_agents.serve import AgentDoorOp
 from operonx_agents.testing import ScriptedLLM, asks, says, scripted
@@ -146,6 +146,9 @@ def _instructions(ctx) -> str:
     return "Bạn là Ong, trợ lý tài chính của nhà mình.\nOng nhớ:\n" + ctx.deps
 
 
+ONG_MEMORY = Memory(
+    "t17a_ong", "What Ong remembers.", resource="store:main", kinds=("alias", "habit", "plan")
+)
 ONG = Agent(name="ong", model=Model("assistant"), tools=[look], instructions=_instructions)
 
 
@@ -167,17 +170,15 @@ def proposal(output: str, speaker: str) -> dict:
 
 @graph
 def ong_answers(question: str, speaker: str):
-    mine = MemoryOp.of(resource="memory:assistant", verb="recall", owner=speaker)
-    ours = MemoryOp.of(resource="memory:assistant", verb="recall", owner="chung")
+    mine = ONG_MEMORY.recall(owner=speaker)
+    ours = ONG_MEMORY.recall(owner="chung")
     made = profile(mine=mine["items"], ours=ours["items"])
     ong = AgentOp.of(agent=ONG, input=question, deps=made["text"])
     said = proposal(output=ong["output"], speaker=speaker)
-    keep = MemoryOp.of(
-        resource="memory:assistant", verb="keep", owner=said["about"], item=said["item"]
-    )
+    keep = ONG_MEMORY.keep(owner=said["about"], item=said["item"])
     said["reply"] >> PARENT["reply"]
     ong["status"] >> PARENT["status"]
-    keep["done"] >> PARENT["kept"]
+    keep["item"] >> PARENT["kept"]
     START >> [mine, ours] >> made >> ong >> said >> keep >> END
 
 
@@ -187,8 +188,6 @@ def ong_hub(tmp_path):
         store:main:
           api_type: sqlite
           path: {(tmp_path / "state.db").as_posix()}
-        memory:assistant:
-          on: store:main
     """)
     (tmp_path / "resources.yaml").write_text(yaml, encoding="utf-8")
     before = ResourceHub._instance
@@ -204,7 +203,7 @@ def ong_hub(tmp_path):
 @graph
 def seed(owner: str, kind: str, text: str):
     made = seed_item(kind=kind, text=text)
-    keep = MemoryOp.of(resource="memory:assistant", verb="keep", owner=owner, item=made["item"])
+    keep = ONG_MEMORY.keep(owner=owner, item=made["item"])
     START >> made >> keep >> END
 
 
@@ -226,7 +225,8 @@ async def test_mr_finance_s_ong_recalls_looks_up_and_keeps_what_it_is_told(ong_h
     model = ScriptedLLM(asks(("look", {"month": "2026-11"})), says(json.dumps(answer)))
     with scripted(assistant=model):
         out = await run(ong_answers, question="Tháng trước nhà mình tiêu bao nhiêu?", speaker="anh")
-        assert (out["status"], out["reply"], out["kept"]) == ("completed", answer["reply"], True)
+        assert (out["status"], out["reply"]) == ("completed", answer["reply"])
+        assert out["kept"]["text"] == "Anh xem chi tiêu vào cuối tháng"
         system = model.requests[0]["messages"][0]["content"]
         assert "alias: Anh gọi quỹ khẩn cấp là quỹ đen" in system
         assert "plan: Nhà mình để dành mua xe năm 2028" in system
@@ -235,7 +235,7 @@ async def test_mr_finance_s_ong_recalls_looks_up_and_keeps_what_it_is_told(ong_h
 
         @graph
         def recall(owner: str):
-            got = MemoryOp.of(resource="memory:assistant", verb="recall", owner=owner)
+            got = ONG_MEMORY.recall(owner=owner)
             got["items"] >> PARENT["items"]
             START >> got >> END
 
