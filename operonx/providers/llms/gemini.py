@@ -91,7 +91,10 @@ class GeminiOpenAISDKModel(OpenAISDKModel):
         )
 
         self.client = AsyncOpenAI(
-            base_url=base_url, api_key="placeholder", http_client=self.http_client
+            base_url=base_url,
+            api_key="placeholder",
+            http_client=self.http_client,
+            max_retries=0,  # the resource's `retry:` is the only retry
         )
 
     async def _refresh_token(self) -> str:
