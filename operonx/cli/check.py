@@ -8,6 +8,8 @@ One line per check, then a verdict; it exits 1 when a check fails. It runs
 in this process and binds no port, so run it in the project's environment
 (``uv run operonx check``).
 
+* **gen**: when the project has a ``gen.yaml``, ``operonx gen --check``: the spec is
+  sound and the generated files are what it makes, none edited by hand.
 * **lint**: ``operonx lint`` (its baseline held), errors only.
 * **tests**: ``pytest -q -x`` when ``tests/`` holds a test.
 * **build**: every graph the application names, built with the network
@@ -400,7 +402,8 @@ def _routes(root: Path, call: bool) -> List[Line]:
 def run_check(root: Path, *, tests: bool = True, call: bool = False) -> Tuple[List[Line], int]:
     """Every check's line, and the exit code (1 when one failed)."""
     root = Path(root).resolve()
-    lines = [_lint(root)]
+    lines = [_gen(root)] if (root / "gen.yaml").is_file() else []
+    lines.append(_lint(root))
     lines.append(_tests(root) if tests else Line("--", "tests", "--no-tests"))
     if not _has_app(root):
         lines.append(_build(root, program=True)[0])
@@ -421,6 +424,16 @@ def run_check(root: Path, *, tests: bool = True, call: bool = False) -> Tuple[Li
     return lines, 1 if failed else 0
 
 
+def _gen(root: Path) -> Line:
+    """``operonx gen --check``: the spec and the files it makes agree."""
+    from operonx.cli.gen import check_lines
+
+    found = check_lines(root)
+    if not found:
+        return Line("ok", "gen", "gen.yaml and the generated files agree")
+    return Line("FAIL", "gen", found[0], tuple(found[1:6]))
+
+
 def _has_app(root: Path) -> bool:
     """Does the project's ``operonx.toml`` name an application (``[project] app``)? One it
     cannot read does, so the build line says what is wrong with it."""
@@ -434,9 +447,7 @@ def _has_app(root: Path) -> bool:
 
 def _print(name: str, lines: List[Line]) -> None:
     print(f"operonx check: {name}")
-    routes = [
-        x for x in lines[3:] if x.what.split()[0] in ("GET", "POST", "PUT", "PATCH", "DELETE")
-    ]
+    routes = [x for x in lines if x.what.split()[0] in ("GET", "POST", "PUT", "PATCH", "DELETE")]
     hidden = 0
     for x in lines:
         if x in routes and len(routes) > ROUTE_LINES and x.state == "ok":
