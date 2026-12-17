@@ -51,14 +51,31 @@ class HttpClient:
                     max_connections=max(100, self.config.keepalive),
                     max_keepalive_connections=self.config.keepalive,
                 )
+            if self.config.follow_redirects and self.config.auth:
+                limits["event_hooks"] = {"request": [self._same_host]}
             client = httpx.AsyncClient(
                 base_url=self.config.base_url,
                 timeout=self.config.timeout,
                 verify=self.config.verify_ssl,
+                follow_redirects=self.config.follow_redirects,
                 **limits,
             )
             self._clients[loop] = client
         return client
+
+    async def _same_host(self, request: Any) -> None:
+        """Runs before every request of a resource with ``auth:``, a followed redirect's
+        included: one to a host other than ``base_url``'s is refused (``TooManyRedirects``,
+        type ``invalid``), so a signed query or a token header is not re-sent elsewhere."""
+        import httpx
+
+        home = httpx.URL(self.config.base_url)
+        if (request.url.host, request.url.port) != (home.host, home.port):
+            raise httpx.TooManyRedirects(
+                f"redirect to {request.url.host} refused: the resource has auth: and "
+                f"only calls {home.host}",
+                request=request,
+            )
 
     async def request(
         self,

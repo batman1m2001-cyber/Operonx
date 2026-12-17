@@ -290,7 +290,8 @@ async def test_verify_ssl_reaches_the_client_and_checks_by_default(monkeypatch, 
 
     monkeypatch.setattr("httpx.AsyncClient", Client)
     HttpClient(HttpConfig(base_url="https://tts.internal", **given))._client()
-    assert made == [{"base_url": "https://tts.internal", "timeout": 30.0, "verify": verify}]
+    assert made == [{"base_url": "https://tts.internal", "timeout": 30.0, "verify": verify,
+                     "follow_redirects": True}]
 
 
 async def test_an_empty_path_is_the_base_url_as_written(server, tmp_path):
