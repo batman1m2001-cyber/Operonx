@@ -3256,3 +3256,65 @@ built. (4) Requirements often come in stages: any node or command may say `stage
 label; a step takes its graph's, a hook its command's or job's, a custom store operation its
 store's); `--status --json` shows it and `operonx gen --status --stage M2` lists that stage's nodes
 and its next. (5) `bench/token_ab` is removed: its arm A was `operonx init`'s 1.x service template.
+
+### 18.12 Where it stands, the owner's rules, and the order of what is tried next (2026-12-18)
+
+Input tokens for the whole slice (six milestones, Sonnet, 148 tests):
+
+| round | way | input | tests | note |
+|---|---|---|---|---|
+| r4+r5 | A, operonx 1.57 | 8.15M | 148/148 | M1-M3 from r4 (before the requirement was made clearer), M4-M6 from a snapshot |
+| r5 | B, operonx 2, one session per milestone | 4.58M | 148/148 | the best B so far: 56 % of A; dearer than A in M4 and M5 |
+| r6 | B, same, after more fixes | 3.92M | 100/148 | void: a card's example gave two result shapes, a milestone file missed a section |
+| g1 | G, map then one session per node | 11.87M | 145/148 | map 2.97M, 37 node sessions 3.21M, accept 5.68M |
+
+Plain Python did milestone 1 in 0.31M (r1); B's best there is 0.63-0.71M. So operonx 2 beats 1.57 but
+not plain Python on a small program written once; and the map as first built is worse than both.
+What g1 showed: a node filled from a packet of about 500 tokens passed its test at the first try,
+37 times out of 37; it was dear only because the coding tool charges about 8k of its own prompt on
+every call (8 calls a node). The map and the acceptance are where it failed.
+
+The owner's rules for all of this:
+
+- **Nothing knows the project beforehand.** No card, template, sample project or cached content may
+  carry a measured project's content (step names, prompts, schemas, business rules). Templates and
+  sample projects are allowed when they are general for many kinds of AI work (scoring by model
+  stages, retrieval over a store, a batch job with resume, an agent with tools, a service with a
+  queue). The test: it serves at least two of the projects at hand and was written without opening
+  any project's requirement. Every fix so far came from qc-snatcher's transcripts, so the number
+  that counts is taken on qc-analyze, which no round has touched; before that run the knowledge is
+  read through for anything that carries qc-snatcher's mark.
+- **Use makes it better, and smaller.** The model does not remember between sessions, so skill is
+  kept outside it, distilled: each session leaves a few lines of where it stumbled (a question
+  `know` could not answer, a source file read, an error and its fix), never its content. A lesson
+  becomes the cheapest thing that works, in this order: a change in the library (an error message,
+  a default, a lint rule: no context at all), a line on the one-page sheet, a general template, and
+  only last a card to look up. The sheet has a fixed size; lines stay by how often they are used.
+  Skill is measured: look-ups, source reads and fix turns per project must fall from one project
+  to the next.
+- **Learn the library at once.** A one-page sheet, about 2-2.5k tokens, generated from the code and
+  placed in the project's AGENTS.md, so it costs no call: every block kind and resource in one typed
+  line, the few rules that cause mistakes, one complete small example. Cards stay for detail.
+- **Stop at once.** The harness writes every call to a shared database while a session runs
+  (`rebuild-runs/bench.db`) and kills a session that passes arm A's figure for the same work
+  (`--warn-at 0.5 --kill-at 1.0`, a context alarm, budgets per phase). No round runs to its end
+  when it is already behind.
+- **The weekly limit.** One round at a time, only the arm being changed, the first one or two
+  milestones before a whole round; A is not rerun until the confirming round. Analysis after a
+  round is done by script. Agents get one narrow task each; Opus for the hard ones.
+- Both figures are reported from now on: input tokens (a cached token counted as a new one) and cost.
+
+The order of what is tried, each measured on milestones 1-2 first:
+
+1. The one-page sheet in AGENTS.md (above).
+2. Few calls, large calls: plan, write every file in one turn, read in parallel, run once; and
+   `operonx req <id>`: one item of the requirement, so the whole of it is never carried.
+3. A scenario runner in the library: one command runs the fault matrix on fake services and prints
+   only what failed.
+4. Standard stages by configuration, no code (a model stage with re-ask, fallback, parser,
+   validators); and general sample projects by kind.
+5. Coarser ops: the knowledge advises 8-12 blocks for a linear flow, not 40.
+6. The map again, cut differently: sessions by stage, not by node; a node filled by one completion
+   with no tool loop (the harness applies it and runs its test; a session only when it fails).
+7. The learning loop as a command of the library (the second rule above).
+8. Weaker models (18.5) on node filling.
