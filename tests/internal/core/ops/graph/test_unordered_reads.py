@@ -212,3 +212,50 @@ def test_an_op_with_no_edges_is_said_to_run():
     messages = [i.message for i in built.validate().issues]
     assert any("runs as an entry of the graph" in m for m in messages), messages
     assert not any("never be executed" in m for m in messages)
+
+
+@op
+def may_fail(x: int) -> dict:
+    raise RuntimeError("down")
+
+
+@op
+def noted(failed: dict) -> dict:
+    return {"err": failed["message"]}
+
+
+@op
+def after(y: int = None, err: str = None) -> dict:
+    return {"row": [y, err]}
+
+
+@graph
+def handler_read_unordered(x):
+    f = may_fail(x=x)
+    h = noted()
+    f.on_error(h)
+    a = after(y=f["y"], err=h["err"])
+    START >> f >> a >> END
+
+
+@graph
+def handler_read_ordered(x):
+    f = may_fail(x=x)
+    h = noted()
+    f.on_error(h)
+    a = after(y=f["y"], err=h["err"])
+    START >> f >> a >> END
+    h >> a
+
+
+async def test_a_handlers_value_is_read_through_an_edge_not_a_cell():
+    """Round r4: the cell the general message offers leaves the reader unrun when the
+    block failed (what comes after a failed block does not run); for a handler the
+    message names the edge only, and that form runs after whichever ran."""
+    with pytest.raises(GraphValidationError) as caught:
+        ExecOp(handler_read_unordered, params={"x": None})
+    text = str(caught.value)
+    assert "'h' handles the failure of 'f': draw h >> a too" in text
+    assert "PARENT.declare" not in text
+    out = await ExecOp(handler_read_ordered, params={"x": None}).run({"x": 1})
+    assert out["row"] == [None, "RuntimeError: down"]

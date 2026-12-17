@@ -662,6 +662,28 @@ def _validate_ordered_reads(
             return None
         if producer in ancestors(reader):
             return None
+        failing = [
+            src
+            for (src, dst), edge in (getattr(graph, "_edges", None) or {}).items()
+            if dst == producer and edge.type == "error"
+        ]
+        if failing:
+            # A handler's value: a declared cell would be written, but what comes after
+            # the failed block does not run, so the edge is the only fix.
+            return ValidationIssue(
+                level=ValidationLevel.ERROR,
+                category="Unordered read",
+                message=(
+                    f"op '{reader}' {how} '{producer}'['{var}'] in graph '{graph.name}', "
+                    f"but nothing makes '{producer}' run first. '{producer}' handles the "
+                    f"failure of '{failing[0]}': draw {producer} >> {reader} too and give "
+                    f"'{reader}' a default for each value it reads from either, so it runs "
+                    f"after whichever of them ran. Not a declared cell: what comes after "
+                    f"a failed block does not run, so nothing would read it."
+                ),
+                op_name=reader,
+                target_name=producer,
+            )
         return ValidationIssue(
             level=ValidationLevel.ERROR,
             category="Unordered read",
