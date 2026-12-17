@@ -2379,7 +2379,10 @@ resources at a closed local port and blank the key.
 
 ### 16.4 Still open
 
-- Not run against the real thing: the Binance sync, the live postgres path of qc-snatcher, the
+- The Binance sync ran against the real Binance from the owner's server, on a scratch state
+  file: two syncs, every request 200 at the first attempt, the signing accepted on GET and
+  POST. Not met live: the code -1121, a retry.
+- Not run against the real thing: the live postgres path of qc-snatcher, the
   call bot's trace size after the samples left the trace (needs a load run).
 - Settled after (09a804fa, mr-finance 008930e): a timeout while connecting is `transport`, so
   that coin has no price as before; two Earn pages by default, 2 more signed GETs per sync.
