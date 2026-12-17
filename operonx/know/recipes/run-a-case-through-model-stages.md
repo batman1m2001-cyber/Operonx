@@ -4,8 +4,9 @@ One graph per case: gates, model stages, each of which may end the case, and a l
 stage whose failure is only recorded. Over a list of cases: `operonx know add a job
 over a list`. Fewer pages to read: this one is the whole shape.
 
-1. [easy] A gate: `@check ... -> Verdict`. `Verdict(False, "why", result={...})` ends the
-   case with that `result`; `Verdict(True)` goes on.
+1. [easy] A gate: `@check ... -> Verdict`. `Verdict(False, "why", result=row)` ends the
+   case: its outputs' `result` is `row` (never `result={"result": row}`); `Verdict(True)`
+   goes on.
 2. [easy] A stage that ends the case or goes on with what it worked out: one check,
    `return Verdict(True, result={"state": state})`; the next block reads `ok["state"]`.
    The dict is written in the call: its keys are read from the source.
