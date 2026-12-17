@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Union
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
 
 class BaseEmbedder(ABC):
@@ -64,3 +64,40 @@ class BaseEmbedder(ABC):
             int: The dimensionality of the embeddings for the current model.
         """
         pass
+
+
+class RemoteEmbedder(BaseEmbedder):
+    """An embedder that calls a server: the resource's ``timeout:``, ``retry:``
+    and ``embed_batch_size`` read once, the same way on every such backend.
+
+    :meth:`_batches` sends a long list in requests of ``embed_batch_size``
+    texts, each one retried on its own under the resource's ``retry:``
+    (``TRANSIENT`` errors only), so a 503 on the fifth batch does not send the
+    first four again. The SDK or client underneath retries nothing itself.
+    """
+
+    __slots__ = ["_timeout", "_retry", "_batch", "_label"]
+
+    def _transport(self, config: Any, *, batch: Optional[int] = None) -> None:
+        """Read the resource's transport keys; *batch* is the backend's own
+        default size when ``embed_batch_size`` is unset (None: one request)."""
+        from operonx.core.policy import resource_retry
+        from operonx.providers.embeddings.config import RETRY_DEFAULTS
+
+        self._timeout = config.timeout
+        self._retry = resource_retry(config, **RETRY_DEFAULTS)
+        self._batch = config.embed_batch_size or batch
+        self._label = f"embed {config.model or config.api_type.value}"
+
+    async def _batches(
+        self, texts: List[str], send: Callable[[List[str]], Awaitable[List[Any]]]
+    ) -> List[Any]:
+        """``send(batch)`` for each batch of *texts*, retried; the rows, in order."""
+        from operonx.core.policy import retry_call
+
+        size = self._batch or max(len(texts), 1)
+        rows: List[Any] = []
+        for i in range(0, len(texts), size):
+            batch = texts[i : i + size]
+            rows.extend(await retry_call(lambda: send(batch), self._retry, label=self._label))
+        return rows

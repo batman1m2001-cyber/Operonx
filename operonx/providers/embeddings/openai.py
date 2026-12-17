@@ -14,6 +14,10 @@ Before 1.11.2 ``openai`` and ``azure`` were routed to that client too, so
 the documented ``base_url: https://api.openai.com/v1`` posted to ``/v1``
 and got a 404, ``dimensions`` was never sent, and Azure authenticated with
 a bearer token and no ``api-version``.
+
+The resource's ``timeout:``, ``retry:`` and ``embed_batch_size`` apply to each
+request (:class:`~operonx.providers.embeddings.base.RemoteEmbedder`); the SDK's
+own retries are off (``max_retries=0``), so the declared ``retry:`` is the only one.
 """
 
 from __future__ import annotations
@@ -25,13 +29,13 @@ from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from operonx.core.exceptions import ParserError
 from operonx.providers._utils.http import create_http_client
-from operonx.providers.embeddings.base import BaseEmbedder
+from operonx.providers.embeddings.base import RemoteEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
 
 _ENDPOINT = "/embeddings"
 
 
-class OpenAIEmbedding(BaseEmbedder):
+class OpenAIEmbedding(RemoteEmbedder):
     """``api_type: openai`` — any server that speaks OpenAI's embeddings API.
 
     ``dimensions``, when set, is both sent (models that can shorten their
@@ -50,6 +54,7 @@ class OpenAIEmbedding(BaseEmbedder):
         if not config.model:
             raise ValueError(f"model is required for api_type: {config.api_type.value}")
         self.config = config
+        self._transport(config)
         self.client = self._client(self._root(config.base_url))
 
     def _root(self, base_url: str) -> str:
@@ -65,7 +70,10 @@ class OpenAIEmbedding(BaseEmbedder):
 
     def _client(self, root: str) -> AsyncOpenAI:
         return AsyncOpenAI(
-            base_url=root, api_key=self.config.api_key, http_client=create_http_client()
+            base_url=root,
+            api_key=self.config.api_key,
+            http_client=create_http_client(timeout=self._timeout),
+            max_retries=0,  # the resource's `retry:` is the only retry
         )
 
     async def run(self, texts: Union[str, List[str]], **kwargs: Any) -> Dict[str, Any]:
@@ -76,12 +84,17 @@ class OpenAIEmbedding(BaseEmbedder):
             raise ValueError("Input must be a string or list of strings")
         if self.config.dimensions:
             kwargs.setdefault("dimensions", self.config.dimensions)
-        response = await self.client.embeddings.create(
-            model=self.config.model, input=texts, **kwargs
-        )
-        vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
-        _check(vectors, len(texts), self.config.dimensions, self.config.model)
-        return {"embeddings": vectors}
+        kwargs.setdefault("timeout", self._timeout)
+
+        async def send(batch: List[str]) -> List[List[float]]:
+            response = await self.client.embeddings.create(
+                model=self.config.model, input=batch, **kwargs
+            )
+            vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
+            _check(vectors, len(batch), self.config.dimensions, self.config.model)
+            return vectors
+
+        return {"embeddings": await self._batches(texts, send)}
 
     def get_output_dim(self) -> int:
         """The configured ``dimensions`` — the width every reply is checked against."""
@@ -118,7 +131,8 @@ class AzureOpenAIEmbedding(OpenAIEmbedding):
             azure_endpoint=root,
             api_key=self.config.api_key,
             api_version=self.config.api_version,
-            http_client=create_http_client(),
+            http_client=create_http_client(timeout=self._timeout),
+            max_retries=0,  # the resource's `retry:` is the only retry
         )
 
 

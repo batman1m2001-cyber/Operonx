@@ -12,7 +12,7 @@ from numpy import array, ndarray
 from pydantic import BaseModel, Field
 
 from operonx.core.exceptions import ParserError
-from operonx.providers.embeddings.base import BaseEmbedder
+from operonx.providers.embeddings.base import RemoteEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
 
 
@@ -59,7 +59,11 @@ class EmbeddingResponse(BaseModel):
         return [d.embedding for d in self.data]
 
 
-class VLLMEmbedding(BaseEmbedder):
+class VLLMEmbedding(RemoteEmbedder):
+    """``api_type: vllm`` — a server addressed by its exact embeddings URL
+    (``http://host:8000/v1/embeddings``). The resource's ``timeout:``,
+    ``retry:`` and ``embed_batch_size`` apply to each request."""
+
     __slots__ = ["config", "default_headers"]
 
     def __init__(self, config: EmbeddingConfig) -> None:
@@ -70,6 +74,7 @@ class VLLMEmbedding(BaseEmbedder):
             raise ValueError("dimensions must be a positive integer")
 
         self.config = config
+        self._transport(config)
 
         # Set up default headers
         self.default_headers = {"Content-Type": "application/json"}
@@ -81,7 +86,7 @@ class VLLMEmbedding(BaseEmbedder):
 
         Args:
             texts: Single text string or list of text strings to embed
-            **kwargs: Additional parameters to pass to the embedding API
+            **kwargs: ``timeout`` (seconds) overrides the resource's for this call.
 
         Returns:
             Dict of List of embedding vectors, where each vector is a list of floats
@@ -92,7 +97,11 @@ class VLLMEmbedding(BaseEmbedder):
 
         if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
             raise ValueError("Input must be a string or list of strings")
+        timeout = kwargs.get("timeout", self._timeout)
+        return {"embeddings": await self._batches(texts, lambda b: self._post(b, timeout))}
 
+    async def _post(self, texts: List[str], timeout: float) -> List[List[float]]:
+        """One request: the vectors of *texts*, in order."""
         try:
             payload = json.dumps({"model": self.config.model, "input": texts})
             async with aiohttp.ClientSession() as session:
@@ -100,8 +109,7 @@ class VLLMEmbedding(BaseEmbedder):
                     self.config.base_url,
                     headers=self.default_headers,
                     data=payload,
-                    timeout=aiohttp.ClientTimeout(total=30),  # Add reasonable timeout
-                    **kwargs,
+                    timeout=aiohttp.ClientTimeout(total=timeout),
                 ) as response:
                     response.raise_for_status()
                     result = await response.json()
@@ -110,7 +118,7 @@ class VLLMEmbedding(BaseEmbedder):
                     except ValueError as e:  # a reply that is not embeddings: `invalid`
                         bad = ParserError("not an embeddings reply", str(result)[:500], "json", e)
                         raise ValueError(f"Invalid response format: {e}") from bad
-                    return {"embeddings": embedding_response.embeddings()}
+                    return embedding_response.embeddings()
         except asyncio.TimeoutError as e:
             raise TimeoutError("Request timed out") from e
         except ClientError as e:

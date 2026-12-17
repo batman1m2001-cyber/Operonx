@@ -40,8 +40,7 @@ from typing import Any, Dict, List, Tuple, Union
 
 import numpy as np
 
-from operonx.core.policy import resource_retry
-from operonx.providers.embeddings.base import BaseEmbedder
+from operonx.providers.embeddings.base import RemoteEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
 
 __all__ = ["TritonEmbedding"]
@@ -57,7 +56,7 @@ _DEFAULT_MAX_LENGTH = 512
 _DEFAULT_BATCH = 16
 
 
-class TritonEmbedding(BaseEmbedder):
+class TritonEmbedding(RemoteEmbedder):
     """Embeddings from a Triton-served model over gRPC.
 
     Requires: ``pip install tritonclient[grpc] tokenizers``
@@ -72,10 +71,7 @@ class TritonEmbedding(BaseEmbedder):
         "_output_name",
         "_input_name",
         "_max_length",
-        "_batch_size",
         "_output_dim",
-        "_timeout",
-        "_retry",
     ]
 
     def __init__(self, config: EmbeddingConfig) -> None:
@@ -115,15 +111,10 @@ class TritonEmbedding(BaseEmbedder):
         self._output_name = config.output_name or "sentence_embedding"
         self._input_name = config.input_name or None
         self._max_length = config.max_length or _DEFAULT_MAX_LENGTH
-        self._batch_size = config.embed_batch_size or _DEFAULT_BATCH
         self._output_dim = None
-        # Transport knobs, read once. The timeout used to be a literal in
-        # `run`, which meant a deployment that needed longer had to patch
-        # operonx; the retries cover the deadline that expires with the
-        # budget spent on something other than the model.
-        self._timeout = config.timeout
-        # The resource's `retry:` (or its old max_retries / retry_* keys).
-        self._retry = resource_retry(config, attempts=3, initial=0.5, max_interval=8.0)
+        # The resource's `timeout:`, `retry:` and `embed_batch_size`, read the
+        # way every embedder that calls a server reads them.
+        self._transport(config, batch=_DEFAULT_BATCH)
         self.tokenizer = None
 
         if self._input_name:
@@ -243,8 +234,8 @@ class TritonEmbedding(BaseEmbedder):
         client = TritonClient.get(self._url, ssl=self._ssl)
 
         chunks: List[np.ndarray] = []
-        for i in range(0, len(texts), self._batch_size):
-            batch = texts[i : i + self._batch_size]
+        for i in range(0, len(texts), self._batch):
+            batch = texts[i : i + self._batch]
             if self._input_name:
                 inputs = {self._input_name: self._text_batch(batch)}
             else:

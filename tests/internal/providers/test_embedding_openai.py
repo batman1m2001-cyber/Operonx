@@ -60,7 +60,7 @@ def wire(monkeypatch):
     monkeypatch.setattr(
         openai_embeddings,
         "create_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     return seen
 

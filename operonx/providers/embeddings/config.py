@@ -17,6 +17,10 @@ class EmbeddingType(Enum):
     TRITON = "triton"  # Triton Inference Server (gRPC)
 
 
+#: An embedding resource's call retry when it declares none: three attempts.
+RETRY_DEFAULTS = {"attempts": 3, "initial": 0.5, "max_interval": 8.0}
+
+
 class EmbeddingConfig(YamlModel):
     """Configuration for text embedding services.
 
@@ -40,8 +44,8 @@ class EmbeddingConfig(YamlModel):
             deployment name.
         model (Optional[str]): The specific model to use for embedding.
             Required for TEI. Default is None.
-        embed_batch_size (Optional[int]): The batch size for embedding requests.
-            Default is None.
+        embed_batch_size (Optional[int]): Texts per request; a longer list is
+            sent in several. Unset: one request for the whole list (Triton: 16).
         dimensions (Optional[int]): The dimensionality of the generated embeddings.
             Required for OpenAI, Azure, and TEI. Default is None.
         max_length (Optional[int]): Truncation length, in tokens. Used by
@@ -67,6 +71,16 @@ class EmbeddingConfig(YamlModel):
         ssl (bool): Triton only. Open the gRPC channel with TLS. Selected
             here rather than by a scheme on ``base_url``, which is a bare
             ``host:port``.
+        timeout (float): Seconds one request (one batch) may take, on every
+            backend that calls a server. Default 30.
+        retry (Optional[dict]): The call retry of every request, in
+            ``Retry``'s words (``{max_attempts: 3, initial: 0.5,
+            max_interval: 8}``, the default); only ``TRANSIENT`` errors
+            are retried, and the SDK's own retries are off.
+        max_retries (int): The old form of ``retry:``'s ``max_attempts``
+            minus one; set one or the other.
+        retry_base_delay (float): The old form of ``retry:``'s ``initial``.
+        retry_max_delay (float): The old form of ``retry:``'s ``max_interval``.
     """
 
     _category: ClassVar[str] = "embed"
@@ -83,12 +97,11 @@ class EmbeddingConfig(YamlModel):
     tokenizer_path: Optional[str] = None
     input_name: Optional[str] = None
     ssl: bool = False
-    # Triton only. `timeout` was hardcoded at 30s inside the op, so a
-    # deployment that needed longer had to edit operonx. `retries` covers
-    # the failure that a longer timeout cannot: a deadline that expired
-    # with the budget spent somewhere other than inference — a cold
-    # channel's TLS handshake, or a response that landed while the event
-    # loop was busy. Both succeed immediately on a second attempt.
+    # Every backend that calls a server reads these (`RemoteEmbedder`), the
+    # same way. The retry covers the failure a longer timeout cannot: a
+    # deadline that expired with the budget spent somewhere other than
+    # inference — a cold channel's TLS handshake, a 503 while a server
+    # restarts. Both succeed on a second attempt.
     timeout: float = 30.0
     max_retries: int = 2
     retry_base_delay: float = 0.5
@@ -101,7 +114,7 @@ class EmbeddingConfig(YamlModel):
     def _retry_builds(self) -> "EmbeddingConfig":
         from operonx.core.policy import check_resource_retry
 
-        check_resource_retry(self, attempts=3, initial=0.5, max_interval=8.0)
+        check_resource_retry(self, **RETRY_DEFAULTS)
         return self
 
     @classmethod
