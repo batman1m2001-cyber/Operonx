@@ -238,12 +238,17 @@ def test_lookup_finds_a_kind_a_recipe_and_words_and_suggests_the_nearest():
 
 def test_a_class_a_function_or_a_word_finds_the_page_that_teaches_it():
     """What a model asks after reading the code it is to write: ``operonx know Retry``."""
-    assert know.lookup("EmbeddingOp") == (True, know.card("embed"))
+    assert know.lookup("EmbeddingOp")[1].startswith(know.card("embed"))
     assert know.lookup("retry") == (True, know.recipe("handle a failure"))
-    assert know.lookup("Timeout") == (True, know.recipe("handle a failure"))
-    assert know.lookup("StoreConfig") == (True, know.recipe("add a store and its operations"))
     assert know.lookup("cli") == (True, know.recipe("write a command-line program"))
-    assert know.lookup("bootstrap") == (True, know.recipe("write a command-line program"))
+    # a public name is answered from the code, and points at the page that teaches it
+    for name, page in [
+        ("Timeout", "handle a failure"),
+        ("StoreConfig", "add a store and its operations"),
+        ("bootstrap", "write a command-line program"),
+    ]:
+        found, text = know.lookup(name)
+        assert found and f"How it is used: `operonx know {page}`" in text, name
 
 
 def test_the_words_a_page_is_also_found_by_are_never_shown():

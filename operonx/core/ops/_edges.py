@@ -354,9 +354,11 @@ class DummyOp(BaseOp):
         return self
 
 
-# Global sentinel ops
+#: Where a graph begins: ``START >> first_block``.
 START = DummyOp("__START__")
+#: Where a graph ends: ``last_block >> END``.
 END = DummyOp("__END__")
+#: The graph's own inputs and outputs: ``PARENT["query"]`` reads one, ``outputs={"*": PARENT}`` writes.
 PARENT = DummyOp("__PARENT__")
 
 
@@ -444,4 +446,5 @@ class ScratchAccessor:
         return tuple(state._scratch.items())
 
 
+#: Per-call scratch space, a dict-like shared by the ops of one run: ``SCRATCH["k"]``.
 SCRATCH = ScratchAccessor()

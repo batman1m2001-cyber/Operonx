@@ -1,5 +1,7 @@
 # The operonx map
 
+Do not read the library's source: ask `operonx know <Name>`.
+
 operonx 2: a project is a tree. `@operon` (the project) > entry (`ServiceOp` waits
 for callers, `JobOp` runs over a list) > graph (`@graph`: blocks wired with `>>`) >
 block. Every block is exactly one kind.
@@ -49,8 +51,10 @@ a loop in code: `operonx know retry`.
 
 - `operonx know KIND` (`operonx know llm`): the card of a kind.
 - `operonx know RECIPE` (`operonx know add an llm step`): the steps of a job.
-- `operonx know WORD`: a class, a function or a word (`Retry`, `StoreConfig`, `cli`).
+- `operonx know NAME`: any public class, function or value (`Retry`, `Store.writes`):
+  signature and parameters, read from the code. A word finds its page (`cli`).
+- `operonx know resource embed:vllm`: every field a resources.yaml entry of that
+  category (and api_type) takes, with type and default.
 - `operonx know --list`: every kind and recipe.
-- The library's source in `.venv` is not the guide: ask `operonx know` first.
 - `operonx blocks --json`: the registry; `operonx lint`: the rules, checked.
 - Read the project's code with grep. Never write an operonx API from memory.

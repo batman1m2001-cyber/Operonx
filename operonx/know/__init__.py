@@ -16,6 +16,11 @@ where they go with ``<!-- facts -->`` and names its neighbours with
 ``<!-- neighbours: a, b -->``. ``operonx know`` prints them. A page may also be found by
 other words, a class or a function it teaches (``<!-- also: Retry, timeout -->``, never
 shown); a block class finds its kind's card on its own (:func:`also`).
+
+Any other public name (``operonx know Retry``, ``Store.writes``) and any resource category
+(``operonx know resource embed:vllm``) is answered from the code itself, read when it is
+asked (:mod:`operonx.know.reference`), so it cannot go stale. A card of the same name wins;
+the code adds to it only the parameters the card does not name.
 """
 
 from __future__ import annotations
@@ -260,19 +265,58 @@ def names() -> Dict[str, List[str]]:
     return {"kinds": [k for _, ks in GROUPS for k in ks], "recipes": recipes()}
 
 
+def _with_code(kind: str, found: Optional[Tuple[str, str, object]]) -> str:
+    """The card of *kind*, and the parameters of the public name *found* it does not name."""
+    text = card(kind)
+    if found is None:
+        return text
+    from operonx.know.reference import lacking
+
+    name, _, obj = found
+    extra = lacking(text, obj)
+    if not extra:
+        return text
+    return text + f"\n## Parameters of `{name}` the card does not name\n" + "\n".join(extra) + "\n"
+
+
+def _answer(found: Tuple[str, str, object]) -> str:
+    """A public name: its kind's card when it has one, else the reference from the code."""
+    from operonx.know.reference import reference
+
+    name, module, obj = found
+    page = also().get(name.lower())
+    if page in _kinds():
+        return _with_code(page, found)
+    return reference(name, obj, module, taught_in=page)
+
+
 def lookup(words: str) -> Tuple[bool, str]:
-    """``(found, text)`` for a kind, a recipe or words: a card, a recipe, the recipes
-    whose title holds every word, or what is nearest."""
-    query = " ".join(words.lower().split())
+    """``(found, text)`` for a kind, a recipe, a public name, a resource or words: a card,
+    a recipe, the reference from the code, the recipes whose title holds every word, or
+    what is nearest."""
+    from operonx.know.reference import find, resource
+
+    given = " ".join(words.split())
+    query = given.lower()
     if not query:
         return True, render_map()
+    if query.startswith("resource ") or query == "resource":
+        try:
+            return True, resource(given[len("resource") :].strip())
+        except KeyError as e:
+            return False, f"{e.args[0]}\n"
     if query in _kinds():
-        return True, card(query)
+        return True, _with_code(query, find(given) if given == query else None)
     if recipe_path(query).is_file():
         return True, recipe(query)
+    exact = find(given) if " " not in given else None
+    if exact is not None and exact[0].split(".")[0] == given.split(".")[0]:
+        return True, _answer(exact)
     other = also().get(query)
     if other is not None:
         return True, card(other) if other in _kinds() else recipe(other)
+    if exact is not None:  # the name in another case: `retry` was no page, `Retry` is
+        return True, _answer(exact)
     every = names()
     hits = [r for r in every["recipes"] if set(query.split()) <= set(r.lower().split())]
     if len(hits) == 1:

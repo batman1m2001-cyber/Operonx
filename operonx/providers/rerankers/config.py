@@ -23,6 +23,11 @@ class RerankingConfig(YamlModel):
     which are used to improve the relevance of search results or document rankings.
 
     Attributes:
+        api_type (RerankingType): Which server or library ranks: ``tei``, ``vllm``,
+            ``pinecone``, ``hf`` or ``onnx``.
+
+        api_version (Optional[str]): Not read by any rerank backend today.
+
         api_key (str): The API key for authenticating with the reranking service.
             Default is "YOUR_RERANK_API_KEY". This must be set to a valid API key.
 

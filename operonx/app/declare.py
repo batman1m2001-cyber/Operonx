@@ -151,6 +151,8 @@ def http(
 
 
 def asgi(path: str = "/", port: int = 8000, host: str = "0.0.0.0", workers: int = 1) -> Listener:
+    """A door that mounts an ASGI app of your own (FastAPI, Starlette) at ``path``:
+    ``ServiceOp("admin", asgi("/", port=9923), app=admin.app)``."""
     return Listener("asgi", path, int(port), host, workers=_workers(workers))
 
 
@@ -672,7 +674,7 @@ def fresh_declared(manifest: Any) -> Any:
 
     if not manifest.app_entry:
         raise ManifestError(
-            f"{manifest.source or 'operonx.toml'}: no [project] app = \"module:function\" to build again"
+            f'{manifest.source or "operonx.toml"}: no [project] app = "module:function" to build again'
         )
     obj = load_object(manifest.app_entry, field="[project] app")
     if not isinstance(obj, _Operon):

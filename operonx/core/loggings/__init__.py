@@ -194,7 +194,7 @@ register_handler("file", FileHandlerConfig, create_file_handler)
 register_handler("timed_file", TimedFileHandlerConfig, create_timed_file_handler)
 
 
-# Instance logger mặc định
+#: operonx's logger (``operonx.core``): ``LOGGER.info(...)`` in a project's code too.
 LOGGER = setup_logger(LogConfig(name="operonx.core"))
 
 

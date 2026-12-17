@@ -70,6 +70,19 @@ class LLMConfig(YamlModel):
             (``usage.cached_tokens``); unset, the input rate
         cost_per_cache_write_token: Cost in USD per prompt token written to the
             cache (``usage.cache_write_tokens``); unset, the input rate
+        retry: The transport retry of each request, in ``Retry``'s words
+            (``{max_attempts: 3, initial: 1, max_interval: 30}``); unset, none.
+        max_retries: The old form of ``retry:``: extra attempts (0 = none).
+        retry_base_delay: The old form of ``retry:``'s ``initial``, in seconds.
+        retry_min_delay: The old form of ``retry:``'s ``min_interval``.
+        retry_max_delay: The old form of ``retry:``'s ``max_interval``.
+        retry_on_empty: Retry a 200 whose message content is empty.
+        generation_extras: Merged into every request (``reasoning_effort: low``); a null
+            value removes the key.
+        timeout: Seconds any one network wait of a request may take; unset, a 120 s read.
+        structured_output: How a schema-bound answer is asked for: ``native``
+            (``response_format``), ``tool`` or ``prompted``.
+        tool_calling: How tools are offered: ``api``, ``schema`` (in the prompt) or ``none``.
     """
 
     _category: ClassVar[str] = "llm"

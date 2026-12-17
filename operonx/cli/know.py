@@ -3,6 +3,8 @@
     operonx know                  the map: every kind, the three rules, how to look up
     operonx know llm              the card of a kind
     operonx know add an llm step  a recipe (or the recipes whose title holds the words)
+    operonx know Retry            any public name, read from the code (Store.writes too)
+    operonx know resource embed:vllm   every field of a resources.yaml entry
     operonx know --list           every kind and recipe
 
 A name that is not one prints the nearest and exits 1.
@@ -22,7 +24,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         prog="operonx know",
         description="What a model needs to work here: the map, a kind's card, a recipe.",
     )
-    parser.add_argument("words", nargs="*", help="a kind, a recipe, or words of a recipe")
+    parser.add_argument(
+        "words", nargs="*", help="a kind, a recipe, a public name, `resource <category>`, words"
+    )
     parser.add_argument("--list", action="store_true", help="every kind and recipe")
     args = parser.parse_args(argv)
     try:  # plain text on any console code page

@@ -51,6 +51,7 @@ class _PendingSentinel:
         return False
 
 
+#: What an op returns when it absorbs its input and gives no output.
 PENDING = _PendingSentinel()
 
 __all__ = [
