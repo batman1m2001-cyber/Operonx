@@ -8,9 +8,9 @@ import pytest
 
 import operonx
 from operonx import END, PARENT, START, ExecOp, graph
-from operonx.providers.ops import LLMOp
+from operonx.providers.ops import DecisionOp, EmbeddingOp, LLMOp
 from operonx.providers.ops.http import HttpOp
-from operonx.testing import fake_http, fake_model, fresh_app
+from operonx.testing import fake_decide, fake_embed, fake_http, fake_model, fresh_app
 
 pytestmark = pytest.mark.unit
 
@@ -168,6 +168,39 @@ def test_fake_http_with_no_hub_installs_one_for_the_block():
         assert operonx.ResourceHub._instance is None
     finally:
         operonx.ResourceHub.set_instance(before)
+
+
+# -- fake_embed, fake_decide ----------------------------------------------------
+
+
+@graph
+def embed_two(texts):
+    e = EmbeddingOp.of(resource="embed:bge", texts=texts)
+    START >> e >> END
+
+
+@graph
+def judge_one(state):
+    d = DecisionOp.of(resource="decide:jev", state=state, questions={"refund": {"type": "noul"}})
+    START >> d >> END
+
+
+def test_fake_embed_gives_the_same_unit_vector_for_the_same_text(hub):
+    with fake_embed(key="bge", dimensions=4) as fake:
+        run = ExecOp(embed_two, params={"texts": None}).run(inputs={"texts": ["a", "b", "a"]})
+        vectors = asyncio.run(run)["embeddings"]
+    assert len(vectors) == 3 and all(len(v) == 4 for v in vectors)
+    assert vectors[0] == vectors[2] != vectors[1]
+    assert abs(sum(x * x for x in vectors[0]) - 1.0) < 1e-9
+    assert fake.calls and "embed:bge" not in hub.keys()
+
+
+def test_fake_decide_answers_from_its_script(hub):
+    with fake_decide({"refund": {"noul": 0.9}}, key="jev"):
+        run = ExecOp(judge_one, params={"state": None}).run(inputs={"state": "money back"})
+        out = asyncio.run(run)
+    assert out["answers"]["refund"]["noul"] == 0.9
+    assert "decide:jev" not in hub.keys()
 
 
 # -- fresh_app (V2_SYSTEM_PLAN.md 15.5, W4) ------------------------------

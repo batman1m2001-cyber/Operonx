@@ -27,6 +27,9 @@ and the requests sent kept, signed as they would go out::
             ...  # run the graph
         assert "signature=" in str(api.requests[0].url)
 
+``fake_embed`` and ``fake_decide`` do the same for an ``embed:`` resource (a stable vector
+per text) and a ``decide:`` one (scripted answers, as ``api_type: fake`` takes them).
+
 ``fresh_app`` builds the project's ``@operon`` again for a test whose build reads its
 configuration (a route's variants from a key)::
 
@@ -42,7 +45,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional
 
-__all__ = ["fake_http", "fake_model", "fresh_app"]
+__all__ = ["fake_decide", "fake_embed", "fake_http", "fake_model", "fresh_app"]
 
 
 @contextmanager
@@ -97,6 +100,32 @@ def fake_model(*script: Any, key: str = "llm:assistant", **config: Any) -> Itera
 
     key = key if key.startswith("llm:") else f"llm:{key}"
     fake = FakeConfig.model_validate({"api_type": "fake", "script": list(script) or None, **config})
+    with _swapped(lambda hub: {key: fake}) as hub:
+        yield hub.get(key)
+
+
+@contextmanager
+def fake_embed(key: str = "embed:default", dimensions: int = 8) -> Iterator[Any]:
+    """Answer the ``embed:`` resource *key* inside the block with vectors made from each
+    text (:mod:`operonx.providers.embeddings.fake`), then put back what it was. Yields the
+    fake; its ``calls`` hold the texts of every call."""
+    from operonx.providers.embeddings.config import EmbeddingConfig
+
+    key = key if key.startswith("embed:") else f"embed:{key}"
+    fake = EmbeddingConfig.model_validate({"api_type": "fake", "dimensions": dimensions})
+    with _swapped(lambda hub: {key: fake}) as hub:
+        yield hub.get(key)
+
+
+@contextmanager
+def fake_decide(*script: Any, key: str = "decide:default") -> Iterator[Any]:
+    """Answer the ``decide:`` resource *key* from *script* inside the block (each entry maps
+    a question to its answer's fields; ``{}`` gives every question its default), then put
+    back what it was. Yields the fake; its ``calls`` hold every request."""
+    from operonx.providers.decisions.config import DecisionConfig
+
+    key = key if key.startswith("decide:") else f"decide:{key}"
+    fake = DecisionConfig.model_validate({"api_type": "fake", "script": list(script) or [{}]})
     with _swapped(lambda hub: {key: fake}) as hub:
         yield hub.get(key)
 

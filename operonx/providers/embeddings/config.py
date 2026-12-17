@@ -15,6 +15,7 @@ class EmbeddingType(Enum):
     HF = "hf"  # HuggingFace Transformers
     ONNX = "onnx"  # ONNX Runtime
     TRITON = "triton"  # Triton Inference Server (gRPC)
+    FAKE = "fake"  # vectors from the text itself: tests and dummy runs, no network
 
 
 #: An embedding resource's call retry when it declares none: three attempts.
