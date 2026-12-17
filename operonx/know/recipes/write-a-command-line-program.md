@@ -13,7 +13,8 @@
    the environment: `base_url: ${QC_EMBED_URL:${QC_MODEL_URL:http://127.0.0.1:8765}}`,
    `timeout: ${QC_TIMEOUT:30}`, `retry:` with `max_attempts: ${QC_ATTEMPTS:3}`. Never
    `os.environ` in code. `bootstrap()` after argparse loads it (and `./.env`); list each
-   name in `.env.example`. `operonx know resource embed:vllm`: every field.
+   name in `.env.example`. `operonx know resource embed:vllm`: every field. An `llm:` or
+   `embed:` resource needs the providers extra: `uv add "operonx[providers]"` first.
 4. [easy] A store at a path given as an option: register it again after `bootstrap()`
    (below). SQL in `src/<feature>/store.py`; `operonx know store`.
 5. [easy] Rebuilding a store as a whole, the old one kept if anything fails:

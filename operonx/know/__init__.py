@@ -313,10 +313,22 @@ def _answer(found: Tuple[str, str, object]) -> str:
     return reference(name, obj, module, taught_in=page)
 
 
+def _by_words(query: str) -> List[Tuple[str, int]]:
+    """The pages whose ``also`` words hold the query's words (``usage tokens embedding``),
+    the most words first."""
+    asked = {w for w in query.split() if len(w) > 2}
+    score: Dict[str, int] = {}
+    for word, page in also().items():
+        held = len(asked & set(word.split()))
+        if held:
+            score[page] = score.get(page, 0) + held
+    return sorted(score.items(), key=lambda item: -item[1])
+
+
 def lookup(words: str) -> Tuple[bool, str]:
     """``(found, text)`` for a kind, a recipe, a public name, a resource or words: a card,
-    a recipe, the reference from the code, the recipes whose title holds every word, or
-    what is nearest."""
+    a recipe, the reference from the code, the recipes whose title holds every word, the
+    page whose ``also`` words hold the most of them, or what is nearest."""
     from operonx.know.reference import find, resource
 
     given = " ".join(words.split())
@@ -347,10 +359,16 @@ def lookup(words: str) -> Tuple[bool, str]:
         return True, recipe(hits[0])
     if hits:
         return True, "Recipes that match:\n" + "\n".join(f"  operonx know {h}" for h in hits) + "\n"
-    near = difflib.get_close_matches(query, every["kinds"] + every["recipes"], n=3, cutoff=0.5)
+    best = _by_words(query)
+    if len(best) == 1 or (len(best) > 1 and best[0][1] > best[1][1] and best[0][1] >= 2):
+        page = best[0][0]
+        return True, card(page) if page in _kinds() else recipe(page)
+    near = [page for page, _ in best[:3]]
+    near += difflib.get_close_matches(query, every["kinds"] + every["recipes"], n=3, cutoff=0.5)
     words_hit = [
         r for r in every["recipes"] if any(w in r.lower() for w in query.split() if len(w) > 3)
     ]
+    near = list(dict.fromkeys(near))
     near += [r for r in words_hit if r not in near][: 5 - len(near)]
     if not near:
         return False, f"Nothing called {words!r}. `operonx know --list` shows what there is.\n"

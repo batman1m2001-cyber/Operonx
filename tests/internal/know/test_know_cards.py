@@ -269,6 +269,15 @@ def test_a_class_a_function_or_a_word_finds_the_page_that_teaches_it():
         assert found and f"How it is used: `operonx know {page}`" in text, name
 
 
+def test_words_no_title_holds_find_the_page_whose_also_words_hold_them():
+    """Round r5: `operonx know usage cost tokens of a job run embedding` found nothing, and
+    B read the library's source for the run record's usage."""
+    found, text = know.lookup("usage cost tokens of a job run embedding")
+    assert found and text == know.recipe("add a job over a list")
+    found, text = know.lookup("lmm")
+    assert not found
+
+
 def test_the_words_a_page_is_also_found_by_are_never_shown():
     for kind in KIND_NAMES:
         assert "<!-- also" not in know.card(kind), kind
