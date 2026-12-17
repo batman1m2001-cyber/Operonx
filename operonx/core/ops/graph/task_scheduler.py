@@ -557,8 +557,9 @@ class Scheduler:
         own ``timeout=`` or :data:`FINAL_TIMEOUT_S` instead. A failure is
         recorded as handled and logged — the run's status and answer stay
         what the run made — and stops the ops after it, which may read its
-        output. Skipped when a journalled run parked or drained: that run is
-        not over.
+        output. A ``check`` in the chain that says no stops the ops after it
+        too, quietly: it is an answer, not a failure. Skipped when a
+        journalled run parked or drained: that run is not over.
         """
         durable = getattr(state, "_durable", None)
         if durable is not None and getattr(durable, "stopping", None) is not None:
@@ -589,6 +590,17 @@ class Scheduler:
                     rest = g._finals[i + 1 :]
                     if rest:
                         LOGGER.error("ops after END skipped, %r did not finish: %s", name, rest)
+                    break
+                if op.kind == "check" and state[op.full_name, "ok", context_id] is False:
+                    # A check that says no stops the chain quietly: not a failure.
+                    rest = g._finals[i + 1 :]
+                    if rest:
+                        LOGGER.debug(
+                            "check %r after END said no (%s): %s not run",
+                            name,
+                            state[op.full_name, "reason", context_id],
+                            rest,
+                        )
                     break
         finally:
             _reset_state(token)

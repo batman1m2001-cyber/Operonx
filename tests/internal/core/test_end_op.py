@@ -21,6 +21,7 @@ import logging
 
 import pytest
 
+from operonx import Verdict, check
 from operonx.core import END, PARENT, SCRATCH, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.policy import OpFailed, Timeout
@@ -466,7 +467,50 @@ def soft_in_the_chain(n):
     END >> r > t
 
 
+@check
+def worth_keeping(total: int = 0) -> bool:
+    SEEN.append(("worth_keeping", total))
+    return total > 1
+
+
+@check
+def has_block(total: int = 0) -> Verdict:
+    SEEN.append(("has_block", total))
+    if total > 1:
+        return Verdict(True)
+    return Verdict(False, "no block", result={"skipped": True})
+
+
+def _checked(gate):
+    @graph
+    def checked(n):
+        PARENT.declare(total=0)
+        a = add_one(n=n)
+        a["n"] >> PARENT["total"]
+        c = gate(total=PARENT["total"])
+        r = record(total=PARENT["total"])
+        START >> a >> END
+        END >> c >> r
+
+    return checked
+
+
 class TestTheChain:
+    @pytest.mark.parametrize("gate", [worth_keeping, has_block])
+    async def test_a_check_that_says_yes_goes_on(self, gate):
+        out = await _run(_checked(gate)(n=1))
+        assert SEEN == [(gate.__name__, 2), ("record", 2)]
+        assert not out.get("$errors") and "decided" not in out
+
+    @pytest.mark.parametrize("gate", [worth_keeping, has_block])
+    async def test_a_check_that_says_no_stops_the_chain_quietly(self, gate, caplog):
+        with caplog.at_level(logging.DEBUG, logger="operonx"):
+            out = await _run(_checked(gate)(n=0))
+        assert SEEN == [(gate.__name__, 1)]  # record does not run
+        assert out["total"] == 1 and not out.get("$errors")  # not a failure
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert "decided" not in out  # a check after END ends nothing: the run is over
+
     async def test_in_order_and_a_later_op_reads_an_earlier_one(self):
         await _run(chained(n=1))
         assert SEEN == [("record", 2), ("notify", "rec-2")]

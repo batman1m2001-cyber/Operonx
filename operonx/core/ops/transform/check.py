@@ -227,10 +227,13 @@ def wire_ends(graph: Any) -> bool:
     """
     from operonx.core.utils.context import _current_graph
 
+    # A check in the chain after END ends nothing: the run is over; its no stops the chain
+    # (`Scheduler._run_finals`).
+    finals = set(getattr(graph, "_finals", ()) or ())
     enders = [
         op
         for op in list(graph._ops.values())
-        if op.kind == "check" and "__result__" in (op.outputs or {})
+        if op.kind == "check" and "__result__" in (op.outputs or {}) and op.name not in finals
     ]
     if not enders:
         return False
