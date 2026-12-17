@@ -17,10 +17,34 @@ from .config_registry import REGISTRY
 from .errors import (
     EnvVarUnsetError,
     ResourceCategoryError,
+    ResourceConfigError,
     ResourceHubWarning,
     ResourceUnreachable,
 )
 from .shortcuts.health import HealthCheckResult
+
+
+def _problems(error: Exception) -> List[str]:
+    """One ``"field: why (got value)"`` line per thing wrong in a config that did not
+    parse; pydantic's own text names the field but buries it in its error codes."""
+    errors = getattr(error, "errors", None)
+    if not callable(errors):
+        return [str(error)]
+    lines = []
+    for found in errors():
+        msg = str(found.get("msg", "")).removeprefix("Value error, ")
+        loc = ".".join(str(part) for part in found.get("loc", ()))
+        if not loc:
+            lines.append(msg)  # a check over the whole config names its own field
+            continue
+        given = found.get("input")
+        got = (
+            "" if isinstance(given, dict) or found.get("type") == "missing" else f" (got {given!r})"
+        )
+        lines.append(f"{loc}: {msg}{got}")
+    return lines or [str(error)]
+
+
 from .storage import ConfigStorage, YamlConfigStorage
 
 # Type hints for IDE support
@@ -388,9 +412,8 @@ class ResourceHub:
             else:
                 config = config_class.model_validate(data)
         except Exception as e:
-            raise KeyError(
-                f"Resource '{key}' in {self._source_label()} has an invalid config for "
-                f"{config_class.__name__}: {e}"
+            raise ResourceConfigError(
+                key, self._source_label(), config_class.__name__, _problems(e)
             ) from e
         config = self._from_its_folder(config, folder)
 
@@ -409,7 +432,9 @@ class ResourceHub:
         if target == key:
             raise KeyError(f"{where} names itself: name the resource whose file this one sits by")
         if not getattr(config_class, "_file_fields", ()):
-            raise KeyError(f"{where} {beside!r}: {config_class.__name__} has no file field to place")
+            raise KeyError(
+                f"{where} {beside!r}: {config_class.__name__} has no file field to place"
+            )
         if not self.declares(target):
             raise KeyError(f"{where} {beside!r}, which is not declared")
         raw = self._storage.load_one(target) or {}

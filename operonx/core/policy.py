@@ -331,6 +331,9 @@ def _row(error: BaseException) -> Optional[str]:
         return "refused"
     if isinstance(error, (ParserError, ValidatorError)):
         return "invalid"
+    registry = sys.modules.get("operonx.core.registry.errors")
+    if registry is not None and isinstance(error, registry.ResourceConfigError):
+        return "invalid"  # a resources.yaml value of the wrong type
     # httpx's own: a redirect loop, too many hops, or one the client refused
     if httpx is not None and isinstance(error, httpx.TooManyRedirects):
         return "invalid"
@@ -704,7 +707,7 @@ def resource_retry(
             "max_interval": max_interval,
             "min_interval": min_interval,
         }
-        return Retry(**{**base, **table})
+        return Retry(**{**base, **{k: _retry_value(k, v) for k, v in table.items()}})
 
     def number(name: str, default: float) -> float:
         value = getattr(cfg, name, None)
@@ -718,6 +721,29 @@ def resource_retry(
         max_interval=number("retry_max_delay", max_interval),
         min_interval=number("retry_min_delay", min_interval),
     )
+
+
+_TRUE, _FALSE = ("true", "yes", "on", "1"), ("false", "no", "off", "0")
+
+
+def _retry_value(key: str, value: Any) -> Any:
+    """A ``retry:`` value as its ``Retry`` field's type. A string is what a ``${VAR}``
+    leaves (``max_attempts: ${QC_MAX_ATTEMPTS}``), read as the field's number or bool;
+    one that is not fails naming the field. Anything else is checked by ``Retry``."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    try:
+        if key == "max_attempts":
+            return int(text)
+        if key == "jitter":
+            if text.lower() in _TRUE + _FALSE:
+                return text.lower() in _TRUE
+            raise ValueError(text)
+        return float(text)
+    except ValueError:
+        kind = {"max_attempts": "a whole number", "jitter": "true or false"}.get(key, "a number")
+        raise ValueError(f"retry: {key} takes {kind}; got {value!r}") from None
 
 
 def check_resource_retry(cfg: Any, *, attempts: int, initial: float, max_interval: float) -> None:

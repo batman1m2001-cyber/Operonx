@@ -41,6 +41,7 @@ from .errors import (
     BOOTSTRAP_ENV_PATHS,
     EnvVarUnsetError,
     ResourceCategoryError,
+    ResourceConfigError,
     ResourceHubWarning,
     ResourceUnreachable,
 )
@@ -68,6 +69,7 @@ __all__ = [
     "HealthCheckResult",
     "ResourceUnreachable",
     "ResourceCategoryError",
+    "ResourceConfigError",
     # Errors and warnings
     "ResourceHubWarning",
     "EnvVarUnsetError",
