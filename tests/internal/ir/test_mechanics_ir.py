@@ -53,6 +53,11 @@ def embedded(text: str = "", model: Model = "small", mode: str = "fast"):
     e = LLMOp.of(resource=model, prompt="Say {text}", text=text)
     START >> e >> END
 
+@graph
+def noted(text: str = "", model: Model = "small"):
+    e = LLMOp.of(resource=model, prompt="Note {text}", text=text)
+    START >> e >> END
+
 @operon("mech")
 def mech():
     ServiceOp("api", http("POST", "/api", port=8500), graph=embedded,
@@ -60,6 +65,7 @@ def mech():
     JobOp("batch", graph=ExecOp(embedded, params={"model": "large", "mode": "slow"}),
           items=[{"text": "a"}])
     JobOp("route", graph=routed, items=[{"x": 1}])
+    JobOp("notes", graph=ExecOp(noted, params={"model": "large"}), items=[{"text": "a"}])
 """
 
 MANIFEST = """
@@ -117,8 +123,12 @@ def test_the_build_parameters_are_on_the_entry_and_the_graph_record(ir):
     assert entries["batch"]["params"] == {"model": "large", "mode": "slow"}
     assert entries["api"]["variants"] == {"small": {"model": "small"}, "large": {"model": "large"}}
     assert entries["route"]["params"] is None and entries["route"]["variants"] is None
+    # one graph function is one record: `batch` runs the graph the door varies, so it adds
+    # none beside it (its parameters are on its entry); `notes` alone runs `noted`, built
+    names = [g["name"] for g in ir["graphs"]]
+    assert sorted(names) == ["embedded", "noted", "routed"], names
     built = [g for g in ir["graphs"] if g.get("params")]
-    assert [g["params"] for g in built] == [{"model": "large", "mode": "slow"}]
+    assert [(g["name"], g["params"]) for g in built] == [("noted", {"model": "large"})]
     # bound, the resource is the one chosen, and the candidates are still listed
     (node,) = [n for n in built[0]["nodes"] if n["name"] == "e"]
     assert node["resource"] == "large"

@@ -741,13 +741,25 @@ def graph_refs(manifest: Any, jobs: Any = ()) -> list:
         job = todo.pop(0)
         todo += list(getattr(job, "steps", None) or [])
         graph = getattr(job, "graph", None)
-        if graph is None or ref_name(graph) in varied:
+        if graph is None:
             continue
-        entry = ref_name(graph)
+        # a graph handed over built (`ExecOp(g, params={...})`) is the graph of its @graph
+        # function: named after it, and one of a door's variants when the door varies it
+        entry = ref_name(_built_from(graph))
+        if entry in varied:
+            continue
         obj = None if isinstance(graph, str) else graph
         by_entry.setdefault(entry, [entry.rpartition(":")[2], [], obj])[1].append(f"job:{job.name}")
     plain = [(n, e, tuple(u), {}, obj) for e, (n, u, obj) in by_entry.items()]
     return plain + variants
+
+
+def _built_from(graph: Any) -> Any:
+    """The ``@graph`` function a built graph (an ``ExecOp``, a ``GraphOp``) came from; the
+    graph as given when it is not built, or was not built by one."""
+    built = getattr(graph, "graph", None) if type(graph).__name__ == "ExecOp" else graph
+    fn = getattr(built, "_built_by", None)
+    return fn if callable(fn) else graph
 
 
 def settle_jobs(jobs: Dict[str, Any], manifest: Any, root: Path) -> Dict[str, Any]:

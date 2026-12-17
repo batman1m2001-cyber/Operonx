@@ -161,3 +161,60 @@ def test_a_project_its_manifest_alone_describes_builds_a_graph_that_names_a_reso
     )  # fmt: skip
     assert "1/1 graph(s) build offline" in got.stdout, got.stdout + got.stderr
     assert got.returncode == 0, got.stdout + got.stderr
+
+
+BUILT_JOBS = """
+from operonx.app import JobOp, ServiceOp, http, operon
+from operonx.app.serve import egress, ingress
+from operonx.core import END, START, ExecOp, graph, op
+
+
+@op(bound="sync")
+def shout(item: str = "", style=None) -> dict:
+    return {"reply": style(item)}
+
+
+@graph
+def door(style):
+    src = ingress()
+    loud = shout(item=src["item"], style=style)
+    out = egress(item=loud["reply"])
+    START >> src >> loud >> out >> END
+
+
+@graph
+def plain(style):
+    said = shout(item="a", style=style)
+    START >> said >> END
+
+
+@operon
+def built():
+    ServiceOp("greet", http("POST", "/greet"), graph=door,
+              variants={"loud": dict(style=str.upper), "quiet": dict(style=str.lower)})
+    JobOp("nightly", graph=ExecOp(door, params={"style": str.upper}), items=[{"item": "a"}])
+    JobOp("plainly", graph=ExecOp(plain, params={"style": str.lower}), items=[{"n": 1}])
+"""
+
+
+def test_a_job_handed_an_execop_builds_as_it_is(tmp_path):
+    """`JobOp(graph=ExecOp(g, params=...))`, the jobs guide's own form: the build took the
+    `ExecOp` for a graph function and called it (C1 "'coroutine' object has no attribute
+    'name'"). It builds as it is, named after its graph function; a job running a door's
+    graph adds nothing beside the door's variants."""
+    root = tmp_path / "built"
+    root.mkdir()
+    (root / "builtjobs_app.py").write_text(BUILT_JOBS, encoding="utf-8")
+    (root / "operonx.toml").write_text(
+        '[project]\nname = "built"\napp = "builtjobs_app:built"\n', encoding="utf-8"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    got = subprocess.run(
+        [sys.executable, "-m", "operonx.cli.main", "lint", "--build", "."],
+        cwd=root, env=env, capture_output=True, text=True, timeout=180,
+    )  # fmt: skip
+    out = got.stdout + got.stderr
+    assert "[C1]" not in out and "3/3 graph(s) build offline" in got.stdout, out
+    built = [line.split()[0] for line in got.stdout.splitlines() if "built offline in" in line]
+    assert sorted(built) == ["door[loud]", "door[quiet]", "plain"], out

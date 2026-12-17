@@ -74,9 +74,32 @@ def compile_graph(
     graphs are defined at module level (guide 05).
     """
     from operonx.core import ExecOp
+    from operonx.core.ops.graph import GraphOp
 
     graph_fn = resolve_ref(entry, field=f"{where} graph")
     entry = ref_name(entry)
+    if isinstance(graph_fn, (ExecOp, GraphOp)):
+        # handed over built (`JobOp(graph=ExecOp(g, params={...}))`): compiled as it is, and
+        # given the project's settings it was not given itself, as a job does
+        if bind:
+            raise TypeError(
+                f"{where} graph {entry!r} is built already; variants bind a @graph's own "
+                f"parameters {sorted(bind)}: hand over the @graph itself"
+            )
+        from operonx.core.engine import _ingress_of
+
+        engine = graph_fn if isinstance(graph_fn, ExecOp) else ExecOp(graph_fn)
+        live = _ingress_of(engine.graph) is not None  # a door's graph is never resumed
+        journal = durable.open() if durable is not None and not live else None
+        engine._take_project_settings(
+            list(trace) if isinstance(trace, (list, tuple)) else ([str(trace)] if trace else None),
+            retry,
+            journal,
+            durable.durability if durable is not None else "async",
+        )
+        if concurrency:
+            engine.graph.concurrency = int(concurrency)
+        return engine
     bound: Dict[str, Any] = {}
     if bind:
         if not getattr(graph_fn, "_operonx_graph", False):

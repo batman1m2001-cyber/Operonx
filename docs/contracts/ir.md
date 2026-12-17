@@ -96,7 +96,9 @@ Added in operonx 2, step 4 (each a new key: the version stays 2):
   `resource_candidates`: every value the parameter may take, in its order, also when the
   graph was built with one of them (then `resource` is that one).
 - A graph record built with parameters (`ExecOp(graph, params=...)`) carries `params`:
-  the values it was built with.
+  the values it was built with. One `@graph` function is one record, named after it: a job
+  handed `ExecOp(g, params=...)` for a `g` a door varies adds no record beside the door's
+  (its parameters are on its entry), as a job running such a `g` unbuilt adds none.
 - `system.entries`: each entry carries `params` (a job's graph built with parameters; else
   `null`) and `variants` (a service's `variants=`, name to parameters; else `null`).
 

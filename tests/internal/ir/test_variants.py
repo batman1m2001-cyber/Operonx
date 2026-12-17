@@ -71,6 +71,42 @@ def test_the_graphs_and_doors_come_from_the_application(declared):
     assert roles["src"] == "ingress" and roles["out"] == "egress" and roles["loud"] is None
 
 
+#: The door's graph run by a job too, handed over built with its parameters, as the jobs
+#: guide writes it; and another graph only a job runs, built so.
+BUILT_MODULE = APP_MODULE.replace("from operonx.core import END, START, graph, op", "from operonx.core import END, START, ExecOp, graph, op") + """
+
+@graph
+def plain(style):
+    said = shout(item="a", style=style)
+    START >> said >> END
+
+
+@operon
+def built():
+    ServiceOp("greet", http("POST", "/greet"), graph=door,
+              variants={"loud": dict(style=str.upper), "quiet": dict(style=str.lower)})
+    JobOp("nightly", graph=ExecOp(door, params={"style": str.upper}), items=[{"item": "a"}])
+    JobOp("plainly", graph=ExecOp(plain, params={"style": str.lower}), items=[{"n": 1}])
+"""  # fmt: skip
+
+
+def test_a_graph_a_job_is_handed_built_is_its_graph_function_s_once(tmp_path):
+    """One graph function is one graph in the IR, whatever it is built with: a job's
+    ``ExecOp(door, params=...)`` adds nothing beside the door's variants, and a graph only a
+    job runs built is named after its function, not ``ExecOp('plain')``."""
+    tag = uuid.uuid4().hex[:6]
+    module = BUILT_MODULE.replace("from operonx.app import", "from operonx.app import JobOp,")
+    (tmp_path / f"builtmod_{tag}.py").write_text(textwrap.dedent(module), encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "built"\napp = "builtmod_{tag}:built"\n', encoding="utf-8"
+    )
+    ir = extract_project(Manifest.load(tmp_path))
+    names = [g["name"] for g in ir["graphs"]]
+    assert sorted(names) == ["door", "plain"], names
+    (door,) = [g for g in ir["graphs"] if g["name"] == "door"]
+    assert door["variants"] == ["loud", "quiet"]
+
+
 def test_the_anchor_walk_never_enters_a_skipped_folder(tmp_path, monkeypatch):
     """A project's .operonx holds a folder per run (2 million on mr-finance):
     the walk is pruned, so it is never listed, let alone read."""
