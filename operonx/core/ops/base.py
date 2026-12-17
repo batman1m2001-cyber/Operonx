@@ -1861,32 +1861,36 @@ class BaseOp(ABC):
                         error=str(sys.exc_info()[1]),
                     ),
                 )
-            elif handled_how(self) is not None:
-                # handled (an on_error handler), or an attempt the job tries again: one
-                # line; the traceback is in the trace node, and an unhandled failure logs it
-                LOGGER.warning(
-                    format_event(
-                        "op_handled",
-                        request_id=state.request_id or "unknown",
-                        name=self.name,
-                        how=handled_how(self),
-                        error=one_line(sys.exc_info()[1]),
-                    ),
-                )
             else:
+                # The error cell, the trace node and a durable run's journal say it
+                # failed, handled or not: only what the log shows differs.
                 error_msg = (
                     traceback.format_exc()
                     if LOGGER.isEnabledFor(ERROR)
                     else f"{type(sys.exc_info()[1]).__name__}: {sys.exc_info()[1]}"
                 )
-                LOGGER.error(
-                    format_event(
-                        "op_error",
-                        request_id=state.request_id or "unknown",
-                        name=self.name,
-                        error=error_msg.rstrip(),
-                    ),
-                )
+                how = handled_how(self)
+                if how is not None:
+                    # handled (an on_error handler), or an attempt the job tries again:
+                    # one line; an unhandled failure logs the traceback
+                    LOGGER.warning(
+                        format_event(
+                            "op_handled",
+                            request_id=state.request_id or "unknown",
+                            name=self.name,
+                            how=how,
+                            error=one_line(sys.exc_info()[1]),
+                        ),
+                    )
+                else:
+                    LOGGER.error(
+                        format_event(
+                            "op_error",
+                            request_id=state.request_id or "unknown",
+                            name=self.name,
+                            error=error_msg.rstrip(),
+                        ),
+                    )
             # Typed here, while it is still an object (`operonx.Failed`): on
             # the failure path only, the run's success path never asks.
             caught = sys.exc_info()[1]
