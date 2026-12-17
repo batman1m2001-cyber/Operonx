@@ -2793,6 +2793,7 @@ Milestone 1 (store), Sonnet, input tokens (input + cache read + cache write), 16
 | r1 | 0.31M | 0.51M | 162 % | void: neither arm used the library (plain sqlite3/urllib). The kit now says A and B must build on operonx and checks it |
 | r2 | 3.69M | 3.79M | 103 % | no saving: B read library source 22 times. Causes and fixes in 18.7 |
 | r3 | 3.54M | 1.07M | 30 % | after 18.7 and the kit's fixes (a helper that runs the fake services, more shell forms allowed): 1 source read |
+| r4 | 1.98M | 0.63M | 32 % | after 18.9's knowledge fixes: 20 calls, 1 source read; M2 and M3 below |
 
 Still wasted by B in r3: two recovery episodes (about 0.42M: a refused `export` form, a trial run),
 seven knowledge reads carried through every later call (about 0.32M), and it is still above plain
@@ -2816,6 +2817,62 @@ follows a template, so that the repeated parts cost one call and come out right 
 A custom op gets only its shell (signature and ports); its body is the agent's. Before building:
 see what `operonx init` and its templates already cover, and take from r3's M2-M6 which parts
 repeat most. Measured by round r4: fewer model calls at no lower pass rate.
+
+**Round r4 (2026-12-17), M1 to M3.** Input tokens and grader tests; it stopped at M3 (B passed fewer):
+
+| M | A (1.57) | B (2.0) | B/A, cumulative |
+|---|---|---|---|
+| 1 store | 1.98M, 16/16 | 0.63M, 16/16 | 32 % |
+| 2 model call | 3.47M, 26/26 | 2.27M, 26/26 | 53 % |
+| 3 wiring | 0.88M, 71/71 | 2.00M, 68/71 | 77 %, stop |
+
+M3 by phase (calls / input; the plan's phases, a call under the first that fits):
+
+| phase | A M3 | B M3 |
+|---|---|---|
+| orient, requirements, own code, reading outputs | 10 / 0.23M | 13 / 0.58M |
+| knowledge | 0 | 6 / 0.25M |
+| library source | 1 / 0.04M | 1 / 0.04M |
+| write | 5 / 0.23M | 6 / 0.29M |
+| run | 5 / 0.27M | 3 / 0.20M |
+| fix after a run | 0 | 6 / 0.40M |
+| lint, finish | 2 / 0.11M | 3 / 0.24M |
+| all; context first-last | 23 / 0.88M; 8k-57k | 38 / 2.00M; 8k-80k |
+
+Why. Both wrote as much (A +294 lines in 3 files, 13 edits; B +313 lines in 3 files, 26 edits). A's
+1.57 code is seven coarse `@op` stages passing one `state` dict, the model called from plain helpers:
+M3 added three stages in that mould and its first run was right. B's graph is 40 typed blocks, and its
+wiring mistakes showed only when the batch ran (18 calls, 1.17M from the first run to the end): a yes
+`Verdict` whose result was a dict built at run time (a raw "not found in schema"; B split two checks
+into a check and a transform each), an `on_error` handler read through a declared cell, as the
+unordered-read message offered (it builds, but when soften fails nothing after it runs: still latent in
+B's code), `python` for `.venv/Scripts/python`, a refused heredoc and loop, the fault option the
+milestone misnamed. `operonx check` builds no graph of a command-line program, so nothing caught them
+earlier. The 3 failures are BRD readings, not the library: the evidence turns taken in the scanner's
+order (6.3) and the severity table read as "severity and category" (5.8, two tests); A read both right,
+the BRD now says them plainly. So 2.0 is not more code here; it is more blocks to wire, checked late.
+
+M2's waste (B, 2.27M), largest first: 13 knowledge reads carried through the rest (0.51M; needed: the
+llm, job and command-line pages, branch, check, failure, a resource; the map and `--list` only to find
+them; `LLMOp` and a second `check` repeat a page; `Validators` four times, the source once, for "a
+missing `violation` is unparsed", which no page said); the whole BRD read (0.45M, the milestone names
+under half); per-model usage for the run record (3 calls, a job records usage by kind only: B read
+`app/jobs/record.py` and threaded usage through every block by hand); 3 refused shell forms (0.17M:
+the analyzer's 6-turn episode counts the fault runs after it, whose output says "Error").
+
+Changed for r5: the library names the handler edge for a handler's value (b848bed4), a yes result
+holding keys the check does not name says how to name them (c3d4c5e6), a block of a kind with a resource
+never logs "Slow op" (da6942e6); one task page, `operonx know run a case through model stages`, for the
+whole shape (gates, a stage that ends or goes on with a value, a required key, re-ask, fallback, a
+failure only recorded, also in a branch), the check, failure and llm pages answer the questions above
+(00521101); the kit: the two BRD sentences, the milestone's fault option, a fault's call id cut to its
+start, heredocs, loops and `$(...)` named as refused, B's `AGENTS.md` (task pages first, own code read
+once, one input before the batch). Expected: B M1 0.55M, M2 1.5M, M3 1.0M at 71/71, about 50 % of A.
+Designed, not built: `operonx check` builds a command-line program's graphs; usage by model in a job's
+record beside `by_kind`; a handled failure logged in one line, not a traceback; the fake's decider and
+primary fingerprints holding the context, so a wrongly filled prompt gets the 404 the milestone promises.
+The generator (18.9) would have taken the wiring mistakes, not the BRD readings or the usage threading;
+it waits for r5 to show what wiring still costs after the fixes above.
 
 ### 18.9 Generate, do not rewrite: the design (not built)
 
