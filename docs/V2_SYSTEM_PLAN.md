@@ -2447,6 +2447,16 @@ input tokens, output tokens, turns, wall time, grader tests passed.
   result not below A's (the bar of `V2_BLOCKS_PLAN.md`).
 - Every round is recorded here: the numbers per milestone, the cause found, what was changed.
 
+**The bars above are the least, not the aim (the owner, 2026-12-17: "not that 80 % is fine;
+optimise it to the last hair").** The aim is the lowest cost B can reach. So every round, also
+one that passes, ends with a breakdown of where B's tokens went, read from its transcript:
+reading knowledge (the map, cards, recipes, by name), reading library source or site-packages
+(each such read is a gap in the knowledge), reading its own files again, writing code, running
+tests, and the turns spent on a mistake before it was put right (with the mistake). Each kind of
+waste gets a fix (a card line, a recipe, an error message that names the fix, a library
+default, a scaffold) and the round is run again in new sessions. The rounds end when a round
+finds no waste worth a fix, or two rounds in a row gain under 5 %; the owner decides then.
+
 ### 18.4 The kit (built before the first run, kept outside this repository)
 
 This repository is public and the kits hold the projects' prompts, knowledge files and recorded
