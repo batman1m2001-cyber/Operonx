@@ -510,6 +510,16 @@ def _on_parameters(test: ast.AST, params: Set[str]) -> bool:
     return bool(names) and names <= params and not calls
 
 
+def _is_on_parameter(test: ast.AST, params: Set[str]) -> str:
+    """The parameter *test* compares with ``is`` / ``is not``, or ``""``."""
+    for n in ast.walk(test):
+        if isinstance(n, ast.Compare) and any(isinstance(o, (ast.Is, ast.IsNot)) for o in n.ops):
+            for side in (n.left, *n.comparators):
+                if isinstance(side, ast.Name) and side.id in params:
+                    return side.id
+    return ""
+
+
 def _c10_logic_in_graph(tree: ast.Module, path: Path) -> Iterator[Finding]:
     """A graph's body is wiring: ops, edges and ``if_`` branches, and an ``if`` on a
     build parameter."""
@@ -521,6 +531,17 @@ def _c10_logic_in_graph(tree: ast.Module, path: Path) -> Iterator[Finding]:
                 continue
             what = ""
             if isinstance(n, (ast.If, ast.IfExp)):
+                tested = _is_on_parameter(n.test, params)
+                if tested:
+                    yield Finding(
+                        "C10",
+                        path,
+                        n.lineno,  # type: ignore[attr-defined]
+                        f"`if` on `{tested} is ...` in @graph {fn.name}: `is` / `is not` on a "
+                        "parameter is never true of a runtime input; write `if not "
+                        f"{tested}` and give the parameter the default the picture shows",
+                    )
+                    continue
                 if _on_parameters(n.test, params):
                     continue
                 what = "a Python `if` (branch with if_(cond, a).else_(b) in the >> chain)"

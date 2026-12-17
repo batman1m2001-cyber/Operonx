@@ -26,16 +26,60 @@ and the requests sent kept, signed as they would go out::
         with fake_http("binance", {"GET /api/v3/account": {"balances": []}}) as api:
             ...  # run the graph
         assert "signature=" in str(api.requests[0].url)
+
+``fresh_app`` builds the project's ``@operon`` again for a test whose build reads its
+configuration (a route's variants from a key)::
+
+    from operonx.testing import fresh_app
+
+    with fresh_app(resources={"auth:binance": {"key": "key", "secret": "secret"}}) as app:
+        client = TestClient(app.asgi())
 """
 
 from __future__ import annotations
 
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Mapping
+from typing import Any, Dict, Iterator, List, Mapping, Optional
 
-__all__ = ["fake_http", "fake_model"]
+__all__ = ["fake_http", "fake_model", "fresh_app"]
+
+
+@contextmanager
+def _swapped(configs: Any) -> Iterator[Any]:
+    """The one swap behind :func:`fake_model`, :func:`fake_http` and :func:`fresh_app`.
+
+    *configs* is called with the installed hub (one is installed for the block when there is
+    none) and gives ``{key: config}``; each is registered in this process only and what was
+    cached under the key is put back after, the revision moved on entry and exit so warmed
+    ops take the block's resources, then the old ones.
+    """
+    import tempfile
+
+    from operonx.core.registry.resource_hub import ResourceHub
+
+    installed = ResourceHub._instance is None
+    if installed:
+        empty = Path(tempfile.mkdtemp(prefix="operonx-fake-")) / "resources.yaml"
+        empty.write_text("{}\n")
+        ResourceHub.set_instance(ResourceHub.from_yaml(empty))
+    hub = ResourceHub._instance
+    before: Dict[str, Any] = {}
+    try:
+        for key, config in configs(hub).items():
+            before[key] = hub._cache.get(key)
+            hub.register(config, key, persist=False)
+        yield hub
+    finally:
+        if installed:
+            ResourceHub.set_instance(None)
+        else:
+            for key, entry in before.items():
+                if entry is not None:
+                    hub._cache[key] = entry
+                else:
+                    hub._cache.pop(key, None)
+        ResourceHub.revision += 1
 
 
 @contextmanager
@@ -49,29 +93,12 @@ def fake_model(*script: Any, key: str = "llm:assistant", **config: Any) -> Itera
     Yields the fake model; its ``calls`` hold the messages of every call it
     answered.
     """
-    from operonx.core.registry.resource_hub import ResourceHub
     from operonx.providers.llms.config import FakeConfig
 
     key = key if key.startswith("llm:") else f"llm:{key}"
-    installed = ResourceHub._instance is None
-    if installed:
-        empty = Path(tempfile.mkdtemp(prefix="operonx-fake-")) / "resources.yaml"
-        empty.write_text("{}\n")
-        ResourceHub.set_instance(ResourceHub.from_yaml(empty))
-    hub = ResourceHub._instance
-    before = hub._cache.get(key)
     fake = FakeConfig.model_validate({"api_type": "fake", "script": list(script) or None, **config})
-    hub.register(fake, key, persist=False)
-    try:
+    with _swapped(lambda hub: {key: fake}) as hub:
         yield hub.get(key)
-    finally:
-        if installed:
-            ResourceHub.set_instance(None)
-        elif before is not None:
-            hub._cache[key] = before
-        else:
-            hub._cache.pop(key, None)
-        ResourceHub.revision += 1
 
 
 class FakeHttp:
@@ -131,30 +158,97 @@ def fake_http(key: str, answers: Mapping[str, Any]) -> Iterator[FakeHttp]:
     """
     import httpx
 
-    from operonx.core.registry.resource_hub import ResourceHub
     from operonx.providers.http.config import HttpConfig
 
     key = key if key.startswith("http:") else f"http:{key}"
-    installed = ResourceHub._instance is None
-    if installed:
-        empty = Path(tempfile.mkdtemp(prefix="operonx-fake-")) / "resources.yaml"
-        empty.write_text("{}\n")
-        ResourceHub.set_instance(ResourceHub.from_yaml(empty))
-    hub = ResourceHub._instance
-    before = hub._cache.get(key)
-    config = hub._load_config(key) if hub.declares(key) else None
-    if not isinstance(config, HttpConfig):
-        config = HttpConfig(base_url="http://fake.test")
     fake = FakeHttp(key, answers)
-    hub.register(config, key, persist=False)
-    hub.get(key).transport = httpx.MockTransport(fake.handle)
-    try:
+
+    def configs(hub: Any) -> Dict[str, Any]:
+        config = hub._load_config(key) if hub.declares(key) else None
+        return {key: config if isinstance(config, HttpConfig) else HttpConfig(base_url="http://fake.test")}
+
+    with _swapped(configs) as hub:
+        hub.get(key).transport = httpx.MockTransport(fake.handle)
         yield fake
+
+
+@contextmanager
+def fresh_app(
+    start: Any = ".", *, env: Optional[Mapping[str, Optional[str]]] = None,
+    resources: Optional[Mapping[str, Mapping[str, Any]]] = None,
+) -> Iterator[Any]:
+    """Build the project's ``Application`` anew inside the block, as a test needs it.
+
+    The ``@operon`` ``[project] app`` names (in the nearest ``operonx.toml`` at or above
+    *start*) is built again and settled as ``Application.find`` does; the one ``find``
+    keeps is not touched, so ``Application.find`` after the block gives the object it gave
+    before::
+
+        with fresh_app(resources={"auth:binance": {"key": "key", "secret": "secret"}}) as app:
+            client = TestClient(app.asgi())
+
+    *env* is variables set for the block (``None`` unsets one), put back after.
+    *resources* is ``{key: {field: value}}``: each a declared resource's config with those
+    fields (validated), registered in this process for the block and put back after, as
+    :func:`fake_model` does; ops already warmed take them inside the block and the old ones
+    after it.
+
+    Refused: inside an ``@operon`` build (``TypeError``); a *resources* key not declared
+    (``KeyError``); a field its config does not have (``ValueError``); a toml with no
+    ``[project] app`` (``ManifestError``).
+
+    Not covered: module constants read at import are not read again; building runs the
+    ``@operon`` body again, so a side effect there runs twice; nothing is started
+    (schedules, listeners).
+    """
+    import os
+
+    from operonx.app.declare import fresh_declared
+    from operonx.app.manifest import Manifest
+    from operonx.core.utils.context import _current_operon
+
+    if _current_operon.get() is not None:
+        raise TypeError("fresh_app is for a test: it cannot be called inside an @operon build")
+    wanted = dict(resources or {})
+
+    def configs(hub: Any) -> Dict[str, Any]:
+        made: Dict[str, Any] = {}
+        for key, fields in wanted.items():
+            config = hub._load_config(key) if hub.declares(key) else None
+            if config is None:
+                raise KeyError(f"fresh_app: resource {key!r} is not declared in {hub._source_label()}")
+            cls = type(config)
+            unknown = sorted(set(fields) - set(cls.model_fields))
+            if unknown:
+                raise ValueError(f"fresh_app: {key!r} ({cls.__name__}) has no field {', '.join(unknown)}")
+            made[key] = cls.model_validate({**config.model_dump(), **dict(fields)})
+        return made
+
+    manifest = Manifest.find(start)
+    if not manifest.app_entry:
+        from operonx.app.manifest import ManifestError
+
+        raise ManifestError(f"{manifest.source}: no [project] app = \"module:function\" to build")
+    saved = {k: os.environ.get(k) for k in (env or {})}
+    try:
+        for k, v in (env or {}).items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = str(v)
+        with _swapped(configs):
+            yield _fresh(manifest, fresh_declared)
     finally:
-        if installed:
-            ResourceHub.set_instance(None)
-        elif before is not None:
-            hub._cache[key] = before
-        else:
-            hub._cache.pop(key, None)
-        ResourceHub.revision += 1
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _fresh(manifest: Any, build: Any) -> Any:
+    from operonx.app.application import Application
+
+    app = Application(manifest)
+    app.bootstrap()  # what Application.find does before it loads the declared object
+    return build(manifest)

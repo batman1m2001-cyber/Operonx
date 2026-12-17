@@ -212,6 +212,9 @@ class ResourceHub:
         self._source_path: Optional[Path] = source_path
         #: In-memory ``alias -> real key`` map. See :meth:`alias`.
         self._aliases: Dict[str, str] = {}
+        #: ``key -> target`` of each resource loaded with ``beside: target`` (see
+        #: :meth:`_beside_folder`); registering or removing the target drops them.
+        self._beside: Dict[str, str] = {}
 
     @property
     def source_path(self) -> Optional[Path]:
@@ -376,6 +379,8 @@ class ResourceHub:
                 rate_limit = RateLimit.parse(data.pop("rate_limit"), key=key)
             except ValueError as e:
                 raise KeyError(f"Resource '{key}' in {self._source_label()}: {e}") from e
+        beside = data.pop("beside", None)  # nor the provider's: the hub reads it
+        folder = self._beside_folder(key, config_class, beside) if beside is not None else None
         try:
             # If config class has create_config, use it to dispatch to subclass
             if hasattr(config_class, "create_config"):
@@ -387,10 +392,38 @@ class ResourceHub:
                 f"Resource '{key}' in {self._source_label()} has an invalid config for "
                 f"{config_class.__name__}: {e}"
             ) from e
-        config = self._from_its_folder(config)
+        config = self._from_its_folder(config, folder)
 
         self._cache[key] = CacheEntry(config=config, rate_limit=rate_limit)
+        if beside is not None:
+            self._beside[key] = self._resolve_alias(str(beside))
         return config
+
+    def _beside_folder(self, key: str, config_class: type, beside: Any) -> Path:
+        """The folder of the file the resource *beside* names (its first file field that is
+        set), for *key*'s relative file fields. Only its config is read, nothing is opened."""
+        where = f"Resource '{key}' in {self._source_label()}: beside"
+        if not isinstance(beside, str) or not beside:
+            raise KeyError(f"{where} names a resource key (`beside: store:main`), not {beside!r}")
+        target = self._resolve_alias(beside)
+        if target == key:
+            raise KeyError(f"{where} names itself: name the resource whose file this one sits by")
+        if not getattr(config_class, "_file_fields", ()):
+            raise KeyError(f"{where} {beside!r}: {config_class.__name__} has no file field to place")
+        if not self.declares(target):
+            raise KeyError(f"{where} {beside!r}, which is not declared")
+        raw = self._storage.load_one(target) or {}
+        if "beside" in raw:
+            raise KeyError(
+                f"{where} {beside!r}, which is itself beside {raw['beside']!r}: name the "
+                "resource that has the file (one hop)"
+            )
+        config = self._load_config(target)
+        for name in getattr(type(config), "_file_fields", ()):
+            value = getattr(config, name, None)
+            if isinstance(value, str) and value:
+                return Path(value).parent
+        raise KeyError(f"{where} {beside!r}, which has no file field set (a file to sit by)")
 
     def _config_class(self, key: str, category: str, config_data: Dict[str, Any]) -> type:
         """The config class for *key*: by category, else by its ``type:``.
@@ -428,13 +461,14 @@ class ResourceHub:
             f'[project.entry-points."{RESOURCE_ENTRY_POINT_GROUP}"] named {category!r}.'
         )
 
-    def _from_its_folder(self, config: YamlModel) -> YamlModel:
+    def _from_its_folder(self, config: YamlModel, beside: Optional[Path] = None) -> YamlModel:
         """A config's file fields (its class's ``_file_fields``, a store's ``path``) read from
-        the resources file's folder when they are relative, not from the working directory."""
+        the resources file's folder when they are relative, not from the working directory;
+        from *beside* (the folder of another resource's file, ``beside:``) when that is given."""
         fields = getattr(type(config), "_file_fields", ())
-        if not fields or self._source_path is None:
+        if not fields or (self._source_path is None and beside is None):
             return config
-        folder = self._source_path.parent
+        folder = beside if beside is not None else self._source_path.parent  # type: ignore[union-attr]
         update = {}
         for name in fields:
             value = getattr(config, name, None)
@@ -687,6 +721,8 @@ class ResourceHub:
         # Create instance immediately
         instance = REGISTRY.create(config)
         self._cache[registry_key] = CacheEntry(config=config, instance=instance)
+        self._beside.pop(registry_key, None)  # by hand: not beside anything
+        self._drop_beside(registry_key)
         ResourceHub.revision += 1
 
         # Persist to storage (no type field needed - category is in the key)
@@ -713,10 +749,18 @@ class ResourceHub:
         if key in self._cache:
             del self._cache[key]
             ResourceHub.revision += 1
+        self._beside.pop(key, None)
+        self._drop_beside(key)
 
         self._storage.remove(key)
         LOGGER.debug("Removed: %s", key)
         return True
+
+    def _drop_beside(self, target: str) -> None:
+        """Forget what was loaded beside *target*: each is read again on its next ``get``."""
+        for key in [k for k, t in self._beside.items() if t == target]:
+            self._cache.pop(key, None)
+            del self._beside[key]
 
     def clear(self):
         """Clear all resources from registry and storage."""

@@ -304,6 +304,9 @@ nothing.
   `rate_limit: {concurrency: 8, per_minute: 500}` (or `per_second`) — every
   op and run calling that key waits its turn; a stream holds its slot until
   it ends.
+  A resource whose file sits with another's (a blob folder beside the store's database) says
+  `beside: store:main`: its relative file fields (`root`, `path`, `model_path`) are read from
+  that file's folder, whatever `${...}` put it, not from the resources file's.
   A rule about what may be sent to a resource, for every op that calls it,
   is a guard: `ResourceHub.guard("llm:", check)` in `app/main.py`, with
   `check(key, method, args, kwargs)` raising to refuse — the call is never

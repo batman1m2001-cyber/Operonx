@@ -649,8 +649,6 @@ def load_declared(manifest: Any) -> Any:
     import roots and resources overlay. The file is where the project is
     found; the function is what it declares, built here once
     (``operonx.app.tree``)."""
-    from dataclasses import replace
-
     from .serve.registry import load_object
 
     obj = load_object(manifest.app_entry, field="[project] app")
@@ -663,6 +661,32 @@ def load_declared(manifest: Any) -> Any:
         raise ManifestError(
             f"[project] app {manifest.app_entry!r} is a {type(obj).__name__}, not an @operon"
         )
+    return settle_declared(obj, manifest)
+
+
+def fresh_declared(manifest: Any) -> Any:
+    """A new `Application` from the ``@operon`` ``[project] app`` names: the tree is
+    built again (the cached one is not touched) and settled as `load_declared` does."""
+    from .serve.registry import load_object
+    from .tree import _build, _Operon
+
+    if not manifest.app_entry:
+        raise ManifestError(
+            f"{manifest.source or 'operonx.toml'}: no [project] app = \"module:function\" to build again"
+        )
+    obj = load_object(manifest.app_entry, field="[project] app")
+    if not isinstance(obj, _Operon):
+        raise ManifestError(
+            f"[project] app {manifest.app_entry!r} is a {type(obj).__name__}, not an @operon"
+        )
+    return settle_declared(_build(obj), manifest)
+
+
+def settle_declared(obj: Any, manifest: Any) -> Any:
+    """Settle the file's root, import roots, resources overlay and sections onto *obj*,
+    an `Application` built from the ``@operon``."""
+    from dataclasses import replace
+
     # The object's values win, except an empty one — its default description
     # must not blank the file's. `trace` is there only when the object gave
     # one, and then `[]` is a choice ("trace nothing"), not an empty default.

@@ -110,11 +110,11 @@ def test_the_hidden_nodes_say_what_they_belong_to(ir):
 
 
 def test_a_resource_typed_literal_lists_every_candidate(ir):
-    # the service's graph, drawn unbound: the resource is the parameter
-    (g,) = [g for g in ir["graphs"] if g["name"] == "embedded" and not g.get("params")]
-    assert g["variants"] == ["small", "large"]
+    # the service's graph, drawn with the default of the parameter its variants bind (W3)
+    (g,) = [g for g in ir["graphs"] if g["name"] == "embedded"]
+    assert g["variants"] == ["small", "large"] and g["params"] == {"model": "small"}
     (node,) = [n for n in g["nodes"] if n["name"] == "e"]
-    assert "resource" not in node
+    assert node["resource"] == "small"
     assert node["resource_candidates"] == ["small", "large"]
 
 
@@ -127,7 +127,7 @@ def test_the_build_parameters_are_on_the_entry_and_the_graph_record(ir):
     # none beside it (its parameters are on its entry); `notes` alone runs `noted`, built
     names = [g["name"] for g in ir["graphs"]]
     assert sorted(names) == ["embedded", "noted", "routed"], names
-    built = [g for g in ir["graphs"] if g.get("params")]
+    built = [g for g in ir["graphs"] if g.get("params") and not g.get("variants")]
     assert [(g["name"], g["params"]) for g in built] == [("noted", {"model": "large"})]
     # bound, the resource is the one chosen, and the candidates are still listed
     (node,) = [n for n in built[0]["nodes"] if n["name"] == "e"]

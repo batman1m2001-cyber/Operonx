@@ -166,3 +166,52 @@ class TestPerCallOverride:
         i = flex()
         assert i._obs_exclude == {"*": ("decorated",)}
         assert i.observe_max == 500
+
+
+# ---------------------------------------------------------------------------
+# the family of decorators takes the same settings as @op
+# ---------------------------------------------------------------------------
+
+
+class TestDecoratorsOfTheFamily:
+    def test_check_takes_exclude_include_and_observe_max_as_op_does(self):
+        from operonx import Verdict, check
+
+        @check(exclude={"trace": ["call_code"]}, observe_max=5)
+        def in_scope(call_code: str = "") -> Verdict:
+            return Verdict(True)
+
+        node = in_scope(call_code="x")
+        assert node.kind == "check"
+        assert node._obs_exclude == {"trace": ("call_code",)} and node.observe_max == 5
+        assert in_scope(call_code="x", exclude=["call_code"])._obs_exclude == {"*": ("call_code",)}
+
+        @check(include=["ok"])
+        def bare(text: str = "") -> bool:
+            return True
+
+        assert bare(text="x")._obs_include == {"*": ("ok",)}
+
+    def test_check_stays_usable_bare_and_refuses_what_the_name_decides(self):
+        from operonx import check
+
+        @check
+        def plain(text: str = "") -> bool:
+            return True
+
+        assert plain(text="x")._obs_exclude == {}
+        with pytest.raises(TypeError, match="takes no door="):
+            check(door="egress")(lambda: True)
+        with pytest.raises(ValueError, match="cannot mix"):
+            check(exclude=["a"], include=["b"])(plain.__wrapped__)
+
+    def test_reply_trigger_and_transform_already_take_exclude(self):
+        from operonx.core import reply, transform, trigger
+
+        for deco in (reply, trigger, transform):
+
+            @deco(exclude={"trace": ["pii"]})
+            def block(pii: str = "") -> dict:
+                return {"pii": pii}
+
+            assert block(pii="x")._obs_exclude == {"trace": ("pii",)}
