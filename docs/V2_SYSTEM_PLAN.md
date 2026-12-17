@@ -2467,6 +2467,29 @@ a time, runs the grader and writes the numbers. The harness reads token counts f
 session's own usage report, not from an estimate. Arm B gets the library as a built wheel, so
 it sees what a user of 2.0 sees and nothing of the source tree.
 
-### 18.5 Rounds
+### 18.5 The model ladder (the owner, 2026-12-17)
+
+The owner may move day-to-day work to simpler models once operonx is structured well enough, and
+keep the strong model for what needs it. So the measurement also answers: how much does the
+result change with the model?
+
+- **When:** not during the tuning rounds (they run on Sonnet, to keep a round cheap). Once B has
+  stopped improving on a project, the same document is run once per model: Haiku, Sonnet, Opus,
+  for B; and for A on Haiku and Opus too, so the two libraries can be compared at each rung.
+- **Numbers, per milestone and model:** grader tests passed, input and output tokens, turns, wall
+  time, cost, and the analyzer's breakdown.
+- **What is read from it:**
+  1. the gap between the weakest and the strongest model, on 2.0 and on 1.x: the claim to test is
+     that 2.0's structure and knowledge make that gap smaller;
+  2. per milestone, the cheapest model that passes. Each milestone is tagged with the kind of
+     work it is (a store and its operations, a model call with a fallback, a job over a list, an
+     error rule, a report, wiring several of them), so the table reads by kind of work;
+  3. where a weaker model fails: each failure is read like waste in 18.3. A fix that lets the
+     weaker model pass (a recipe, a clearer error, a scaffold) counts as much as saved tokens.
+- **The router is not built here.** A router that sends a piece of work to the cheapest model
+  able to do it needs exactly table 2 and a way to tell the kind of work beforehand. This
+  section collects the table; the router is its own plan, after 2.0, with the owner.
+
+### 18.6 Rounds
 
 None yet.
