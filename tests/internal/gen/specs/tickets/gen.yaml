@@ -1,0 +1,71 @@
+# A service that sorts support tickets; its requirements have no headings, so req: names lines.
+project: tickets
+app: main
+requirements: {file: docs/REQUIREMENTS.txt, ignore: [L1]}
+
+resources:
+  store:main: {api_type: sqlite, path: data/tickets.db, req: [L17-18]}
+  llm:sorter:
+    api_type: vllm
+    base_url: "${TICKETS_MODEL_URL:http://127.0.0.1:8765}/v1"
+    api_key: "${TICKETS_API_KEY:}"
+    model: sorter
+    req: [L13-15]
+  decide:refund: {api_type: run, base_url: "${TICKETS_DECIDE_URL:http://127.0.0.1:9000}/refund", model: jev-1.14, req: [L9]}
+  http:billing:
+    base_url: "${TICKETS_BILLING_URL:http://127.0.0.1:9100}"
+    headers: {Authorization: "Bearer ${TICKETS_BILLING_TOKEN:}"}
+    req: [L10-11]
+
+stores:
+  tickets:
+    resource: store:main
+    req: [L17-18]
+    tables:
+      tickets: {id: text key, queue: text, why: text, urgent: int, at: text, day: text}
+    writes:
+      save: {fill: [tickets], idempotent: true, req: [L17-18]}
+    reads:
+      of_day: {from: tickets, where: [day], order: id, req: [L22]}
+
+graphs:
+  sort_ticket:
+    req: [L3-4]
+    in: {ticket_id: str, subject: str, body: str}
+    out: {result: dict}
+    steps:
+      - cleaned: {check: clean, in: {subject: subject, body: body}, out: {text: str, english: bool}, req: [L6-7]}
+      - refund: {decide: refund, in: {state: cleaned.text},
+                 questions: {refund: {type: noul, instructions: The customer asks for a refund.}}}
+      - wants: {transform: wants_refund, in: {answers: refund.answers, ticket_id: ticket_id},
+                out: {asks: bool, query: dict}, req: [L9-10]}
+      - account: {http: billing, method: GET, path: /accounts, in: {query: wants.query}, if: wants.asks}
+      - no_account: {transform: no_account, handles: account, out: {account: dict}, req: [L10-11]}
+      - known: {transform: known_account, in: {reply: account.body, missing: no_account.account},
+                out: {account: dict}, req: [L10-11]}
+      - pick: {llm: sorter, if: cleaned.english, parser: json, reask: 1,
+               prompt: {system: "Pick the queue: billing, technical, sales or other. Say why in one line.",
+                        user: "{text}\n\nAccount: {account}"},
+               fields: ["result.queue as queue: str", "result.why as why: str", "result.urgent as urgent: bool"],
+               in: {text: cleaned.text, account: known.account}, default: {queue: other, why: language}}
+      - other: {transform: other_queue, unless: cleaned.english, out: {queue: str, why: str}, req: [L13-15]}
+      - decided: {transform: decide_queue, in: {ticket_id: ticket_id, queue: pick.queue, why: pick.why,
+                  urgent: pick.urgent, other: other.queue}, out: {rows: list, result: dict}, req: [L3-4, L13-15]}
+      - save: {store: tickets.save, in: {tickets: decided.rows}}
+      - reply: {transform: reply, in: {result: decided.result}, out: {result: dict}, req: [L3-4]}
+      - counted: {transform: count_handled, finally: true, in: {ticket_id: ticket_id}, out: {count: int}, req: [L20]}
+
+jobs:
+  nightly:
+    graph: sort_ticket
+    items: unsorted_today
+    key: ticket_id
+    concurrency: 8
+    says: Sort again the day's tickets that have no queue.
+    req: [L22]
+
+services:
+  sort:
+    http: POST /tickets
+    graph: sort_ticket
+    req: [L3-4]

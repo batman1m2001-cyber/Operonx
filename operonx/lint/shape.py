@@ -50,7 +50,7 @@ ROOT_ALLOWED = {
     "app", "src", "web", "tests", "data", "datasets", "out", "docs", "deploy", "scripts", "prompts",
     "tools",
     # the project's files
-    "operonx.toml", "resources.yaml", "pyproject.toml", "uv.lock", "requirements.txt",
+    "operonx.toml", "gen.yaml", "resources.yaml", "pyproject.toml", "uv.lock", "requirements.txt",
     "README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "CHANGELOG.md", "Makefile",
     "Dockerfile", "docker-compose.yml", "compose.yaml", "Procfile",
     *SKIP_DIRS,

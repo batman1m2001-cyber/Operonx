@@ -1,0 +1,188 @@
+"""``operonx gen``: write the project gen.yaml describes, and serve its work node by node.
+
+    operonx gen [DIR]               check gen.yaml, write the generated files, append stubs
+    operonx gen --check [DIR]       write nothing; exit 1 when the spec and the files disagree
+    operonx gen --explain           the spec's whole vocabulary (under 600 tokens)
+    operonx gen --outline FILE      the requirements cut into items, for `req:` to point at
+    operonx gen --status [--json]   each node: stub, filled, failing or checked; the next one
+    operonx gen --packet NAME       the work packet of one node: all a session needs to fill it
+    operonx gen --test NAME         that node's test and every graph built; recorded
+
+Every problem of the spec is one line, ``gen.yaml:<line>: what is wrong; the fix``. A
+generated file edited by hand is refused and named: move the change into gen.yaml, or into
+a file the project owns (steps.py, hooks.py, queries.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+__all__ = ["check_lines", "main"]
+
+
+def _root(arg: Optional[str]) -> Path:
+    return Path(arg or ".").resolve()
+
+
+def _load(root: Path):
+    from operonx.gen import SPEC, SpecError, load
+
+    try:
+        return load(root / SPEC), None
+    except SpecError as e:
+        return None, str(e)
+
+
+def check_lines(root: Path) -> List[str]:
+    """What ``--check`` finds: the spec's problems, then files that disagree. Empty: agreed."""
+    from operonx.gen.write import plan
+
+    loaded, error = _load(root)
+    if error:
+        return [error]
+    if loaded.problems:
+        return loaded.problems
+    p = plan(loaded.spec, root)
+    out = [
+        f"{rel}: edited by hand; move the change into gen.yaml or an owned file, then `operonx gen`"
+        for rel in p.edited
+    ]
+    out += [
+        f"{rel}: exists and is not generated; move it aside, then `operonx gen`"
+        for rel in p.foreign
+    ]
+    out += [f"{rel}: not as gen.yaml says; run `operonx gen`" for rel in p.write]
+    out += [f"{rel}: gen.yaml no longer makes it; run `operonx gen`" for rel in p.delete]
+    out += [
+        f"{rel}: lacks the stub of {', '.join(n for n, _ in items)}; run `operonx gen`"
+        for rel, (_, items) in p.append.items()
+    ]
+    return out
+
+
+def _generate(root: Path) -> int:
+    from operonx.gen.packets import status, write_packets
+    from operonx.gen.write import apply, plan
+
+    loaded, error = _load(root)
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    for line in loaded.problems:
+        print(line, file=sys.stderr)
+    if loaded.problems:
+        print(f"{len(loaded.problems)} problem(s) in gen.yaml; nothing written", file=sys.stderr)
+        return 2
+    spec = loaded.spec
+    p = plan(spec, root)
+    if p.refused:
+        for rel in p.edited:
+            print(
+                f"{rel}: edited by hand (its hash no longer matches); move the change into gen.yaml or into steps.py/hooks.py/queries.py, then delete the file and run `operonx gen`",
+                file=sys.stderr,
+            )
+        for rel in p.foreign:
+            print(
+                f"{rel}: exists and was not written by operonx gen; move it aside", file=sys.stderr
+            )
+        print("nothing written", file=sys.stderr)
+        return 1
+    apply(p, root)
+    for rel in sorted(p.write):
+        print(f"  wrote   {rel}")
+    for rel in p.delete:
+        print(f"  removed {rel}")
+    for rel, (_, items) in p.append.items():
+        print(f"  stubs   {rel}: {', '.join(n for n, _ in items)}")
+    for rel in p.tests:
+        print(f"  test    {rel}")
+    if not p.changes:
+        print("  nothing to change")
+    for s in p.stale:
+        print(f"  note: {s} is no longer in gen.yaml; delete it when done")
+    sizes = write_packets(spec, root)
+    for line in loaded.uncovered:
+        print(f"  uncovered: {line}")
+    if loaded.uncovered:
+        print("  (point a node's req: at each, or list it in requirements: {ignore: [...]})")
+    for line in loaded.unexplained:
+        print(f"  unexplained: {line}")
+    st = status(spec, root)
+    left = sum(r["state"] in ("stub", "missing") for r in st["nodes"])
+    print(f"{spec.project}: {len(sizes)} packet(s) in .operonx/work/, {left} stub(s) to fill")
+    if st["next"]:
+        print(f"next: `operonx check`, then `operonx gen --packet {st['next']}`")
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="operonx gen", description=__doc__.split("\n\n")[0])
+    ap.add_argument("dir", nargs="?", default=None, help="the project (default: here)")
+    what = ap.add_mutually_exclusive_group()
+    what.add_argument(
+        "--check", action="store_true", help="write nothing; exit 1 when they disagree"
+    )
+    what.add_argument("--explain", action="store_true", help="the spec's vocabulary")
+    what.add_argument("--outline", metavar="FILE", help="the requirements cut into items")
+    what.add_argument("--status", action="store_true", help="each node's state and the next")
+    what.add_argument("--packet", metavar="NAME", help="one node's work packet")
+    what.add_argument("--test", metavar="NAME", help="one node's test and the build")
+    ap.add_argument("--json", action="store_true", help="with --status: JSON for a harness")
+    args = ap.parse_args(argv)
+
+    if args.explain:
+        from operonx.gen.schema import explain
+
+        print(explain())
+        return 0
+    if args.outline:
+        from operonx.gen.outline import outline
+
+        path = Path(args.outline)
+        if not path.is_file():
+            print(f"operonx gen --outline: no file {path}", file=sys.stderr)
+            return 2
+        print(outline(path).render())
+        return 0
+    root = _root(args.dir)
+    if args.check:
+        lines = check_lines(root)
+        for line in lines:
+            print(line)
+        if not lines:
+            print("gen: the spec and the files agree")
+        return 1 if lines else 0
+    if args.status or args.packet or args.test:
+        from operonx.gen import packets
+
+        loaded, error = _load(root)
+        if error or loaded.problems:
+            print(error or loaded.problems[0], file=sys.stderr)
+            return 2
+        spec = loaded.spec
+        try:
+            if args.packet:
+                print(packets.packet(spec, args.packet, root), end="")
+                return 0
+            if args.test:
+                ok, line = packets.record_test(spec, args.test, root)
+                print(f"{args.test}: {'ok' if ok else line}")
+                return 0 if ok else 1
+        except KeyError:
+            from operonx.gen.emit import owned_nodes
+
+            names = ", ".join(n for n, _, _ in owned_nodes(spec))
+            print(f"no node {args.packet or args.test}; the nodes: {names}", file=sys.stderr)
+            return 2
+        st = packets.status(spec, root)
+        print(json.dumps(st, indent=1) if args.json else packets.render_status(st))
+        return 0
+    return _generate(root)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

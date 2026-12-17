@@ -10,6 +10,7 @@
     operonx eval ...                # experiments: run, compare, report (operonx.cli.eval)
     operonx lint [DIR] [--build]    # check the project's conventions  (operonx.cli.lint)
     operonx add route|job|llm|page  # a feature's wired code, then what to fill in (operonx.cli.add)
+    operonx gen [DIR] [--check]     # the project from gen.yaml; --status, --packet  (operonx.cli.gen)
     operonx check [DIR] [--call]    # lint, tests, graphs, routes: one verdict (operonx.cli.check)
     operonx claude status|login|logout  # Claude Code sign-ins for a claude-code llm (operonx.cli.claude)
     operonx extract [DIR]           # the project's description (the IR) as JSON (operonx.cli.extract)
@@ -77,6 +78,10 @@ DELEGATED = {
     "blocks": (
         "operonx.cli.blocks",
         "the kinds of block: verbs, resource categories, classes and their ports",
+    ),
+    "gen": (
+        "operonx.cli.gen",
+        "write the project gen.yaml maps, then serve its work node by node",
     ),
     "know": (
         "operonx.cli.know",

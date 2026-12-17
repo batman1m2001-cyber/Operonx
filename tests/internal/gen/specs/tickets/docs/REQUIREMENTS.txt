@@ -1,0 +1,22 @@
+Support tickets: a service that sorts each incoming ticket.
+
+A ticket arrives over HTTP with a subject and a body. The service answers with the queue the
+ticket goes to and whether it is urgent.
+
+First the ticket is cleaned: whitespace collapsed, a signature cut off, the language guessed.
+An empty ticket is refused at once with the reason "empty".
+
+A trained classifier says whether the ticket asks for a refund, with a probability. When it
+does, the customer's account is looked up at the billing service (GET /accounts/{id}); a
+customer the billing service does not know is still sorted, with no account.
+
+The model then picks the queue among billing, technical, sales and other, and says in one line
+why. A ticket in a language other than English is not sent to the model: it goes to the
+"other" queue with the reason "language".
+
+Every sorted ticket is saved in the store with its queue and the time. Saving twice the same
+ticket id keeps one row.
+
+After each request, whatever happened, the count of handled tickets is written to the log.
+
+Every night a job sorts again the tickets of the day that have no queue, eight at a time.
