@@ -536,7 +536,9 @@ class Outside(_Declared):
             )
         from operonx.providers.ops.http import HttpOp
 
-        return HttpOp.of(resource=self.resource, **kwargs)
+        node = HttpOp.of(resource=self.resource, **kwargs)
+        node._raises_when_called = True  # `binance.call(...)()` in plain code raises its failure
+        return node
 
 
 # `account = binance.call(...)` is named `account`: the call's own frame is not the line
