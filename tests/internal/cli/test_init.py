@@ -1,10 +1,9 @@
-"""`operonx init` makes a project a coding assistant can build on at once.
+"""`operonx init` makes a project a coding assistant can build on at once: a starter
+gen.yaml, then `operonx gen` writes the rest.
 
-The acceptance test for every template is the one a user runs next: the
-generated project's own tests pass, and the CLIs load its application and
-list every service and job it declares. Each runs in its own process, with
-this repo's interpreter, in the generated directory — exactly what the
-README tells the user to run.
+The acceptance test is the one a user runs next: `operonx check` passes on the new
+project, and its command runs (a program) or its service is listed (``--app``). Each
+runs in its own process, with this repo's interpreter, in the new directory.
 """
 
 from __future__ import annotations
@@ -20,49 +19,33 @@ import pytest
 
 import operonx
 from operonx import guide
-from operonx.cli.init import PARTS, plan
-from operonx.cli.main import TEMPLATES, main
+from operonx.cli.init import init_project, plan
+from operonx.cli.main import main
 
 pytestmark = pytest.mark.unit
 
-BIN = Path(sys.executable).parent
-
-#: What each template's application declares — the test fails if a
-#: template drops one, and if the CLIs do not list one.
-DECLARED = {
-    "hello": {"service": "greet", "job": "greet_people"},
-    "chat": {"service": "chat", "job": "answer_questions"},
-    "agent": {"service": "assistant", "job": "ask_assistant"},
-}
-
-#: Every shape init makes: a template and its flags (none, --http, --web;
-#: --deploy or not). One shape per template runs by default, all with -m slow.
-FLAGS = [(*a, *b) for a in ((), ("--http",), ("--web",)) for b in ((), ("--deploy",))]
-FAST = {("hello",), ("chat", "--http"), ("agent", "--web", "--deploy")}
-SHAPES = [
-    pytest.param(
-        (t, *f),
-        id="-".join([t, *(x[2:] for x in f)]),
-        marks=[] if (t, *f) in FAST else [pytest.mark.slow],
-    )
-    for t in DECLARED
-    for f in FLAGS
+#: AGENTS.md's way of working, word for word.
+FOUR = [
+    "1. Read the requirement once: `operonx gen --outline <file>` lists its items; "
+    "`operonx gen --explain` is the spec's vocabulary.",
+    "2. Write `gen.yaml`, each node with `req:` pointing at the items it answers; run "
+    "`operonx gen` until it prints no problem and no uncovered item.",
+    "3. Then work only from packets: `operonx gen --status` names the next node; "
+    "`operonx gen --packet NAME` holds all you need to fill it.",
+    "4. After each node: `operonx gen --test NAME`, then `operonx check` and the command "
+    "it serves.",
 ]
-
-#: operonx-agents' source in this repo: the agent template's code imports it.
-AGENTS_SRC = Path(__file__).resolve().parents[3] / "packages" / "operonx-agents"
 
 
 def _env(project: Path) -> dict:
     env = {**os.environ, "OPERONX_RUNS_DIR": str(project / ".operonx" / "runs")}
     for var in ("VIRTUAL_ENV", "PYTHONPATH", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
         env.pop(var, None)
-    if AGENTS_SRC.is_dir():
-        env["PYTHONPATH"] = str(AGENTS_SRC)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
 
-def _run(argv, cwd: Path, timeout: float = 180) -> subprocess.CompletedProcess:
+def _run(argv, cwd: Path, timeout: float = 300) -> subprocess.CompletedProcess:
     got = subprocess.run(
         argv, cwd=cwd, env=_env(cwd), capture_output=True, text=True, timeout=timeout
     )
@@ -86,257 +69,51 @@ def _snapshot(root: Path) -> dict:
     }
 
 
-def test_every_template_is_declared_here():
-    assert sorted(TEMPLATES) == sorted(DECLARED)
-    assert len(SHAPES) == 18
-
-
-#: What a template's generated code needs besides operonx: its tests and
-#: CLIs run only where that is installed (core cannot depend on it).
-NEEDS = {"agent": "operonx_agents"}  # the package behind operonx.agents
-
-
-def _installed(module: str) -> bool:
-    import importlib.util
-
-    return importlib.util.find_spec(module) is not None
-
-
-@pytest.fixture(scope="module", params=SHAPES)
+@pytest.fixture(scope="module", params=["program", "app"])
 def project(request, tmp_path_factory):
-    """One fresh project per shape, made through the CLI's entry point."""
-    template, *flags = request.param
-    root = tmp_path_factory.mktemp(template) / "myapp"
-    assert main(["init", str(root), "--template", template, *flags]) == 0
-    return template, root
+    root = tmp_path_factory.mktemp(request.param) / "demo"
+    flags = ["--app"] if request.param == "app" else []
+    assert main(["init", str(root), *flags]) == 0
+    return request.param, root
 
 
-def _parts(root: Path) -> list:
-    return re.search(r"^parts = (\[.*?\])", (root / "operonx.toml").read_text(), re.M)[1]
-
-
-def _needs_its_package(template: str) -> None:
-    module = NEEDS.get(template)
-    if module and not _installed(module) and not AGENTS_SRC.is_dir():
-        pytest.skip(f"the {template} template's code imports {module}, which is not installed")
-
-
-def test_the_agent_template_is_built_on_operonx_agents(tmp_path):
-    """`operonx init --template agent` writes the operonx-agents API (D3):
-    the package is declared and imported by its short name, and nothing
-    uses the removed built-in agents API."""
-    root = tmp_path / "bot"
-    assert main(["init", str(root), "--template", "agent", "--http"]) == 0
-    pyproject = (root / "pyproject.toml").read_text()
-    assert '"operonx-agents>=' in pyproject
-    code = {p.relative_to(root).as_posix(): p.read_text() for p in root.rglob("*.py")}
-    assert not [p for p, t in code.items() if "build_react_agent" in t or "operonx_agents" in t]
-    feature = code["src/assistant.py"]  # the feature's logic (COST_PLAN K4)
-    assert "AgentOp.of(" in feature and "Agent(" in feature
-    assert "agent_service(" in code["app/assistant.py"]  # how it is served (APP_LAYOUT_PLAN)
-    assert "operonx.agents.testing" in code["tests/assistant/test_assistant.py"]
-    for other in ("hello", "chat"):
-        assert b"operonx-agents" not in plan(other, "x", parts=PARTS)["pyproject.toml"]
-
-
-def test_the_root_operon_is_named_after_the_project_as_a_python_name():
-    files = plan("hello", "My-Shop")
-    assert b"\ndef my_shop():\n" in files["app/main.py"]
-    assert b'app  = "app.main:my_shop"' in files["operonx.toml"]
-    # a name app/main.py binds already (the feature's zone) gets _app
-    files = plan("hello", "greeting")
-    assert b"\ndef greeting_app():\n    greeting()" in files["app/main.py"]
-    assert b'app  = "app.main:greeting_app"' in files["operonx.toml"]
-
-
-def test_the_parts_decide_the_files_and_the_dependency():
-    files = {flags: plan("hello", "x", parts=flags) for flags in ((), ("web",), ("deploy",))}
-    assert (
-        b"ServiceOp(" not in files[()]["app/greeting.py"]
-        and "web/static/index.html" not in files[()]
-    )
-    web = {
-        "web/static/index.html",
-        "web/static/pages/home.js",
-        "web/static/components/ask.js",
-        "web/static/lib/api.js",
-    }
-    assert web <= set(files[("web",)])
-    assert b"ServiceOp(" in files[("web",)]["app/greeting.py"]  # web brings http
-    # D8: one BASE in web/static/lib/api.js, every route under /api/
-    api = files[("web",)]["web/static/lib/api.js"].decode()
-    assert 'export const BASE = "";' in api and "fetch(BASE + path" in api
-    assert b'http("POST", "/api/greet"' in files[("web",)]["app/greeting.py"]
-    assert b'post("/api/greet"' in files[("web",)]["web/static/pages/home.js"]
-    assert "deploy/Dockerfile" in files[("deploy",)] and "deploy/Dockerfile" not in files[()]
-    assert b'"operonx>=' in files[()]["pyproject.toml"]  # offline: no serve extra
-    assert b'"operonx[serve]>=' in files[("web",)]["pyproject.toml"]
-    assert b'"operonx[serve,openai]>=' in plan("chat", "x", parts=["http"])["pyproject.toml"]
-    assert b'parts = ["hello", "http", "web"]' in files[("web",)]["operonx.toml"]
-    assert not [rel for f in files.values() for rel, text in f.items() if b"{{" in text]
-
-
-class TestTheGeneratedProject:
-    def test_its_own_tests_pass(self, project):
-        template, root = project
-        _needs_its_package(template)
-        got = _run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], root)
-        assert " passed" in got.stdout and "failed" not in got.stdout
-
-    def test_the_clis_list_every_service_and_job(self, project):
-        template, root = project
-        _needs_its_package(template)
-        http, web = '"http"' in _parts(root), '"web"' in _parts(root)
-        want = {
-            "services": [DECLARED[template]["service"]] * http + ["web"] * web,
-            "jobs": [DECLARED[template]["job"]],
-        }
-        # what the app declares, read the way the CLIs load it
-        described = _run(
-            [
-                sys.executable,
-                "-c",
-                "import json; from operonx.app import Application; "
-                "d = Application.find('.').describe(); "
-                "print(json.dumps({'name': d['name'], "
-                "'services': [s['name'] for s in d['services']], "
-                "'jobs': [j['name'] for j in d['jobs']]}))",
-            ],
-            root,
-        )
-        got = json.loads(described.stdout.strip().splitlines()[-1])
-        assert got == {"name": "myapp", **want}
-
-        jobs = _run([str(BIN / "operonx"), "run", "--list"], root).stdout
-        assert f"  {want['jobs'][0]} " in jobs, jobs
-        if http:
-            served = _run([str(BIN / "operonx"), "serve", "--list"], root).stdout
-            assert served.splitlines()[0] == "myapp"
-            for name in want["services"]:
-                assert f"    {name} " in served, served
-
-    def test_its_pages_are_never_cached_stale(self, project):
-        # n pods or a rolling deploy: an old ui.js beside a new app.js leaves the page on
-        # "Loading…", so every file under web/static/ says no-cache (the browser revalidates)
-        template, root = project
-        if '"web"' not in _parts(root):
-            pytest.skip("no web/")
-        _needs_its_package(template)
-        got = _run(
-            [
-                sys.executable,
-                "-c",
-                "from starlette.testclient import TestClient; from operonx.app import Application; "
-                "c = TestClient(Application.find('.').service('web').app); "
-                "print([(c.get(p).status_code, c.get(p).headers.get('cache-control')) "
-                "for p in ('/', '/lib/api.js')])",
-            ],
-            root,
-        )
-        assert got.stdout.strip().splitlines()[-1] == "[(200, 'no-cache'), (200, 'no-cache')]"
-
-    def test_it_follows_the_layout(self, project):
-        template, root = project
-        manifest = (root / "operonx.toml").read_text()
-        assert 'app  = "app.main:myapp"' in manifest
-        assert 'src  = ["src", "."]' in manifest
-        assert 'overlay = "resources.yaml"' in manifest
-        assert "[tracing]" in manifest and 'sinks = ["local"]' in manifest
-        assert "[[serve]]" not in manifest and "[[job]]" not in manifest
-        main_py = (root / "app" / "main.py").read_text()
-        assert '@operon(\n    "myapp",' in main_py and "\ndef myapp():\n" in main_py
-        feature = TEMPLATES[template].feature
-        # src/<feature>.py computes (ops, graph); app/<feature>.py exposes it, a zone (an
-        # @operon making its JobOp and ServiceOp), and app/main.py's @operon calls the zone
-        src = sorted(p.name for p in (root / "src").iterdir() if p.name != "__pycache__")
-        assert src == ["_shared", f"{feature}.py"]
-        code = (root / "src" / f"{feature}.py").read_text()
-        assert "@graph" in code and "JobOp" not in code and "ServiceOp" not in code
-        exposed = (root / "app" / f"{feature}.py").read_text()
-        assert f"@operon\ndef {feature}():\n    JobOp(\n" in exposed
-        assert f"from app.{feature} import {feature}\n" in main_py
-        assert f"\n    {feature}()" in main_py
-        http = '"http"' in _parts(root)
-        assert ("ServiceOp(" in exposed or "agent_service(" in exposed) == http
-        if '"web"' in _parts(root):  # a mount at / answers every path: after the zone
-            assert main_py.index(f"{feature}()") < main_py.index('ServiceOp(\n        "web"')
-        assert (root / "web" / "static" / "index.html").is_file() == ('"web"' in _parts(root))
-        assert (root / "deploy" / "Dockerfile").is_file() == ('"deploy"' in _parts(root))
-        assert list((root / "tests" / feature).glob("test_*.py"))
-        assert list((root / "data").glob("*.jsonl"))
-        pyproject = (root / "pyproject.toml").read_text()
-        assert f">={operonx.__version__}" in pyproject
-        assert ("operonx[serve" in pyproject) == http
-        ignored = (root / ".gitignore").read_text().split()
-        for entry in (".env", ".operonx/runs/", ".venv/", "__pycache__/"):
-            assert entry in ignored
-        assert not (root / ".env").exists()  # secrets are the user's to write
-
-    def test_it_lints_clean(self, project):
-        template, root = project
-        _needs_its_package(template)
-        _run([str(BIN / "operonx"), "lint"], root)
-
-    def test_secrets_are_variables_and_listed_in_env_example(self, project):
+class TestTheNewProject:
+    def test_it_passes_check(self, project):
         _, root = project
-        resources = (root / "resources.yaml").read_text()
-        example = (root / ".env.example").read_text()
-        assert "llm:" in resources and "${LLM_API_KEY}" in resources
-        assert "LLM_API_KEY=" in example
-        assert "sk-" not in resources
+        got = _run([sys.executable, "-m", "operonx.cli.main", "check", "."], root)
+        for line in ("ok    gen", "ok    lint", "ok    tests", "ok    build"):
+            assert line in got.stdout, got.stdout
 
-    def test_no_print_in_generated_code(self, project):
+    def test_its_command_runs_or_its_service_is_listed(self, project):
+        kind, root = project
+        if kind == "program":
+            got = _run([sys.executable, "demo.py", "hello", "--who", "ada"], root)
+            assert json.loads(got.stdout) == {"text": ""}  # the stub, until it is filled
+        else:
+            got = _run([sys.executable, "-m", "operonx.cli.main", "serve", "--list"], root)
+            assert "/greet" in got.stdout
+
+    def test_it_is_what_gen_yaml_says(self, project, capsys):
         _, root = project
-        for path in root.rglob("*.py"):
-            assert "print(" not in path.read_text(), path
+        assert main(["gen", "--check", str(root)]) == 0
+        assert "def greeting(who: str) -> dict:" in (root / "src/demo/steps.py").read_text()
 
-    def test_ruff_finds_nothing(self, project):
-        template, root = project
-        if subprocess.run([sys.executable, "-m", "ruff", "--version"]).returncode != 0:
-            pytest.skip("ruff is not installed")
-        _run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], root)
-        _run([sys.executable, "-m", "ruff", "format", "--check", "--no-cache", "."], root)
-
-
-class TestForCodingAssistants:
-    def test_agents_md_and_claude_md(self, project):
+    def test_agents_md_holds_the_way_of_working(self, project):
         _, root = project
-        agents = (root / "AGENTS.md").read_text()
-        for must in (
-            ".operonx/guide/README.md",
-            "app/main.py",
-            "src/<feature>.py",
-            "resources.yaml",
-            ".env",
-            "print()",
-            "LOGGER",
-            "operonx guide",
-            guide.AGENTS_BEGIN,
-            "pytest",
-            "operonx serve",
-        ):
-            assert must in agents, must
+        agents = (root / "AGENTS.md").read_text(encoding="utf-8")
+        for line in FOUR:
+            assert line in agents, line
+        own = agents.split(guide.AGENTS_BEGIN)[0]  # what init wrote, not the map
+        for gone in (r"operonx add", r"@op\b", r"\bops\b", r"config\.py", r"Python `if`"):
+            assert not re.search(gone, own), gone
+        assert guide.AGENTS_BEGIN in agents and guide.COMMANDS_BEGIN in agents
         assert (root / "CLAUDE.md").read_text().strip() == "@AGENTS.md"
-
-    @pytest.mark.parametrize("parts", [(), ("http", "web")])
-    def test_agents_md_sends_a_model_to_operonx_know_not_to_the_guide(self, parts):
-        """AGENTS.md (operonx 2, step 8) holds no guide page reference: a model
-        looks things up with `operonx know`. Every `operonx know X` it names
-        exists."""
-        from operonx import know
-        from operonx.cli.init import plan
-
-        text = plan("hello", "p", parts=parts)["AGENTS.md"].decode()
-        assert not re.search(r"\d\d-[\w-]+\.md", text)
-        named = re.findall(r"`operonx know ([a-z0-9 .]+)`", text)
-        assert named
-        for name in named:
-            assert know.lookup(name)[0], name
 
     def test_agents_md_block_names_the_installed_packages(self, project):
         _, root = project
-        agents = (root / "AGENTS.md").read_text()
-        assert guide.agents_block() in agents
+        agents = (root / "AGENTS.md").read_text(encoding="utf-8")
+        toolchain = "uv" if "uv run " in agents else "pip"  # init's default: uv where installed
+        assert guide.agents_block(toolchain=toolchain) in agents
         assert f"operonx {operonx.__version__}" in agents
 
     def test_the_guide_copy_is_the_installed_guides(self, project):
@@ -344,9 +121,19 @@ class TestForCodingAssistants:
         copy = root / ".operonx" / "guide"
         for page in guide.pages():
             assert (copy / "core" / page.name).read_bytes() == page.read_bytes(), page.name
-        index = (copy / "README.md").read_text()
-        assert f"core={operonx.__version__}" in index and "core/01-ops.md" in index
         assert guide.changes(root) == []
+
+
+def test_agents_md_sends_a_model_to_operonx_know_not_to_the_guide():
+    """Every `operonx know X` AGENTS.md names exists; no guide page is referred to."""
+    from operonx import know
+
+    text = plan("p")["AGENTS.md"].decode()
+    assert not re.search(r"\d\d-[\w-]+\.md", text)
+    named = re.findall(r"`operonx know ([a-z0-9 .]+)`", text)
+    assert named
+    for name in named:
+        assert know.lookup(name)[0], name
 
 
 class TestInit:
@@ -354,12 +141,12 @@ class TestInit:
         monkeypatch.chdir(tmp_path)
         code, out = _init(capsys, "demo")
         assert code == 0
-        assert "operonx.toml" in out.out and "AGENTS.md" in out.out
-        assert "cd demo" in out.out
-        assert "pytest" in out.out and "operonx run greet_people" in out.out
-        assert "operonx serve\n" not in out.out  # nothing to serve without --http
-        code, out = _init(capsys, "web", "--web")
-        assert "hello + http + web" in out.out and "operonx serve\n" in out.out
+        assert "demo: a command-line program in demo" in out.out
+        assert "  + gen.yaml" in out.out and "wrote   operonx.toml" in out.out
+        assert "cd demo" in out.out and "operonx check" in out.out
+        assert "python demo.py hello --who ada" in out.out
+        code, out = _init(capsys, "svc", "--app")
+        assert "svc: a service in svc" in out.out and "operonx serve\n" in out.out
 
     def test_dir_defaults_to_here_and_name_to_its_basename(self, tmp_path, capsys, monkeypatch):
         here = tmp_path / "shop"
@@ -372,19 +159,21 @@ class TestInit:
 
     def test_name_flag(self, tmp_path, capsys):
         assert _init(capsys, tmp_path / "d", "--name", "billing_bot")[0] == 0
-        assert 'name = "billing_bot"' in (tmp_path / "d" / "operonx.toml").read_text()
+        assert "project: billing_bot" in (tmp_path / "d" / "gen.yaml").read_text()
         assert 'name = "billing-bot"' in (tmp_path / "d" / "pyproject.toml").read_text()
+        assert (tmp_path / "d" / "billing_bot.py").is_file()
 
     def test_a_bad_name_is_refused(self, tmp_path, capsys):
         code, out = _init(capsys, tmp_path / "d", "--name", "my app!")
         assert code == 2 and "name" in out.err
         assert not (tmp_path / "d").exists()
 
-    def test_an_unknown_template_is_refused_with_the_choices(self, tmp_path, capsys):
-        with pytest.raises(SystemExit) as exc:
-            main(["init", str(tmp_path / "d"), "--template", "nope"])
-        assert exc.value.code == 2
-        assert "hello" in capsys.readouterr().err
+    def test_the_1x_flags_are_gone(self, tmp_path, capsys):
+        for flag in ("--template", "--http", "--web", "--deploy", "--brd"):
+            with pytest.raises(SystemExit) as exc:
+                main(["init", str(tmp_path / "d"), flag])
+            assert exc.value.code == 2
+        capsys.readouterr()
 
     def test_a_second_init_creates_nothing_and_says_so(self, tmp_path, capsys):
         root = tmp_path / "app1"
@@ -392,56 +181,43 @@ class TestInit:
         before = _snapshot(root)
         code, out = _init(capsys, root)
         assert code == 0
-        assert "nothing to create" in out.out
+        assert "nothing to create" in out.out and "nothing to change" in out.out
         assert _snapshot(root) == before
 
-    def test_an_existing_project_only_gets_what_is_missing(self, tmp_path, capsys):
+    def test_an_existing_file_is_kept_and_a_missing_one_written(self, tmp_path, capsys):
         root = tmp_path / "app1"
         _init(capsys, root)
         (root / "AGENTS.md").unlink()
-        (root / "app" / "main.py").write_text("# mine\n")
+        (root / "README.md").write_text("# mine\n")
         code, out = _init(capsys, root)
         assert code == 0
         assert (root / "AGENTS.md").is_file()
-        assert (root / "app" / "main.py").read_text() == "# mine\n"  # never overwritten
+        assert (root / "README.md").read_text() == "# mine\n"
         created = [line for line in out.out.splitlines() if line.startswith("  + ")]
-        assert created == ["  + AGENTS.md"]
-        assert "kept" in out.out
+        assert created == ["  + AGENTS.md"] and "kept" in out.out
 
-    def test_a_part_added_later_matches_a_project_made_with_it(self, tmp_path, capsys):
-        later, at_once = tmp_path / "a" / "p", tmp_path / "b" / "p"
-        _init(capsys, later, "-t", "chat")
-        code, out = _init(capsys, later, "--web")
-        assert code == 0 and "chat + http + web" in out.out
-        assert "  ~ app/chat.py" in out.out and "  ~ app/main.py" in out.out
-        _init(capsys, at_once, "-t", "chat", "--web")
-        assert _snapshot(later) == _snapshot(at_once)
-
-    def test_an_edited_file_is_kept_and_the_lines_to_add_printed(self, tmp_path, capsys):
+    def test_the_project_s_own_code_survives_a_second_init(self, tmp_path, capsys):
         root = tmp_path / "p"
         _init(capsys, root)
-        mine = (root / "app" / "greeting.py").read_text() + "# mine\n"
-        (root / "app" / "greeting.py").write_text(mine)
-        code, out = _init(capsys, root, "--http")
-        assert code == 0
-        assert (root / "app" / "greeting.py").read_text() == mine
-        assert "! app/greeting.py" in out.out
-        assert 'http("POST", "/api/greet", port=PORT),' in out.out  # a line to add by hand
-        assert "`operonx serve` serves POST /api/greet" in (root / "app" / "main.py").read_text()
-        assert 'parts = ["hello", "http"]' in (root / "operonx.toml").read_text()
-
-    def test_the_template_is_chosen_once(self, tmp_path, capsys):
-        root = tmp_path / "p"
-        _init(capsys, root)
-        code, out = _init(capsys, root, "-t", "chat")
-        assert code == 2 and "hello project" in out.err
+        steps = root / "src" / "p" / "steps.py"
+        steps.write_text(steps.read_text().replace('return {"text": ""}', 'return {"text": who}'))
+        assert _init(capsys, root, "--force")[0] == 0
+        assert 'return {"text": who}' in steps.read_text()
 
     def test_force_overwrites(self, tmp_path, capsys):
         root = tmp_path / "app1"
         _init(capsys, root)
-        (root / "app" / "main.py").write_text("# mine\n")
-        assert _init(capsys, root, "--force")[0] == 0
-        assert "\ndef app1():\n    greeting()" in (root / "app" / "main.py").read_text()
+        (root / "README.md").write_text("# mine\n")
+        code, out = _init(capsys, root, "--force")
+        assert code == 0 and "  ~ README.md (overwritten)" in out.out
+        assert (root / "README.md").read_text() != "# mine\n"
+
+    def test_a_spec_with_a_problem_fails_init_and_names_it(self, tmp_path, capsys):
+        root = tmp_path / "p"
+        root.mkdir()
+        (root / "gen.yaml").write_text("project: p\nprogram: p.py\ngraphs: {g: {steps: []}}\n")
+        code, out = _init(capsys, root)
+        assert code == 2 and "gen.yaml:" in out.err
 
     def test_a_file_where_the_directory_should_be_is_refused(self, tmp_path, capsys):
         (tmp_path / "f").write_text("x")
@@ -511,25 +287,23 @@ class TestGuide:
         guide.sync(tmp_path)
         assert (tmp_path / "AGENTS.md").read_text() == text
 
-    def test_a_new_project_has_the_marked_commands(self, tmp_path):
+    def test_a_new_project_has_the_marked_commands(self):
         for toolchain in ("uv", "pip"):
-            files = plan("hello", "p", toolchain=toolchain)
+            files = plan("p", toolchain=toolchain)
             assert guide.commands_block(toolchain) in files["AGENTS.md"].decode()
 
     def test_an_older_projects_commands_get_the_new_ones(self, tmp_path):
-        """A project from before `operonx lint` (its section unmarked, without
-        the lint line) gets the marked block; nothing else in the file moves."""
+        """A project whose commands section is unmarked, and holds only lines the block
+        has, gets the marked block; nothing else in the file moves."""
         old = (
             "# p\n\n## Commands\n\n```bash\n"
             "pytest                 # the tests: keep them green\n"
-            "operonx serve --list   # every service, and where it listens\n"
-            "operonx run --list     # every job\n"
             "```\n\n## Rules\n\n- mine\n"
         )
         (tmp_path / "AGENTS.md").write_text(old)
         guide.sync(tmp_path)  # no uv.lock: pip
         text = (tmp_path / "AGENTS.md").read_text()
-        assert guide.commands_block("pip") in text and "operonx lint" in text
+        assert guide.commands_block("pip") in text and "operonx gen" in text
         assert text.startswith("# p\n\n## Commands\n\n<!-- operonx:commands -->")
         assert "<!-- /operonx:commands -->\n\n## Rules\n\n- mine\n" in text
         guide.sync(tmp_path)
@@ -551,7 +325,7 @@ class TestGuide:
         assert (
             guide.commands_block("uv") in text
             and "old" not in text
-            and "uv run operonx lint" in text
+            and "uv run operonx gen" in text
         )
         assert "\n\nmake deploy\n" in text
 
@@ -582,44 +356,38 @@ def _checkout(root):
 
 
 def test_init_editable_pins_the_checkout(tmp_path):
-    from operonx.cli.init import init_project
-
     checkout = _checkout(tmp_path / "Operon")
-    init_project(tmp_path / "proj", template="hello", editable=checkout)
+    init_project(tmp_path / "proj", editable=checkout, generate=False)
     text = (tmp_path / "proj" / "pyproject.toml").read_text()
     assert '[tool.uv.sources]\noperonx = { path = "../Operon", editable = true }' in text
 
 
 def test_init_inside_a_checkout_pins_it_unasked(tmp_path):
-    from operonx.cli.init import init_project
-
     checkout = _checkout(tmp_path / "Operon")
-    init_project(checkout / "examples" / "demo", template="hello")
+    init_project(checkout / "examples" / "demo", generate=False)
     text = (checkout / "examples" / "demo" / "pyproject.toml").read_text()
     assert 'operonx = { path = "../..", editable = true }' in text
 
 
 def test_init_elsewhere_uses_pypi(tmp_path):
-    from operonx.cli.init import init_project
-
-    init_project(tmp_path / "proj", template="hello")
+    init_project(tmp_path / "proj", generate=False)
     text = (tmp_path / "proj" / "pyproject.toml").read_text()
-    assert "tool.uv.sources" not in text and "{{sources}}" not in text
+    assert "tool.uv.sources" not in text and "{{" not in text
 
 
 def test_init_editable_refuses_a_folder_without_operonx(tmp_path):
-    from operonx.cli.init import InitError, init_project
+    from operonx.cli.init import InitError
 
     with pytest.raises(InitError, match="no operonx package"):
-        init_project(tmp_path / "proj", template="hello", editable=tmp_path)
+        init_project(tmp_path / "proj", editable=tmp_path, generate=False)
 
 
 # --- uv or pip ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("template", sorted(TEMPLATES))
-def test_a_pip_project_names_no_uv_command(template):
-    files = plan(template, "proj", toolchain="pip")
+@pytest.mark.parametrize("app", [False, True])
+def test_a_pip_project_names_no_uv_command(app):
+    files = plan("proj", app=app, toolchain="pip")
     for rel in ("AGENTS.md", "README.md"):
         text = files[rel].decode()
         assert not re.search(r"\buv ", text), rel  # no uv command at all
@@ -628,10 +396,10 @@ def test_a_pip_project_names_no_uv_command(template):
 
 
 def test_a_uv_project_names_uv_commands():
-    files = plan("hello", "proj", toolchain="uv")
+    files = plan("proj", toolchain="uv")
     assert "uv run pytest" in files["AGENTS.md"].decode()
     assert "uv sync" in files["README.md"].decode()
-    assert "{{" not in files["AGENTS.md"].decode() + files["README.md"].decode()
+    assert "{{" not in b"".join(files.values()).decode()
 
 
 def test_one_pyproject_serves_both():
@@ -640,13 +408,15 @@ def test_one_pyproject_serves_both():
     except ImportError:  # 3.10
         import tomli as tomllib
 
-    a = plan("hello", "My_App", toolchain="uv")["pyproject.toml"]
-    b = plan("hello", "My_App", toolchain="pip")["pyproject.toml"]
+    a = plan("My_App", toolchain="uv")["pyproject.toml"]
+    b = plan("My_App", toolchain="pip")["pyproject.toml"]
     assert a == b
     meta = tomllib.loads(a.decode())
     tools = meta["project"]["optional-dependencies"]["test"]  # pip: .[test]
     assert any(r.startswith("pytest") for r in tools)
     assert meta["dependency-groups"]["dev"] == ["my-app[test]"]  # uv sync installs it too
+    served = tomllib.loads(plan("My_App", app=True)["pyproject.toml"].decode())
+    assert served["project"]["dependencies"][0].startswith("operonx[serve]>=")
 
 
 def test_comments_line_up_in_shell_blocks():
@@ -665,7 +435,6 @@ def test_init_prints_the_toolchains_steps(tmp_path, capsys):
     assert 'pip install -e ".[test]"' in steps and "uv " not in steps
     code, out = _init(capsys, tmp_path / "q", "--uv")
     assert "uv sync" in out.out and "09-studio.md" in out.out
-    assert "run operonx studio" not in out.out  # no such command: the studio is a desktop app
 
 
 def test_init_defaults_to_uv_only_where_it_is_installed(tmp_path, monkeypatch, capsys):
@@ -673,67 +442,18 @@ def test_init_defaults_to_uv_only_where_it_is_installed(tmp_path, monkeypatch, c
 
     monkeypatch.setattr(init_mod.shutil, "which", lambda name: None)
     _init(capsys, tmp_path / "p")
-    assert "uv run" not in (tmp_path / "p" / "AGENTS.md").read_text()
+    assert "uv run" not in (tmp_path / "p" / "AGENTS.md").read_text(encoding="utf-8")
     monkeypatch.setattr(init_mod.shutil, "which", lambda name: "/usr/bin/uv")
     _init(capsys, tmp_path / "q")
-    assert "uv run pytest" in (tmp_path / "q" / "AGENTS.md").read_text()
+    assert "uv run pytest" in (tmp_path / "q" / "AGENTS.md").read_text(encoding="utf-8")
 
 
 def test_the_guide_block_follows_the_project(tmp_path):
     root = tmp_path / "p"
-    from operonx.cli.init import init_project
-
-    init_project(root, template="hello", toolchain="pip")
+    init_project(root, toolchain="pip", generate=False)
     guide.sync(root)  # no uv.lock: pip
-    assert "`pip install -U operonx`, then `operonx guide`" in (root / "AGENTS.md").read_text()
+    text = (root / "AGENTS.md").read_text(encoding="utf-8")
+    assert "`pip install -U operonx`, then `operonx guide`" in text
     (root / "uv.lock").write_text("")
     guide.sync(root)  # moved to uv
-    assert "uv lock --upgrade-package operonx" in (root / "AGENTS.md").read_text()
-
-
-def test_the_retry_block_is_off_and_parses_once_uncommented():
-    from operonx.app.manifest import Manifest, _toml
-    from operonx.core.policy import Retry
-
-    toml = plan("hello", "demo")["operonx.toml"].decode()
-    assert Manifest.from_dict(_toml.loads(toml)).retry is None
-    on = re.sub(r"^# (\[retry\]|max_attempts|initial|max_interval)", r"\1", toml, flags=re.M)
-    assert Manifest.from_dict(_toml.loads(on)).retry == Retry(
-        max_attempts=3, initial=0.5, max_interval=30
-    )
-
-
-def test_the_models_retry_line_builds_once_uncommented():
-    import yaml
-
-    from operonx.core.policy import Retry, resource_retry
-    from operonx.providers.llms.config import LLMType, OpenAIConfig
-
-    text = plan("agent", "demo")["resources.yaml"].decode()
-    on = re.sub(r"^  # (retry: \{[^}]*\})", r"  \1", text, flags=re.M)
-    block = yaml.safe_load(on)["llm:assistant"]
-    cfg = OpenAIConfig(
-        api_type=LLMType.OPENAI, api_key="k", base_url="http://h", model="m", retry=block["retry"]
-    )
-    assert resource_retry(cfg, attempts=1, initial=5.0, max_interval=60.0) == Retry(
-        max_attempts=3, initial=1, max_interval=60.0
-    )
-
-
-def test_the_durable_block_is_off_and_parses_once_uncommented():
-    from operonx.app.manifest import Manifest, _toml
-
-    toml = plan("hello", "demo")["operonx.toml"].decode()
-    assert Manifest.from_dict(_toml.loads(toml)).durable is None
-    on = re.sub(r"^# (\[durable\]|journal = )", r"\1", toml, flags=re.M)
-    assert Manifest.from_dict(_toml.loads(on)).durable.journal == "sqlite:.operonx/journal.db"
-
-
-def test_init_writes_no_brd_and_has_no_flag_for_one(tmp_path, capsys):
-    root = tmp_path / "p"
-    assert _init(capsys, root)[0] == 0
-    assert not (root / "docs").exists()
-    assert "operonx:builder" not in (root / "AGENTS.md").read_text()
-    with pytest.raises(SystemExit) as exc:
-        main(["init", str(tmp_path / "q"), "--brd"])
-    assert exc.value.code == 2
+    assert "uv lock --upgrade-package operonx" in (root / "AGENTS.md").read_text(encoding="utf-8")

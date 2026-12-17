@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from operonx.app.declare import PLACEHOLDER
-from operonx.cli.main import TEMPLATES, main
+from operonx.cli.main import main
 from operonx.lint.build import _env_contract, no_network
 
 pytestmark = pytest.mark.unit
@@ -25,10 +25,11 @@ def _snapshot(root: Path) -> dict:
     }
 
 
-@pytest.fixture(scope="module", params=sorted(TEMPLATES))
+@pytest.fixture(scope="module", params=["program", "app"])
 def template(request, tmp_path_factory):
+    """What `operonx init` makes: a command-line program, or a service (--app)."""
     root = tmp_path_factory.mktemp(request.param) / "myapp"
-    assert main(["init", str(root), "--template", request.param, "--web", "--deploy"]) == 0
+    assert main(["init", str(root), *(["--app"] if request.param == "app" else [])]) == 0
     return request.param, root
 
 
@@ -45,9 +46,7 @@ def test_every_init_template_builds_offline(template):
         for k, v in os.environ.items()
         if k not in ("VIRTUAL_ENV", "LLM_API_KEY", "LLM_BASE_URL")
     }
-    # the agent template imports operonx_agents: its source in this repo
-    agents = Path(__file__).resolve().parents[3] / "packages" / "operonx-agents"
-    env["PYTHONPATH"] = os.pathsep.join([str(root / "src"), str(agents)])
+    env.pop("PYTHONPATH", None)
     got = subprocess.run(
         [sys.executable, "-m", "operonx.cli.main", "lint", "--build", "."],
         cwd=root,
@@ -65,7 +64,7 @@ def test_lint_never_writes_to_the_project_not_even_a_stale_guide(tmp_path, monke
     checker that edits what it checks (run from another environment, the
     sync deletes the pages of packages that environment lacks)."""
     root = tmp_path / "app"
-    assert main(["init", str(root), "--template", "hello"]) == 0
+    assert main(["init", str(root)]) == 0
     readme = root / ".operonx" / "guide" / "README.md"
     readme.write_text(readme.read_text() + "\nstale\n")
     before = _snapshot(root)
@@ -114,11 +113,11 @@ def test_no_network_records_and_refuses_but_allows_loopback():
 
 def test_a_build_that_reaches_the_network_is_c2(tmp_path):
     root = tmp_path / "net"
-    assert main(["init", str(root), "--template", "hello"]) == 0
-    ops = root / "src" / "greeting.py"
+    assert main(["init", str(root)]) == 0
+    ops = root / "src" / "net" / "steps.py"
     ops.write_text("import socket\nsocket.getaddrinfo('example.com', 80)\n" + ops.read_text())
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    env["PYTHONPATH"] = str(root / "src")
+    env.pop("PYTHONPATH", None)
     got = subprocess.run(
         [sys.executable, "-m", "operonx.cli.main", "lint", "--build", "."],
         cwd=root, env=env, capture_output=True, text=True, timeout=180,

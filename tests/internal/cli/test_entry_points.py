@@ -80,7 +80,11 @@ def sample_project(tmp_path_factory):
     from operonx.cli.main import main
 
     root = tmp_path_factory.mktemp("cli") / "sample"
-    assert main(["init", str(root), "--template", "hello", "--http"]) == 0
+    assert main(["init", str(root), "--app"]) == 0  # a service
+    spec = root / "gen.yaml"
+    job = "\njobs:\n  greet_people:\n    graph: greet\n    items: people\n    key: who\n"
+    spec.write_text(spec.read_text() + job)
+    assert main(["gen", str(root)]) == 0
     return root
 
 

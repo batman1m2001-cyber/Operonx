@@ -237,11 +237,9 @@ def agents_block(guides: Optional[List[Guide]] = None, toolchain: str = "uv") ->
 def commands_block(toolchain: str = "uv") -> str:
     """The marked block :func:`sync` keeps under AGENTS.md's "## Commands":
     ``operonx init``'s, naming *toolchain*'s commands."""
-    from operonx.cli.init import COMMON, TEMPLATE_DIR, TOOLCHAINS, _align, _render
+    from operonx.cli.init import commands
 
-    text = (TEMPLATE_DIR / COMMON / "AGENTS.md.tmpl").read_text(encoding="utf-8")
-    begin, end = text.index(COMMANDS_BEGIN), text.index(COMMANDS_END) + len(COMMANDS_END)
-    return _align(_render(text[begin:end], TOOLCHAINS[toolchain]))
+    return commands(toolchain)
 
 
 def _words(text: str) -> set:

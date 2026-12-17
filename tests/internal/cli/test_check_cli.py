@@ -7,7 +7,7 @@ every path) found by serving and curling. `check` resolves every route
 through the listener's own router and names what answers it instead.
 
 Each check runs in a subprocess: it imports the project's modules, and two
-generated projects in one process would share `greeting` and `_shared`.
+projects in one process would share `greeting` and `_shared`.
 """
 
 from __future__ import annotations
@@ -26,9 +26,48 @@ from operonx.cli.main import main
 pytestmark = pytest.mark.unit
 
 
+#: A service project: one feature (src/greeting.py), its settings, a page in web/static/.
+FILES = {
+    "operonx.toml": '[project]\nname = "p"\nsrc = ["src", "."]\napp = "app.main:p"\n',
+    "app/__init__.py": "",
+    "src/_shared/__init__.py": "",
+    "src/_shared/config.py": (
+        '"""The folders and the port."""\n\n'
+        "from pathlib import Path\n\n"
+        "from operonx.app import env\n\n"
+        "ROOT = Path(__file__).resolve().parents[2]\n"
+        'DATA = ROOT / "data"\n'
+        'PORT = env("PORT", 8000)\n'
+    ),
+    "src/greeting.py": (
+        '"""The greeting: its logic and its graph."""\n\n'
+        "from operonx import END, START, graph, transform\n\n\n"
+        "@transform\n"
+        'def greet(id: str, full_name: str = "") -> dict:\n'
+        '    name = " ".join(str(full_name or "").split()).title() or "stranger"\n'
+        '    return {"id": id, "greeting": f"Hello, {name}!"}\n\n\n'
+        "@graph\n"
+        'def greet_flow(id, full_name=""):\n'
+        "    g = greet(id=id, full_name=full_name)\n"
+        "    START >> g >> END\n"
+    ),
+    "tests/greeting/test_greeting.py": (
+        "from greeting import greet\n\n\n"
+        "def test_greet_titles_the_name():\n"
+        '    out = greet.__wrapped__(id="a", full_name="  grace   hopper ")\n'
+        '    assert out == {"id": "a", "greeting": "Hello, Grace Hopper!"}\n'
+    ),
+    "data/people.jsonl": '{"id": "p1", "full_name": "ada lovelace"}\n',
+    "web/static/index.html": "<!doctype html>\n<title>p</title>\n<h1>p</h1>\n",
+}
+
+
 def _project(tmp_path: Path) -> Path:
     root = tmp_path / "p"
-    assert main(["init", str(root), "--http", "--web"]) == 0
+    for rel, text in FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    _main_py(root, [GREET, WEB])
     return root
 
 
@@ -149,19 +188,48 @@ def test_a_get_route_reaches_a_fake_model_not_the_real_one(tmp_path):
     """COST_PLAN C41: check calls every GET; one that reaches a model must
     not call the real one (no key here, an address nothing listens on)."""
     root = tmp_path / "q"
-    assert main(["init", str(root), "-t", "chat", "--http"]) == 0
-    exposed = root / "app" / "chat.py"
-    exposed.write_text(
-        exposed.read_text().replace('http("POST", "/api/chat"', 'http("GET", "/api/chat"')
-    )
-    src = root / "src" / "chat.py"
-    text = src.read_text()
-    text = text.replace("def chat_flow(question):", 'def chat_flow(question="hi"):')
-    text = text.replace(
-        'return {"answer": None, "error": error or "the model gave no answer"}',
-        'raise RuntimeError(error or "no answer")',  # a real call would be a 500
-    )
-    src.write_text(text)
+    files = {
+        "operonx.toml": (
+            '[project]\nname = "q"\nsrc = ["src", "."]\napp = "app.main:q"\n\n'
+            '[resources]\noverlay = "resources.yaml"\n'
+        ),
+        "resources.yaml": (
+            "llm:assistant:\n  api_type: openai\n  api_key: ${LLM_API_KEY}\n"
+            "  base_url: ${LLM_BASE_URL:https://api.openai.com/v1}\n  model: gpt-4o-mini\n"
+        ),
+        ".env.example": "LLM_API_KEY=\n# LLM_BASE_URL=https://api.openai.com/v1\n",
+        "app/__init__.py": "",
+        "app/main.py": (
+            '"""A GET route that reaches a model."""\n\n'
+            "from operonx.app import ServiceOp, http, operon\n\n"
+            "from chat import chat_flow\n\n\n"
+            '@operon("q")\n'
+            "def q():\n"
+            '    ServiceOp("chat", http("GET", "/api/chat"), graph=chat_flow)\n'
+        ),
+        "src/chat.py": (
+            '"""One model call."""\n\n'
+            "from operonx import END, START, graph, transform\n"
+            "from operonx.providers.ops import LLMOp\n\n\n"
+            "@transform\n"
+            "def reply(content: str = None) -> dict:\n"
+            "    if content is None:\n"
+            '        raise RuntimeError("no answer")  # a real call would be a 500\n'
+            '    return {"answer": content}\n\n\n'
+            "@graph\n"
+            'def chat_flow(question="hi"):\n'
+            "    llm = LLMOp.of(\n"
+            '        resource="assistant",\n'
+            '        prompt={"system": "Answer briefly.", "user": "{question}"},\n'
+            "        question=question,\n"
+            "    )\n"
+            '    r = reply(content=llm["content"])\n'
+            "    START >> llm >> r >> END\n"
+        ),
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
     got = subprocess.run(
         [sys.executable, "-m", "operonx.cli.main", "check", "--no-tests", "."],
         cwd=root,
