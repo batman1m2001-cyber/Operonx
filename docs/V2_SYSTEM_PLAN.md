@@ -2447,12 +2447,15 @@ input tokens, output tokens, turns, wall time, grader tests passed.
   result not below A's (the bar of `V2_BLOCKS_PLAN.md`).
 - Every round is recorded here: the numbers per milestone, the cause found, what was changed.
 
-### 18.4 The kit (built before the first run, kept in the library repository)
+### 18.4 The kit (built before the first run, kept outside this repository)
 
-`bench/rebuild/<project>/`: the requirements document, the assets, the milestones, the hidden
+This repository is public and the kits hold the projects' prompts, knowledge files and recorded
+answers, so they live in a local repository of their own, `Work/operonx-rebuild-bench/`, never
+pushed. `<project>/`: the requirements document, the assets, the milestones, the hidden
 grader, and the harness that starts an arm in a new headless session, feeds it one milestone at
 a time, runs the grader and writes the numbers. The harness reads token counts from the
-session's own usage report, not from an estimate.
+session's own usage report, not from an estimate. Arm B gets the library as a built wheel, so
+it sees what a user of 2.0 sees and nothing of the source tree.
 
 ### 18.5 Rounds
 
