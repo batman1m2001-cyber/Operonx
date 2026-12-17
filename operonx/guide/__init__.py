@@ -18,8 +18,10 @@ folder per package, plus a generated ``README.md`` index::
 ``operonx`` command run inside a project whose copy is stale. The copy is
 generated: a package that is no longer installed loses its folder. It also
 keeps two marked blocks in the project's ``AGENTS.md`` current — the
-guides, and the commands under "## Commands" (``operonx init``'s, with the
-project's toolchain) — and the rest of that file is the user's. A project
+sheet (``operonx know --sheet``) with the installed guides, and the commands
+under "## Commands" (``operonx init``'s, with the project's toolchain) — and
+the rest of that file is the user's; ``operonx gen`` refreshes those two
+blocks too (:func:`refresh_agents_md`). A project
 made before the commands were marked gets the marked block when its
 "## Commands" section holds nothing the block does not (an older copy of
 it); a section someone edited is left alone. Last, it writes
@@ -50,6 +52,7 @@ __all__ = [
     "installed",
     "pages",
     "path",
+    "refresh_agents_md",
     "sync",
 ]
 
@@ -211,18 +214,18 @@ def toolchain_of(project: Union[str, Path]) -> str:
 
 
 def agents_block(guides: Optional[List[Guide]] = None, toolchain: str = "uv") -> str:
-    """The marked block :func:`sync` keeps in AGENTS.md: the map of
-    :mod:`operonx.know`, the installed packages, and *toolchain*'s upgrade commands."""
+    """The marked block :func:`sync` (and ``operonx gen``) keeps in AGENTS.md: the sheet of
+    :mod:`operonx.know.sheet`, the installed packages, and *toolchain*'s upgrade commands."""
     from operonx.cli.init import TOOLCHAINS
 
     guides = installed() if guides is None else guides
     names = ", ".join(f"{g.dist} {g.version}" for g in guides)
     t = TOOLCHAINS[toolchain]
     refresh = f"`{t['run']}operonx guide`"
-    from operonx.know import render_map
+    from operonx.know.sheet import render
 
-    # the map (operonx.know), its headings one level down, under "## operonx"
-    body = render_map().split("\n", 1)[1].strip("\n")
+    # the sheet (operonx know --sheet), its headings one level down, under "## operonx"
+    body = render().split("\n", 1)[1].strip("\n")
     body = re.sub(r"^## ", "### ", body, flags=re.M)
     return (
         f"{AGENTS_BEGIN}\n"
@@ -273,6 +276,23 @@ def _sync_agents_md(project: Path, block: str, commands: Optional[str] = None) -
         return False
     agents.write_text(new, encoding="utf-8")
     return True
+
+
+def refresh_agents_md(project: Union[str, Path], toolchain: Optional[str] = None) -> bool:
+    """Only AGENTS.md's two marked blocks made current (``operonx gen`` calls it, so the
+    sheet follows the installed operonx); the guide copy is :func:`sync`'s. False when
+    nothing changed or the project has no AGENTS.md. Without *toolchain*, the one its
+    commands block already names (a new uv project has no ``uv.lock`` yet)."""
+    project = Path(project)
+    if toolchain is None:
+        try:
+            text = (project / "AGENTS.md").read_text(encoding="utf-8")
+        except OSError:
+            return False
+        begin, end = text.find(COMMANDS_BEGIN), text.find(COMMANDS_END)
+        named = "uv" if begin != -1 and "uv run " in text[begin:end] else None
+        toolchain = named or toolchain_of(project)
+    return _sync_agents_md(project, agents_block(toolchain=toolchain), commands_block(toolchain))
 
 
 def sync(project: Union[str, Path], toolchain: Optional[str] = None) -> List[str]:

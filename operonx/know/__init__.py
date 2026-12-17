@@ -21,6 +21,11 @@ Any other public name (``operonx know Retry``, ``Store.writes``) and any resourc
 (``operonx know resource embed:vllm``) is answered from the code itself, read when it is
 asked (:mod:`operonx.know.reference`), so it cannot go stale. A card of the same name wins;
 the code adds to it only the parameters the card does not name.
+
+Before all of these, **the sheet** (:mod:`operonx.know.sheet`, ``operonx know --sheet``): one
+page, in every project's AGENTS.md, that is enough for ordinary work: the blocks, decorators
+and resources in one typed line each, read from the code, the rules that cause mistakes and
+one small program.
 """
 
 from __future__ import annotations

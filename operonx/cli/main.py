@@ -22,9 +22,9 @@
 command line untouched: each is its module's own ``main(argv)``, so there
 is one parser per command.
 
-No command but ``init`` and ``guide`` writes ``.operonx/guide/`` or the
-marked AGENTS.md blocks; ``operonx check`` says in one line when that copy
-is stale.
+No command but ``init`` and ``guide`` writes ``.operonx/guide/``, and none but
+they and ``gen`` the marked AGENTS.md blocks (the sheet, ``operonx know --sheet``);
+``operonx check`` says in one line when that copy is stale.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ DELEGATED = {
     ),
     "know": (
         "operonx.cli.know",
-        "what a model needs here: the map, a kind's card (know llm), a recipe",
+        "what a model needs here: the sheet (--sheet), the map, a kind's card (know llm), a recipe",
     ),
     "migrate": (
         "operonx.cli.migrate",

@@ -107,8 +107,8 @@ what is written.
 3. Then work only from packets: `operonx gen --status` names the next node; `operonx gen --packet NAME` holds all you need to fill it.
 4. After each node: `operonx gen --test NAME`, then `operonx check` and the command it serves.
 
-Look a block or a recipe up with `{{run}}operonx know` (`operonx know llm`); never write
-an operonx API from memory.
+The sheet under "## operonx" below is enough for ordinary work; look up only what it does
+not show, with `{{run}}operonx know <name>`. Never write an operonx API from memory.
 
 ## Commands
 

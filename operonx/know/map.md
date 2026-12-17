@@ -1,4 +1,4 @@
-# The operonx map
+# The operonx map; for ordinary work the one-page sheet is enough: `operonx know --sheet` (in AGENTS.md)
 
 Do not read the library's source: ask `operonx know <Name>`.
 

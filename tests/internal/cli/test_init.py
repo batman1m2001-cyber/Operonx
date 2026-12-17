@@ -324,7 +324,7 @@ class TestGuide:
         text = (tmp_path / "AGENTS.md").read_text()
         assert (
             guide.commands_block("uv") in text
-            and "old" not in text
+            and "\nold\n" not in text
             and "uv run operonx gen" in text
         )
         assert "\n\nmake deploy\n" in text

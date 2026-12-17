@@ -6,6 +6,7 @@
     operonx know Retry            any public name, read from the code (Store.writes too)
     operonx know resource embed:vllm   every field of a resources.yaml entry
     operonx know --list           every kind and recipe
+    operonx know --sheet          one page for ordinary work: what AGENTS.md holds
 
 A name that is not one prints the nearest and exits 1.
 """
@@ -28,6 +29,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "words", nargs="*", help="a kind, a recipe, a public name, `resource <category>`, words"
     )
     parser.add_argument("--list", action="store_true", help="every kind and recipe")
+    parser.add_argument(
+        "--sheet", action="store_true", help="one page for ordinary work (in AGENTS.md)"
+    )
     args = parser.parse_args(argv)
     try:  # plain text on any console code page
         sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]
@@ -36,6 +40,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     from operonx.know import GROUPS, lookup, recipes
 
+    if args.sheet:
+        from operonx.know.sheet import render
+
+        sys.stdout.write(render())
+        return 0
     if args.list:
         out = ["Kinds (operonx know KIND):"]
         out += [f"  {group}: {', '.join(kinds)}" for group, kinds in GROUPS]

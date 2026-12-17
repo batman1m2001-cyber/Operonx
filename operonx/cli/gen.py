@@ -1,6 +1,7 @@
 """``operonx gen``: write the project gen.yaml describes, and serve its work node by node.
 
-    operonx gen [DIR]               check gen.yaml, write the generated files, append stubs
+    operonx gen [DIR]               check gen.yaml, write the generated files, append stubs,
+                                    refresh AGENTS.md's sheet (`operonx know --sheet`)
     operonx gen --check [DIR]       write nothing; exit 1 when the spec and the files disagree
     operonx gen --explain           the spec's whole vocabulary (under 600 tokens)
     operonx gen --outline FILE      the requirements cut into items, for `req:` to point at
@@ -104,7 +105,11 @@ def _generate(root: Path) -> int:
         print(f"  stubs   {rel}: {', '.join(n for n, _ in items)}")
     for rel in p.tests:
         print(f"  test    {rel}")
-    if not p.changes:
+    from operonx import guide
+
+    if guide.refresh_agents_md(root):  # the sheet follows the installed operonx
+        print("  wrote   AGENTS.md (its operonx blocks)")
+    elif not p.changes:
         print("  nothing to change")
     for s in p.stale:
         print(f"  note: {s} is no longer in gen.yaml; delete it when done")
