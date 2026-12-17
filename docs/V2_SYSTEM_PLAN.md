@@ -2880,6 +2880,72 @@ two are refused when the graph builds: a yes `Verdict` whose result is built at 
 `on_error` handler writes read where the handled block's failure never reaches (80489425). A job's record
 keeps `by_model` beside `by_kind` (572720ce); a handled failure logs one line, not a traceback (10dfa114).
 
+**Round r5 (2026-12-17), M1 to M6, all tests passed in both arms.** B clean from M1; A's M1-M3 are
+r4's, its M4-M6 run in r5 from its r4 snapshot. Input tokens:
+
+| M | A (1.57) | B (2.0) | B/A |
+|---|---|---|---|
+| 1 store | 1.98M | 0.71M | 36 % |
+| 2 model call | 3.47M | 1.06M | 31 % |
+| 3 wiring | 0.88M | 0.76M | 87 % |
+| 4 error rules | 0.98M | 1.33M | 135 % |
+| 5 job | 0.45M | 0.60M | 133 % |
+| 6 report | 0.36M | 0.11M | 29 % |
+| all | 8.15M | 4.58M | 56 % |
+
+M4 and M5 by phase (calls / input):
+
+| phase | A M4 | B M4 | A M5 | B M5 |
+|---|---|---|---|---|
+| orient, requirements, own code | 4 / 0.14M | 5 / 0.22M | 5 / 0.11M | 5 / 0.10M |
+| knowledge | 1 / 0.01M | 4 / 0.16M | 1 / 0.01M | 4 / 0.08M |
+| library source | 0 | 4 / 0.21M | 4 / 0.12M | 5 / 0.13M |
+| write | 0 | 0 | 2 / 0.07M | 1 / 0.02M |
+| run, test | 12 / 0.62M | 11 / 0.51M | 2 / 0.06M | 5 / 0.14M |
+| fix after a run | 3 / 0.15M | 3 / 0.17M | 0 | 2 / 0.06M |
+| lint, finish | 1 / 0.06M | 1 / 0.06M | 2 / 0.08M | 2 / 0.07M |
+| all; context first-last | 21 / 0.98M; 8k-61k | 28 / 1.33M; 8k-64k | 16 / 0.45M; 8k-39k | 24 / 0.60M; 8k-34k |
+
+Why B was dearer in M4 and M5, largest first:
+
+1. **The embedding service's usage, not counted by the library (about 0.75M).** BRD 11.3 wants it in
+   `_run.json`; the embedders dropped the usage the server sent and a job's record had none. M4 calls
+   10-18 (0.5M, work M5 asked for, found in the whole BRD): `know JobOp` twice, `know EmbeddingOp`,
+   `record.py`, `embedding.py`, `vllm.py`; M5 calls 6-15 (0.27M): a free-text `know` that found
+   nothing, the job page, the embed card, five source reads, then a patch of vllm's
+   `EmbeddingResponse.embeddings` that counts each reply. A counted it cheaply in its own wrapper.
+   A library gap: fixed (6eec1cac).
+2. **The whole BRD read in the first call, beside `AGENTS.md`** (M4 0.19M carried, about 0.14M more
+   than BRD 9 and 10; M1-M3 and M6 the same; only M5 read sections). The habit was in `AGENTS.md`,
+   read in the same call: too late. Both arms pay it; the kit now says to read `AGENTS.md` first.
+3. **`with_fake.py --help` printed only its usage line** (M4: 2 calls and 3k tokens of the kit's
+   source carried, about 0.1M; M1 about 0.08M). A kit bug; both arms paid it.
+4. **A failed item's error read `embed:   text_count: 1`**, the recorded traceback's last line (a
+   context line of the op error); B rewrote the error text in its own code. Fixed (1deafbe6).
+5. Any agent pays: the fault matrix runs (11-12 calls in both arms), the own code read once (6-8k
+   tokens), one refused shell form (`echo >`, both arms).
+
+`operonx check`: in M1-M3 and M5 every check FAILed on the kit's own `print` in
+`assets/fake_services.py` (noise; the kit now marks it `allow[C8]`); in M3 the build caught one
+wiring error before a run; in M4 B never ran it; nothing caught the patch of a library class.
+
+M1, B 0.71M against plain Python's 0.31M (r1, 10 calls: read, probe, write one file and a test, run
+it). B's 21 calls: the providers extra not installed (3 calls: `know resource embed:vllm` refused,
+an import probe, `uv add`, the resource page again, about 0.1M); `know --list` and two pages that
+repeat a card (`Store`, `EmbeddingOp`), about 0.06M; `stored_version()["value"]`, a direct call
+read as a graph's output (2 calls, 0.08M); the kit's help (2 calls); five manual fault runs where
+plain Python wrote one pytest file. Library and knowledge can remove about 0.2M; the rest is
+manual verification and multi-file layout, any agent's.
+
+Changed for r6: the error's own line with its cause (1deafbe6); an embed block's `usage` (the
+service's `prompt_tokens`, `requests`) in `by_kind["embed"]` and `by_model`, kept by a failed block
+too (6eec1cac); `operonx know` with words no title holds finds the page whose `also` words hold them,
+the job, embed, store and command-line pages answer r5's questions (d6930b40); the kit: `AGENTS.md`
+first, BRD by sections, `with_fake.py --help`, no false lint FAIL. Expected: B M1 0.5M, M2 0.95M, M3
+0.65M, M4 0.75M, M5 0.35M, M6 0.1M, about 3.3M, 40 % of A. Designed, not built: a lint rule that
+refuses assigning to an operonx class's attribute (a patch of the library), naming `operonx know`;
+a job item's failure under `on_error="skip"` logged in one line, its traceback in the trace only.
+
 ### 18.9 Generate, do not rewrite: the design (not built)
 
 **Round r3, milestone 2** (a model call: gates, kid check, scanner, retry and re-ask). B 3.83M, A 3.79M
