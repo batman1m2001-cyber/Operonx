@@ -877,6 +877,8 @@ http:prices:
   base_url: https://prices.example.invalid
 cache:main:
   backend: memory
+store:main:
+  api_type: sqlite
 """
 
 B7_CODE = """
@@ -885,6 +887,10 @@ from operonx.providers.ops import CacheOp
 
 exchange = Outside("exchange", resource="http:prices")
 chat_history = CacheOp(resource="cache:main")
+from operonx import Store
+from operonx_agents.memory import Memory
+memories = Store("memories", resource="store:main")
+MEMORY = Memory("memory", resource="store:main")  # already the composite: not flagged
 """
 
 
@@ -893,8 +899,10 @@ def test_b7_a_primitive_named_for_a_composite_role_is_a_warning(tmp_path):
     assert [(f.file.name, f.line, f.message.split(":")[0]) for f in found] == [
         ("resources.yaml", 2, "http"),
         ("io.py", 6, "CacheOp here reads as a session"),
+        ("io.py", 9, "Store here reads as a memory"),
     ]
     assert found[0].message.startswith("http:slack-alerts reads as a notify")
+    assert 'declare it Memory(name, resource="store:<name>")' in found[2].message
 
 
 # ── B8 ──────────────────────────────────────────────────────────────────────
@@ -902,9 +910,7 @@ def test_b7_a_primitive_named_for_a_composite_role_is_a_warning(tmp_path):
 B8_RESOURCES = """
 store:main:
   backend: sqlite
-memory:assistant:
-  on: store:main
-memory:loose:
+store:loose:
   backend: sqlite
 notify:ops:
   on: store:main
@@ -939,11 +945,9 @@ def test_b8_an_agent_tool_is_a_block_and_a_composite_names_what_it_stands_on(tmp
     assert [(f.file.name, f.line, f.message.split(":")[0]) for f in found] == [
         ("agent.py", 21, "the agent's tool helper, a plain function"),
         ("agent.py", 21, "the agent's tool a lambda"),
-        ("resources.yaml", 6, "memory"),
-        ("resources.yaml", 8, "notify"),
-    ]
-    assert "memory:loose names no on" in found[2].message
-    assert "notify:ops stands on store:main: a notify is built on http, queue" in found[3].message
+        ("resources.yaml", 6, "notify"),
+    ]  # a memory stands on its store: resource itself, so a store: resource names no on:
+    assert "notify:ops stands on store:main: a notify is built on http, queue" in found[2].message
 
 
 # ── B9 ──────────────────────────────────────────────────────────────────────

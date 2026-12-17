@@ -496,7 +496,9 @@ def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str,
 # ── B3: an I/O block names a declared resource of its kind's category ──────
 
 #: The declarations that name a resource, and the category each takes.
-_DECLARED = {"Store": "store", "Outside": "http", "Queue": "queue"}
+_DECLARED = {"Store": "store", "Outside": "http", "Queue": "queue", "Memory": "store"}
+#: A declaration that already is the composite a role asks for (B7 leaves it alone).
+_COMPOSITE = {"Memory": "memory"}
 _EXECUTES = {"execute", "executemany", "executescript", "query", "sql", "fetch", "fetchrow"}
 
 
@@ -1084,8 +1086,14 @@ def _b7(ix: _Index) -> Iterator[Finding]:
                 "B7",
                 path,
                 line,
-                f"{key} reads as a {kind}: a {kind} block is built on it "
-                f"({kind}: resource, on: {_current(category)}:{name})",
+                f"{key} reads as a {kind}: "
+                + (
+                    f'declare it Memory("{name}", resource="{key}") (operonx_agents.memory), '
+                    "a store the library writes"
+                    if kind == "memory"
+                    else f"a {kind} block is built on it ({kind}: resource, on: "
+                    f"{_current(category)}:{name})"
+                ),
                 severity="warning",
             )
     classes = _categories_of_classes()
@@ -1104,13 +1112,19 @@ def _b7(ix: _Index) -> Iterator[Finding]:
                 [*(t.id for t in node.targets if isinstance(t, ast.Name)), str(key or "")]
             )
             kind = role(category, words)
-            if kind:
+            if kind and _COMPOSITE.get(name) != kind:
                 yield Finding(
                     "B7",
                     path,
                     node.lineno,
-                    f"{name} here reads as a {kind}: use a {kind} block on a {kind}: resource, "
-                    f"which names what it is built on",
+                    f"{name} here reads as a {kind}: "
+                    + (
+                        'declare it Memory(name, resource="store:<name>") '
+                        "(operonx_agents.memory), a store the library writes"
+                        if kind == "memory"
+                        else f"use a {kind} block on a {kind}: resource, which names what it "
+                        "is built on"
+                    ),
                     severity="warning",
                 )
 
@@ -1165,7 +1179,11 @@ def _b8(ix: _Index) -> Iterator[Finding]:
     composites = {
         k.resource_category: (k.name, {categories[b] for b in k.built_on if categories.get(b)})
         for k in KINDS
-        if k.tier == "composite" and k.resource_category and k.built_on
+        if k.tier == "composite"
+        and k.resource_category
+        and k.built_on
+        # a composite on its base's own resource (memory on store:) names no `on:`
+        and k.resource_category not in {categories.get(b) for b in k.built_on}
     }
     entries = _entries(ix.root)
     for key, (path, line) in sorted(ix.resources.items()):

@@ -729,6 +729,14 @@ def touched_by(fn: Any, root: Optional[Path] = None) -> List[Tuple[str, str, str
                     for other in attrs.get(name, ())
                     if callable(getattr(obj, other, None))
                 )
+            elif isinstance(obj, Store):
+                # `MEMORY.recall(...)`: an operation the library wrote on a store it declares
+                stack.extend(
+                    getattr(obj, other)
+                    for other in attrs.get(name, ())
+                    if callable(getattr(obj, other, None))
+                    and isinstance(getattr(getattr(obj, other), _OPERATION, None), _Operation)
+                )
             elif isinstance(obj, type):
                 module = sys.modules.get(getattr(obj, "__module__", "") or "")
                 if not _within(getattr(module, "__file__", None), root):
