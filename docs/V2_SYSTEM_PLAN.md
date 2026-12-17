@@ -2602,3 +2602,21 @@ for the hook:
 - Proof: `tests/test_memory.py`, `test_marks.py`, `test_exchanges.py`, then the whole suite (252
   passed, the one old failure); a test that the declared kinds are the ontology's `MemoryType`
   ids; the real data file untouched.
+
+### 17.9 Built (library, branch `v2-step9f-memory`)
+
+As written, with these differences found in the code:
+
+- `touched_by` did not follow `MEMORY.recall(...)`: a call read off a `Store` object was not a
+  module, a class or a function. It now follows the attributes read off a store that are its
+  operations, so a project helper that calls the memory draws its thread.
+- A `keep` of a kind outside `kinds=` raises `ValueError`, which `failure_type` reads as
+  `internal`, not `invalid` as 17.3 says: only the parser's and validator's own errors are
+  `invalid`, and making every `ValueError` one is wider than this section. Left as it is.
+- The tests: `packages/operonx-agents/tests/test_memory.py` (the operations, the options, one
+  transaction with a `Store`, a stacked read, the old table's rows, the codec, the postgres
+  paramstyle, the tools), `test_memory_op.py` (the node, the IR, the picture's `kind`),
+  `test_agent_block.py` (Ong on `Memory`), lint `test_blocks.py` (B7, B8). The card's example runs
+  in `tests/internal/know/test_know_cards.py`.
+- Not done yet: mr-finance (17.8), the package README/CHANGELOG, and the other docs that still
+  name `memory:assistant` (`docs/contracts/ir.md`, `V2_BLOCKS_PLAN.md`, the agents guide).
