@@ -232,3 +232,28 @@ def test_root_notes_scripts_and_deploy_files_are_not_c16(project):
     assert _rules(project) == []
     _write(project, {"scratch.py": ""})
     assert _rules(project) == ["C16"]
+
+
+# -- a command-line program (round r2 of the rebuild) --------------------------------------
+
+CLI = (
+    "import argparse\nimport sys\n\n\ndef main(argv=None) -> int:\n"
+    "    print('done')\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+)
+
+
+def test_a_command_line_programs_root_file_is_allowed_and_may_print(tmp_path):
+    """``python qc.py ingest``: the requirements fix the file's name and place. It ends in
+    ``if __name__ == "__main__":``, so the root may hold it (C16) and print its result (C8)."""
+    root = _write(
+        tmp_path / "qc",
+        {"operonx.toml": '[project]\nname = "qc"\n', "qc.py": CLI, "helper.py": "X = 1\n"},
+    )
+    found = {(f.rule, f.file.name) for f in lint_path(root)}
+    assert ("C16", "qc.py") not in found and ("C8", "qc.py") not in found
+    assert ("C16", "helper.py") in found  # a module with no __main__ is code: src/
+
+
+def test_a_main_guard_inside_src_is_no_entry_script(tmp_path):
+    root = _write(tmp_path / "qc", {"operonx.toml": "", "src/tool.py": CLI})
+    assert ("C8", "tool.py") in {(f.rule, f.file.name) for f in lint_path(root)}

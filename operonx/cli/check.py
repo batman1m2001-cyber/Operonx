@@ -22,6 +22,10 @@ in this process and binds no port, so run it in the project's environment
   writes what they write; ``--call`` calls them once with placeholder
   values.
 
+A project whose ``operonx.toml`` names no ``app`` (a command-line program: ``[project]``
+and its ``name``, nothing more) has no graph to build and no route to reach: those two
+lines say so, and lint and the tests are its check.
+
 When ``.operonx/guide/`` is stale (an operonx package was added, removed or
 upgraded), one more line says so and names ``operonx guide``; check itself
 never writes it.
@@ -372,6 +376,10 @@ def run_check(root: Path, *, tests: bool = True, call: bool = False) -> Tuple[Li
     root = Path(root).resolve()
     lines = [_lint(root)]
     lines.append(_tests(root) if tests else Line("--", "tests", "--no-tests"))
+    if not _has_app(root):
+        lines.append(Line("--", "build", "no app in operonx.toml: a command-line program"))
+        lines.append(Line("--", "routes", "no service"))
+        return lines, 1 if any(x.state == "FAIL" for x in lines) else 0
     build, loaded = _build(root)
     lines.append(build)
     if loaded:
@@ -385,6 +393,17 @@ def run_check(root: Path, *, tests: bool = True, call: bool = False) -> Tuple[Li
             os.chdir(cwd)
     failed = sum(1 for x in lines if x.state == "FAIL")
     return lines, 1 if failed else 0
+
+
+def _has_app(root: Path) -> bool:
+    """Does the project's ``operonx.toml`` name an application (``[project] app``)? One it
+    cannot read does, so the build line says what is wrong with it."""
+    from operonx.app.manifest import Manifest
+
+    try:
+        return Manifest.from_file(root / "operonx.toml").app_entry is not None
+    except Exception:  # noqa: BLE001 — the lint line names the problem
+        return True
 
 
 def _print(name: str, lines: List[Line]) -> None:
@@ -443,7 +462,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         (p for p in (start, *start.resolve().parents) if (p / "operonx.toml").is_file()), None
     )
     if root is None:
-        print(f"operonx check: no operonx.toml at or above {start}", file=sys.stderr)
+        print(
+            f"operonx check: no operonx.toml at or above {start}. A command-line program "
+            'declares itself with one holding `[project]` and `name = "..."`; no app '
+            "(`@operon`) until it has a service or a job",
+            file=sys.stderr,
+        )
         return 2
     lines, rc = run_check(root, tests=not args.no_tests, call=args.call)
     _print(root.resolve().name, lines)

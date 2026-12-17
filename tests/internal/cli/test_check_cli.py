@@ -196,6 +196,26 @@ def test_no_project_is_exit_2(tmp_path):
         timeout=60,
     )
     assert got.returncode == 2 and "no operonx.toml" in got.stderr
+    assert '`name = "..."`' in got.stderr and "no app" in got.stderr
+
+
+def test_a_command_line_program_is_checked_without_an_app(tmp_path):
+    """Round r2 of the rebuild: ``check`` asked for an operonx.toml, the agent wrote an
+    empty ``@operon`` to give it an app, and lint then failed its root file (C16). An
+    operonx.toml naming no app is a command-line program: lint and tests, nothing to serve
+    (and no web server's package imported)."""
+    root = tmp_path / "qc"
+    (root / "tests").mkdir(parents=True)
+    (root / "operonx.toml").write_text('[project]\nname = "qc"\n')
+    (root / "qc.py").write_text(
+        "import sys\n\n\ndef main():\n    print('ok')\n    return 0\n\n\n"
+        'if __name__ == "__main__":\n    sys.exit(main())\n'
+    )
+    got = _check(root, "--no-tests")
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "ok    lint" in got.stdout
+    assert "--    build                  no app in operonx.toml" in got.stdout
+    assert "--    routes" in got.stdout
 
 
 def test_a_stale_guide_is_one_line_and_check_writes_nothing(tmp_path):

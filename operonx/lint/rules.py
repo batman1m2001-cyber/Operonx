@@ -11,7 +11,8 @@ They mirror how operonx behaves at runtime, or a rule of the project's
 - **C5** ops built or edges wired inside loops: no stable node to map back to.
 - **C6** resources and credentials reached in ways a tool cannot resolve.
 - **C7** a ``@graph`` defined inside a function (a graph factory).
-- **C8** ``print()`` outside tests and terminal tools (``scripts/``, ``bench/``): log with ``LOGGER``.
+- **C8** ``print()`` outside tests, terminal tools (``scripts/``, ``bench/``) and a
+  command-line program's root file (:func:`is_entry_script`): log with ``LOGGER``.
 - **C9** a retry loop in an op: retry is ``[retry]`` / ``@op(retry=…)``.
 - **C10** logic in a graph's body: a Python ``if``, ``try``, ``with``,
   ``await`` or I/O; and helper functions in ``graph.py``. An ``if`` on the
@@ -36,9 +37,9 @@ import ast
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, List, Set
+from typing import Iterable, Iterator, List, Optional, Set
 
-__all__ = ["Finding", "SKIP_DIRS", "lint_env", "lint_path", "lint_source"]
+__all__ = ["Finding", "SKIP_DIRS", "is_entry_script", "lint_env", "lint_path", "lint_source"]
 
 SKIP_DIRS = {
     "__pycache__",
@@ -131,6 +132,30 @@ _TOOL_DIRS = {"scripts", "bench", "benchmarks", "tools"}
 def _is_script(path: Path) -> bool:
     """A tool a person runs at a terminal (``scripts/``, ``bench/``): its output is the point."""
     return bool(_TOOL_DIRS & set(path.parts))
+
+
+def is_entry_script(path: Path, tree: Optional[ast.Module] = None) -> bool:
+    """A command-line program's file at the project's root (``python qc.py ingest``): a
+    ``.py`` beside ``operonx.toml`` that ends in ``if __name__ == "__main__":``. Its
+    output is the point, as a tool's in ``scripts/`` is, and the root may hold it (C16)."""
+    path = Path(path)
+    if path.suffix != ".py" or not (path.parent / "operonx.toml").is_file():
+        return False
+    if tree is None:
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            return False
+    for node in tree.body:
+        test = node.test if isinstance(node, ast.If) else None
+        if (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Name)
+            and test.left.id == "__name__"
+            and any(isinstance(c, ast.Constant) and c.value == "__main__" for c in test.comparators)
+        ):
+            return True
+    return False
 
 
 # ── op-construction detection ────────────────────────────────────────────
@@ -364,7 +389,7 @@ def _c7_nested_graph(tree: ast.Module, path: Path) -> Iterator[Finding]:
 
 
 def _c8_print(tree: ast.Module, path: Path) -> Iterator[Finding]:
-    if _is_test_file(path) or _is_script(path):
+    if _is_test_file(path) or _is_script(path) or is_entry_script(path, tree):
         return
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print":

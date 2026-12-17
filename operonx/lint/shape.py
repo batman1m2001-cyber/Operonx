@@ -8,8 +8,9 @@
   (``@app.get("/x")``, ``Route("/x", …)``, ``add_api_route``).
 - **C15** the environment is read only in ``src/_shared/config.py``.
 - **C16** the root holds only the allow-list below (and any ``*.md`` or
-  ``*.sh``: notes and entry scripts); what a run writes goes in ``data/``
-  (kept) or ``out/`` (thrown away).
+  ``*.sh``: notes and entry scripts, and a command-line program's ``.py`` file,
+  one that ends in ``if __name__ == "__main__":``); what a run writes goes in
+  ``data/`` (kept) or ``out/`` (thrown away).
 - **C17** in ``web/static/``, only ``web/static/lib/`` calls ``fetch(``: pages
   and components reach the server through ``web/static/lib/api.js`` (``web/``
   for a project made before ``web/static/``).
@@ -32,7 +33,14 @@ import re
 from pathlib import Path
 from typing import Iterable, Iterator, List, Set
 
-from operonx.lint.rules import SKIP_DIRS, Finding, _allowed, _is_script, _is_test_file
+from operonx.lint.rules import (
+    SKIP_DIRS,
+    Finding,
+    _allowed,
+    _is_script,
+    _is_test_file,
+    is_entry_script,
+)
 
 __all__ = ["ROOT_ALLOWED", "lint_shape"]
 
@@ -200,7 +208,7 @@ def _c16(root: Path) -> Iterator[Finding]:
     for p in sorted(root.iterdir()):
         if p.name.startswith(".") or p.name in ROOT_ALLOWED or p.name.startswith("LICENSE"):
             continue
-        if p.is_file() and p.suffix in (".md", ".sh"):
+        if p.is_file() and (p.suffix in (".md", ".sh") or is_entry_script(p)):
             continue
         kind = "folder" if p.is_dir() else "file"
         yield Finding(
