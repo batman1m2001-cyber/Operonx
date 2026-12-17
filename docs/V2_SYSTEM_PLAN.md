@@ -2783,3 +2783,36 @@ writing workarounds for gaps in the library. Each gap was fixed in the library, 
   parameters it does not name added. The map's first line: ask, do not read the source.
 
 The embed card and the failure, store and command-line recipes show these forms.
+
+### 18.8 Rounds so far, and the next fix: generated code
+
+Milestone 1 (store), Sonnet, input tokens (input + cache read + cache write), 16 tests each:
+
+| round | A (1.57) | B (2.0) | B/A | what it showed |
+|---|---|---|---|---|
+| r1 | 0.31M | 0.51M | 162 % | void: neither arm used the library (plain sqlite3/urllib). The kit now says A and B must build on operonx and checks it |
+| r2 | 3.69M | 3.79M | 103 % | no saving: B read library source 22 times. Causes and fixes in 18.7 |
+| r3 | 3.54M | 1.07M | 30 % | after 18.7 and the kit's fixes (a helper that runs the fake services, more shell forms allowed): 1 source read |
+
+Still wasted by B in r3: two recovery episodes (about 0.42M: a refused `export` form, a trial run),
+seven knowledge reads carried through every later call (about 0.32M), and it is still above plain
+Python (0.3-0.5M in r1). Writing code is not the cost: B's whole output was 10k tokens; the cost is
+the number of model calls, each of which reads the whole context again.
+
+How the work goes on: trial and error by rounds. Each round ends with the breakdown, ideas are
+collected freely, the ones that the numbers support are built, and the next round starts from
+milestone 1 in new sessions. A fix that does not show in the next round is taken out again.
+
+The next fix to try after r3's milestones are through (owner's idea): **generate, do not rewrite.**
+The agent writes a short configuration and a script that ships with the library writes the code that
+follows a template, so that the repeated parts cost one call and come out right the first time:
+
+- the project's frame (`operonx.toml`, `resources.yaml`, the entry file of a command-line program, tests folder);
+- a resource (embedding, llm, http, store) with its `retry:` and `timeout:`;
+- a store class with its reads and writes, from a list of tables and columns;
+- a graph that wires ops the library already defines, from a list of steps;
+- a job over a list, with concurrency and resume.
+
+A custom op gets only its shell (signature and ports); its body is the agent's. Before building:
+see what `operonx init` and its templates already cover, and take from r3's M2-M6 which parts
+repeat most. Measured by round r4: fewer model calls at no lower pass rate.
