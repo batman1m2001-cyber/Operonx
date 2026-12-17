@@ -2329,3 +2329,66 @@ helper is general (any project whose build reads its configuration) and costs li
 | P-mf | W2, W3, W4 in mr-finance, one commit each | |
 | P-qc | W1's report; the patch keeps only the deadline, token and network wait until their own item | |
 | P-bot | W3: the owner picks `redis`'s default | |
+
+## 16. What sections 14 and 15 came out as (2026-12-17)
+
+All of it is local: nothing is pushed, released or merged. The library is at `d58cd815` on
+`v2-step9-fixes`, here and in the server clone.
+
+### 16.1 Built in the library
+
+| Item | Commit | What |
+|---|---|---|
+| L6 | 78ff1ab5 | an item parked on a sequential edge does not start after a check ended the graph |
+| L2 | 1bb7b43d | one op may be a block's successor and its `on_error` handler; its parameters need defaults |
+| L1 | 69c6a052 | `decide` verb `classify`, `api_type: onnx`; the `onnx:` category is gone |
+| L3 | 3e15beef | a check after `END` that says no stops the chain quietly |
+| L4 | ce02ce5b | `auth:` `api_type: hmac`, `apply(request)`, `operonx.testing.fake_http` |
+| L7 | d6b59b3c | `RunsOp` verb `runs` (`limit`, `before`, `having`, `status`) |
+| L8 | d63750ce | the chain after `END` reads the run's ops; a yes `Verdict`'s dict result is named outputs. A read op that never ran gives the reader's default |
+| — | 3135e7fe | a job's `preflight=` may be a function of the run's inputs |
+| — | 048d25f7 | an `HttpOp` warmed before `fake_http` takes the fake |
+| — | 1bff7c35 | `lint --build` builds a job given an `ExecOp`; one record per graph function in the IR |
+| — | 82fa4e62 | lint B2 resolves a call as Python would |
+| W4 | 3385c1e5 | `operonx.testing.fresh_app(start, env=, resources=)` |
+| W2 | c390dcba | `beside: <resource>` on a resource |
+| W3 | 46df99a7 | the picture of a door with variants takes the parameters' defaults; C10 refuses `is` on a parameter |
+| — | 917b1758 | `@check` takes what `@op` takes (`exclude=` and the rest) |
+| W1 | 7f6c5558, d58cd815 | the llm block counts every answer; cached and cache-write prices; `usage`, `cost_usd` and `by_kind` on a run's record |
+
+The microbench of L6 and L2 (100,000 items over a sequential edge, 7 runs each): within 1 %.
+Not built: L5 (`.stream()`), which waits for the measurement of B2.
+
+### 16.2 The projects
+
+| Project | Done | Suite (my runs, the final library) |
+|---|---|---|
+| qc-snatcher | Q2 main `report` (2 nodes) and the six eval reports (now under `<run>/files/report/`); Q3 prefilter on `decide:prefilter`; Q4a l4 (14 -> 13, with Jev 18 -> 16); Q1 the stage file in the chain after `END`; W1 the usage patch and `USAGE_TOTAL` gone, prices in `resources.yaml` | 2524 passed, 4 skipped, 3 xfailed |
+| mr-finance | Ong's picture that cannot be kept beside its exchange answers 200 as on `main`; M2 the Binance sync (1 -> 17 nodes, one transaction, keys in `resources.yaml`); `keep_files_beside_state` gone (W2); `if not has_key` (W3); the keyed route tested over HTTP (W4) | 251 passed, 1 old failure (`test_tidy_page`); the real data file unchanged |
+| call bot | the four behaviours of 13.6 settled (a failed STT handled by `unheard`, the samples out of the trace, the tail no longer holds the next frame, a dry-run backfill in file-only mode); pipeline 37 -> 39 nodes | 417 passed, 1 skipped; parity replay 4 passed |
+
+Library: 4858 passed, 49 failed on Windows, the same 49 as at step 8. The staging redis was
+checked read-only: none of the three test records is there.
+
+### 16.3 An incident
+
+While the Binance sync was rebuilt, one test run sent requests to the real `api.binance.com`,
+signed with the dummy key and secret of the test. Binance refused them; no real key was read or
+sent. The cause was the library (048d25f7 above). The project's tests now point both Binance
+resources at a closed local port and blank the key.
+
+### 16.4 Still open
+
+- Not run against the real thing: the Binance sync, the live postgres path of qc-snatcher, the
+  call bot's trace size after the samples left the trace (needs a load run).
+- The Binance sync: a timeout while connecting now fails the sync (before, that coin had no
+  price); 8 more signed GETs per sync (five Earn pages each).
+- W1: whether the gateway's `prompt_tokens` counts cache writes is not settled by any recording;
+  qc-snatcher's formula is kept. The rest of the `generate` patch (deadline, token refresh, the
+  wait when Databricks refuses) stays, its own item.
+- `apply_flow` in mr-finance reviews twice, and both are needed (14.x: the first chooses the
+  pictures to keep before the write).
+- Not done, by decision: Q4b ingest and Q5 (wait for a scratch postgres and a cold deploy), Q4c,
+  M1, M3, B1; B2 waits for its profile.
+- The projects read the library by a local path and the library still says `1.57.0`: both end
+  at the release.
