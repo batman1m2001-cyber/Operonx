@@ -291,9 +291,9 @@ class TestResources:
 
     def test_a_resource_built_on_another_shows_what_it_is_on(self, tmp_path):
         """A bare ``on:`` key is YAML 1.1's ``true``; the IR still says
-        ``on``, so the viewer shows memory:assistant on store:main."""
+        ``on``, so the viewer shows notify:ops on http:slack."""
         (tmp_path / "resources.yaml").write_text(
-            "store:main:\n  path: data.db\nmemory:assistant:\n  on: store:main\n",
+            "http:slack:\n  base_url: https://hooks.example.invalid\nnotify:ops:\n  on: http:slack\n",
             encoding="utf-8",
         )
         m = project(
@@ -303,8 +303,8 @@ class TestResources:
             '[[graph]]\nname="flow"\nentry="wf:flow"\n',
         )
         details = extract_project(m)["resources"]["details"]
-        assert details["memory:assistant"]["on"] == "store:main"
-        assert True not in details["memory:assistant"]
+        assert details["notify:ops"]["on"] == "http:slack"
+        assert True not in details["notify:ops"]
 
 
 class TestBinding:

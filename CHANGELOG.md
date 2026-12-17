@@ -208,7 +208,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and `auth` stay planned (no node: a tool is a part of an agent, an auth resource is
     named by another).
   - The IR shows a resource's bare `on:` key as `on` (YAML 1.1 reads it as `true`), so
-    `memory:assistant` shows `on: store:main`.
+    `notify:ops` shows `on: http:slack`.
 
 - **What a model needs, short** (operonx 2, step 8; `operonx.know`). One card per kind
   (`operonx/know/cards/<kind>.md`, 28): what it is, use it when, not when (the neighbour
@@ -351,6 +351,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The memory composite is a store the library writes** (operonx-agents, operonx 2,
+  `V2_SYSTEM_PLAN.md` §17). `Memory(name, resource="store:<name>", kinds=KINDS,
+  id_length=32, refresh_expires=False, codec=None)` is a `Store` whose three operations the
+  library writes: `MEMORY.recall(owner=None, query=None, key=None, limit=10)` → `items`,
+  `MEMORY.keep(item, owner=None, key=None)` → `item` (with its id; with `key` the item
+  changed, its owner too), `MEMORY.forget(key, owner=None)` → `done`. `owner=None` is every
+  owner. They run on the store's per-resource handle (sqlite or postgres), in one
+  transaction with any other store on it, and its marks stack (`@MEMORY.reads @LEDGER.reads`);
+  in a `@graph` each is a `MemoryOp` node of kind `memory` on the store's resource. The table
+  (`operonx_agents_memory`) and its rows are as before. `memory_tools(memory, ...)` takes the
+  `Memory`; `kinds=None` is the memory's. What the model sees of the tools is unchanged.
+  `Store._operation` takes `node=`; `Store.block_kind`; the IR's store list gives a memory
+  `kind: "memory"`; `touched_by` follows an operation read off a store
+  (`MEMORY.recall(...)`). Kind `memory`'s resource category is `store`; lint B8 asks no `on:`
+  of it, B7 tells a memory-named `Store` to be a `Memory`.
+  **Removed**: the `memory:` resource category (`MemoryConfig`, `create_memory`, its
+  `operonx.resources` entry point), `MemoryStore`, `SQLiteMemoryStore`,
+  `InMemoryMemoryStore`, `search`, `MemoryOp.of`, `keep`'s output `done`.
 - **Ports from one method** (step 8b, `V2_SYSTEM_PLAN.md` §10.3): `BaseOp.static_ports(verb=None)`.
   A class whose ports are its verb's (`BlobOp`, `CacheOp`, `QueueOp`, `SpeechOp`,
   `MemoryOp`) answers for the verb given; the module-level `_ports(verb)` are gone into

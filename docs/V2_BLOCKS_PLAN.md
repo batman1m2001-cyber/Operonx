@@ -63,8 +63,8 @@ overlap: `memory` is the role, the database is the place.
   `memory` (on `store`, with `embed` and `search` when it recalls by meaning), `session` (on the run, or
   a `cache`), `agent` (on `llm`, its tools and a `memory`), `notify` (on `http` or `queue`), `guardrail`
   (on `check`, `decide` or `llm`), `auth` (on `http`).
-- In `resources.yaml` a composite names what it stands on, for example `memory:assistant` on
-  `store:main`. The picture draws the database once and a thread from the memory to it. The knowledge
+- In `resources.yaml` a composite names what it stands on, for example `notify:ops` on
+  `http:slack`; a memory is declared in code on its `store:` (`V2_SYSTEM_PLAN.md` §17). The picture draws the database once and a thread from the memory to it. The knowledge
   graph has a `built on` edge between kinds.
 - **Use the most specific kind.** A primitive used for a role that has a composite (a `store` block
   that is really an agent's memory) is a lint warning (B7).

@@ -147,72 +147,73 @@ A session is what was said; a memory item is what is kept of it — a
 preference, a goal, a fact, a constraint — short, sourced, and listed to
 the person it is about so they can correct or delete it.
 
-```python
-import asyncio
-import time
-
-from operonx.agents import SQLiteMemoryStore, memory_tools
-from operonx.agents.memory import search
-
-
-async def main():
-    store = SQLiteMemoryStore("memory.db")  # beside the sessions: one shared connection
-    a = await store.add("ann", "preference", "Prefers short reports", source={"conversation": "c1"})
-    again = await store.add("ann", "preference", "prefers  SHORT reports")
-    assert again.id == a.id  # the same thing twice is one item, refreshed
-    await store.add("ann", "fact", "Renting until June", expires=time.time() + 180 * 86400)
-    await store.add("bob", "goal", "Buy a car")
-    assert [i.text for i in await search(store, "ann", "short report")] == ["Prefers short reports"]
-    assert len(await store.items("ann")) == 2 and await store.get("bob", a.id) is None
-
-    tools = memory_tools(
-        store,
-        owner=lambda ctx: ctx.deps,  # the run's person: never an argument the model fills
-        check=lambda text: "an amount" if any(c.isdigit() for c in text) else None,
-        confirm=True,  # remember / forget wait for the person's approval
-    )
-    assert [t.spec.name for t in tools] == ["recall", "remember", "forget"]
-
-
-asyncio.run(main())
-```
-
-- Every store call names its owner; an id is not a key to another owner's
-  item. `memory_tools` takes the owner from the run (`owner(ctx)`), so a
-  model cannot ask for someone else's.
-- `check(text)` is your rule on what may be kept; `remember` refuses with
-  its reason. `remember` and `forget` read their effect back (`verify`).
-- `expires` stops an item counting; `store.purge()` deletes the expired
-  ones (run it on a schedule). A `codec=` (`encode/decode(text, place)`)
-  seals the text at rest.
-
-**As a block of a graph: `MemoryOp`.** The same items, read and kept by a
-node. A `memory:` resource stands on a sqlite `store:` (the file the memory
-tools use), and the block names a verb: `recall` (`owner`, `query` or `key`,
-`limit` → `items`), `keep` (`owner`, `item`, `key` → `done`) or `forget`
-(`owner`, `key` → `done`).
+A memory is a store the library writes: the `store:` resource (sqlite or
+postgres) says where, `Memory(...)` says what, and its three operations
+`recall`, `keep` and `forget` run on the store's handle, in the same
+transaction as any other store on that resource.
 
 ```yaml
 store:main:
+  api_type: sqlite
   path: data/app.db
-memory:assistant:
-  on: store:main
 ```
 
 ```python norun
-from operonx.agents import MemoryOp
+import time
 
+from operonx_agents.memory import Memory, memory_tools
 
+MEMORY = Memory("assistant", "What the assistant keeps about each person.",
+                resource="store:main")  # kinds=, id_length=, refresh_expires= if not the defaults
+
+a = MEMORY.keep(owner="ann", item={"kind": "preference", "text": "Prefers short reports",
+                                   "source": {"conversation": "c1"}})["item"]
+again = MEMORY.keep(owner="ann", item={"kind": "preference", "text": "prefers  SHORT reports"})
+assert again["item"]["id"] == a["id"]  # the same thing twice is one item, refreshed
+MEMORY.keep(owner="ann", item={"kind": "fact", "text": "Renting until June",
+                               "expires": time.time() + 180 * 86400})
+MEMORY.keep(owner="bob", item={"kind": "goal", "text": "Buy a car"})
+assert [i["text"] for i in MEMORY.recall(owner="ann", query="short report")["items"]] == [
+    "Prefers short reports"]
+assert len(MEMORY.recall(limit=None)["items"]) == 3  # owner=None: every owner
+
+tools = memory_tools(
+    MEMORY,
+    owner=lambda ctx: ctx.deps,  # the run's person: never an argument the model fills
+    check=lambda text: "an amount" if any(c.isdigit() for c in text) else None,
+    confirm=True,  # remember / forget wait for the person's approval
+)
+assert [t.spec.name for t in tools] == ["recall", "remember", "forget"]
+```
+
+- `owner=` is a scope: given, an operation sees only that owner's items;
+  `memory_tools` always passes the run's owner (`owner(ctx)`), so a model
+  cannot ask for someone else's. With no owner, `recall` lists every owner
+  and `keep(key=...)` may move an item to another owner.
+- `keep` gives the item back, with its id; `forget` gives `done`.
+- `check(text)` is your rule on what may be kept; `remember` refuses with
+  its reason. `remember` and `forget` read their effect back (`verify`).
+- `expires` stops an item counting. A `codec=` (`encode/decode(text,
+  place)`) seals the text at rest.
+- A project operation that reads the memory with other stores marks it as
+  any store: `@MEMORY.reads @LEDGER.reads def household(db): ...`; inside
+  it, `MEMORY.recall(...)` runs on that handle.
+
+**As a block of a graph.** Called in a `@graph`, an operation is a node of
+kind `memory` (`MemoryOp`): `recall` (`owner`, `query` or `key`, `limit` →
+`items`), `keep` (`item`, `owner`, `key` → `item`), `forget` (`key`,
+`owner` → `done`).
+
+```python norun
 @graph
 def answer(person: str, question: str):
-    known = MemoryOp.of(resource="memory:assistant", verb="recall", owner=person, query=question)
+    known = MEMORY.recall(owner=person, query=question)
     replied = AgentOp.of(agent=assistant, input=question, deps=known["items"])
     START >> known >> replied >> END
 ```
 
 It fails as a `store` block (`conflict`, `timeout`, `denied`); a `keep` is
-not retried unless the block asks (`retry=`). Recall by meaning (`embed:`,
-`vector:` on the resource) is not built and is refused.
+never retried. Recall by meaning is not built.
 
 ## Serve it: `agent_service`
 

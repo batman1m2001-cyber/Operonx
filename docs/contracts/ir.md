@@ -125,7 +125,7 @@ Added in operonx 2, step 5 (each a new key or value: the version stays 2):
 - A `guardrail` node (`block_kind` and `op_type` `guardrail`, a new value) has `resource`
   (`guard:<name>`) and no verb.
 - `resources.details`: a resource's bare `on:` key (YAML 1.1 reads it as `true`) is
-  written `on`, so `memory:assistant` shows `on: store:main`.
+  written `on`, so `notify:ops` shows `on: http:slack`.
 - A node that holds a session carries `session`, the session's name: a session operation
   (`block_kind` `session`, a function marked `@<session>.reads` / `.writes`, which also
   carries `operation`: `session`, `name`, `verb`, `idempotent`, `parameters`, `returns`),
