@@ -1936,3 +1936,396 @@ Each with tests in the library, the contract and cards updated (`decide`, `auth`
 | M2 Binance sync | waits for the owner: four writes become one transaction, GETs are retried, and Earn above 100 positions would fail where today it reads on. The last is a loss and must be designed away first (a `map_` over a fixed number of pages) |
 | M1, M3, Q4c, B1 | not done, for the reasons given above |
 | B3 | its proof on the bot (suite, parity replay) once L6 is on the server |
+
+## 15. Four workarounds out of the projects
+
+Read-only survey, 2026-12-17. Library at `v2-step9-fixes` (d6b59b3c); qc-snatcher `operonx-v2`
+(8e70727); mr-finance `operonx-v2` (b62c620; `data/` never opened, the app never run). Four
+places where a project works around something the library lacks. For each: what is there today,
+the library change that removes it, what the project looks like after, the proof, and a verdict.
+Paths are under each repository's root.
+
+### 15.1 Verdicts at a glance
+
+| # | Workaround | Library change | New public name | Verdict |
+|---|---|---|---|---|
+| W1 | qc: `USAGE_TOTAL`, a patch on `OpenAISDKModel.generate` | the llm block counts every answer it was sent and prices cached tokens; a job run's record totals them | `cost_per_cached_token`, `cost_per_cache_write_token` (resource fields); `JobRun.usage`, `JobRun.cost_usd` | **do now**; one number may move, see below |
+| W2 | mr-finance: `keep_files_beside_state` at app build | a resource may say `beside: <key>`: its relative file fields are read from that resource's file's folder | `beside:` (a resource key, as `rate_limit:` is) | **do now** |
+| W3 | mr-finance: `if has_key is False:` in a graph body | the picture's unbound build gives a parameter a variant binds its default; no silent fall back to a variant; C10 refuses `is` on a parameter | none | **do now** |
+| W4 | mr-finance: one app per test process | `operonx.testing.fresh_app(env=, resources=)` | `fresh_app` | **do now** |
+
+### 15.2 W1. Token and cost totals (qc-snatcher)
+
+**Today, in the project.** `src/core/_bootstrap.py:135-168` keeps a process-wide
+`USAGE_TOTAL` (calls, prompt, completion, reasoning, cache read, cache write tokens, `cost_usd`)
+and three multipliers chosen by the model's name (`"claude" in model`): cache read 0.1 (Claude) or
+0.25 (anything else), cache write 1.25 (Claude). `_generate_with_usage_log` (`:382-444`), set as
+`OpenAISDKModel.generate` (`:447`), reads each answer's usage in both shapes the gateways give
+(flat `cache_read_input_tokens` / `cache_creation_input_tokens` / `reasoning_tokens`; nested
+`prompt_tokens_details.cached_tokens` / `completion_tokens_details.reasoning_tokens`) and adds:
+
+```
+cost = (pt - cr)·in + cr·in·m_read + [Claude] cw·in·1.25 + ct·out
+                                    [else]   (ct + rt)·out        (0 unless both prices are set)
+```
+
+`summary` (`src/jobs/report/ops.py:16-47`) imports the global and prints calls, tokens in/out,
+cache read/write with the hit rate, total cost and cost per ok file. The same patch also carries
+three other things: a client deadline with retries (`:321-379`), a fresh token per call
+(`:245-288`), and a wait when Databricks refuses the network (`:291-361`). Prices sit on the three
+`llm:` resources (`resources.yaml:26-73`: `cost_per_input_token`, `cost_per_output_token`).
+
+**Today, in the library.** What the contract (§1.6: "for Models also tokens and cost") gets in
+fact:
+
+- `LLMOp` gives `usage` and `cost_usd` per run of the block (`providers/ops/llm.py:1287-1298`,
+  ports `:340-341`).
+- `_normalize_usage` (`:1416-1438`) reads only the nested `cached_tokens` and
+  `reasoning_tokens` and a flat `cache_write_tokens`; the gateways' flat
+  `cache_read_input_tokens`, `cache_creation_input_tokens` and `reasoning_tokens` are dropped.
+- `_cost_usd` (`:767-792`) prices `prompt·in + completion·out`: cached tokens at the full input
+  rate (its docstring says so), no cache writes, no reasoning billed apart. Prices come only from
+  `LLMConfig.cost_per_input_token` / `cost_per_output_token` (`providers/llms/config.py:76-77`).
+- Only the last answer of a block is counted: a semantic re-ask (`_structured_generate`,
+  `:1035-1091`) keeps `last_result`; a refused primary before a fallback (`:864-877`) and an
+  empty answer retried by `_call_with_retry` (`:956-995`) are lost; a block that fails after
+  its re-asks records nothing. The patch counts every answer.
+- `base.cache_metrics` (`providers/llms/base.py:243-265`) is used by nothing (one comment names
+  it).
+- The traced totals exist twice already: `run_cost(trace)` (`app/evals/traceview.py:472-492`,
+  used by evals and judges) and the run store's summary (`telemetry/runs/model.py:396-410`). A
+  job's record (`app/jobs/record.py`: `ItemResult`, `JobRun`, `RunRecord`) keeps no usage; the
+  runner (`app/jobs/runner.py:229-266`) has each item's trace in hand and drops it after judging
+  (`:435`).
+
+**Design.**
+
+1. *Every answer counts.* `LLMOp` keeps one tally per run of the block. Every answer that comes
+   back through `LLMOp._send` (`:998`) is added, with the price of the resource that gave it
+   (a fallback's own price); the stream's last frame and a batch answer are added the same way.
+   The block's `usage` output is that tally, with one key more, `requests` (answers counted);
+   `cost_usd` is its sum. A block that fails after spending (re-asks exhausted, every fallback
+   refused) still records what it spent: its trace row keeps `{usage, cost_usd}` as its
+   outputs. Nothing changes on a call with one answer.
+2. *One reading of usage.* `_normalize_usage` reads both shapes: `cached_tokens` from
+   `prompt_tokens_details.cached_tokens`, else the flat `cache_read_input_tokens`;
+   `cache_write_tokens` from the flat `cache_write_tokens` (the library's Anthropic client),
+   else `cache_creation_input_tokens`; `reasoning_tokens` nested, else flat. `cache_metrics`
+   goes.
+3. *Prices.* Two resource fields beside the two there are, named after the usage keys they
+   price:
+
+   ```yaml
+   llm:db-claude-4-6-sonnet:
+     cost_per_input_token: 0.000003
+     cost_per_output_token: 0.000015
+     cost_per_cached_token: 0.0000003        # a cache read
+     cost_per_cache_write_token: 0.00000375  # a cache write
+   ```
+
+   Unset, each is the input rate (today's pricing). What a backend's numbers count is a fact
+   of its client class, not of the resource: two class attributes on `BaseLLM`,
+   `prompt_has_cache_writes` (default `False`; `True` for the library's own Anthropic client,
+   which adds the writes into `prompt_tokens`, `anthropic.py:330`) and `completion_has_reasoning`
+   (default `True`; `False` for `DatabricksGemini`, whose `completion_tokens` leaves the thinking
+   out, as qc found). The formula:
+
+   ```
+   uncached = max(0, prompt − cached − (written if prompt_has_cache_writes else 0))
+   cost = uncached·in + cached·cached_rate + written·write_rate
+        + (completion + (0 if completion_has_reasoning else reasoning))·out
+   ```
+
+   `None` when neither input nor output price is set, as today. Computing it never fails a call.
+4. *The job record totals them.* `run_cost(trace)` moves to `app/jobs/record.py` (the evals
+   import it from there; jobs must not import evals) and gives `{"usage": {...}, "cost_usd": ...}`:
+   the sum of every traced `usage` dict, keys as above. The runner takes it in `_attempt` where it
+   takes the trace, and adds the earlier attempts' when a job retries an item. `ItemResult` gains
+   `usage` and `cost_usd` (written in `items.jsonl`, left out when empty, as `verdict` is);
+   `run.json` gets the run's totals at `finish`; `JobRun` gains `usage` and `cost_usd`, recounted
+   from `items.jsonl` on `load` as the counts are. A skipped item (resume) adds nothing: the totals
+   are this run's spending. `RunsOp` read gives them on `run`; nothing to add there. The eval's
+   verdict line takes the same two keys (`tokens_in` / `tokens_out` go:
+   `app/evals/job.py:683`, `judges.py:290, 317`, `publish.py:112-113` follow). The run store's
+   own columns are not touched.
+
+| | |
+|---|---|
+| IR, picture, lint | nothing new: usage is a run's fact, not the graph's. `operonx know` and the `llm` card name the two price fields and `requests` |
+| Failure types | none new |
+| Refused | a negative price (`ValueError` at load, naming the field) |
+| Removed | `base.cache_metrics`; `tokens_in` / `tokens_out` in eval verdicts |
+
+**The project's formula on resource configuration.** The `claude` test on the model name goes:
+each resource says its own rates.
+
+| resource | qc today | after |
+|---|---|---|
+| `llm:db-claude-4-6-sonnet` (`db-anthropic`) | read 0.1 × in, write 1.25 × in, thinking inside `ct` | `cost_per_cached_token: 0.0000003`, `cost_per_cache_write_token: 0.00000375`; `DatabricksAnthropic.prompt_has_cache_writes = False` (qc's assumption, see below) |
+| `llm:db-gemini-3-flash`, `-high` (`db-gemini`) | read 0.25 × in, writes not priced, `rt` priced apart | `cost_per_cached_token: 0.00000001875`; write rate unset (Gemini reports no writes, so 0 tokens); `DatabricksGemini.completion_has_reasoning = False` |
+
+With these, the library's formula is qc's term for term: Gemini has no writes, so `uncached = pt −
+cr` and `(ct + rt)·out`; Claude has `uncached = pt − cr`, `cw·write_rate`, `ct·out`. Floats differ
+only in the order of one product (`cr·(in·0.1)` against `(cr·in)·0.1`), far below the four
+decimals printed.
+
+**One number may move.** qc's Claude formula charges a write at 1.25 × in on top of `pt − cr`. That
+is right only if the gateway's `prompt_tokens` leaves the writes out. If it counts them in, qc has
+been over-counting each write by 1 × in. One recorded Sonnet answer with a cache write (cents)
+settles it while building: it sets `DatabricksAnthropic.prompt_has_cache_writes`; if `True`, the
+printed cost falls by that amount and the owner is told. Tokens in/out and calls are equal either
+way.
+
+**What goes in the project.** `_bootstrap.py:135-168` (the global, the multipliers,
+`_get_nested`) and `:382-447` (`_generate_with_usage_log`, `last_usage`, the per-call
+`HUSH_USAGE_LOG` line; the trace holds each call's usage now), and `HUSH_USAGE_LOG` in
+`app/settings.py:7`, `tests/_env.py:34`, `tests/contract/test_settings.py:69`. The deadline, the
+token refresh and the refused-network wait are not this item: the first two the library already
+has (resource `timeout:` and `retry:`, `LLMOp._send`), the third has no library form. Moving them
+is its own small item with its own proof (the deadline is `asyncio.wait_for` over all tries today,
+the resource's `timeout` is per request). Until then the patch keeps only those.
+
+`summary` after (`src/jobs/report/ops.py`), the same lines from the record:
+
+```python
+u, cost = run.usage, run.cost_usd or 0.0
+in_tok, cache_r = u.get("prompt_tokens", 0), u.get("cached_tokens", 0)
+lines += [
+    f"LLM Calls         : {u.get('requests', 0):,}",
+    f"LLM Tokens in/out : {in_tok:,} / {u.get('completion_tokens', 0):,}",
+    f"Cache read/write  : {cache_r:,} / {u.get('cache_write_tokens', 0):,}"
+    f"  (hit={(cache_r / in_tok * 100) if in_tok else 0.0:.1f}%)",
+    f"Total Cost        : ${cost:.4f}  (avg ${cost / ok if ok else 0.0:.5f}/file)",
+]
+```
+
+The `try/except (ImportError, KeyError)` goes. One visible change, a fix: `operonx run report`
+in a process of its own printed zeros (the global was empty); it now prints the score run's
+totals.
+
+**Proof.** Library: `_normalize_usage` on the three shapes (flat gateway Claude, nested Gemini,
+flat reasoning); the formula against qc's own as the oracle over a grid of
+(pt, cr, cw, ct, rt) for the two configurations; `fake_model` scripts: a re-ask (2 requests), a
+refused primary then a fallback (2, each at its own price), an empty answer retried, a block
+failing after its re-asks (its spending still on the trace); a job of three items gives
+`run.json` totals equal to the sum, and `JobRun.load` recounts them; a retried item adds both
+attempts; `RunsOp` read gives them. qc: `tests/contract/test_main_front_door.py:195` (the report test) gains
+an `ItemResult` with usage and asserts the five printed lines; then a live batch of five calls run
+once on `8e70727` and once after: the summary lines equal (cost as said above). *Size* medium:
+library about 150 lines and tests, qc about 110 lines fewer. *Risk* low: it annotates, it never
+fails a call; the eval verdict line changes keys.
+
+**Verdict: do now.** The patch is the project doing the llm block's job, by name heuristics and
+a global that is empty in any other process; the contract already says the block records it.
+
+### 15.3 W2. A folder beside another resource's file (mr-finance)
+
+**Today, in the project.** `resources.yaml:18-36`: `store:main` is
+`${MF_STATE:${MF_DATA:data}/state.db}`; `blob:proofs` and `blob:ong_images` are
+`${MF_DATA:data}/proofs` and `.../ong/images`, which is wrong when `MF_STATE` is set.
+`src/_shared/paths.py:29-41` `keep_files_beside_state` re-registers both blobs on the folder of
+`store:main` (it builds the store instance to read `.where`). It runs in the `@operon` body
+(`app/main.py:52`), in `scripts/export_ong.py:35`, and in `tests/conftest.py:28` after each test
+moves `store:main`. `session.key` is read beside the state file by `app/auth.py:116`
+(`state_file().with_name(...)`), which asks the hub for `store:main`'s path: that is already
+declarative and stays. The four-row table is pinned by `tests/test_stores.py:31-78` (`WHERE`).
+
+**Today, in the library.** `ResourceHub._from_its_folder` (`core/registry/resource_hub.py:431-443`)
+reads a relative file field (a class's `_file_fields`: blob `root`, store `path`, decide
+`model_path` / `meta`) from `resources.yaml`'s folder. The hub already takes one key that is not
+the provider's: `rate_limit:` is popped and enforced by the hub (`:370-378`). `register` bumps
+`ResourceHub.revision` (`:690`), and `BlobOp` takes its backend again when the revision moved
+(`providers/ops/blob.py:172-178`).
+
+**Design.** One hub-level key, `beside:`, on any resource whose class has file fields:
+
+```yaml
+blob:proofs:
+  api_type: local
+  beside: store:main     # a relative root is read from the folder of store:main's file
+  root: proofs
+```
+
+- At load the hub pops `beside` (as `rate_limit`), loads the named resource's config, takes its
+  first file field that is set (a store's `path`) and reads this resource's relative file fields
+  from that file's folder. An absolute field is kept as it is. The name says it: the folder the
+  other file is in.
+- The hub remembers who is beside whom. `register` or `remove` of `store:main` drops the cached
+  config and instance of each resource loaded beside it, so they load again on the next `get`;
+  the revision already moves, so a warmed `BlobOp` takes the new backend. A resource registered
+  by hand carries no `beside` and is never dropped this way.
+- Nothing opens the other resource: only its config is read (today the project builds the store
+  instance to ask where it is).
+
+| | |
+|---|---|
+| Refused at load (`KeyError`, naming the key and why) | `beside` naming a key not declared; itself; a resource that is itself `beside` another (one hop, as aliases); a target with no file field set (a postgres store); `beside` on a class with no file fields |
+| IR, picture | `extract_resources` already lists scalar fields: the detail shows `beside: store:main`. The picture may draw the blob in the store's zone; nothing required |
+| Lint | B3 knows `beside` as a hub key on every category |
+| Removed | nothing in the library; in the project, the function and its four callers |
+
+**The project after.**
+
+```yaml
+blob:proofs:     {api_type: local, beside: store:main, root: proofs}
+blob:ong_images: {api_type: local, beside: store:main, root: ong/images}
+```
+
+`keep_files_beside_state` and `FILES` go from `src/_shared/paths.py` (`state_file` and `DATA`
+stay); its calls go from `app/main.py:26, 52`, `scripts/export_ong.py:24, 35`,
+`tests/conftest.py:24, 28` and `tests/test_stores.py`; the comments in `resources.yaml:26-29`,
+`AGENTS.md:26`, `README.md:80` follow. The `@operon` body then does nothing but declare (which W4
+needs). The table holds as the yaml now says it: neither set, `data/state.db`, files in `data/`;
+`MF_DATA`, `d/`; `MF_STATE`, `s/` (its file's folder); both, `s/`.
+
+**Proof.** Library: `beside` reads from the target's folder; the target registered again moves
+the blob, and a warmed `BlobOp` puts into the new folder; an absolute root ignores it; each
+refusal. Project: `tests/test_stores.py` `WHERE` (four cases, with the `keep_files_beside_state`
+line removed and every assert unchanged), the proof and Ong picture tests, the whole suite; all on
+`tmp_path`, never `data/state.db`. *Size* small (about 40 lines and tests). *Risk* low.
+
+**Verdict: do now.** The function is the right behaviour in the wrong place: a side effect of
+building the app, needed again by every test and script, and the declared roots are false when
+`MF_STATE` is set (the IR shows them false too).
+
+### 15.4 W3. A Python `if` on a build parameter in the unbound build (mr-finance)
+
+**Today, in the project.** `src/connectors/graph.py:66-71`:
+`def sync_binance_flow(account_id=None, has_key=True, account="", earn_pages=5)` and
+`if has_key is False:` (one node that raises the 400) `else:` the keyed graph. The route binds
+`has_key` by `variants={"binance": built()}` and the job by
+`ExecOp(sync_binance_flow, params={..., **built()})` (`app/connectors.py:25-45`).
+
+**Today, in the library.**
+
+- A `Ref` refuses a truth value (`core/states/ref.py:700-714`): `if not has_key` raises
+  `TypeError` when `has_key` is a `Ref`. `has_key is False` never raises and is never true of a
+  `Ref`, so the unbound build takes the `else`.
+- The picture builds a door with variants once, unbound: `build_entry` passes `PARENT[p]` for
+  every parameter not bound (`ir/extract.py:1044-1045`), and `_specs_with_variants`
+  (`:1838-1898`) gives the unbound spec `bind={}`. When that build raises, `extract_project`
+  (`:1907-1924`) silently draws the first variant instead.
+- How the others get a value: qc's `include_traces`, `prefilter_setting`, `cards`… are bound by
+  the job, which hands over a built graph (`score_call(...)` with `config.build_params()`), drawn
+  as built (`:1005-1010`). The call bot's `redis` (`src/call/filing.py:55`,
+  `src/summary/graph.py:40`: `if redis:`) is bound by `variants={"main": {"redis": ...}}`: its
+  unbound build raises on the `Ref` and the picture is the first variant, that is, whatever
+  `REDIS` is on the machine that draws. mr-finance wrote `is False` to escape exactly that.
+- Lint C10 passes an `if` whose test reads only parameters (`lint/rules.py:505-525`), so it
+  passes `has_key is False` too.
+
+**Design.** The graph already says what the picture should use: the parameter's default. In the
+unbound build of a door with variants, a parameter some variant binds is a build parameter; it
+takes the graph function's default when it has one. Every other parameter stays a runtime input
+(`PARENT[p]`), as today (`account_id=None` stays an input).
+
+- `_specs_with_variants` fills the unbound spec's `bind` with
+  `{p: default for p in the union of the variants' bound names if p has a default}`; no new
+  field, `build_entry` is unchanged.
+- The fall back to the first variant goes. A bound parameter with no default used in an `if`
+  fails extraction with an `ExtractError` that names the graph, the parameter and the fix ("give
+  it a default: the value the picture shows").
+- C10 refuses an `if` whose test compares a parameter with `is` / `is not`: "never true of a
+  runtime input; write `if not has_key` and give the parameter the default the picture shows".
+- A parameter a variant binds and the body tests at run time (a route switch drawn as its
+  condition, the reason the unbound build exists) keeps working when it has no default. No
+  project has one today.
+
+| | |
+|---|---|
+| IR, picture | the door is one graph, built with the defaults; `variants` listed as today. mr-finance's picture is unchanged (the keyed graph) |
+| Failure | `ExtractError` as above, in place of a silent machine-dependent picture |
+| Refused | C10: `is` / `is not` on a parameter in a graph's `if` |
+| Removed | the fall back in `extract_project` |
+
+**How it fits `operonx extract` listing two builds of one function.** The job's `ExecOp` build and
+the route's variant build are builds of one `@graph` function with values bound. With the picture
+built from the defaults, the function has one drawing whichever entry names it; the job's values
+and the route's variants are listed as its builds, not drawn as a second graph. That is what the
+agent fixing the duplicate names needs: one graph per function, its builds beside it.
+
+**The project after.** `src/connectors/graph.py:69`: `if not has_key:` and the comment goes; the
+signature stays (`has_key=True` is already the default). The call bot, not asked to change, is
+affected: its picture becomes the `redis=False` default (no store node) instead of the drawing
+machine's `REDIS`. The owner picks its default (`True` if the picture should show the store).
+
+**Proof.** Library: a door with two variants and `if not flag:` draws the default's branch; with
+no default, `ExtractError` naming it; a route switch with no default still drawn as a condition;
+C10 on `is False`. mr-finance: the IR of `sync_binance_flow` before and after equal (nodes and
+edges); `tests/test_binance.py` route tests and the no-key 400; `operonx lint` C10 quiet. Call
+bot: its IR, with the default chosen. *Size* small (about 30 lines and tests). *Risk* low; one
+visible change on the call bot's picture.
+
+**Verdict: do now.** `is False` works only because a `Ref` is never `False`; the library itself
+pushes a graph into it (C10 allows the `if`, the picture refuses it, the fall back hides it).
+
+### 15.5 W4. A fresh app in a test (mr-finance)
+
+**Today, in the project.** `app/connectors.py:24-31` `built()` reads `auth:binance` when the app
+is built, for the route's `variants` and the job's schedule (`:44`). The app is built once per
+process; `tests/conftest.py:38-44` empties the key at session start, so the route always has
+none. The keyed route cannot be called: `tests/test_binance.py:241-249` checks the variant's
+values, then runs the graph by `ExecOp` with `has_key=True` (`sync`, `:97-105`), not the route.
+The no-key route is tested over HTTP (`:252-258`).
+
+**Today, in the library.** `_Operon._application` (`app/tree.py:322-326`) builds once and keeps
+it in `_app`; `load_declared` (`app/declare.py:646-...`) takes that object and settles the toml
+onto it (and writes `obj.manifest` each time). `Application.find` (`app/application.py:108-120`)
+goes through both. No public way to build again. `operonx/testing.py` has `fake_model` and
+`fake_http`, each swapping one resource in the installed hub for a `with` block and putting it
+back (`:56-74`, `:136-158`).
+
+**Design.**
+
+```python
+from operonx.testing import fresh_app
+
+with fresh_app(resources={"auth:binance": {"key": "key", "secret": "secret"}}) as app:
+    client = TestClient(app.asgi())
+```
+
+`fresh_app(start=".", *, env=None, resources=None)`, a context manager:
+
+- `env`: variables set for the block (`None` unsets one), put back after.
+- `resources`: `{key: {field: value}}`, each a declared resource's config with those fields,
+  validated (`model_validate`, not `model_copy`), registered in this process for the block and
+  put back after, by the same swap `fake_model` and `fake_http` do (one private helper for the
+  three).
+- yields an `Application` built anew from the `[project] app` of the nearest `operonx.toml`:
+  `tree._build(op)` again, then the same settling `Application.find` does. `load_declared` is
+  split so the settling takes an `Application` (the cached path and this one share it). The
+  cached `_app` is not touched: `Application.find` after the block gives the same object as before.
+- the revision moves on entry and exit, so warmed blocks take the block's resources and then the
+  old ones, as with `fake_model`.
+
+| | |
+|---|---|
+| Refused | called inside an `@operon` build (`TypeError`); a `resources` key not declared (`KeyError`, naming it); a field its config does not have (the config's validation error); a toml with no `[project] app` (`ManifestError`) |
+| Not covered (said in the docstring) | module constants read at import are not read again; building runs the `@operon` body again, so a side effect there runs twice (after W2 mr-finance has none); nothing is started (schedules, listeners) |
+| IR, picture, lint | nothing |
+
+**The project after.** `test_the_route_runs_the_sync_as_built_and_answers_every_field` posts
+`/api/binance/sync` on `fresh_app(resources={"auth:binance": {...}})` inside `answering(api)` and
+asserts the same reply fields the `ExecOp` run gave; it can also assert the job has its schedule
+with a key. `keyed()` (`:75-83`) goes, `sync()` stays for the graph-level tests. The conftest
+comment "the app, built once a process" goes.
+
+**Proof.** Library: an `@operon` whose build reads a resource field gives the route variant A in
+`fresh_app` and B outside; `Application.find` returns the same object before and after; env and
+resources restored on exit, also when the block raises; refusals. mr-finance: the keyed route
+over HTTP equals the `ExecOp` reply (`account_id`, `batch`, `added`, `events`, `held`,
+`skipped`), the no-key route still 400, the whole suite. *Size* small (about 60 lines and tests).
+*Risk* low: a testing helper; the one change on a real path is the split of `load_declared`.
+
+**Verdict: do now.** The route with a key is the path production takes and no test runs it; the
+helper is general (any project whose build reads its configuration) and costs little.
+
+### 15.6 Order of work
+
+| Wave | Work | In parallel |
+|---|---|---|
+| L | W2 (hub), W3 (extract, C10), W4 (testing, `load_declared` split) | three tracks; W4 after W2 is merged (a fresh build then has no side effect in mr-finance) |
+| L | W1 (llm block, record, evals) | a fourth track; one recorded Sonnet answer with a cache write first |
+| P-mf | W2, W3, W4 in mr-finance, one commit each | |
+| P-qc | W1's report; the patch keeps only the deadline, token and network wait until their own item | |
+| P-bot | W3: the owner picks `redis`'s default | |
