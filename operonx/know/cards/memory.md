@@ -17,8 +17,6 @@ What an agent keeps between runs, about an owner. It stands on a `store`.
 store:main:
   api_type: sqlite
   path: app.db
-memory:assistant:
-  on: store:main
 ```
 
 ## Example
@@ -26,20 +24,15 @@ memory:assistant:
 import asyncio
 
 from operonx import END, START, ExecOp, bootstrap, graph
-from operonx.agents import MemoryOp
+from operonx_agents.memory import Memory
+
+NOTES = Memory("notes", resource="store:main")
 
 
 @graph
 def note(person):
-    kept = MemoryOp.of(
-        resource="memory:assistant",
-        verb="keep",
-        owner=person,
-        item={"kind": "preference", "text": "Likes short reports"},
-    )
-    got = MemoryOp.of(
-        resource="memory:assistant", verb="recall", owner=person, query="reports"
-    )  # out: items
+    kept = NOTES.keep(owner=person, item={"kind": "preference", "text": "Likes short reports"})
+    got = NOTES.recall(owner=person, query="reports")  # out: items
     START >> kept >> got >> END
 
 
@@ -49,8 +42,10 @@ assert out["items"][0]["text"] == "Likes short reports"
 ```
 
 ## Pitfalls
-- Recall by meaning (`embed:`) is not built: it is refused.
-- It fails as a `store` block does.
-- Hand it to an agent: `AgentOp.of(..., deps=got["items"])`.
+- A store the library writes: mark your operation `@NOTES.reads` beside other stores and
+  `NOTES.recall(...)` runs in its transaction.
+- Declared: `kinds=`, `id_length=`, `refresh_expires=`.
+- `owner=None` is every owner; `keep` gives the `item`.
+- For an agent: `memory_tools(NOTES, owner=...)`.
 
 <!-- neighbours: store, session, agent -->

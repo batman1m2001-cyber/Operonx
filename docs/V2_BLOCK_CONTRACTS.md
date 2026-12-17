@@ -104,13 +104,10 @@ Set on the block or on its resource. The defaults are per kind (see each section
   candidate from the annotation. No new function is added for this. The
   category **is** the kind's name (`rerank:`, `vector:` → see `search`). 1.57 names (`reranking`,
   `vector_store`, `doc_store`) are read with a deprecation note through 2.x and removed in 3.
-- A composite names a resource of its own kind, and that resource says what it stands on:
-
-```yaml
-memory:assistant:
-  on: store:main          # required
-  embed: embed:bge        # only for recall by meaning
-```
+- A composite names a resource of its own kind, and that resource says what it stands on
+  (`notify:ops: {on: http:slack}`). A composite declared in code on its base's own resource names
+  that resource and no `on:`: a memory is `Memory("assistant", resource="store:main")`
+  (`V2_SYSTEM_PLAN.md` §17).
 
 - A block with no declared resource is lint B3. A resource nothing uses is a lint warning.
 
@@ -458,17 +455,18 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 | Not | what starts a run from a queue: that is a job whose list is the queue: `JobOp("orders", graph=…, items=ORDERS)`, which drains what is waiting and ends (§2.0). The trigger forms keep their 1.57 names (`http(…)`, `websocket(…)`, `webhook(…)`, `schedule(…)`); they are not the `http` and `queue` kinds |
 | From 1.57 | none for data; `RunQueue` queues runs |
 
-### `memory` · composite on `store` (and `embed` + `search` when recall by meaning is built)
+### `memory` · composite on `store`, a store the library writes (`V2_SYSTEM_PLAN.md` §17)
 
 | | |
 |---|---|
 | For | what an agent keeps between runs |
 | Verbs | `recall`, `keep`, `forget` |
-| Resource | `memory:<name>` with `on: store:<name>`; `embed:` and `vector:` only for recall by meaning |
-| In | `recall`: `query` or `key`, `limit`. `keep`: `item`, `key`. `forget`: `key` |
-| Out | `recall`: `items`. `keep`, `forget`: `done` |
-| Fails | as the kinds it stands on |
-| From 1.57 | operonx-agents memory: *as today*; mr-finance's own `curate_memory` flow and `_remember` move onto it |
+| Resource | the `store:<name>` it stands on (sqlite or postgres), named by its declaration |
+| Declared | `MEMORY = Memory("assistant", resource="store:main", kinds=..., id_length=32, refresh_expires=False)`; in a graph `MEMORY.recall(...)`, `.keep(...)`, `.forget(...)` are the nodes |
+| In | `owner` on each (None: every owner). `recall`: `query` or `key`, `limit`. `keep`: `item`, `key`. `forget`: `key` |
+| Out | `recall`: `items`. `keep`: `item` (with its id; None for no such key). `forget`: `done` |
+| Fails | as a `store` block |
+| From 1.57 | the `memory:` resource, `MemoryStore`, `SQLiteMemoryStore`, `InMemoryMemoryStore` removed; `memory_tools` takes the `Memory` |
 
 ### `session` · composite on the run, or a `cache`
 
