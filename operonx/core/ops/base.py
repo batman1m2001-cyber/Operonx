@@ -319,6 +319,17 @@ _SLOW_EXEMPT = frozenset(
 _SLOW_OP_MS: Optional[float] = None
 
 
+def _waits_on_a_resource(kind: Optional[str]) -> bool:
+    """True for a block of a kind with a resource (a store's read or write, a fetch, an
+    http call): its time is the resource's, like the op types in ``_SLOW_EXEMPT``."""
+    from operonx.core.kinds import get_kind
+
+    try:
+        return bool(kind) and get_kind(kind).resource_category is not None
+    except KeyError:
+        return False
+
+
 def slow_op_ms() -> float:
     """The duration past which an op logs "Slow op": ``OPERONX_SLOW_OP_MS``
     (default 100), read once. Generators and door ops are not timed this
@@ -2045,6 +2056,7 @@ class BaseOp(ABC):
                 duration_ms > slow_op_ms()
                 and LOGGER.isEnabledFor(WARNING)
                 and self.type not in _SLOW_EXEMPT
+                and not _waits_on_a_resource(self.kind)
                 and self.door is None
                 and not getattr(self, "is_gen", False)
             ):

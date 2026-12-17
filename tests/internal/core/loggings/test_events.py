@@ -158,3 +158,32 @@ def test_format_data_nested_list():
 
 def test_format_data_bytes():
     assert format_data(b"hello") == "<bytes 5>"
+
+
+def test_a_block_waiting_on_its_resource_is_never_called_slow(caplog, monkeypatch):
+    """Round r4: every store read of a batch logged "Slow op" (the gotcha says never for
+    a store); a block of a kind with a resource is timed like a model call: not at all."""
+    import asyncio
+    import logging
+
+    from operonx import END, START, ExecOp, graph, op
+    from operonx.core.ops import base
+
+    monkeypatch.setattr(base, "_SLOW_OP_MS", 10.0)
+
+    @op
+    async def waits(x: int) -> dict:
+        await asyncio.sleep(0.05)
+        return {"y": x}
+
+    @graph
+    def g(x):
+        a = waits(x=x)
+        a.kind = "store"
+        b = waits(x=a["y"])
+        START >> a >> b >> END
+
+    with caplog.at_level(logging.WARNING, logger="operonx"):
+        asyncio.run(ExecOp(g, params={"x": None}).run(inputs={"x": 1}))
+    slow = [r.getMessage() for r in caplog.records if "Slow op" in r.getMessage()]
+    assert len(slow) == 1 and "g.b" in slow[0], slow
