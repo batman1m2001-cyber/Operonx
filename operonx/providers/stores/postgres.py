@@ -84,6 +84,26 @@ class PostgresStore:
                 with conn.transaction():
                     conn.execute(schema)  # no parameters: several statements may go at once
 
+    def empty(self, db: Any, tables: Sequence[str]) -> None:
+        """Delete every row of each of *tables* the database has, on the write handle *db*
+        (in its transaction: a ``replace=True`` write's first step)."""
+        from psycopg import sql
+
+        for table in tables:
+            if db.execute("select to_regclass(%s)", (table,)).fetchone()[0] is not None:
+                db.execute(sql.SQL("delete from {}").format(sql.Identifier(*table.split("."))))
+
+    async def aempty(self, db: Any, tables: Sequence[str]) -> None:
+        """:meth:`empty` on the async handle."""
+        from psycopg import sql
+
+        for table in tables:
+            found = await (await db.execute("select to_regclass(%s)", (table,))).fetchone()
+            if found[0] is not None:
+                await db.execute(
+                    sql.SQL("delete from {}").format(sql.Identifier(*table.split(".")))
+                )
+
     @contextmanager
     def handle(self, write: bool) -> Iterator[Any]:
         """The handle a plain operation is given: ``with store.handle(write=True) as db: ...``."""

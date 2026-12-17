@@ -29,6 +29,8 @@ an ``async def`` one on the loop, with the backend's async handle.
 
 Policies: a read may take ``retry=`` and ``cache=``. A write is never retried (not even by
 the run's default retry) unless it is declared ``idempotent=True``, and is never memoised.
+A write declared ``replace=True`` empties its stores' tables first, on its own handle, so the
+new content replaces the old in one transaction.
 """
 
 from __future__ import annotations
@@ -91,7 +93,7 @@ class StoreOp(FuncOp):
     type: OpType = "code"
     kind_default = "store"
 
-    __slots__ = ["stores", "resource", "idempotent", "_named"]  # `verb`: FuncOp's
+    __slots__ = ["stores", "resource", "idempotent", "replace", "_named"]  # `verb`: FuncOp's
 
     def __init__(
         self,
@@ -99,6 +101,7 @@ class StoreOp(FuncOp):
         stores: Tuple[Any, ...],
         verb: str,
         idempotent: bool = False,
+        replace: bool = False,
         **kwargs: Any,
     ):
         if verb not in VERBS:
@@ -119,9 +122,12 @@ class StoreOp(FuncOp):
                         f"call twice is one change"
                     )
                 kwargs["retry"] = False
+        if replace and verb != "write":
+            raise ValueError(f"store operation {name}(): replace= is for a write")
         self.stores = tuple(stores)
         self.verb = verb
         self.resource = store.resource
+        self.replace = bool(replace)
         self.idempotent = bool(idempotent)
         if not inspect.iscoroutinefunction(code_fn):
             kwargs.setdefault("bound", "cpu")  # a worker thread: a plain def never holds the loop
@@ -163,9 +169,12 @@ class StoreOp(FuncOp):
         operation the function calls on the same resource runs on that handle. Nothing is
         looked up before the node runs: a project whose runs never open the store needs no
         location for it (``${PG_DSN}``)."""
-        from operonx.stores import _ahandle, _handle
+        from operonx.stores import _aempty, _ahandle, _empty, _handle
 
         write, name, resource = self.verb == "write", fn.__name__, self.resource
+        emptied = (
+            tuple(dict.fromkeys(t for s in self.stores for t in s.tables)) if self.replace else ()
+        )
 
         if inspect.iscoroutinefunction(fn):
             if self._named:
@@ -173,6 +182,8 @@ class StoreOp(FuncOp):
                 @wraps(fn)
                 async def named_async(**inputs: Any) -> Dict[str, Any]:
                     async with _ahandle(resource, write, name) as db:
+                        if emptied:
+                            await _aempty(resource, db, emptied, name)
                         return await fn(db, **inputs) or {}
 
                 return named_async
@@ -180,6 +191,8 @@ class StoreOp(FuncOp):
             @wraps(fn)
             async def run_async(**inputs: Any) -> Dict[str, Any]:
                 async with _ahandle(resource, write, name) as db:
+                    if emptied:
+                        await _aempty(resource, db, emptied, name)
                     return {SCALAR_OUTPUT: await fn(db, **inputs)}
 
             return run_async
@@ -189,6 +202,8 @@ class StoreOp(FuncOp):
             @wraps(fn)
             def named(**inputs: Any) -> Dict[str, Any]:
                 with _handle(resource, write, name) as db:
+                    if emptied:
+                        _empty(resource, db, emptied, name)
                     return fn(db, **inputs) or {}
 
             return named
@@ -196,6 +211,8 @@ class StoreOp(FuncOp):
         @wraps(fn)
         def run(**inputs: Any) -> Dict[str, Any]:
             with _handle(resource, write, name) as db:
+                if emptied:
+                    _empty(resource, db, emptied, name)
                 return {SCALAR_OUTPUT: fn(db, **inputs)}
 
         return run
@@ -210,6 +227,7 @@ class StoreOp(FuncOp):
             "verb": self.verb,
             "tables": list(dict.fromkeys(t for s in self.stores for t in s.tables)),
             "idempotent": self.idempotent,
+            **({"replace": True} if self.replace else {}),
             **operation_signature(self.code_fn),
         }
 

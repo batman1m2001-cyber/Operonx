@@ -18,7 +18,9 @@ operations, a read or a write::
     def change(db, added: list[dict] = ()) -> list[int]: ...
 
 Its first parameter is the backend's handle, given by the library; it is called
-with keywords only. Called in a ``@graph``, ``change(added=...)`` is a node of
+with keywords only. ``@LEDGER.writes(replace=True)`` replaces the store's content as a
+whole: the store's ``tables=`` are emptied in the write's own transaction before the
+function writes the new rows, so a raise anywhere leaves the old content, whole. Called in a ``@graph``, ``change(added=...)`` is a node of
 kind ``store`` (:class:`operonx.providers.ops.store.StoreOp`). Called anywhere
 else, it runs at once on a handle of its own (a write in one database
 transaction), and an operation it calls on the same resource, of this store or
@@ -159,15 +161,23 @@ _OPERATION = "__operonx_operation__"
 
 class _Operation:
     """An operation as its marks made it: its function, its stores (the top mark's first),
-    its verb and whether it is idempotent."""
+    its verb, whether it is idempotent and whether it replaces its stores' content."""
 
-    __slots__ = ("fn", "stores", "verb", "idempotent")
+    __slots__ = ("fn", "stores", "verb", "idempotent", "replace")
 
-    def __init__(self, fn: Callable[..., Any], store: Store, verb: str, idempotent: bool) -> None:
+    def __init__(
+        self, fn: Callable[..., Any], store: Store, verb: str, idempotent: bool, replace: bool
+    ) -> None:
         self.fn = fn
         self.stores: Tuple[Store, ...] = (store,)
         self.verb = verb
         self.idempotent = bool(idempotent)
+        self.replace = bool(replace)
+
+    @property
+    def tables(self) -> Tuple[str, ...]:
+        """The tables a replace empties: its stores' together."""
+        return tuple(dict.fromkeys(t for s in self.stores for t in s.tables))
 
 
 class Store(_Declared):
@@ -234,14 +244,31 @@ class Store(_Declared):
         self._needs_resource("reads")
         return self._operation(fn, "reads", idempotent=False)
 
-    def writes(self, fn: Optional[F] = None, *, idempotent: bool = False) -> Any:
-        """The function is an operation that writes this store: ``@LEDGER.writes`` or
-        ``@LEDGER.writes(idempotent=True)``, when the same call twice is one change (only
-        then is it retried)."""
+    def writes(
+        self, fn: Optional[F] = None, *, idempotent: bool = False, replace: bool = False
+    ) -> Any:
+        """The function is an operation that writes this store: ``@LEDGER.writes``, or
+        ``@LEDGER.writes(idempotent=True)`` when the same call twice is one change (only
+        then is it retried).
+
+        ``@LEDGER.writes(replace=True)``: the function writes the store's whole new content.
+        Every table in ``tables=`` is emptied first, in the write's own transaction, so a
+        raise leaves the old content, whole (all or nothing). It is idempotent.
+
+        Args:
+            idempotent: the same call twice is one change, so it may be retried.
+            replace: empty the store's ``tables=`` first, in the same transaction.
+        """
         self._needs_resource("writes")
+        if replace and not self.tables:
+            raise TypeError(
+                f"@{self.name}.writes(replace=True) empties the store's tables first, and "
+                f"Store({self.name!r}, ...) names none: give tables=[...]"
+            )
+        idempotent = idempotent or replace
         if fn is None:
-            return lambda f: self._operation(f, "writes", idempotent=idempotent)
-        return self._operation(fn, "writes", idempotent=idempotent)
+            return lambda f: self._operation(f, "writes", idempotent=idempotent, replace=replace)
+        return self._operation(fn, "writes", idempotent=idempotent, replace=replace)
 
     def _needs_resource(self, how: str) -> None:
         """An operation runs on the store's backend: a store with no ``resource=`` has none."""
@@ -258,6 +285,7 @@ class Store(_Declared):
         how: str,
         *,
         idempotent: bool,
+        replace: bool = False,
         node: Optional[Callable[..., Any]] = None,
     ) -> Callable[..., Any]:
         """The operation ``fn`` is: a node in a graph, a call on a handle of its own elsewhere.
@@ -269,7 +297,7 @@ class Store(_Declared):
         verb = "read" if how == "reads" else "write"
         made = getattr(fn, _OPERATION, None)
         if isinstance(made, _Operation):
-            return self._also(fn, made, how, verb, idempotent)
+            return self._also(fn, made, how, verb, idempotent, replace)
         if not isinstance(fn, types.FunctionType):
             raise TypeError(f"@{self.name}.{how} takes a function, got {fn!r}")
         params = list(inspect.signature(fn).parameters.values())
@@ -286,7 +314,7 @@ class Store(_Declared):
         own = frozenset(
             p.name for p in params[1:] if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
         )
-        store, made = self, _Operation(fn, self, verb, idempotent)
+        store, made = self, _Operation(fn, self, verb, idempotent, replace)
 
         maker = node
 
@@ -294,6 +322,8 @@ class Store(_Declared):
             from operonx.providers.ops.store import StoreOp
 
             mappings, settings = split_shorthand_kwargs(kwargs, None, own=own)
+            if made.replace:
+                settings["replace"] = True
             return (maker or StoreOp)(
                 code_fn=fn,
                 stores=made.stores,
@@ -315,7 +345,7 @@ class Store(_Declared):
 
             if GraphOp.get_current_graph() is not None:
                 return node(kwargs)
-            return store._run(fn, verb == "write", kwargs)
+            return store._run(fn, verb == "write", kwargs, made.tables if made.replace else ())
 
         setattr(operation, _OPERATION, made)
         register_skip(operation)
@@ -329,6 +359,7 @@ class Store(_Declared):
         how: str,
         verb: str,
         idempotent: bool,
+        replace: bool = False,
     ) -> Callable[..., Any]:
         """A second mark on an operation (``@LEDGER.reads @INBOX.reads def household(db)``):
         one operation of several stores, on one handle. Its stores share one resource and its
@@ -355,22 +386,38 @@ class Store(_Declared):
                 f"{at} is marked {theirs} and @{self.name}.{how} with different idempotent=: "
                 f"the operation is one change or not, give the same on each mark"
             )
+        if bool(replace) != made.replace:
+            raise TypeError(
+                f"{at} is marked {theirs} and @{self.name}.{how} with different replace=: "
+                f"a replace empties every store it marks, give replace=True on each mark"
+            )
         made.stores = (self,) + made.stores  # the marks read top-down
         self._mark(fn, how)
         setattr(operation, _MARK, getattr(fn, _MARK))
         return operation
 
-    def _run(self, fn: Callable[..., Any], write: bool, kwargs: Dict[str, Any]) -> Any:
+    def _run(
+        self,
+        fn: Callable[..., Any],
+        write: bool,
+        kwargs: Dict[str, Any],
+        emptied: Sequence[str] = (),
+    ) -> Any:
         """Run an operation outside a graph: on the handle open in this context for its
-        resource, else on one of its own (a write in one database transaction)."""
+        resource, else on one of its own (a write in one database transaction). *emptied*:
+        the tables a replace empties first, on that handle."""
         if inspect.iscoroutinefunction(fn):
 
             async def run() -> Any:
                 async with _ahandle(self.resource, write, fn.__name__) as db:
+                    if emptied:
+                        await _aempty(self.resource, db, emptied, fn.__name__)
                     return await fn(db, **kwargs)
 
             return run()
         with _handle(self.resource, write, fn.__name__) as db:
+            if emptied:
+                _empty(self.resource, db, emptied, fn.__name__)
             return fn(db, **kwargs)
 
 
@@ -514,6 +561,27 @@ async def _ahandle(resource: str, write: bool, name: str) -> AsyncIterator[Any]:
             yield db
         finally:
             _OPEN.reset(token)
+
+
+def _emptier(backend: Any, resource: str, name: str, attr: str) -> Callable[..., Any]:
+    found = getattr(backend, attr, None)
+    if found is None:
+        raise TypeError(
+            f"store operation {name}() replaces its store's content on {resource}, whose "
+            f"backend ({type(backend).__name__}) has no transaction to do it in: replace=True "
+            f"is for sqlite and postgres"
+        )
+    return found
+
+
+def _empty(resource: str, db: Any, tables: Sequence[str], name: str) -> None:
+    """Empty *tables* on the write handle *db*: a replace's first step, in its transaction."""
+    _emptier(_backend(resource), resource, name, "empty")(db, tables)
+
+
+async def _aempty(resource: str, db: Any, tables: Sequence[str], name: str) -> None:
+    """:func:`_empty` on an async handle."""
+    await _emptier(await _abackend(resource), resource, name, "aempty")(db, tables)
 
 
 class Outside(_Declared):

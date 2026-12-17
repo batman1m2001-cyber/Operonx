@@ -14,6 +14,11 @@ from operonx.providers.stores.config import StoreConfig
 __all__ = ["SqliteStore"]
 
 
+def _quoted(table: str) -> str:
+    """A declared table name (``t`` or ``schema.t``) as a quoted SQL identifier."""
+    return ".".join('"' + part.replace('"', '""') + '"' for part in table.split("."))
+
+
 class SqliteStore:
     """A store kept in one SQLite file.
 
@@ -30,6 +35,8 @@ class SqliteStore:
     - The async handle is the same connection, opened and committed in a worker thread.
     - :meth:`prepare` runs the stores' ``schema=`` on a write connection, each in one
       transaction.
+    - :meth:`empty` deletes every row of the tables a ``replace=True`` write names, on its
+      handle, in its transaction: another connection reads the old rows until it commits.
     - :attr:`where` is the file's path, for a message.
     """
 
@@ -94,6 +101,19 @@ class SqliteStore:
                     raise
         finally:
             con.close()
+
+    def empty(self, db: sqlite3.Connection, tables: Sequence[str]) -> None:
+        """Delete every row of each of *tables* that the file has, on the write handle *db*."""
+        for table in tables:
+            name = table.rpartition(".")[2]
+            if db.execute(
+                "select 1 from sqlite_master where type = 'table' and name = ?", (name,)
+            ).fetchone():
+                db.execute(f"delete from {_quoted(table)}")
+
+    async def aempty(self, db: sqlite3.Connection, tables: Sequence[str]) -> None:
+        """:meth:`empty` on the async handle (the same connection)."""
+        self.empty(db, tables)
 
     @contextmanager
     def handle(self, write: bool) -> Iterator[sqlite3.Connection]:
