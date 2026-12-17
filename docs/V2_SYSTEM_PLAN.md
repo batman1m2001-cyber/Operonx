@@ -2399,3 +2399,206 @@ resources at a closed local port and blank the key.
   M1, M3, B1; B2 waits for its profile.
 - The projects read the library by a local path and the library still says `1.57.0`: both end
   at the release.
+
+## 17. The memory composite as a store
+
+**Why.** M1 (14.3) found that the `memory` composite does not fit the one project that keeps a
+memory, and that it opens its own sqlite connection beside a `Store` on the same file, the lock
+risk of 11.1. This section makes the composite a store the library writes: its rows behind the
+machinery of 11.2 (the same per-resource handle, the same transaction, marks that stack), its
+options declared. Then mr-finance moves onto it.
+
+### 17.1 What exists (checked in the code, `v2-step9-fixes`)
+
+| where | what | the fault |
+|---|---|---|
+| `operonx_agents/memory/op.py:55-112` | `MemoryConfig`: the `memory:<name>` resource, `on: store:<name>`; `create_memory` builds `SQLiteMemoryStore(store.path)` from the store's config; `register()` is the `operonx.resources` entry point (`pyproject.toml:62`) | a second place says where; sqlite only, by `path` |
+| `memory/store.py:247-386` | `SQLiteMemoryStore`: its own connection, through `_storage.SQLite` (one shared connection per file, `_storage.py:44-80`) | outside the store's per-resource handle: a `Store` writing the same file holds `BEGIN IMMEDIATE` on another connection, and the two lock each other (11.1). Cannot join a transaction or stack |
+| `memory/store.py:46`, `tools.py:26,65` | `KINDS = (preference, goal, fact, constraint)`; only the tool `remember` refuses another kind, and its description names the four even when `kinds=` says others | kinds are not the memory's |
+| `memory/store.py:280-297` | `add`: the same kind and folded text of one owner, still active, is that item refreshed (`updated`, `confidence` max); the expiry is kept; id `uuid4().hex` | the expiry rule and the id form are fixed |
+| `memory/op.py:133-174, 221-249` | `MemoryOp`, verbs `recall` / `keep` / `forget`; `owner` required on each; `keep` gives `done` | no recall over all owners, no item back, no change of owner (`update` is scoped to the owner, `store.py:337`) |
+| `memory/store.py:86-128, 140-153, 156-227` | the `MemoryStore` protocol (`add`, `get`, `items`, `update`, `delete`, `clear`, `purge`), `search`, `InMemoryMemoryStore` | a second storage model beside `Store` |
+| `operonx/core/kinds.py:252-261` | kind `memory`, `resource_category="memory"`, `built_on=("store",)` | |
+| `operonx/lint/blocks.py:1066-1110` | B7: a `store` named like a memory is told to become `memory:<name>, on: store:<name>` | points at the form that goes |
+| `operonx/ir/extract.py:641` | a node's `operation` is written for kinds `store` and `session` | |
+| mr-finance `src/assistant/memory.py:37-95` | `MEMORY` on `store:main`, the library's table in the project's SQL: `items` (all owners), `add` (12-hex id, refresh sets the new expiry, confidence 1 told / 0.5 inferred), `change` (owner, kind, text), `delete`; read in nine stacked reads, written in `keep_answer` with `EXCHANGES` | the composite's data written by hand |
+
+No agent project uses `memory_tools`, `MemoryOp` or the `memory:` resource (grep over the
+projects in `Work/`): the library's own tests and cards are the only users.
+
+### 17.2 The model
+
+**A memory is a `Store` whose operations the library writes.** The resource says where (a
+`store:` resource, sqlite or postgres), the declaration says what (its kinds, its id form, its
+refresh rule), the library opens and writes the SQL.
+
+```python
+# src/assistant/memory.py
+from operonx_agents.memory import Memory
+
+MEMORY = Memory("memory", "What Ong remembers about the people; never the money.",
+                resource="store:main",
+                kinds=("alias", "habit", "preference", "plan", "constraint", "voice", "context"),
+                id_length=12,            # the ids already in the prompt keep their form
+                refresh_expires=True)    # the same thing told again takes the new expiry
+```
+
+| option | default (today's) | means |
+|---|---|---|
+| `resource=` | required | the `store:` resource it stands on |
+| `kinds=` | `KINDS` (`preference`, `goal`, `fact`, `constraint`) | the kinds an item may have; `keep` refuses another |
+| `id_length=` | 32 | an item's id is the first `id_length` hex digits of a uuid4 (8 to 32) |
+| `refresh_expires=` | `False` | an item kept again (same owner, kind, folded text, active) is refreshed: `updated` and `confidence` (the larger) always; its `expires` too when true, else kept |
+| `codec=` | none | as today: the text sealed at rest, with the item's id in `place` |
+
+`Memory` is a subclass of `Store` that the library owns (the project subclasses nothing):
+`kind="store"` in `_DECLARED`, `tables=("operonx_agents_memory",)`, and `schema=` its DDL, the
+table and index of today (`store.py:230-243`), written so that both backends take it
+(`double precision` in place of `real`: sqlite reads it with the same affinity; a postgres
+`real` would cut a timestamp to 24 bits). An existing table is not touched (`create table if not
+exists`): **the table's shape does not change and no row is rewritten.**
+
+Names: `Memory`, `id_length`, `refresh_expires` are free (grep over `operonx`, `packages`);
+`kinds=` is `memory_tools`' existing name. Nothing else is new.
+
+### 17.3 Operations
+
+Three operations, the kind's verbs, written by the library on each `Memory`. Each is a plain
+`def` on the sync handle, so it runs inside a plain stacked operation on the same handle (the
+handle refuses a sync operation inside an async one, 11.3). As every store operation: called
+with keywords; in a `@graph` a node; elsewhere it runs on the handle open for the resource, else
+on one of its own (a write in one transaction).
+
+| operation | verb (store verb) | in | out |
+|---|---|---|---|
+| `MEMORY.recall` | `recall` (read) | `owner=None`, `query=None`, `key=None`, `limit=10` | `items` |
+| `MEMORY.keep` | `keep` (write, not idempotent) | `item`, `owner=None`, `key=None` | `item` |
+| `MEMORY.forget` | `forget` (write, idempotent) | `key`, `owner=None` | `done` |
+
+- **`owner` is a scope.** Given, the operation sees only that owner's items (as today). `None`
+  is every owner: `recall()` lists the whole memory, `keep(key=...)` and `forget(key=...)` find
+  the item by its id alone. The agent tools always pass the run's owner (17.5).
+- **recall**: the active items (no `expires`, or one in the future), newest first; with `key`
+  that one item; with `query` those sharing folded words with it, the most shared first (as
+  `search` today). `limit=None` gives all. An item is `MemoryItem.to_dict()`: `id`, `owner`,
+  `kind`, `text`, `source`, `confidence`, `created`, `updated`, `expires`.
+- **keep**, no `key`: a new item, `{kind, text}` and optionally `owner`, `source`, `confidence`
+  (1.0), `expires`. Its owner is `item["owner"]`, else `owner`; none is refused. The same kind and
+  folded text already kept for that owner and active is that item, refreshed (17.2). **It gives
+  the item back, with its id.** With `key`: the item of that id (in `owner`'s scope) changed: any
+  of `text`, `kind`, `owner` (**the owner can change**), `source`, `confidence`, `expires` given
+  in `item`; `updated` is now. It gives the item, or `None` when no item has that id.
+- **forget**: deletes the item of that id (in `owner`'s scope); `done` says it was there.
+- A kind outside `kinds=`, an empty kind or text: `ValueError` (failure type `invalid`).
+- **Backends.** The SQL is the library's, sent with `?` on a `sqlite3.Connection` and `%s` on a
+  psycopg connection; rows are read by position (sqlite's `Row` and psycopg's tuple both). Any
+  other handle (a redis store) is refused at the first operation: "a memory stands on a sqlite or
+  postgres store". The duplicate check and the insert are one transaction (the write's handle).
+
+**Node.** In a graph, `MEMORY.recall(owner=who)` is a `MemoryOp`: a `StoreOp` whose kind is
+`memory` and whose verb is `recall` / `keep` / `forget`; resource the store's, `stores` the
+memory. Its policies are a store operation's (11.2): `keep` is never retried; `recall` may take
+`retry=` and `cache=`. It runs in a worker thread. The ports come from the operation; the class
+keeps `static_ports(verb)` for `operonx blocks --json`.
+
+**Stacking.** A project operation that reads the memory's rows with other stores marks it as it
+marks any store: `@MEMORY.reads @LEDGER.reads def household(db, use)`. Inside it,
+`MEMORY.recall(...)` runs on that handle; in a write, `MEMORY.keep(...)` is in that transaction.
+
+**Store hook.** The one change in `operonx/stores.py`: `Store._operation` takes the node's maker
+(`node=`), `StoreOp` by default, so `Memory` gives `MemoryOp` for its own three operations. The
+handles, the schema run, `_also` and `touched_by` are not changed.
+
+### 17.4 What is removed (no deprecation)
+
+- `MemoryConfig`, `create_memory`, `register`, the `memory:` resource category and its
+  `operonx.resources` entry point: a memory names its `store:` resource itself.
+- `MemoryStore` (the protocol), `SQLiteMemoryStore`, `InMemoryMemoryStore`, `search`, and the
+  `get` / `items` / `update` / `delete` / `clear` / `purge` methods: the three operations replace
+  them. `clear` and `purge` had no caller; an expired item is not read and stays in the table.
+- `MemoryOp.of(resource="memory:...", verb=...)` and `MemoryOp(resource=...)`: the node is made
+  by the operation.
+- `keep`'s output `done` (it gives `item`).
+- `operonx_agents/_storage.SQLite` stays: the sessions and state stores use it.
+
+### 17.5 The agent tools
+
+`memory_tools(memory, *, owner, kinds=None, max_chars=200, check=None, expires=None,
+confirm=False, limit=15)`: the first argument is the `Memory` (was a `MemoryStore`); `kinds=None`
+means the memory's kinds, and a `kinds=` that names one the memory does not have is refused when
+the tools are made. The tools call the operations in a worker thread (`asyncio.to_thread`, the
+run's context copied), always with `owner=owner(ctx)`, so a model still cannot reach another
+owner's items.
+
+**What a model and a person see does not change**: the tools' names (`recall`, `remember`,
+`forget`), arguments, results (`{id, kind, text}`, `"forgotten"`), approvals, verification, and
+errors are as today; the description of `remember` is built from the kinds, and with the default
+four it is today's text word for word. **What an author changes:** the memory is declared
+(`Memory("assistant", resource="store:main")`) and passed in place of
+`SQLiteMemoryStore(path)` / `InMemoryMemoryStore()`; a test gives it a sqlite store on a
+temporary file. The ids of new items are 32 hex digits, as today.
+
+### 17.6 IR, lint, cards, contract
+
+- **IR.** A memory node has `kind` `MemoryOp`, `block_kind` `memory`, `verb` `recall` / `keep` /
+  `forget`, `resource` the store's, and its `operation` (`stores: ["memory"]`, the verb, the
+  table), as a store node: `extract.py:641` takes `memory` beside `store` and `session`. Its
+  threads come from the operation's marks (`touched_by`), so the memory is a reader or writer
+  target like any store. The stores list gives a memory `kind: "memory"` (from
+  `Store.block_kind`, `"store"` for any other, `declared()`), so the picture draws it as a memory
+  on its resource.
+- **Kinds.** `memory`: `resource_category="store"`, `built_on=("store",)`. A composite whose
+  resource is the one it is built on takes no `on:`: lint B8 skips it (else every `store:`
+  resource would be asked for `on:`).
+- **Lint.** `Memory(` is read as a store declaration (B3: its resource is declared; its marked
+  operations counted). B7 tells a `store` named like a memory to be declared
+  `Memory(name, resource="store:<name>")` (`operonx_agents.memory`), and never flags a `Memory`.
+- **Cards and contract.** `operonx/know/cards/memory.md` (config: only `store:main`; example:
+  `Memory` and its nodes), the agent card's memory line, `V2_BLOCK_CONTRACTS.md` `memory` (resource,
+  in, out, declared, from 1.57) and §1.5's composite rule (a composite declared in code on its
+  base resource names that resource), the package README/CHANGELOG.
+
+### 17.7 Tests (library)
+
+`packages/operonx-agents/tests/test_memory.py` (the operations and the tools, on a real sqlite
+file) and `test_memory_op.py` (the node), beside them `tests/internal/providers/test_store_op.py`
+for the hook:
+
+| proof | |
+|---|---|
+| keep gives the item with its id; the same text twice is one item, refreshed; the expiry kept by default, renewed with `refresh_expires=True` | |
+| `id_length=12` gives 12-hex ids; ids already in the table (any length) are read | |
+| a kind outside `kinds=` is refused; the default four pass | |
+| recall over every owner and over one; `key`; `query` ranking; `limit=None`; an expired item is not given | |
+| keep with `key` changes the owner; forget in another owner's scope does nothing | |
+| a `Memory` and a `Store` on one file: a write of both in one operation is one transaction (a raise keeps neither), and a stacked read sees both | |
+| a read on a new file is empty (the schema ran) | |
+| the SQL on a postgres-like handle uses `%s`; a handle that is neither is refused | |
+| a table made by the old DDL (`real` columns, rows with 12-hex ids) is read and written as it is | |
+| in a graph: kind `memory`, verb, ports, IR `operation`; keep not retried | |
+| the tools: names, arguments, descriptions as today with the default kinds; owner scoping; `kinds=` outside the memory refused | |
+| the agent block test (`test_agent_block.py`) on `Memory` | |
+| lint: B7 on a memory-named `Store`, not on `Memory`; B8 not on a `store:` resource | |
+
+### 17.8 mr-finance after
+
+- `src/assistant/memory.py`: `MEMORY = Memory(...)` as in 17.2; the SQL of `items`, `add`,
+  `change`, `delete` goes. Left: `_item` (the library's item as the page and the prompt read it:
+  `about`, `said`, `refers_to`), plain helpers over the operations (no SQL, no mark), `profile`,
+  and `TURN_STORE` (its own table, its own SQL; not a memory).
+- The nine stacked operations keep `@memory.MEMORY.reads` and call `MEMORY.recall(limit=None)`
+  inside, on the same handle; `keep_answer` keeps `@EXCHANGES.writes @MEMORY.writes` and calls
+  `MEMORY.forget` / `MEMORY.keep` inside: one transaction with the exchange, as today.
+- The three routes become `memory` blocks:
+
+| route | nodes |
+|---|---|
+| `show_memory_flow` | `MEMORY.recall(limit=None)` (memory · recall) → `shown` (the items as the page reads them, the seven types from the ontology, `left_out`) |
+| `forget_flow` | `MEMORY.forget(key=id)` (memory · forget) → `forgotten` (400 "Ong không nhớ điều này" when nothing was there) |
+| `save_memory_flow` | `judged` (store read: the ontology's `remember` rules, 400 when they refuse; the item to keep and its expiry from `now`) → `MEMORY.keep(...)` (memory · keep) → `saved` (400 when the id names no item) |
+
+- Unchanged outside: the routes, their bodies and answers, the 12-hex ids, the table and every
+  row, the ontology's SQL on the table (`src/_ontology/memory/types.yaml:26`), the prompt.
+- Proof: `tests/test_memory.py`, `test_marks.py`, `test_exchanges.py`, then the whole suite (252
+  passed, the one old failure); a test that the declared kinds are the ontology's `MemoryType`
+  ids; the real data file untouched.
