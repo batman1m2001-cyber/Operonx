@@ -351,6 +351,53 @@ def test_b2_a_transform_or_a_check_doing_io_is_flagged_even_through_a_helper(tmp
     )
 
 
+B2_SAME_NAMES = """
+from pathlib import Path
+
+import {module}_util as legs
+from operonx.core import END, START, graph, transform
+
+
+class Book:
+    def positions(self):  # a method of the same name, which reads a file
+        return Path("book.txt").read_text()
+
+
+def load(path):  # a function of the same name as the helper module's, in another module
+    return Path(path).read_text()
+
+
+@transform
+def ranked(xs: list = None) -> dict:
+    return {"ranked": legs.positions(xs or [])}
+
+
+@transform
+def parsed(text: str = "", load=None) -> dict:
+    return {"value": load(text) if load else text}
+
+
+@graph
+def flow(xs: list = None, text: str = ""):
+    r = ranked(xs=xs)
+    p = parsed(text=text)
+    START >> r >> p >> END
+"""
+
+B2_SAME_NAMES_UTIL = """
+def positions(xs):
+    return sorted(xs)
+"""
+
+
+def test_b2_follows_a_call_to_the_function_it_names_not_one_of_the_same_name(tmp_path, built):
+    """`legs.positions(...)` is the pure function of the module `legs` names, not a method
+    `positions` that reads a file; `load` here is a parameter, not the module's `load`. A
+    call that resolves to no function of the project is not followed, so not a finding."""
+    found = _found_built(built, tmp_path, B2_SAME_NAMES, "B2", util=B2_SAME_NAMES_UTIL)
+    assert found == [], [f.message for f in found]
+
+
 # ── B3 ──────────────────────────────────────────────────────────────────────
 
 B3_RESOURCES = """

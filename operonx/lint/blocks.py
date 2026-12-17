@@ -96,6 +96,13 @@ class _Index:
     consts: Dict[Path, Dict[str, str]] = field(default_factory=dict)
     #: The project's own top-level modules (``agents`` for ``src/agents/ops.py``).
     modules: Set[str] = field(default_factory=set)
+    #: ``module.function`` → (file, def) of each module-level plain function, the module
+    #: dotted from the project's root (``src/`` left out) and from its source folder.
+    funcs: Dict[str, Tuple[Path, ast.AST]] = field(default_factory=dict)
+    #: file → its module's dotted name, and whether it is a package's ``__init__``.
+    module_of: Dict[Path, Tuple[str, bool]] = field(default_factory=dict)
+    #: file → each name it imports → what the name is (``legs`` → ``pkg.legs``).
+    targets: Dict[Path, Dict[str, str]] = field(default_factory=dict)
 
 
 def _block_of(fn: ast.AST, path: Path) -> Optional[_Block]:
@@ -164,6 +171,16 @@ def _index(root: Path, files: Iterable[Path]) -> _Index:
         ix.files.append((path, rel, source, tree))
         parts = rel.parts[1:] if rel.parts[0] == "src" and len(rel.parts) > 1 else rel.parts
         ix.modules.add(parts[0].removesuffix(".py"))
+        dotted = [p.removesuffix(".py") for p in parts]
+        package = dotted[-1] == "__init__"
+        dotted = dotted[:-1] if package else dotted
+        names = [n for n in {".".join(dotted), ".".join(dotted[1:])} if n]
+        ix.module_of[path] = (".".join(dotted), package)
+        ix.targets[path] = _targets(tree, ".".join(dotted), package)
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _plain(node):
+                for name in names:
+                    ix.funcs.setdefault(f"{name}.{node.name}", (path, node))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 block = _block_of(node, path)
@@ -188,6 +205,67 @@ def _index(root: Path, files: Iterable[Path]) -> _Index:
 
 #: Decorators that leave a function a plain helper: what it reads, its caller reads.
 _CACHES = {"lru_cache", "cache"}
+
+
+def _plain(fn: ast.AST) -> bool:
+    """A plain helper: no decorator but a cache's."""
+    return all(_dec(d)[0] in _CACHES for d in getattr(fn, "decorator_list", []))
+
+
+def _targets(tree: ast.Module, module: str, package: bool) -> Dict[str, str]:
+    """Each name *tree* imports → the dotted thing it is (``import pkg.legs as legs``,
+    ``from pkg import legs``, ``from .legs import positions`` in ``pkg/ops.py``)."""
+    out: Dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.asname:
+                    out[a.asname] = a.name
+                else:
+                    out[a.name.split(".")[0]] = a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                here = module.split(".") if package else module.split(".")[:-1]
+                here = here[: len(here) - (node.level - 1)] if node.level > 1 else here
+                base = ".".join([*here, *([node.module] if node.module else [])])
+            for a in node.names:
+                if a.name != "*":
+                    out[a.asname or a.name] = f"{base}.{a.name}" if base else a.name
+    return out
+
+
+def _callee(ix: _Index, call: ast.Call, fn: ast.AST, path: Path) -> Optional[Tuple[Path, ast.AST]]:
+    """The project's plain function *call* (in *fn*, in *path*) runs, resolved as Python
+    would: a function *fn* defines, one of its own module, or one its module imports, by
+    name or through a module (``legs.positions``). A call it cannot resolve is ``None``."""
+    f = call.func
+    module = ix.module_of.get(path, ("", False))[0]
+    targets = ix.targets.get(path, {})
+    if isinstance(f, ast.Name):
+        bound = _takes(fn) | {
+            n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+        }
+        if f.id in bound:  # a parameter or a local: whatever it holds is not known here
+            return None
+        for d in ast.walk(fn):
+            if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef)) and d is not fn:
+                if d.name == f.id and _plain(d):
+                    return path, d
+        own = f"{module}.{f.id}"
+        dotted = own if own in ix.funcs else targets.get(f.id)
+    elif isinstance(f, ast.Attribute):
+        attrs: List[str] = []
+        head: ast.AST = f
+        while isinstance(head, ast.Attribute):
+            attrs.append(head.attr)
+            head = head.value
+        if not isinstance(head, ast.Name) or head.id not in targets:
+            return None
+        dotted = ".".join([targets[head.id], *reversed(attrs)])
+    else:
+        return None
+    return ix.funcs.get(dotted) if dotted else None
 
 
 def _module_consts(tree: ast.Module) -> Dict[str, str]:
@@ -391,9 +469,11 @@ def _io_in(
 
 
 def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str, str]],
-              seen: Set[str], block: bool = True) -> Optional[Tuple[Path, int, str, List[str]]]:  # fmt: skip
+              seen: Set[int], block: bool = True) -> Optional[Tuple[Path, int, str, List[str]]]:  # fmt: skip
     """The first I/O *fn* does, itself or through the project's plain functions it calls
-    (*block*: *fn* is the block, not a helper)."""
+    (*block*: *fn* is the block, not a helper). *seen* holds the ``id`` of each function
+    already followed. A call is followed only to the function it resolves to
+    (:func:`_callee`), never to another of the same name."""
     if path not in imports:
         tree = next(t for p, _r, _s, t in ix.files if p == path)
         imports[path] = _imports(tree)
@@ -402,21 +482,14 @@ def _first_io(ix: _Index, fn: ast.AST, path: Path, imports: Dict[Path, Dict[str,
     for n in ast.walk(fn):
         if not isinstance(n, ast.Call):
             continue
-        f, name = n.func, None
-        if isinstance(f, ast.Name):
-            name = f.id
-        elif (  # `prompts.load(...)`: a helper of one of the project's own modules
-            isinstance(f, ast.Attribute)
-            and isinstance(f.value, ast.Name)
-            and imports[path].get(f.value.id) in ix.modules
-        ):
-            name = f.attr
-        if name is not None and name in ix.plain and name not in seen:
-            seen.add(name)
-            hpath, helper = ix.plain[name]
-            got = _first_io(ix, helper, hpath, imports, seen, False)
-            if got:
-                return got[0], got[1], got[2], [name, *got[3]]
+        found = _callee(ix, n, fn, path)
+        if found is None or id(found[1]) in seen:
+            continue
+        hpath, helper = found
+        seen.add(id(helper))
+        got = _first_io(ix, helper, hpath, imports, seen, False)
+        if got:
+            return got[0], got[1], got[2], [helper.name, *got[3]]  # type: ignore[attr-defined]
     return None
 
 
@@ -1218,7 +1291,7 @@ def _ir_b2(built: _Built) -> Iterator[Finding]:
         seen.add(where)
         path, at = where
         fn = built.function(path, at)
-        got = _first_io(built.ix, fn, path, imports, {fn.name}) if fn is not None else None
+        got = _first_io(built.ix, fn, path, imports, {id(fn)}) if fn is not None else None
         if fn is None or got is None:
             continue
         _path, line, what, chain = got
