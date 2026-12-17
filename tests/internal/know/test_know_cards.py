@@ -30,6 +30,7 @@ RECIPES = [
     "open a websocket stream", "add a job over a list", "add a job that drains a queue",
     "run a job on a clock", "handle a failure", "share state in a run",
     "declare the project", "move a 1.57 project", "write a command-line program",
+    "run a case through model stages",
 ]  # fmt: skip
 FENCE = re.compile(r"^```(\w+)([^\n]*)\n(.*?)^```\s*$", re.S | re.M)
 
@@ -171,6 +172,19 @@ def test_the_registry_check_fails_on_a_verb_category_or_port_it_does_not_have(ba
         _check_page(page)
 
 
+def _field_outputs(fields) -> set:
+    """The outputs an llm block's ``fields=`` list adds: ``"a.b as c: str"`` gives ``c``,
+    ``"a.b: str"`` gives ``b`` (``operonx.providers.parsing.ExtractField``)."""
+    if not isinstance(fields, (ast.List, ast.Tuple)):
+        return set()
+    out = set()
+    for item in fields.elts:
+        if isinstance(item, ast.Constant) and isinstance(item.value, str):
+            path = item.value.split(":")[0].strip().rstrip("?")
+            out.add(path.split(" as ")[-1].strip().rstrip("?").split(".")[-1])
+    return out
+
+
 def _check_page(page):
     classes = _classes()
     for lang, body in _examples(page):
@@ -199,9 +213,10 @@ def _check_page(page):
             verb = next((kw.value.value for kw in node.value.keywords if kw.arg == "verb"), None)
             if verb is not None:
                 assert verb in kind.class_verbs(kc), (page.name, name, verb)
+            fields = next((kw.value for kw in node.value.keywords if kw.arg == "fields"), None)
             for target in node.targets:
                 if isinstance(target, ast.Name):
-                    made[target.id] = (kind, kc, verb)
+                    made[target.id] = (kind, kc, verb, _field_outputs(fields))
         for node in ast.walk(ast.parse(body)):
             if (
                 isinstance(node, ast.Subscript)
@@ -209,8 +224,10 @@ def _check_page(page):
                 and node.value.id in made
                 and isinstance(node.slice, ast.Constant)
             ):
-                outs = _out_ports(*made[node.value.id])
+                *block, extra = made[node.value.id]
+                outs = _out_ports(*block)
                 if outs is not None:
+                    outs = set(outs) | extra
                     assert node.slice.value in outs, (page.name, node.value.id, node.slice.value)
 
 

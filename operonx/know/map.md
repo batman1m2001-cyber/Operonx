@@ -46,6 +46,8 @@ a loop in code: `operonx know retry`.
 - A program run as `python tool.py <command>`: `operonx know cli`.
 - A service: `operonx know open an http endpoint`. A batch: `operonx know add a job over a list`.
 - The project's tables: `operonx know add a store and its operations`.
+- A case through gates and model stages, any of which may end it: `operonx know run a
+  case through model stages` (the whole shape on one page).
 
 ## Look things up
 

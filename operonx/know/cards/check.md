@@ -47,10 +47,10 @@ assert asyncio.run(run(inputs={"text": "hi"}))["result"] == {"label": "skipped"}
 ```
 
 ## Pitfalls
-- Returning `bool` only says no; `Verdict(False, why, result=...)` ends the graph.
-- The normal path may give `result` too; an ending check's wins. `decided` is reserved.
+- A `bool` only says no; `Verdict(False, why, result=...)` ends the graph.
+- An ending check's `result` wins over the normal path's. `decided` is reserved.
 - No I/O (B2). A raise fails as `invalid`.
-- `Verdict(True, result={"k": v})`: `k` is an output too.
+- `Verdict(True, result={"s": v})` goes on with `gate["s"]`; dict in the call.
 - After `END`, a no stops the chain.
 
 <!-- neighbours: transform, decide, guardrail, branch -->

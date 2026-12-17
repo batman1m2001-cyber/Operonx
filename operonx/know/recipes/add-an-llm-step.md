@@ -10,7 +10,8 @@ A model call inside a graph, with its failure rules. The card: `operonx know llm
    text=text)`. Each keyword that is not an option fills its `{place}` (`str.format`:
    `{{` is a brace). A template read from a file is a graph input: `prompt=template`.
 3. [easy] For fields, not text: `fields=["violation: str", "evidence?: list"]` (`?` may be
-   absent), `parser="json"` for a JSON answer; read `ask["violation"]`.
+   absent), `parser="json"` for a JSON answer; read `ask["violation"]`. A key inside an
+   object: `"result.violation as violation"`; missing, the answer did not parse.
 4. [easy] An answer that does not parse, asked once more as the same request:
    `max_retries=1, retry_hint=False`. Still unparsed, the block fails `invalid`.
 5. [easy] Another model when this one failed for good (not on `invalid`):

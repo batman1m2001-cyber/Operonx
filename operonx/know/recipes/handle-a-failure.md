@@ -14,7 +14,8 @@ depends on it.
 4. [hard] Go on after the failure: wire the handler to the block's next one too
    (`START >> ask >> nxt`, `h >> nxt`); `nxt` reads both with defaults
    (`content=ask["content"], err=h["err"]`, `def nxt(content=None, err=None)`) and runs
-   after whichever ran.
+   after whichever ran. Also when `ask` sits in a branch: `nxt` is the block after the
+   join. Not a declared cell: after a failed block nothing runs, so nothing reads it.
 5. [hard] Branch on `failed["type"]`: timeout, transport, refused, denied, limit,
    not_found, conflict, invalid, internal.
 6. [easy] In a test or a batch script, `ExecOp(g, errors="raise")` raises at the first

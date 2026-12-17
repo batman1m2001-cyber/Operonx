@@ -4,7 +4,9 @@ A rule that stops the graph with an answer when it says no. The card: `operonx k
 
 1. [easy] Write `@check def name(...) -> Verdict:` with a one-line docstring. It reads its
    inputs only: no I/O (lint B2).
-2. [easy] Return `Verdict(True)` to go on.
+2. [easy] Return `Verdict(True)` to go on; `Verdict(True, result={"state": s})` goes on
+   with a value, read `gate["state"]` (the dict written in the call). One check, not a
+   check and a transform working the same thing out twice.
 3. [easy] Return `Verdict(False, "bot", result={"exit": "bot"})` to end the graph: its
    outputs are `{"result": {"exit": "bot"}, "decided": True}` (one `result`, never wrap
    it in another). `Verdict(False, "why")` with no `result` only says no.
