@@ -130,7 +130,8 @@ class OnnxClassifier(BaseDecider):
         for name, value in zip(self.outputs, values):
             value = np.asarray(value)
             if self.config.activation == "sigmoid":
-                value = 1.0 / (1.0 + np.exp(-value))
+                # in float64, as a Python-float sigmoid is: a float32 one is off by ~1e-7
+                value = 1.0 / (1.0 + np.exp(-value.astype(np.float64)))
             out[name] = value
         return out
 

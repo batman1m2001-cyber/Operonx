@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import struct
 
 import pytest
@@ -203,6 +204,15 @@ def test_one_array_for_a_one_input_model_and_a_label_from_the_threshold(hub):
     assert high["label"] is True and low["label"] is False
     assert high["scores"] == {"logit": [pytest.approx(high["score"])]}
     assert high["meta"] is None
+
+
+def test_the_sigmoid_is_a_float64_one_equal_to_a_python_float_sigmoid(hub):
+    op = DecisionOp.of(resource="decide:gate", verb="classify")
+    op.warmup()
+    for x, logit in (([0.5, 0.25, 0.125], -0.125), ([1.5, 0.75, 0.0625], 1.3125)):
+        got = asyncio.run(op.backend.classify([x]))
+        assert got["score"] == 1 / (1 + math.exp(-float(np.float32(logit))))
+        assert got["scores"] == {"logit": [got["score"]]}
 
 
 @pytest.mark.parametrize(
