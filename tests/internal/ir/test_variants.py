@@ -129,3 +129,73 @@ def test_the_anchor_walk_never_enters_a_skipped_folder(tmp_path, monkeypatch):
     )
     assert X._python_files(tmp_path) == [tmp_path / "pkg" / "flow.py"]
     assert not any(".operonx" in d for d in entered)
+
+
+# -- a Python `if` on a build parameter (V2_SYSTEM_PLAN.md 15.4, W3) ----------
+
+BRANCH_MODULE = """
+from operonx.app import ServiceOp, http, operon
+from operonx.app.serve import egress, ingress
+from operonx.core import END, START, graph, op
+
+
+@op(bound="sync")
+def shout(item: str = "") -> dict:
+    return {"reply": item.upper()}
+
+
+@op(bound="sync")
+def refuse(item: str = "") -> dict:
+    return {"reply": "no key"}
+
+
+@graph
+def door(mode, has_key__DEFAULT):
+    src = ingress()
+    if not has_key:
+        one = refuse(item=src["item"])
+    else:
+        one = shout(item=src["item"])
+    out = egress(item=one["reply"])
+    START >> src >> one >> out >> END
+
+
+@operon
+def declared():
+    ServiceOp("greet", http("POST", "/greet"), graph=door,
+              variants={"keyed": dict(has_key=True, mode="a"), "bare": dict(has_key=False, mode="b")})
+"""
+
+
+def _branch_project(tmp_path, default):
+    tag = uuid.uuid4().hex[:6]
+    source = BRANCH_MODULE.replace("has_key__DEFAULT", f"has_key{default}")
+    (tmp_path / f"branch_{tag}.py").write_text(textwrap.dedent(source), encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "branch"\napp = "branch_{tag}:declared"\n', encoding="utf-8"
+    )
+    return Manifest.load(tmp_path)
+
+
+def test_a_door_with_variants_is_drawn_with_the_default_of_a_parameter_they_bind(tmp_path):
+    ir = extract_project(_branch_project(tmp_path, "=True"))
+    (g,) = ir["graphs"]
+    assert g["name"] == "door" and g["variants"] == ["keyed", "bare"]
+    text = str(g["nodes"])
+    assert "shout" in text and "refuse" not in text
+    (tmp_path / "x").mkdir()
+    other = extract_project(_branch_project(tmp_path / "x", "=False"))
+    assert "refuse" in str(other["graphs"][0]["nodes"])
+
+
+def test_a_bound_parameter_without_a_default_used_in_an_if_names_the_fix(tmp_path):
+    from operonx.ir.extract import ExtractError
+
+    with pytest.raises(ExtractError, match=r"graph 'door'.*has_key.*no default: give it a default"):
+        extract_project(_branch_project(tmp_path, ""))
+
+
+def test_a_parameter_without_a_default_that_the_switch_reads_is_still_a_condition(declared):
+    # `style` is bound by both variants and has no default; the unbound build keeps it an input
+    ir = extract_project(Manifest.load(declared))
+    assert [g["name"] for g in ir["graphs"]] == ["door"]

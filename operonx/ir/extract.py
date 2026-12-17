@@ -28,6 +28,7 @@ import inspect
 import inspect as _insp
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -1843,8 +1844,10 @@ def _specs_with_variants(manifest: Manifest) -> List[Tuple[GraphSpec, List[Tuple
     each copy with one route bound. Drawn that way a project of 14 flows
     shows 67, and the IR carries every copy. Here a door is ONE graph,
     named as its runs are (``pages_flow``), built unbound so its switch
-    shows every route as the condition it is; the variants stay listed,
-    and a bound one is drawn instead only if the unbound build fails."""
+    shows every route as the condition it is; the variants stay listed.
+    A parameter some variant binds is a build parameter: the unbound build
+    gives it the graph function's default when it has one (a Python ``if``
+    on it takes that branch); one without a default stays a runtime input."""
     if not manifest.app:
         return [(g, []) for g in manifest.graphs]
     from operonx.app import Application
@@ -1895,7 +1898,31 @@ def _specs_with_variants(manifest: Manifest) -> List[Tuple[GraphSpec, List[Tuple
         elif ref.name not in seen:
             seen.add(ref.name)
             out.append((bound, []))
-    return out
+    return [
+        (replace(spec, bind=_defaults_of(spec, variants)) if variants else spec, variants)
+        for spec, variants in out
+    ]
+
+
+def _without_default(spec: GraphSpec, variants: List[Tuple[str, GraphSpec]]) -> List[str]:
+    """The parameters some variant binds that the graph function gives no default."""
+    if not variants:
+        return []
+    return sorted({p for _, v in variants for p in v.bind} - set(spec.bind))
+
+
+def _defaults_of(spec: GraphSpec, variants: List[Tuple[str, GraphSpec]]) -> Dict[str, Any]:
+    """The graph function's default of each parameter a variant binds (those that have one)."""
+    try:
+        params = inspect.signature(spec.obj).parameters
+    except (TypeError, ValueError):
+        return {}
+    named = {p for _, v in variants for p in v.bind}
+    return {
+        p: params[p].default
+        for p in params
+        if p in named and params[p].default is not inspect.Parameter.empty
+    }
 
 
 def extract_project(manifest: Manifest) -> Dict[str, Any]:
@@ -1906,22 +1933,15 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
     for spec, variants in _specs_with_variants(manifest):
         try:
             g = extract_graph(spec, manifest.root, anchors)
-        except Exception:  # noqa: BLE001 — an unbound door that cannot build is drawn bound
-            if not variants:
+        except ExtractError as exc:
+            lacking = _without_default(spec, variants)
+            if not lacking:
                 raise
-            first = variants[0][1]
-            g = extract_graph(
-                GraphSpec(
-                    name=spec.name,
-                    entry=first.entry,
-                    bind=first.bind,
-                    inputs={},
-                    src=first.src,
-                    obj=first.obj,
-                ),
-                manifest.root,
-                anchors,
-            )
+            raise ExtractError(
+                f"graph '{spec.name}': it does not build with its variants' parameters left "
+                f"open ({exc}). {', '.join(lacking)} {'has' if len(lacking) == 1 else 'have'} "
+                "no default: give it a default, the value the picture shows"
+            ) from exc
         if variants:
             g["variants"] = [name for name, _ in variants]
         graphs.append(g)

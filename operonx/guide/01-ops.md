@@ -565,7 +565,11 @@ asyncio.run(main())
   itself; a service binds them with `variants={"main": {"redis": True}}`.
   A plain Python `if redis:` in the graph's body then picks its shape when
   it is built (lint C10 and B6 pass it; a runtime input there is a Ref and
-  refuses a truth value).
+  refuses a truth value). Write `if not redis:`, never `if redis is False:`
+  (C10 refuses `is` / `is not` on a parameter: never true of a runtime input).
+  The picture of a door with `variants` builds a parameter they bind with the
+  default of the graph's signature, so give it the value the picture shows;
+  without a default, an `if` on it fails the extract.
 - `run()` returns the outputs of the ops wired `>> END`, plus `"$state"`,
   plus `"$errors"` when an op raised. A key that got several values
   (streaming, loops) holds a list.
