@@ -36,6 +36,11 @@ class HttpConfig(YamlModel):
             the calls are then open to whoever sits on the path, headers and keys included.
         keepalive: How many connections stay open between calls (httpx keeps 20 when unset):
             more for an API many runs call at once, so a call does not open a new one.
+        follow_redirects: Follow a 3xx answer to its ``Location`` (the default; up to 20,
+            then the call fails with type ``invalid``). ``false`` gives the 3xx as the
+            answer, which a call not counting it ok then raises. With ``auth:`` a redirect
+            to another host is refused (same ``invalid`` failure): a signed or bearer
+            request is never re-sent to a host the resource does not name.
 
     ``rate_limit:`` is the hub's, as on any resource.
     """
@@ -48,6 +53,7 @@ class HttpConfig(YamlModel):
     auth: Optional[str] = None
     verify_ssl: bool = True
     keepalive: Optional[int] = None
+    follow_redirects: bool = True
 
     @field_validator("auth")
     @classmethod

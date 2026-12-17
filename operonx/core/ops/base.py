@@ -33,7 +33,7 @@ from operonx.core.ops._params import (
     parts_of,
     resolve_value,
 )
-from operonx.core.policy import _Deadline, _handed_off, backoff, fail_fast, failed_of, op_policy
+from operonx.core.policy import _Deadline, _FailFast, _handed_off, backoff, fail_fast, failed_of, op_policy
 from operonx.core.runtime import (
     TaskFailed,
     TaskFinished,
@@ -406,6 +406,7 @@ class BaseOp(ABC):
         "_input_cache",
         "_metrics_idx",
         "_error_idx",
+        "_raises_when_called",
         # Phase 2: observability filter (Checkpointer + Tracer both respect these)
         "_obs_exclude",  # dict {"trace":[...], "checkpoint":[...]} or {"*":[...]}; empty = no exclude
         "_obs_include",  # dict {"trace":[...], "checkpoint":[...]} or {"*":[...]}; None = no allowlist
@@ -502,6 +503,7 @@ class BaseOp(ABC):
         self._input_cache = None  # built on first get_inputs() call
         self._metrics_idx = None  # (schema, st_idx, et_idx, dur_idx)
         self._error_idx = None  # (schema, err_idx)
+        self._raises_when_called = False  # set by Outside.call: calling the op raises its failure
         self.cache = cache
         self._cache_scope = None  # (full_name, scope, store id), on the first cached call
         self._static_outputs = None  # unknown unless a subclass knows better
@@ -897,22 +899,30 @@ class BaseOp(ABC):
             self.build()
 
         state = MemoryState(StateSchema(op=self), inputs=kwargs)
+        if self._raises_when_called:
+            # `Outside.call(...)` called from plain code: the failure is raised, as the
+            # exception itself (not only recorded), so `failure_type(e)` and its status read
+            from operonx.core.policy import RunPolicy
+
+            state._run_policy = RunPolicy(errors="raise")
 
         async def _collect():
             result = {}
-            async for _, result in self.run(state):
-                pass
+            try:
+                async for _, result in self.run(state):
+                    pass
+            except _FailFast as carried:
+                raise (carried.failure.__cause__ or carried.failure) from None
             return result
 
         try:
             asyncio.get_running_loop()
-            import concurrent.futures
-
-            with concurrent.futures.ThreadPoolExecutor() as pool:
-                result = pool.submit(asyncio.run, _collect()).result()
         except RuntimeError:
-            result = asyncio.run(_collect())
-        return result
+            return asyncio.run(_collect())
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            return pool.submit(asyncio.run, _collect()).result()
 
     def warmup(self) -> None:
         """Called by Operon engine after graph.build() when a ResourceHub is available.

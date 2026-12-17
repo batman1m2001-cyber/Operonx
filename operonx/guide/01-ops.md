@@ -239,6 +239,11 @@ A host whose TLS certificate the image cannot check (a private CA) takes
 `verify_ssl: false`, on `http:` and on `speech:` as on `auth:`; unset, the
 certificate is checked.
 
+`http:` follows redirects (`follow_redirects: true`, the default; `false` gives
+the 3xx as the answer). A loop or more than 20 hops fails with type `invalid`.
+With `auth:` a redirect to another host is refused the same way, so a signed
+query or a token is never re-sent to a host the resource does not name.
+
 ```python norun
 BINANCE = Outside("binance", "The exchange's API.", resource="http:binance")
 

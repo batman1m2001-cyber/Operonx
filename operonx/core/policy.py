@@ -299,6 +299,9 @@ def _row(error: BaseException) -> Optional[str]:
         return "refused"
     if isinstance(error, (ParserError, ValidatorError)):
         return "invalid"
+    # httpx's own: a redirect loop, too many hops, or one the client refused
+    if httpx is not None and isinstance(error, httpx.TooManyRedirects):
+        return "invalid"
     # operonx-agents' model errors, read only when it is loaded: an answer that never
     # validated, and every model refusing (a model that failed is raised from its error)
     agents = sys.modules.get("operonx_agents.errors")

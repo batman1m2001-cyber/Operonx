@@ -290,7 +290,8 @@ async def test_verify_ssl_reaches_the_client_and_checks_by_default(monkeypatch, 
 
     monkeypatch.setattr("httpx.AsyncClient", Client)
     HttpClient(HttpConfig(base_url="https://tts.internal", **given))._client()
-    assert made == [{"base_url": "https://tts.internal", "timeout": 30.0, "verify": verify}]
+    assert made == [{"base_url": "https://tts.internal", "timeout": 30.0, "verify": verify,
+                     "follow_redirects": True}]
 
 
 async def test_an_empty_path_is_the_base_url_as_written(server, tmp_path):
@@ -332,3 +333,27 @@ async def test_keepalive_reaches_the_client(monkeypatch, given, limits):
     HttpClient(HttpConfig(base_url="https://tts.internal", **given))._client()
     got = made[0].get("limits")
     assert (None if got is None else (got.max_connections, got.max_keepalive_connections)) == limits
+
+
+# ─── Outside.call in plain code raises its failure ──────────────────────
+
+
+def test_an_outside_call_in_plain_code_raises_the_failure_it_returns_on_success(hub):
+    import httpx
+
+    from operonx.core.policy import failure_type
+
+    api = Outside("t5a_plain", "The local server.", resource="http:t5a")
+    assert api.call(path="/echo/3")()["body"]["path"] == "/echo/3"
+
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        api.call(path="/status/404")()
+    assert failure_type(caught.value) == "not_found"
+    assert caught.value.response.status_code == 404 and "status 404" in str(caught.value)
+    assert len([h for h in HITS if h[1] == "/status/404"]) == 1  # not retried
+
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        api.call(path="/status/503")()
+    assert failure_type(caught.value) == "transport"
+    assert caught.value.response.status_code == 503
+    assert len([h for h in HITS if h[1] == "/status/503"]) > 1  # the default retry ran first
