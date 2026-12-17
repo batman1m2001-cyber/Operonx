@@ -180,6 +180,9 @@ class Store(_Declared):
     made by a job with DDL rights) is not touched."""
 
     kind = "store"
+    #: The kind of the nodes its own operations make, and how the IR's store list names it:
+    #: ``memory`` for an ``operonx_agents.memory.Memory``.
+    block_kind = "store"
     __slots__ = ("resource", "tables", "schema")
 
     def __init__(
@@ -250,10 +253,16 @@ class Store(_Declared):
             )
 
     def _operation(
-        self, fn: Callable[..., Any], how: str, *, idempotent: bool
+        self,
+        fn: Callable[..., Any],
+        how: str,
+        *,
+        idempotent: bool,
+        node: Optional[Callable[..., Any]] = None,
     ) -> Callable[..., Any]:
         """The operation ``fn`` is: a node in a graph, a call on a handle of its own elsewhere.
-        A mark on an operation already made adds this store to its stores."""
+        A mark on an operation already made adds this store to its stores. ``node`` makes its
+        node (``StoreOp`` by default): a store the library writes gives its own (``MemoryOp``)."""
         from operonx.core.ops._shortcuts import split_shorthand_kwargs
         from operonx.core.ops.transform.func_op import _snapshot_source
 
@@ -279,11 +288,13 @@ class Store(_Declared):
         )
         store, made = self, _Operation(fn, self, verb, idempotent)
 
+        maker = node
+
         def node(kwargs: Dict[str, Any]) -> Any:
             from operonx.providers.ops.store import StoreOp
 
             mappings, settings = split_shorthand_kwargs(kwargs, None, own=own)
-            return StoreOp(
+            return (maker or StoreOp)(
                 code_fn=fn,
                 stores=made.stores,
                 verb=verb,
@@ -601,6 +612,8 @@ def declared(root: Optional[Path] = None) -> Dict[str, List[Dict[str, Any]]]:
             out["resource"] = d.resource
             if isinstance(d, Store):
                 out["tables"] = list(d.tables)
+                if d.block_kind != "store":
+                    out["kind"] = d.block_kind
         return out
 
     return {

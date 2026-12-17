@@ -30,11 +30,9 @@ from operonx_agents.errors import (
     Tripwire,
 )
 from operonx_agents.memory import (
-    InMemoryMemoryStore,
+    Memory,
     MemoryItem,
     MemoryOp,
-    MemoryStore,
-    SQLiteMemoryStore,
     memory_tools,
 )
 from operonx_agents.model import (
@@ -128,7 +126,6 @@ __all__ = [
     "Deny",
     "Event",
     "Hooks",
-    "InMemoryMemoryStore",
     "InMemorySession",
     "InMemoryStateStore",
     "Interrupted",
@@ -138,9 +135,9 @@ __all__ = [
     "MCPError",
     "MCPServer",
     "MCPToolset",
+    "Memory",
     "MemoryItem",
     "MemoryOp",
-    "MemoryStore",
     "Model",
     "ModelError",
     "ModelRefused",
@@ -163,7 +160,6 @@ __all__ = [
     "RunStarted",
     "RunState",
     "Runner",
-    "SQLiteMemoryStore",
     "SQLiteSession",
     "SQLiteStateStore",
     "Session",

@@ -1,51 +1,73 @@
 """Long-term memory: a few typed items per owner, each with its source, confidence and expiry.
 
-Not a vector store and not a transcript: an item is a short sentence worth
-carrying from one conversation to the next — a preference, a goal, a fact,
-a constraint — that the person it is about can list, correct and delete.
-A session (:mod:`operonx_agents.context.session`) is what was said; a memory
-item is what is kept of it.
+Not a vector store and not a transcript: an item is a short sentence worth carrying from one
+conversation to the next (a preference, a goal, a fact, a constraint) that the person it is about
+can list, correct and delete. A session (:mod:`operonx_agents.context.session`) is what was
+said; a memory item is what is kept of it.
 
-Every call names its ``owner``; a store never answers for another one. An
-item's ``source`` says where it came from (a conversation and a message,
-say) so a page can show it. ``expires`` is a time after which the item no
-longer counts and :meth:`MemoryStore.purge` deletes it.
+A memory is a store the library writes (operonx's ``docs/V2_SYSTEM_PLAN.md`` §17): the
+resource says where (a ``store:`` resource, sqlite or postgres), :class:`Memory` says what (its
+kinds, its id form, its refresh rule), the library opens and writes the SQL::
 
-Adding an item an owner already has (same kind, same text up to case,
-accents and spacing) returns that item, refreshed, instead of a copy.
+    MEMORY = Memory("assistant", "What the assistant remembers.", resource="store:main")
 
-A :class:`Codec` seals the text at rest: ``encode(text, place)`` before a
-write and ``decode`` after a read, with the item's id in ``place`` so a
-sealed text moved to another row does not open there.
+Its three operations are the kind ``memory``'s verbs: ``MEMORY.recall(...)``,
+``MEMORY.keep(...)``, ``MEMORY.forget(...)``. As any store operation they take keywords; in a
+``@graph`` each is a node (:class:`~operonx_agents.memory.op.MemoryOp`, kind ``memory``);
+elsewhere it runs on the handle open for the resource (inside another operation on it, in its
+transaction), else on one of its own. A project operation that reads the memory's rows with
+other stores marks it as any store: ``@MEMORY.reads @LEDGER.reads def household(db): ...``.
+
+``owner`` is a scope: given, an operation sees only that owner's items; ``None`` is every owner.
+Adding an item an owner already has (same kind, same text up to case, accents and spacing,
+still active) gives that item, refreshed, instead of a copy.
+
+A :class:`Codec` seals the text at rest: ``encode(text, place)`` before a write and ``decode``
+after a read, with the item's id in ``place`` so a sealed text moved to another row does not
+open there.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+import sqlite3
+import sys
 import time
 import unicodedata
 import uuid
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Protocol, Union, runtime_checkable
+from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence, runtime_checkable
 
-from operonx_agents._storage import SQLite
+from operonx import Store
 
-__all__ = [
-    "KINDS",
-    "Codec",
-    "InMemoryMemoryStore",
-    "MemoryItem",
-    "MemoryStore",
-    "SQLiteMemoryStore",
-    "fold",
-    "search",
-]
+__all__ = ["KINDS", "TABLE", "Codec", "Memory", "MemoryItem", "fold"]
 
+#: The kinds an item may have unless its memory declares others.
 KINDS = ("preference", "goal", "fact", "constraint")
 
-_KEEP: Any = object()
+#: The table a memory's items are kept in.
+TABLE = "operonx_agents_memory"
+
+#: The table, made if it is not there. ``double precision`` reads as sqlite's ``real``; a
+#: postgres ``real`` would cut a timestamp. A table made by an older DDL is not touched.
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS {TABLE} (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    source TEXT NOT NULL,
+    confidence DOUBLE PRECISION NOT NULL,
+    created DOUBLE PRECISION NOT NULL,
+    updated DOUBLE PRECISION NOT NULL,
+    expires DOUBLE PRECISION
+);
+CREATE INDEX IF NOT EXISTS {TABLE}_owner ON {TABLE} (owner, updated);
+"""
+
+_COLUMNS = "id, owner, kind, text, source, confidence, created, updated, expires"
 
 
 @dataclass
@@ -83,304 +105,229 @@ class Codec(Protocol):
     def decode(self, text: str, place: str) -> str: ...
 
 
-@runtime_checkable
-class MemoryStore(Protocol):
-    """Where an owner's items live. Every method is scoped to one owner,
-    but :meth:`purge`, which sweeps expired items for all of them."""
+def _sql(db: Any, text: str) -> str:
+    """``text`` (written with ``?``) as the handle's driver takes it: sqlite's ``?``,
+    psycopg's ``%s``. Any other handle is refused."""
+    if isinstance(db, sqlite3.Connection):
+        return text
+    if type(db).__module__.split(".")[0] == "psycopg":
+        return text.replace("?", "%s")
+    raise TypeError(
+        f"a memory stands on a sqlite or postgres store; its handle is a {type(db).__name__}"
+    )
 
-    async def add(
+
+def kinds_text(kinds: Iterable[str]) -> str:
+    """The kinds as a sentence says them: ``a, b or c``."""
+    kinds = list(kinds)
+    return kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " or " + kinds[-1]
+
+
+class Memory(Store):
+    """What an agent keeps between runs, as a store the library writes:
+    ``MEMORY = Memory("assistant", resource="store:main")``.
+
+    Args:
+        name: The store's name.
+        description: What it holds, for the picture.
+        resource: The ``store:<name>`` resource it stands on (sqlite or postgres).
+        kinds: The kinds an item may have; ``keep`` refuses another. Default :data:`KINDS`.
+        id_length: An item's id is the first ``id_length`` hex digits of a uuid4 (8 to 32).
+        refresh_expires: An item kept again is refreshed (``updated``, the larger
+            ``confidence``); when true its ``expires`` becomes the new one too, else it is kept.
+        codec: Seals the text at rest.
+    """
+
+    block_kind = "memory"
+    __slots__ = ("kinds", "id_length", "refresh_expires", "codec", "recall", "keep", "forget")
+
+    def __init__(
         self,
-        owner: str,
-        kind: str,
-        text: str,
+        name: str,
+        description: str = "",
         *,
-        source: Optional[Dict[str, Any]] = None,
-        confidence: float = 1.0,
-        expires: Optional[float] = None,
-    ) -> MemoryItem: ...
+        resource: str,
+        kinds: Sequence[str] = KINDS,
+        id_length: int = 32,
+        refresh_expires: bool = False,
+        codec: Optional[Codec] = None,
+    ) -> None:
+        owner = f"Memory({name!r})"
+        if resource is None:
+            raise TypeError(f'{owner}: resource= is the store it stands on, "store:<name>"')
+        if isinstance(kinds, str) or not kinds or not all(isinstance(k, str) and k for k in kinds):
+            raise TypeError(f"{owner}: kinds= is a list of kind names, got {kinds!r}")
+        if isinstance(id_length, bool) or not isinstance(id_length, int) or not 8 <= id_length <= 32:
+            raise TypeError(f"{owner}: id_length= is 8 to 32 hex digits, got {id_length!r}")
+        super().__init__(name, description, resource=resource, tables=[TABLE], schema=SCHEMA)
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        self.kinds = tuple(kinds)
+        self.id_length = id_length
+        self.refresh_expires = bool(refresh_expires)
+        self.codec = codec
+        self._operations()
 
-    async def get(self, owner: str, item_id: str) -> Optional[MemoryItem]: ...
-
-    async def items(
-        self,
-        owner: str,
-        *,
-        kinds: Optional[Iterable[str]] = None,
-        active: bool = True,
-        limit: Optional[int] = None,
-    ) -> List[MemoryItem]: ...
-
-    async def update(
-        self,
-        owner: str,
-        item_id: str,
-        *,
-        text: Optional[str] = None,
-        kind: Optional[str] = None,
-        confidence: Optional[float] = None,
-        expires: Any = _KEEP,
-    ) -> Optional[MemoryItem]: ...
-
-    async def delete(self, owner: str, item_id: str) -> bool: ...
-
-    async def clear(self, owner: str) -> int: ...
-
-    async def purge(self, now: Optional[float] = None) -> int: ...
-
-
-def _checked(kind: str, text: str) -> tuple:
-    kind, text = str(kind or "").strip(), " ".join(str(text or "").split())
-    if not kind:
-        raise ValueError("A memory item needs a kind.")
-    if not text:
-        raise ValueError("A memory item needs a text.")
-    return kind, text
-
-
-async def search(
-    store: MemoryStore, owner: str, query: str, *, limit: int = 10
-) -> List[MemoryItem]:
-    """``owner``'s active items that share words with ``query`` (folded),
-    the most shared first, newest first among equals. An empty query lists
-    them, newest first. A scan of one owner's items: they are few."""
-    have = await store.items(owner)
-    words = set(fold(query).split())
-    if not words:
-        return have[:limit]
-    scored = [(len(words & set(fold(i.text).split())), i) for i in have]
-    scored = [(n, i) for n, i in scored if n]
-    scored.sort(key=lambda x: (-x[0], -x[1].updated))
-    return [i for _, i in scored[:limit]]
-
-
-class InMemoryMemoryStore:
-    """Items in a dict: tests, and processes that need nothing kept."""
-
-    def __init__(self) -> None:
-        self._items: Dict[str, MemoryItem] = {}
-
-    async def add(
-        self, owner, kind, text, *, source=None, confidence=1.0, expires=None
-    ) -> MemoryItem:
-        kind, text = _checked(kind, text)
-        now = time.time()
-        for i in self._items.values():
-            if i.owner == owner and i.kind == kind and fold(i.text) == fold(text) and i.active(now):
-                i.updated, i.confidence = now, max(i.confidence, confidence)
-                return MemoryItem(**i.to_dict())
-        item = MemoryItem(
-            uuid.uuid4().hex, owner, kind, text, dict(source or {}), confidence, now, now, expires
-        )
-        self._items[item.id] = item
-        return MemoryItem(**item.to_dict())
-
-    async def get(self, owner, item_id) -> Optional[MemoryItem]:
-        i = self._items.get(item_id)
-        return MemoryItem(**i.to_dict()) if i is not None and i.owner == owner else None
-
-    async def items(self, owner, *, kinds=None, active=True, limit=None) -> List[MemoryItem]:
-        want = set(kinds) if kinds is not None else None
-        now = time.time()
-        out = [
-            MemoryItem(**i.to_dict())
-            for i in self._items.values()
-            if i.owner == owner
-            and (want is None or i.kind in want)
-            and (not active or i.active(now))
-        ]
-        out.sort(key=lambda i: -i.updated)
-        return out[:limit] if limit else out
-
-    async def update(self, owner, item_id, *, text=None, kind=None, confidence=None, expires=_KEEP):
-        i = self._items.get(item_id)
-        if i is None or i.owner != owner:
-            return None
-        if text is not None or kind is not None:
-            i.kind, i.text = _checked(
-                i.kind if kind is None else kind, i.text if text is None else text
-            )
-        if confidence is not None:
-            i.confidence = confidence
-        if expires is not _KEEP:
-            i.expires = expires
-        i.updated = time.time()
-        return MemoryItem(**i.to_dict())
-
-    async def delete(self, owner, item_id) -> bool:
-        i = self._items.get(item_id)
-        if i is None or i.owner != owner:
-            return False
-        del self._items[item_id]
-        return True
-
-    async def clear(self, owner) -> int:
-        gone = [k for k, i in self._items.items() if i.owner == owner]
-        for k in gone:
-            del self._items[k]
-        return len(gone)
-
-    async def purge(self, now=None) -> int:
-        now = time.time() if now is None else now
-        gone = [k for k, i in self._items.items() if not i.active(now)]
-        for k in gone:
-            del self._items[k]
-        return len(gone)
-
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS operonx_agents_memory (
-    id TEXT PRIMARY KEY,
-    owner TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    text TEXT NOT NULL,
-    source TEXT NOT NULL,
-    confidence REAL NOT NULL,
-    created REAL NOT NULL,
-    updated REAL NOT NULL,
-    expires REAL
-);
-CREATE INDEX IF NOT EXISTS operonx_agents_memory_owner ON operonx_agents_memory (owner, updated);
-"""
-_COLUMNS = "id, owner, kind, text, source, confidence, created, updated, expires"
-
-
-class SQLiteMemoryStore:
-    """One row per item in a SQLite file (created if missing), on the
-    connection the file's sessions and stores share. With a ``codec`` the
-    text is stored encoded; duplicates are then found by decoding the
-    owner's items, which are few."""
-
-    def __init__(self, path: Union[str, Path], codec: Optional[Codec] = None) -> None:
-        self._db = SQLite(path, _SCHEMA)
-        self._codec = codec
+    # ── the rows ──────────────────────────────────────────────────────────
 
     def _place(self, item_id: str) -> str:
-        return f"operonx_agents_memory/{item_id}/text"
+        return f"{TABLE}/{item_id}/text"
 
-    def _row(self, r) -> MemoryItem:
-        text = r[3] if self._codec is None else self._codec.decode(r[3], self._place(r[0]))
-        return MemoryItem(r[0], r[1], r[2], text, json.loads(r[4]), r[5], r[6], r[7], r[8])
+    def _seal(self, item_id: str, text: str) -> str:
+        return text if self.codec is None else self.codec.encode(text, self._place(item_id))
 
-    async def _all(self, owner: str) -> List[MemoryItem]:
-        rows = await self._db.run(
-            lambda db: db.execute(
-                f"SELECT {_COLUMNS} FROM operonx_agents_memory WHERE owner = ? "
-                "ORDER BY updated DESC",
-                (owner,),
-            ).fetchall(),
-            write=False,
-        )
-        return [self._row(r) for r in rows]
+    def _item(self, r: Any) -> MemoryItem:
+        text = r[3] if self.codec is None else self.codec.decode(r[3], self._place(r[0]))
+        return MemoryItem(r[0], r[1], r[2], text, json.loads(r[4] or "{}"), r[5], r[6], r[7], r[8])
 
-    async def add(
-        self, owner, kind, text, *, source=None, confidence=1.0, expires=None
-    ) -> MemoryItem:
-        kind, text = _checked(kind, text)
+    def _rows(self, db: Any, where: List[str], args: List[Any]) -> List[MemoryItem]:
+        sql = f"SELECT {_COLUMNS} FROM {TABLE}"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        rows = db.execute(_sql(db, sql + " ORDER BY updated DESC"), args).fetchall()
+        return [self._item(r) for r in rows]
+
+    def _checked(self, kind: Any, text: Any) -> tuple:
+        kind, text = str(kind or "").strip(), " ".join(str(text or "").split())
+        if not kind:
+            raise ValueError("A memory item needs a kind.")
+        if not text:
+            raise ValueError("A memory item needs a text.")
+        if kind not in self.kinds:
+            raise ValueError(
+                f"{self.name}: a memory item's kind is one of {', '.join(self.kinds)}; got {kind!r}"
+            )
+        return kind, text
+
+    def _write(self, db: Any, i: MemoryItem, insert: bool) -> None:
+        source = json.dumps(i.source, ensure_ascii=False, default=str)
+        if insert:
+            db.execute(
+                _sql(db, f"INSERT INTO {TABLE} ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+                (i.id, i.owner, i.kind, self._seal(i.id, i.text), source, i.confidence,
+                 i.created, i.updated, i.expires),
+            )  # fmt: skip
+            return
+        db.execute(
+            _sql(db, f"UPDATE {TABLE} SET owner = ?, kind = ?, text = ?, source = ?, "
+                     "confidence = ?, updated = ?, expires = ? WHERE id = ?"),
+            (i.owner, i.kind, self._seal(i.id, i.text), source, i.confidence, i.updated,
+             i.expires, i.id),
+        )  # fmt: skip
+
+    # ── the operations ────────────────────────────────────────────────────
+
+    def _operations(self) -> None:
+        """The three operations, the kind ``memory``'s verbs, as this memory's own."""
+        from operonx_agents.memory.op import MemoryOp
+
+        memory = self
+
+        def recall(
+            db,
+            owner: Optional[str] = None,
+            query: Optional[str] = None,
+            key: Optional[str] = None,
+            limit: Optional[int] = 10,
+        ) -> dict:
+            """The active items, newest first: ``owner``'s, or every owner's with none; with
+            ``key`` that one item; with ``query`` those that share words with it, the most
+            shared first. ``limit=None`` gives all."""
+            return {"items": [i.to_dict() for i in memory._recall(db, owner, query, key, limit)]}
+
+        def keep(db, item: dict, owner: Optional[str] = None, key: Optional[str] = None) -> dict:
+            """With no ``key``, a new item (``kind``, ``text``; ``owner``, ``source``,
+            ``confidence``, ``expires``), or the same one already kept, refreshed. With ``key``,
+            that item (in ``owner``'s scope) changed. Gives the item, None when ``key`` names
+            none."""
+            return {"item": memory._keep(db, item, owner, key)}
+
+        def forget(db, key: str, owner: Optional[str] = None) -> dict:
+            """Deletes the item of that id (in ``owner``'s scope); ``done`` says it was there."""
+            return {"done": memory._forget(db, key, owner)}
+
+        def maker(verb: str) -> Any:
+            return functools.partial(MemoryOp, memory_verb=verb)
+
+        self.recall = self._operation(recall, "reads", idempotent=False, node=maker("recall"))
+        self.keep = self._operation(keep, "writes", idempotent=False, node=maker("keep"))
+        self.forget = self._operation(forget, "writes", idempotent=True, node=maker("forget"))
+
+    def _recall(
+        self, db: Any, owner: Optional[str], query: Optional[str], key: Optional[str],
+        limit: Optional[int],
+    ) -> List[MemoryItem]:  # fmt: skip
+        where, args = ["(expires IS NULL OR expires > ?)"], [time.time()]
+        if owner is not None:
+            where.append("owner = ?")
+            args.append(owner)
+        if key is not None:
+            where.append("id = ?")
+            args.append(str(key))
+            return self._rows(db, where, args)[:1]
+        have = self._rows(db, where, args)
+        words = set(fold(query or "").split())
+        if words:
+            scored = [(len(words & set(fold(i.text).split())), i) for i in have]
+            scored = [(n, i) for n, i in scored if n]
+            scored.sort(key=lambda x: (-x[0], -x[1].updated))
+            have = [i for _, i in scored]
+        return have if limit is None else have[:limit]
+
+    def _keep(
+        self, db: Any, item: Any, owner: Optional[str], key: Optional[str]
+    ) -> Optional[Dict[str, Any]]:
+        if not isinstance(item, dict):
+            raise TypeError(f"{self.name}.keep: item is a dict (kind, text...), got {item!r}")
         now = time.time()
-        item = MemoryItem(
-            uuid.uuid4().hex, owner, kind, text, dict(source or {}), confidence, now, now, expires
-        )
-        stored = text if self._codec is None else self._codec.encode(text, self._place(item.id))
-
-        def write(db) -> MemoryItem:  # the duplicate check and the write in one transaction
-            rows = db.execute(
-                f"SELECT {_COLUMNS} FROM operonx_agents_memory WHERE owner = ?", (owner,)
-            ).fetchall()
-            for r in rows:
-                i = self._row(r)
+        if key is None:
+            kind, text = self._checked(item.get("kind"), item.get("text"))
+            who = item.get("owner") or owner
+            if not who:
+                raise ValueError(f"{self.name}.keep: a new item needs its owner (owner= or item)")
+            confidence = float(item.get("confidence", 1.0))
+            expires = item.get("expires")
+            for i in self._rows(db, ["owner = ?"], [who]):
                 if i.kind == kind and fold(i.text) == fold(text) and i.active(now):
                     i.updated, i.confidence = now, max(i.confidence, confidence)
-                    db.execute(
-                        "UPDATE operonx_agents_memory SET updated = ?, confidence = ? WHERE id = ?",
-                        (now, i.confidence, i.id),
-                    )
-                    return i
-            db.execute(
-                f"INSERT INTO operonx_agents_memory ({_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    item.id,
-                    owner,
-                    kind,
-                    stored,
-                    json.dumps(item.source, ensure_ascii=False, default=str),
-                    confidence,
-                    now,
-                    now,
-                    expires,
-                ),
-            )
-            return item
-
-        return await self._db.run(write)
-
-    async def get(self, owner, item_id) -> Optional[MemoryItem]:
-        r = await self._db.run(
-            lambda db: db.execute(
-                f"SELECT {_COLUMNS} FROM operonx_agents_memory WHERE id = ? AND owner = ?",
-                (item_id, owner),
-            ).fetchone(),
-            write=False,
-        )
-        return None if r is None else self._row(r)
-
-    async def items(self, owner, *, kinds=None, active=True, limit=None) -> List[MemoryItem]:
-        want = set(kinds) if kinds is not None else None
-        now = time.time()
-        out = [
-            i
-            for i in await self._all(owner)
-            if (want is None or i.kind in want) and (not active or i.active(now))
-        ]
-        return out[:limit] if limit else out
-
-    async def update(self, owner, item_id, *, text=None, kind=None, confidence=None, expires=_KEEP):
-        i = await self.get(owner, item_id)
-        if i is None:
+                    if self.refresh_expires:
+                        i.expires = expires
+                    self._write(db, i, insert=False)
+                    return i.to_dict()
+            new = MemoryItem(
+                uuid.uuid4().hex[: self.id_length], who, kind, text,
+                dict(item.get("source") or {}), confidence, now, now, expires,
+            )  # fmt: skip
+            self._write(db, new, insert=True)
+            return new.to_dict()
+        where, args = ["id = ?"], [str(key)]
+        if owner is not None:
+            where.append("owner = ?")
+            args.append(owner)
+        found = self._rows(db, where, args)
+        if not found:
             return None
-        if text is not None or kind is not None:
-            i.kind, i.text = _checked(
-                i.kind if kind is None else kind, i.text if text is None else text
-            )
-        if confidence is not None:
-            i.confidence = confidence
-        if expires is not _KEEP:
-            i.expires = expires
-        i.updated = time.time()
-        stored = i.text if self._codec is None else self._codec.encode(i.text, self._place(i.id))
-        await self._db.run(
-            lambda db: db.execute(
-                "UPDATE operonx_agents_memory SET kind = ?, text = ?, confidence = ?, expires = ?, "
-                "updated = ? "
-                "WHERE id = ? AND owner = ?",
-                (i.kind, stored, i.confidence, i.expires, i.updated, i.id, owner),
-            )
-        )
-        return i
+        i = found[0]
+        if "kind" in item or "text" in item:
+            i.kind, i.text = self._checked(item.get("kind", i.kind), item.get("text", i.text))
+        if "owner" in item:
+            if not item["owner"]:
+                raise ValueError(f"{self.name}.keep: an item's owner cannot be empty")
+            i.owner = item["owner"]
+        if "source" in item:
+            i.source = dict(item["source"] or {})
+        if "confidence" in item:
+            i.confidence = float(item["confidence"])
+        if "expires" in item:
+            i.expires = item["expires"]
+        i.updated = now
+        self._write(db, i, insert=False)
+        return i.to_dict()
 
-    async def delete(self, owner, item_id) -> bool:
-        cur = await self._db.run(
-            lambda db: db.execute(
-                "DELETE FROM operonx_agents_memory WHERE id = ? AND owner = ?", (item_id, owner)
-            )
-        )
-        return cur.rowcount > 0
-
-    async def clear(self, owner) -> int:
-        cur = await self._db.run(
-            lambda db: db.execute("DELETE FROM operonx_agents_memory WHERE owner = ?", (owner,))
-        )
-        return cur.rowcount
-
-    async def purge(self, now=None) -> int:
-        now = time.time() if now is None else now
-        cur = await self._db.run(
-            lambda db: db.execute(
-                "DELETE FROM operonx_agents_memory WHERE expires IS NOT NULL AND expires <= ?",
-                (now,),
-            )
-        )
-        return cur.rowcount
-
-    def close(self) -> None:
-        self._db.close()
+    def _forget(self, db: Any, key: Optional[str], owner: Optional[str]) -> bool:
+        if key is None:
+            return False
+        sql, args = f"DELETE FROM {TABLE} WHERE id = ?", [str(key)]
+        if owner is not None:
+            sql += " AND owner = ?"
+            args.append(owner)
+        return db.execute(_sql(db, sql), args).rowcount > 0

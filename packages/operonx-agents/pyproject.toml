@@ -57,10 +57,6 @@ include = ["operonx_agents", "README.md", "LICENSE", "pyproject.toml"]
 [project.entry-points."operonx.guides"]
 agents = "operonx_agents.guide"
 
-# The `memory:` resource category (operonx 2, the `memory` block).
-[project.entry-points."operonx.resources"]
-memory = "operonx_agents.memory.op:register"
-
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

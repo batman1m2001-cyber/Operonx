@@ -638,7 +638,7 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
             node[extra] = _json_safe(value)
     # A store operation (`@LEDGER.reads`, operonx 2): its store, name, verb, tables,
     # parameters and return, so a reader knows which node touches which table.
-    if _slot(op, "kind") in ("store", "session"):
+    if _slot(op, "kind") in ("store", "session", "memory"):
         try:
             node["operation"] = _json_safe(op.operation)
         except Exception:  # noqa: BLE001 — an operation that cannot be read costs its record only
@@ -1126,7 +1126,7 @@ def extract_stores(
     }
     # operonx 2: a store declared with its resource names it, and its tables
     for d in found:
-        for key in ("resource", "tables"):
+        for key in ("resource", "tables", "kind"):
             if key in d:
                 stores[d["name"]][key] = d[key]
 
