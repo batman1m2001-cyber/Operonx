@@ -733,12 +733,15 @@ def _conftest(spec: Spec) -> str:
         if not st.schema
     ]
     first = [(f"src.{spec.pkg}.store", [m for m in makers if m])] if any(makers) else []
-    lines += import_block(["contextlib", "sys", ("pathlib", ["Path"])], third, first)
-    lines += ["", "ROOT = Path(__file__).resolve().parents[2]", "sys.path.insert(0, str(ROOT))", ""]
-    lines += ["ANSWERS = {"]
-    for name in llms:
-        lines.append(f"    {lit(name)}: {lit(_answer(spec, name))},")
-    lines += ["}"]
+    fakes = bool(llms or embeds or decides or https)
+    std = (["contextlib"] if fakes else []) + ["sys", ("pathlib", ["Path"])]
+    lines += import_block(std, third, first)
+    lines += ["", "ROOT = Path(__file__).resolve().parents[2]", "sys.path.insert(0, str(ROOT))"]
+    if llms:
+        lines += ["", "ANSWERS = {"]
+        for name in llms:
+            lines.append(f"    {lit(name)}: {lit(_answer(spec, name))},")
+        lines += ["}"]
     https_answers: Dict[str, Dict[str, object]] = {}
     for g in spec.graphs.values():
         for s in g.steps:
@@ -751,7 +754,7 @@ def _conftest(spec: Spec) -> str:
     lines += docstring(
         "The project's resources, every outside one faked, the stores under tmp_path."
     )
-    lines += ["    monkeypatch.chdir(ROOT)", "    hub = bootstrap()"]
+    lines += ["    monkeypatch.chdir(ROOT)", "    hub = bootstrap()" if stores else "    bootstrap()"]
     for key in stores:
         lines.append(f'    path = str(tmp_path / "{key.partition(":")[2]}.db")')
         lines.append(f'    hub.register(StoreConfig(path=path), "{key}", persist=False)')
@@ -761,6 +764,9 @@ def _conftest(spec: Spec) -> str:
         )
         if not st.schema and w is not None:
             lines.append(f"    {w.name}({', '.join(f'{t}=[]' for t in w.fill)})")
+    if not fakes:
+        lines.append("    yield tmp_path")
+        return "\n".join(lines) + "\n"
     lines.append("    with contextlib.ExitStack() as stack:")
     for name in llms:
         lines += call(
