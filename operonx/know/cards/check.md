@@ -23,7 +23,7 @@ from operonx import END, START, ExecOp, Verdict, check, graph, transform
 
 @check
 def long_enough(text: str) -> Verdict:
-    "Three words at least; else the case ends as skipped."
+    "Three words at least."
     if len(text.split()) >= 3:
         return Verdict(True)
     return Verdict(False, "too short", result={"label": "skipped"})
@@ -31,7 +31,7 @@ def long_enough(text: str) -> Verdict:
 
 @transform
 def label(text: str) -> dict:
-    return {"label": "read"}
+    return {"result": {"label": "read"}}
 
 
 @graph
@@ -42,14 +42,14 @@ def triage(text):
 
 
 run = ExecOp(triage, params={"text": None}).run
-assert asyncio.run(run(inputs={"text": "one two three"}))["label"] == "read"
+assert asyncio.run(run(inputs={"text": "a b c"}))["result"] == {"label": "read"}
 assert asyncio.run(run(inputs={"text": "hi"}))["result"] == {"label": "skipped"}
 ```
 
 ## Pitfalls
-- A `bool` only says no; `Verdict(False, why, result=...)` ends the graph.
-- An ending check's `result` wins over the normal path's. `decided` is reserved.
-- No I/O (B2). A raise fails as `invalid`.
+- A `bool` only says no. `Verdict(False, why, result=row)` ends the graph:
+  `result` is `row` (not `{"result": row}`), over the normal path's.
+- No I/O (B2). A raise fails as `invalid`. `decided` is reserved.
 - `Verdict(True, result={"s": v})` goes on with `gate["s"]`; dict in the call.
 - After `END`, a no stops the chain.
 
