@@ -2630,3 +2630,97 @@ As written, with these differences found in the code:
   ontology's rules), memory · keep, transform. A row written by the old SQL (12-hex id) is read,
   refreshed and forgotten as it is (a test). Its suite: 259 passed (257 and two new), the one
   old failure; the real data file unchanged.
+
+## 18. The rebuild measurement (part of step 11; the owner's, 2026-12-17)
+
+Step 11 measures 30 changes to projects that exist (`V2_BLOCKS_PLAN.md`, "How it is measured").
+This adds a second measurement, of building from nothing: the same requirements document given to
+two fresh agents, one on 1.x and one on 2.0, to see whether 2.0 with its knowledge (`operonx know`)
+makes the work cheaper. If it does not, the work stops there, the cause is found and fixed, and
+the run starts again from the beginning in new sessions.
+
+### 18.1 The arms
+
+| Arm | Library | Knowledge given | Runs |
+|---|---|---|---|
+| A | operonx 1.57 (the release) | its guide and `AGENTS.md` template | every round |
+| B | operonx 2.0 (the branch) | the map, the cards and recipes through `operonx know` | every round |
+| C | none: plain Python | nothing | once per requirements document, as a cross-check |
+
+Same model (Sonnet), same requirements document, same grader. Each arm is a new session in its
+own folder outside `Work/`, holding only the document, the given assets and its library. An arm
+does not read the other arms, the existing projects or this plan; its transcript is checked for
+that after the run, and a run that did is thrown away.
+
+### 18.2 The projects, in this order
+
+| # | Project | Why | What it tells |
+|---|---|---|---|
+| 1 | qc-snatcher | large; the cards and several library features were written while moving it | the ceiling: if 2.0 does not win here, on the work it was shaped for, stop and fix before anything else |
+| 2 | qc-analyze (about 1,600 lines, on `hush` today, never used to write a card) | unseen | the honest number, the one the release is decided on |
+
+The document is written from the project's 1.x behaviour and holds no code: what goes in, what
+comes out, the outside services, the rules for failures (retry, timeout, a model answer that
+cannot be parsed, a store that is down), and the given assets (prompts, knowledge files, recorded
+model answers). Arm C is only fair if the grader checks those failure rules.
+
+### 18.3 Milestones and the stop rule
+
+The document is cut into 4 to 6 milestones, each with its own hidden grader (black-box tests the
+agents never see, run by the harness on what the agent built). After each milestone, for A and B:
+input tokens, output tokens, turns, wall time, grader tests passed.
+
+- **Stop** at the first milestone where B is not clearly ahead of A: B's cumulative input tokens
+  above 80 % of A's, or B's grader result below A's. Read both transcripts for where B spent
+  (what it looked up, what it read instead of the cards, where it went wrong and came back),
+  change the cards, recipes or library, and start again from milestone 1, new sessions, both arms.
+- **Pass** for a project: every milestone done, B's input tokens at most half of A's, B's grader
+  result not below A's (the bar of `V2_BLOCKS_PLAN.md`).
+- Every round is recorded here: the numbers per milestone, the cause found, what was changed.
+
+**The bars above are the least, not the aim (the owner, 2026-12-17: "not that 80 % is fine;
+optimise it to the last hair").** The aim is the lowest cost B can reach. So every round, also
+one that passes, ends with a breakdown of where B's tokens went, read from its transcript:
+reading knowledge (the map, cards, recipes, by name), reading library source or site-packages
+(each such read is a gap in the knowledge), reading its own files again, writing code, running
+tests, and the turns spent on a mistake before it was put right (with the mistake). Each kind of
+waste gets a fix (a card line, a recipe, an error message that names the fix, a library
+default, a scaffold) and the round is run again in new sessions. The rounds end when a round
+finds no waste worth a fix, or two rounds in a row gain under 5 %; the owner decides then.
+
+### 18.4 The kit (built before the first run, kept outside this repository)
+
+This repository is public and the kits hold the projects' prompts, knowledge files and recorded
+answers, so they live in a local repository of their own, `Work/operonx-rebuild-bench/`, never
+pushed. `<project>/`: the requirements document, the assets, the milestones, the hidden
+grader, and the harness that starts an arm in a new headless session, feeds it one milestone at
+a time, runs the grader and writes the numbers. The harness reads token counts from the
+session's own usage report, not from an estimate. Arm B gets the library as a built wheel, so
+it sees what a user of 2.0 sees and nothing of the source tree.
+
+### 18.5 The model ladder (the owner, 2026-12-17)
+
+The owner may move day-to-day work to simpler models once operonx is structured well enough, and
+keep the strong model for what needs it. So the measurement also answers: how much does the
+result change with the model?
+
+- **When:** not during the tuning rounds (they run on Sonnet, to keep a round cheap). Once B has
+  stopped improving on a project, the same document is run once per model: Haiku, Sonnet, Opus,
+  for B; and for A on Haiku and Opus too, so the two libraries can be compared at each rung.
+- **Numbers, per milestone and model:** grader tests passed, input and output tokens, turns, wall
+  time, cost, and the analyzer's breakdown.
+- **What is read from it:**
+  1. the gap between the weakest and the strongest model, on 2.0 and on 1.x: the claim to test is
+     that 2.0's structure and knowledge make that gap smaller;
+  2. per milestone, the cheapest model that passes. Each milestone is tagged with the kind of
+     work it is (a store and its operations, a model call with a fallback, a job over a list, an
+     error rule, a report, wiring several of them), so the table reads by kind of work;
+  3. where a weaker model fails: each failure is read like waste in 18.3. A fix that lets the
+     weaker model pass (a recipe, a clearer error, a scaffold) counts as much as saved tokens.
+- **The router is not built here.** A router that sends a piece of work to the cheapest model
+  able to do it needs exactly table 2 and a way to tell the kind of work beforehand. This
+  section collects the table; the router is its own plan, after 2.0, with the owner.
+
+### 18.6 Rounds
+
+None yet.
