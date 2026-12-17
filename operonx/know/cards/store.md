@@ -6,8 +6,7 @@ The project's own records, read and written only by named operations.
 - Rows that are the project's truth: a ledger, orders.
 
 ## Not when
-- Bytes (a file): `blob`. A value that may expire: `cache`.
-- State of one run: `session`. What an agent recalls: `memory`.
+- Bytes: `blob`. Expiring: `cache`. One run's state: `session`. Recall: `memory`.
 
 <!-- facts -->
 
@@ -46,11 +45,9 @@ assert out["value"] == 1
 ```
 
 ## Pitfalls
-- SQL only in operations.
-- `db` is the library's: never connect. One transaction per resource;
-  redis: none, a write retried only if idempotent.
-- `schema=` runs once, at the first open.
-- Two stores, one read: stack marks.
-- Out: `value`, or the keys if every return is a dict literal.
+- SQL only in operations; never connect: use `db`.
+- One transaction a resource (redis: none); writes retry only if idempotent.
+- `schema=` runs once. Two stores, one read: stack marks.
+- Out: `value`, or the keys if all returns are dict literals.
 
 <!-- neighbours: cache, blob, session, memory -->

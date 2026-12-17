@@ -341,6 +341,7 @@ It is for documents kept for retrieval. A project's own rows are a `store`.
 | In / Out | the operation's own typed parameters; its return is `value`, or, when its every `return` is a dict literal, those keys as named outputs, as a transform's (wave L) |
 | Fails | `not_found` (a missing table, or a miss the operation says is a failure), `conflict` (a unique key, a lost race), `denied` (a privilege, a read that writes), `timeout` (a lock wait past the timeout), `transport` (no connection, no file) |
 | Policy | a `read` may be retried and memoised. A `write` is retried only if declared `idempotent=True` |
+| A job's record | `runs:<job>` (`RunsOp`) reads it with verbs of its own: `read`, one run (`run_id`, else the last) as `run`; `runs`, the job's runs newest first, `limit` of them, older than the run `before`, those whose files hold the key `having`, those with `status`: `runs` (`{run_id, status, started}` each) and `ids`. No run yet is `None` or empty lists, not a failure |
 | From 1.57 | the `Store` mark (`stores.py:97`) around hand-written SQL |
 
 ```python

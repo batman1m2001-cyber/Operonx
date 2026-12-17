@@ -199,6 +199,29 @@ job mints is tagged `job`, `job_run` and `key` — as fields and as tags —
 so a trace filter finds one job, one run or one item. A job itself is
 never a span.
 
+### Reading the record in a graph
+
+A graph that reads a job's record says so with a block, `runs:<job>`
+(`RunsOp`, kind `store`), so the picture shows the thread from the job to
+the reader. `read` gives one run (`run_id=`, else the last; `None` when
+there is none yet); `runs` lists the job's runs, newest first, each
+`{run_id, status, started}` as its `run.json` has them, and their `ids`:
+
+```python
+from operonx.app.jobs import RunsOp
+
+last = RunsOp.of(resource="runs:score_calls")                   # out: run
+ok = RunsOp.of(resource="runs:score_calls", verb="runs", status="ok", limit=10)
+traced = RunsOp.of(resource="runs:score_calls", verb="runs", having="calls/a.json")
+```
+
+`runs` takes `limit`, `before` (a run id: only the runs older than it, to
+page back), `having` (a key under the run's `files/`: only the runs that
+keep it) and `status`; a job with no run gives empty lists. The project
+gives each of its jobs its `runs:` resource; `record_dir=` overrides it.
+A run's own files are kept and read with the verbs `put`, `get`, `list`
+of the same block (kind `blob`).
+
 ### Resume
 
 ```python

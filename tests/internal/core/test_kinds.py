@@ -106,7 +106,8 @@ def test_a_kind_is_built_on_kinds_and_a_plain_one_names_no_resource():
         assert (k.tier == "composite") == bool(k.built_on), k.name
         assert (k.tier == "plain") == (k.resource_category is None), k.name
         for c in k.classes:
-            assert set(k.class_verbs(c)) <= set(k.verbs), (k.name, c.name)
+            if c.category is None:  # on a category of its own, a class may have its own verbs
+                assert set(k.class_verbs(c)) <= set(k.verbs), (k.name, c.name)
         assert k.status == ("built" if k.classes else "planned")
 
 

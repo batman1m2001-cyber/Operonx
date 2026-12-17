@@ -409,6 +409,10 @@ def report():
     START >> scored >> said >> END
 ```
 
+`verb="runs"` lists the job's runs instead, newest first: `runs` (each
+`{run_id, status, started}`) and `ids`, filtered by `limit`, `before` (a run
+id), `having` (a key in the run's files) and `status`; none yet is empty lists.
+
 **Speech, OCR, telling someone (operonx 2).** Each is a block on its own
 resource. `speech` has three verbs: `stt` (`audio` → `text`, `segments`, and the
 model's `embedding` when it gives one), `tts` (`text` → `audio`) and `vad` (a

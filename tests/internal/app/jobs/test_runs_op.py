@@ -43,14 +43,23 @@ def test_ports_and_resource():
     for wrong in ("store:score", "runs:", ""):
         with pytest.raises(ValueError, match="runs:<job>"):
             RunsOp(resource=wrong)
+    with GraphOp(name="g"):
+        listed = RunsOp.of(resource="runs:score", verb="runs")
+    assert (listed.kind, listed.verb) == ("store", "runs")
+    assert list(listed.inputs) == ["limit", "before", "having", "status", "record_dir"]
+    assert not any(p.required for p in listed.inputs.values())
+    assert list(listed.outputs) == ["runs", "ids"]
 
 
 def test_the_store_kind_lists_the_read_of_a_record():
     (kind,) = [k for k in blocks()["kinds"] if k["name"] == "store"]
     (runs,) = [c for c in kind["classes"] if c["name"] == "operonx.app.jobs.runs.RunsOp"]
-    assert runs["verbs"] == ["read"]
-    assert [p["name"] for p in runs["ports"]["in"]] == ["record_dir", "run_id"]
-    assert [p["name"] for p in runs["ports"]["out"]] == ["run"]
+    assert runs["verbs"] == ["read", "runs"]
+    read, listed = runs["ports"]["read"], runs["ports"]["runs"]
+    assert [p["name"] for p in read["in"]] == ["record_dir", "run_id"]
+    assert [p["name"] for p in read["out"]] == ["run"]
+    assert [p["name"] for p in listed["in"]] == ["limit", "before", "having", "status", "record_dir"]  # fmt: skip
+    assert [p["name"] for p in listed["out"]] == ["runs", "ids"]
 
 
 @op
@@ -66,8 +75,8 @@ def score_one(n: int):
     START >> s >> END
 
 
-async def _score(record: Path) -> JobRun:
-    job = JobOp("t5b_score", graph=score_one, items=[{"n": 1}, {"n": 2}, {"n": 3}], key="n")
+async def _score(record: Path, items=({"n": 1}, {"n": 2}, {"n": 3})) -> JobRun:
+    job = JobOp("t5b_score", graph=score_one, items=list(items), key="n")
     return await job.run(record_dir=record)
 
 
@@ -99,6 +108,73 @@ async def test_each_failure_type(tmp_path, monkeypatch):
     monkeypatch.setattr(JobRun, "load", unreadable)
     out = await _run(read_score, errors="record", record_dir=str(record), run_id=None)
     assert [e["failed"] for e in out["$errors"].values()] == ["transport"]
+
+
+# ─── runs: the job's runs, newest first ─────────────────────────────────
+
+
+@graph
+def list_runs(record_dir: str, limit: int, before: str, having: str, status: str):
+    r = RunsOp.of(resource="runs:t5b_score", verb="runs", record_dir=record_dir, limit=limit,
+                  before=before, having=having, status=status)  # fmt: skip
+    START >> r >> END
+
+
+async def _runs(record: Path, errors="raise", **given) -> Dict[str, Any]:
+    ask = {"limit": None, "before": None, "having": None, "status": None, **given}
+    return await _run(list_runs, errors=errors, record_dir=str(record), **ask)
+
+
+async def test_runs_newest_first_with_limit_and_before(tmp_path):
+    record = tmp_path / "rec"
+    first, second, third = [await _score(record) for _ in range(3)]
+    out = await _runs(record)
+    assert out["ids"] == [third.run_id, second.run_id, first.run_id]
+    assert out["runs"][0] == {
+        "run_id": third.run_id,
+        "status": third.status,
+        "started": third.started,
+    }
+    assert [r["run_id"] for r in out["runs"]] == out["ids"]
+    assert (await _runs(record, limit=2))["ids"] == [third.run_id, second.run_id]
+    assert (await _runs(record, limit=0))["ids"] == []
+    assert (await _runs(record, before=third.run_id))["ids"] == [second.run_id, first.run_id]
+    assert (await _runs(record, before=second.run_id, limit=5))["ids"] == [first.run_id]
+
+
+async def test_runs_by_status(tmp_path):
+    record = tmp_path / "rec"
+    failed = await _score(record)  # the item n=2 fails, the job carries on
+    ok = await _score(record, items=[{"n": 1}])
+    assert (failed.status, ok.status) == ("failed", "ok")
+    assert (await _runs(record, status="ok"))["ids"] == [ok.run_id]
+    assert (await _runs(record, status="failed"))["ids"] == [failed.run_id]
+    assert (await _runs(record, status="stopped"))["ids"] == []
+
+
+@graph
+def put_into(record_dir: str, run_id: str):
+    p = RunsOp.of(resource="runs:t5b_score", verb="put", record_dir=record_dir, run_id=run_id,
+                  key="calls/a.json", data="{}")  # fmt: skip
+    START >> p >> END
+
+
+async def test_runs_having_a_file_finds_an_older_run_it_was_put_into(tmp_path):
+    record = tmp_path / "rec"
+    older, newer = await _score(record), await _score(record)
+    await _run(put_into, record_dir=str(record), run_id=older.run_id)
+    assert (await _runs(record, having="calls/a.json"))["ids"] == [older.run_id]
+    assert (await _runs(record, having="calls/b.json"))["ids"] == []
+    assert (await _runs(record, having="calls"))["ids"] == []  # a folder is not a file
+    out = await _runs(record, errors="record", having="../run.json")  # outside the run's files
+    assert [e["failed"] for e in out["$errors"].values()] == ["denied"]
+    assert newer.run_id in (await _runs(record))["ids"]
+
+
+async def test_runs_of_a_job_with_none_yet_are_empty(tmp_path):
+    out = await _runs(tmp_path / "rec")
+    assert (out["runs"], out["ids"]) == ([], [])
+    assert "$errors" not in out
 
 
 # ─── a run's own files: put in an item, read by the next step ───────────

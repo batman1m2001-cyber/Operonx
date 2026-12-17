@@ -12,11 +12,16 @@ records in. A project registers one for each of its jobs when it is loaded, so t
 only the job; outside a project it is declared in ``resources.yaml`` (``dir:``), and the input
 ``record_dir`` overrides either. It reads ``<folder>/<job>/<run id>/``
 (:mod:`operonx.app.jobs.record`) and gives the :class:`~operonx.app.jobs.record.JobRun`: the run
-named by ``run_id``, else the job's last run.
+named by ``run_id``, else the job's last run. ``runs`` lists the job's runs, newest first, each
+``{run_id, status, started}`` as its ``run.json`` has them, and their ids beside (``ids``):
+``limit`` of them, only those older than the run ``before``, those whose files hold the key
+``having``, those that ended with ``status``::
+
+    traced = RunsOp.of(resource="runs:score", verb="runs", having="calls/a.json", limit=5)
 
 Files a run keeps beside its record (a call's trace, an export) are its own: the verbs ``put``,
 ``get`` and ``list`` keep and read bytes by key under ``<folder>/<job>/<run id>/files/``, as a
-``blob`` does (kind ``blob`` then; ``read`` is kind ``store``)::
+``blob`` does (kind ``blob`` then; ``read`` and ``runs`` are kind ``store``)::
 
     RunsOp.of(resource="runs:score", verb="put", key=f"{name}.json", data=trace)   # in an item
     kept = RunsOp.of(resource="runs:score", verb="list", prefix="calls/", delimiter="/")
@@ -25,14 +30,15 @@ Files a run keeps beside its record (a call's trace, an export) are its own: the
 verb        in (and ``record_dir``, ``run_id``)                out
 ==========  =================================================  =======================
 ``read``                                                       ``run``
-``put``     ``key``, ``data`` or ``path``, ``content_type``    ``ref``
+``runs``    ``limit``, ``before``, ``having``, ``status``          ``runs``, ``ids``
+``put``    ``key``, ``data`` or ``path``, ``content_type``    ``ref``
 ``get``     ``key``                                            ``data``
 ``list``    ``prefix``, ``delimiter``                          ``refs``, ``prefixes``
 ==========  =================================================  =======================
 
-Which run: ``run_id`` when given; else, in a run of that job's item (or its ``reduce``), that job
+``runs`` takes ``record_dir`` alone of the two. Which run: ``run_id`` when given; else, in a run of that job's item (or its ``reduce``), that job
 run; else (not for ``put``) the job's last run. No run of the job yet is not a failure for
-``read``: ``run`` is ``None``, as ``last_run`` gives. A run named and not there, a job whose folder
+``read``: ``run`` is ``None``, as ``last_run`` gives; nor for ``runs``: the lists are empty. A run named and not there, a job whose folder
 is not known, a ``put`` with no run to keep it in, or a ``get`` of a key that is not there fails
 with ``not_found``; a record that cannot be read, with ``transport``. A read is idempotent; it is
 not retried unless asked (``retry=``); a ``put`` is never memoised.
@@ -42,7 +48,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from operonx.core.configs import OpType
 from operonx.core.ops import BaseOp
@@ -55,8 +61,11 @@ __all__ = ["RunsOp"]
 
 #: The resource category of a job's record.
 PREFIX = "runs:"
-#: What a ``runs:`` block does: read the record, or keep and read the run's files.
-VERBS = ("read", "put", "get", "list")
+#: What a ``runs:`` block does: read the record, list the job's runs, or keep and read a run's
+#: files.
+VERBS = ("read", "runs", "put", "get", "list")
+#: The verbs that read the record (kind ``store``); the others are a run's files (``blob``).
+RECORD_VERBS = ("read", "runs")
 #: The folder of a run's own files, inside the run's folder.
 FILES = "files"
 
@@ -79,8 +88,8 @@ def register_records(jobs: Any) -> None:
 
 
 class RunsOp(BaseOp):
-    """One ``read`` of a job's record (kind ``store``), or one ``put``, ``get`` or ``list`` of
-    the files a run keeps beside it (kind ``blob``)."""
+    """One ``read`` of a job's record or ``runs`` listing its runs (kind ``store``), or one
+    ``put``, ``get`` or ``list`` of the files a run keeps beside it (kind ``blob``)."""
 
     __slots__ = ["resource", "job", "verb"]
 
@@ -99,7 +108,8 @@ class RunsOp(BaseOp):
 
         Args:
             resource: ``"runs:<job>"``; a bare name is the job's (``"score"`` is ``runs:score``).
-            verb: ``read`` (the record), ``put``, ``get`` or ``list`` (the run's files).
+            verb: ``read`` (the record), ``runs`` (the job's runs), ``put``, ``get`` or
+                ``list`` (the run's files).
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp (``retry=``, ``timeout=``...).
@@ -115,7 +125,7 @@ class RunsOp(BaseOp):
         self.job = resource.removeprefix(PREFIX)
         self.resource = PREFIX + self.job
         self.verb = verb
-        if verb != "read":
+        if verb not in RECORD_VERBS:
             self.kind = "blob"  # bytes kept by key, in the run's folder
         ports = self.static_ports(verb)
         self.inputs = self._merge_params(ports["in"], inputs)
@@ -127,13 +137,49 @@ class RunsOp(BaseOp):
         """The ports of *verb*; ``None`` without one (they differ by verb)."""
         if verb is None:
             return None
-        files = verb != "read"
-        where = {
+        files = verb not in RECORD_VERBS
+        folder = {
             "record_dir": Param(
                 type=str,
                 default=None,
                 description="The folder the job keeps its records in; the resource's when absent",
-            ),
+            )
+        }
+        if verb == "runs":
+            return {
+                "in": {
+                    "limit": Param(
+                        type=int,
+                        default=None,
+                        description="At most this many runs; all when absent",
+                    ),
+                    "before": Param(
+                        type=str,
+                        default=None,
+                        description="A run id: only the runs older than it",
+                    ),
+                    "having": Param(
+                        type=str,
+                        default=None,
+                        description="A file key: only the runs that keep it in their files",
+                    ),
+                    "status": Param(
+                        type=str,
+                        default=None,
+                        description="Only the runs that ended so (ok, failed, stopped, running)",
+                    ),
+                    **folder,
+                },
+                "out": {
+                    "runs": Param(
+                        type=list,
+                        description="The job's runs, newest first: {run_id, status, started} each",
+                    ),
+                    "ids": Param(type=list, description="Their run ids, in the same order"),
+                },
+            }
+        where = {
+            **folder,
             "run_id": Param(
                 type=str,
                 default=None,
@@ -164,6 +210,47 @@ class RunsOp(BaseOp):
     ) -> Dict[str, Any]:
         folder = Path(record_dir) if record_dir else self._folder()
         return {"run": await asyncio.to_thread(self._load, folder, run_id)}
+
+    async def _runs(
+        self,
+        limit: Optional[int] = None,
+        before: Optional[str] = None,
+        having: Optional[str] = None,
+        status: Optional[str] = None,
+        record_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        folder = Path(record_dir) if record_dir else self._folder()
+        found = await asyncio.to_thread(self._listed, folder, limit, before, having, status)
+        return {"runs": found, "ids": [r["run_id"] for r in found]}
+
+    def _listed(
+        self,
+        folder: Path,
+        limit: Optional[int],
+        before: Optional[str],
+        having: Optional[str],
+        status: Optional[str],
+    ) -> List[Dict[str, Any]]:
+        """The job's runs, newest first; a run id sorts by when it started
+        (:func:`~operonx.app.jobs.record.new_run_id`)."""
+        from operonx.providers.blob.config import BlobConfig
+        from operonx.providers.blob.local import LocalBlob
+
+        from .record import runs_of
+
+        found: List[Dict[str, Any]] = []
+        for path in reversed(runs_of(folder, self.job)):
+            if limit is not None and len(found) >= limit:
+                break
+            if before and path.name >= before:
+                continue
+            if having and not LocalBlob(BlobConfig(root=str(path / FILES)))._path(having).is_file():
+                continue
+            run = JobRun.load(path, items=False)
+            if status and run.status != status:
+                continue
+            found.append({"run_id": run.run_id, "status": run.status, "started": run.started})
+        return found
 
     def _folder(self) -> Path:
         """The ``runs:<job>`` resource: the folder the project (or ``resources.yaml``) gives."""
