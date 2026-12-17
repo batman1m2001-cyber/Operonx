@@ -64,8 +64,8 @@ page: split `web/` into its own repository and either put a reverse proxy in
 front that sends `/api/` to the service (`BASE` stays `""`), or set `BASE`
 to the service's address and allow that origin with CORS in front of it.
 
-A project made before `web/static/` has its pages in `web/` itself; lint and
-`operonx add page` read that layout too.
+A project made before `web/static/` has its pages in `web/` itself; lint reads
+that layout too.
 
 ## The rules
 
@@ -96,13 +96,13 @@ A project made before `web/static/` has its pages in `web/` itself; lint and
   reads their outputs and draws `>>` edges. No computation, no I/O, no
   conditionals in Python: branch with `if_()`.
 - **Its jobs and routes: `app/<feature>.py`.** The feature's `JOBS`, its
-  `SERVICES` and their request bodies (what `operonx init` writes). A small
+  `SERVICES` and their request bodies. A small
   app may declare them inline in `app/main.py`, as this page does.
 - **Past ~300 lines, split the file into a folder** `src/<feature>/`:
   `ops.py` (the logic), `graph.py` (wiring only), private helpers as
   `_<name>.py`, and an `__init__.py` that re-exports the graphs, so no
   import outside the folder changes. `app/<feature>.py` splits into
-  `app/<feature>/` the same way. `operonx add` writes into either shape.
+  `app/<feature>/` the same way.
 - **Imports go one way:** `app/` → `src/<feature>` → `src/_shared/`;
   inside a split feature, `graph.py` → `ops.py` → `_helpers.py`. Nothing in
   `src/` imports `app/`.

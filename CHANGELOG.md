@@ -464,6 +464,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`operonx add` and `operonx init`'s 1.x templates** (hello, chat, agent; `--template`, `--http`,
+  `--web`, `--deploy`). `operonx init [--app]` now writes a starter `gen.yaml` and runs `operonx gen`;
+  a project grows by its spec.
 - **`base.cache_metrics`** (used by nothing; the llm block's `usage` has both cache
   counts), and **`tokens_in` / `tokens_out` in an eval's verdict line**: it carries
   `usage` and `cost_usd`, as a job item does (step 9e, W1). The score store's columns

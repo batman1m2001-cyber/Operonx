@@ -66,24 +66,20 @@ Other extras: `anthropic`, `gemini`, `langfuse`, `postgres`, `mongo`,
 ## Start a project: `operonx init`
 
 ```bash run
-operonx init myapp          # hello: a job over data/, offline
-operonx init bot -t chat --http        # chat | agent; --http serves it
+operonx init myapp          # a command-line program: one command, one graph
+operonx init svc --app      # a service: POST /greet
 ```
 
-One template (`hello`, `chat`: one LLM call, `agent`: an agent with a tool)
-and up to three flags: `--http` (a service), `--web` (pages in `web/static/`, brings
-`--http`), `--deploy` (a Dockerfile and compose file). It writes the layout of
-[project layout](05-project-layout.md): `operonx.toml` (its `parts` say what
-was chosen), `resources.yaml`, `.env.example`, `app/main.py` with the
-project's `@operon`, one feature in `src/<feature>.py` (its ops and graph) and
-`app/<feature>.py` (its zone: its job, and its service with `--http`), its tests in
-`tests/<feature>/`, and `AGENTS.md` (with
-`CLAUDE.md` pointing at it). It also copies the guide of every installed
-operonx package into `myapp/.operonx/guide/`.
+It writes a starter `gen.yaml` (the project's map), `pyproject.toml` (uv or
+pip), `.gitignore`, `README.md` and `AGENTS.md` (with `CLAUDE.md` pointing at
+it), copies the guide of every installed operonx package into
+`myapp/.operonx/guide/`, then runs `operonx gen`, which writes the rest from
+`gen.yaml`: `operonx.toml`, `resources.yaml`, `.env.example`, the entry, the
+wired graphs, a typed stub for each step and the tests, so `operonx check`
+passes at once. A file already there is kept; `--force` overwrites.
 
-`operonx init . --web` later adds a flag: it writes the missing files,
-rewrites those still as init wrote them, and for a file you edited prints
-the lines to add. `--force` overwrites.
+The project grows by its spec: change `gen.yaml`, run `operonx gen`
+(`operonx gen --explain` lists every field), fill the new stubs.
 
 ## Imports
 

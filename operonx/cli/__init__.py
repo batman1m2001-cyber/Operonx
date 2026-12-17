@@ -8,8 +8,8 @@ namespace gave up the name to avoid a permanent clash with
 There is one command, ``operonx`` (:mod:`operonx.cli.main`), with a
 subcommand each:
 
-- ``operonx init`` — a project laid out the way
-  ``operonx/guide/05-project-layout.md`` says (:mod:`operonx.cli.init`);
+- ``operonx init`` — a starter ``gen.yaml``, then ``operonx gen`` writes the
+  project from it (:mod:`operonx.cli.init`);
 - ``operonx guide`` — print or sync the guide for coding assistants;
 - ``operonx serve`` / ``operonx run`` — serve the application's services,
   run its jobs (:mod:`operonx.cli.serve`, :mod:`operonx.cli.run`);
