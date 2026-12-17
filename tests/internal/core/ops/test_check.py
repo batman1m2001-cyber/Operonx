@@ -182,6 +182,48 @@ def wrong_annotation(text: str):
     START >> c >> END
 
 
+@check
+def built_at_run_time(text: str) -> Verdict:
+    """Round r4: a yes with a dict built at run time names no output."""
+    state = {"exit": "go", "text": text}
+    return Verdict(True, result=state)
+
+
+@check
+def named_in_the_call(text: str) -> Verdict:
+    """The form that works: the dict written in the Verdict call."""
+    state = {"exit": "go", "text": text}
+    return Verdict(True, result={"state": state})
+
+
+@op
+def why(failed: dict = None):
+    return {"why": failed["message"]}
+
+
+@graph
+def unnamed_yes(text: str):
+    c = built_at_run_time(text=text)
+    h = why()
+    c.on_error(h)
+    h["why"] >> PARENT["why"]
+    START >> c >> END
+
+
+@graph
+def named_yes(text: str):
+    c = named_in_the_call(text=text)
+    c["state"] >> PARENT["state"]
+    START >> c >> END
+
+
+async def test_a_yes_result_with_keys_it_does_not_name_says_how_to_name_them():
+    out = await _run(unnamed_yes, text="x")
+    assert "said yes with a result holding 'exit'" in out["why"]
+    assert "Verdict(True, result={'state': value})" in out["why"]
+    assert (await _run(named_yes, text="x"))["state"] == {"exit": "go", "text": "x"}
+
+
 async def test_a_check_not_declared_verdict_cannot_end_its_graph():
     out = await _run(wrong_annotation, text="x")
     assert out["type"] == "invalid"

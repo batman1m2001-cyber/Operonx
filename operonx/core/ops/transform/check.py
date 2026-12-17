@@ -124,7 +124,16 @@ def _answer(node: BaseOp, got: Any, ends: bool) -> dict:
     out = {"ok": bool(got.ok), "reason": got.reason}
     if got.ok and isinstance(got.result, dict):
         # a yes with a result: its keys are the check's named outputs (`_result_keys`)
-        out.update({k: v for k, v in got.result.items() if k not in _ANSWER + _ENDING})
+        given = {k: v for k, v in got.result.items() if k not in _ANSWER + _ENDING}
+        unnamed = [k for k in given if k not in (node.outputs or {})]
+        if unnamed:
+            raise TypeError(
+                f"check '{node.name}' said yes with a result holding {unnamed[0]!r}, which "
+                f"is not one of its outputs: a yes result's keys are read from a dict "
+                f"written in the Verdict call itself. Write Verdict(True, result="
+                f"{{'state': value}}) and read {node.name}['state']"
+            )
+        out.update(given)
     if not got.ok and got.result is not _NO_RESULT:
         if not ends:
             raise TypeError(
