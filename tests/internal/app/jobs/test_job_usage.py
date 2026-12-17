@@ -119,9 +119,15 @@ def test_an_item_with_no_model_call_writes_no_usage(tmp_path):
 def test_costs_add_and_none_stays_unknown():
     a = {"usage": {"requests": 1, "prompt_tokens": 5}, "cost_usd": None}
     b = {"usage": {"requests": 2, "prompt_tokens": 1}, "cost_usd": 0.5}
-    both = {"usage": {"requests": 2, "prompt_tokens": 10}, "cost_usd": None, "by_kind": {}}
+    both = {
+        "usage": {"requests": 2, "prompt_tokens": 10},
+        "cost_usd": None,
+        "by_kind": {},
+        "by_model": {},
+    }
     assert add_cost(a, a) == both
-    assert add_cost(a, b)["cost_usd"] == 0.5 and add_cost(a, {}) == {**a, "by_kind": {}}
+    assert add_cost(a, b)["cost_usd"] == 0.5
+    assert add_cost(a, {}) == {**a, "by_kind": {}, "by_model": {}}
 
 
 @graph
@@ -196,3 +202,79 @@ def read_kinds(record_dir: str):
     r = RunsOp.of(resource="runs:t9e_kinds", record_dir=record_dir)
     r["run"] >> PARENT["run"]
     START >> r >> END
+
+
+# ─── by model: each answer under the llm resource that gave it ─────────
+
+
+def test_run_cost_keeps_each_model_apart():
+    from types import SimpleNamespace
+
+    from operonx.app.jobs.record import run_cost
+
+    two = SimpleNamespace(
+        op_type="llm",
+        outputs={
+            "usage": {"prompt_tokens": 150, "requests": 2},
+            "cost_usd": 0.5,
+            "model_used": "llm:sonnet",
+            "by_model": {
+                "sonnet": {"usage": {"prompt_tokens": 100, "requests": 1}, "cost_usd": 0.4},
+                "flash": {"usage": {"prompt_tokens": 50, "requests": 1}, "cost_usd": 0.1},
+            },
+        },
+    )
+    old = SimpleNamespace(
+        op_type="llm",
+        outputs={"usage": {"prompt_tokens": 10}, "cost_usd": None, "model_used": "llm:flash"},
+    )
+    decide = SimpleNamespace(
+        op_type="decision",
+        outputs={"usage": {"prompt_tokens": 40}, "cost_usd": None, "model_used": "jev-1"},
+    )
+    spent = run_cost(SimpleNamespace(nodes=[two, old, decide]))
+    assert spent["by_model"] == {
+        "sonnet": {"usage": {"prompt_tokens": 100, "requests": 1}, "cost_usd": 0.4},
+        "flash": {"usage": {"prompt_tokens": 60, "requests": 2}, "cost_usd": 0.1},
+        "jev-1": {"usage": {"prompt_tokens": 40, "requests": 1}, "cost_usd": None},
+    }
+
+
+@graph
+def ask_two_models(n: int):
+    s = LLMOp.of(resource="t9e_usage", prompt="item {item}", item=n)
+    t = LLMOp.of(resource="t9e_down", fallback=["t9e_other"], prompt="again {item}", item=n)
+    START >> s >> t >> END
+
+
+async def test_a_job_records_what_each_model_spent_with_no_project_code(tmp_path, model):
+    """Round r4: a job recorded spending by kind only, and the agent threaded each block's
+    usage through every block by hand to report it per model. The record has it: each
+    item's line, run.json and the runs: read, a fallback's answers under its own name."""
+    from openai.types import CompletionUsage
+
+    with (
+        fake_model({"status": 400}, key="llm:t9e_down", **PRICES),
+        fake_model("other", key="llm:t9e_other", **PRICES) as other,
+    ):
+        other._usage = lambda messages, text: CompletionUsage(
+            prompt_tokens=50, completion_tokens=5, total_tokens=55
+        )
+        job = JobOp("t9e_models", graph=ask_two_models, items=[{"n": 1}, {"n": 2}], key="n")
+        run = await job.run(record_dir=tmp_path / "rec")
+    assert run.status == "ok", run.items
+    assert set(run.by_model) == {"t9e_usage", "t9e_other"}  # the refused primary spent nothing
+    assert run.by_model["t9e_usage"]["usage"]["requests"] == 2
+    assert run.by_model["t9e_usage"]["cost_usd"] == pytest.approx(2 * ONE)
+    assert run.by_model["t9e_other"]["usage"] == {
+        **run.by_model["t9e_other"]["usage"],
+        "prompt_tokens": 100,
+        "requests": 2,
+    }
+    assert run.items[0].by_model["t9e_other"]["usage"]["requests"] == 1
+    written = json.loads((run.path / "run.json").read_text(encoding="utf-8"))
+    assert written["by_model"] == run.by_model
+    line = json.loads((run.path / "items.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert set(line["by_model"]) == {"t9e_usage", "t9e_other"}
+    assert JobRun.load(run.path, items=False).by_model == run.by_model
+    assert JobRun.load(run.path).by_model == run.by_model  # recounted from the items

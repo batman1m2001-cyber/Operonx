@@ -87,11 +87,14 @@ def new_run_id() -> str:
 #: ItemResult fields that live in memory only.
 _TRANSIENT = ("trace", "result")
 #: ItemResult fields left out of its line when they hold nothing.
-_OMITTED_EMPTY = ("verdict", "usage", "cost_usd", "by_kind")
+_OMITTED_EMPTY = ("verdict", "usage", "cost_usd", "by_kind", "by_model")
 #: run.json keys that are JobRun's own fields, not its ``meta``.
 _RUN_FIELDS = (
     "job", "run_id", "status", "started", "ended", "resume_from", "usage", "cost_usd", "by_kind",
+    "by_model",
 )  # fmt: skip
+#: The two breakdowns of what was spent: by kind of block, and by model.
+_BY = ("by_kind", "by_model")
 
 
 def _number(value: Any) -> bool:
@@ -110,16 +113,19 @@ def _add(total: Dict[str, Any], part: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def add_cost(total: Dict[str, Any], part: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """*total* and *part*, two ``{"usage": {...}, "cost_usd": ..., "by_kind": {...}}``,
-    summed: each usage key added, the costs added (``None`` only when both are),
-    and the same for each kind of block in ``by_kind``."""
+    """*total* and *part*, two ``{"usage": {...}, "cost_usd": ..., "by_kind": {...},
+    "by_model": {...}}``, summed: each usage key added, the costs added (``None`` only
+    when both are), and the same for each kind of block in ``by_kind`` and each model in
+    ``by_model``."""
     if not part:
-        return {**total, "by_kind": dict(total.get("by_kind") or {})}
+        return {**total, **{by: dict(total.get(by) or {}) for by in _BY}}
     out = _add(total, part)
-    by_kind = dict(total.get("by_kind") or {})
-    for kind, spent in (part.get("by_kind") or {}).items():
-        by_kind[kind] = _add(by_kind.get(kind) or {}, spent or {})
-    return {**out, "by_kind": by_kind}
+    for by in _BY:
+        sums = dict(total.get(by) or {})
+        for name, spent in (part.get(by) or {}).items():
+            sums[name] = _add(sums.get(name) or {}, spent or {})
+        out[by] = sums
+    return out
 
 
 def _kind_of(op_type: str) -> str:
@@ -134,12 +140,17 @@ def _kind_of(op_type: str) -> str:
 
 def run_cost(trace: Any) -> Dict[str, Any]:
     """A run's own model spending, read off a live ``WorkflowTrace``:
-    ``{"usage": {...}, "cost_usd": ..., "by_kind": {kind: {"usage", "cost_usd"}}}``,
-    the sum of every traced ``usage`` of a row that reports ``cost_usd`` (an
-    llm block's, a failed one's too, a decide block's), and the same sum for
-    each kind of block. ``usage`` has the llm block's keys and ``requests``,
-    the answers counted; a row whose usage does not say is one. The cost is
-    ``None`` when nothing was priced. Empty for a run with no model call."""
+    ``{"usage": {...}, "cost_usd": ..., "by_kind": {kind: {"usage", "cost_usd"}},
+    "by_model": {model: {"usage", "cost_usd"}}}``, the sum of every traced ``usage`` of
+    a row that reports ``cost_usd`` (an llm block's, a failed one's too, a decide
+    block's), and the same sum for each kind of block and for each model. ``usage`` has
+    the llm block's keys and ``requests``, the answers counted; a row whose usage does
+    not say is one. A model is an llm resource's name (``flash``), each answer under the
+    resource that gave it (the row's ``by_model``: a fallback's are its own), else the
+    row's ``model_used``. The cost is ``None`` when nothing was priced. Empty for a run
+    with no model call."""
+    from operonx.providers.ops.llm import model_name
+
     total: Dict[str, Any] = {}
     for node in getattr(trace, "nodes", None) or ():
         out = node.outputs
@@ -150,9 +161,12 @@ def run_cost(trace: Any) -> Dict[str, Any]:
             usage = {**usage, "requests": 1}
         spent = {"usage": usage, "cost_usd": out.get("cost_usd")}
         kind = _kind_of(str(getattr(node, "op_type", "") or ""))
+        by_model = out.get("by_model")
+        if not isinstance(by_model, dict) or not by_model:
+            by_model = {model_name(out.get("model_used") or kind): spent}
         total = add_cost(
-            total or {"usage": {}, "cost_usd": None, "by_kind": {}},
-            {**spent, "by_kind": {kind: spent}},
+            total or {"usage": {}, "cost_usd": None, "by_kind": {}, "by_model": {}},
+            {**spent, "by_kind": {kind: spent}, "by_model": by_model},
         )
     return total
 
@@ -175,6 +189,9 @@ class ItemResult:
     cost_usd: Optional[float] = None
     #: The same two by kind of block (``{"llm": {"usage", "cost_usd"}, "decide": ...}``).
     by_kind: Optional[Dict[str, Any]] = None
+    #: The same two by model (``{"flash": {"usage", "cost_usd"}, "sonnet": ...}``, see
+    #: ``run_cost``): every block's answers, a fallback's under its own name.
+    by_model: Optional[Dict[str, Any]] = None
     #: The item's live ``WorkflowTrace`` while its case is judged — for the
     #: evaluators that read it. Never written, and let go once judged.
     trace: Any = field(default=None, repr=False, compare=False)
@@ -202,11 +219,16 @@ class ItemResult:
             return
         total = add_cost(self.spent(), part)
         self.usage, self.cost_usd = total["usage"] or None, total["cost_usd"]
-        self.by_kind = total["by_kind"] or None
+        self.by_kind, self.by_model = total["by_kind"] or None, total["by_model"] or None
 
     def spent(self) -> Dict[str, Any]:
         """What this item spent, as ``run_cost`` gives it."""
-        return {"usage": self.usage or {}, "cost_usd": self.cost_usd, "by_kind": self.by_kind or {}}
+        return {
+            "usage": self.usage or {},
+            "cost_usd": self.cost_usd,
+            "by_kind": self.by_kind or {},
+            "by_model": self.by_model or {},
+        }
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ItemResult":
@@ -236,6 +258,9 @@ class JobRun:
     cost_usd: Optional[float] = None
     #: The same two by kind of block: ``{"llm": {"usage", "cost_usd"}, "decide": ...}``.
     by_kind: Dict[str, Any] = field(default_factory=dict)
+    #: The same two by model: ``{"flash": {"usage", "cost_usd"}, "sonnet": ...}``, each
+    #: answer under the llm resource that gave it (``run_cost``).
+    by_model: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def ok(self) -> List[ItemResult]:
@@ -301,7 +326,7 @@ class JobRun:
             counts.update(
                 {k: v for k, v in (meta.get("counts") or {}).items() if k not in _COUNTED}
             )
-            spent: Dict[str, Any] = {"usage": {}, "cost_usd": None, "by_kind": {}}
+            spent: Dict[str, Any] = {"usage": {}, "cost_usd": None, "by_kind": {}, "by_model": {}}
             for item in items:
                 counts[item.status] = counts.get(item.status, 0) + 1
                 spent = add_cost(spent, item.spent())
@@ -311,6 +336,7 @@ class JobRun:
                 "usage": meta.get("usage") or {},
                 "cost_usd": meta.get("cost_usd"),
                 "by_kind": meta.get("by_kind") or {},
+                "by_model": meta.get("by_model") or {},
             }
         return cls(
             job=meta["job"],
@@ -326,6 +352,7 @@ class JobRun:
             usage=dict(spent["usage"]),
             cost_usd=spent["cost_usd"],
             by_kind=dict(spent["by_kind"]),
+            by_model=dict(spent["by_model"]),
         )
 
     def summary(self) -> str:
@@ -383,7 +410,7 @@ class RunRecord:
         self.meta = dict(meta or {})
         self.counts: Dict[str, int] = {s: 0 for s in _COUNTED}
         #: What the items written so far spent, summed; in run.json at `finish`.
-        self.spent: Dict[str, Any] = {"usage": {}, "cost_usd": None, "by_kind": {}}
+        self.spent: Dict[str, Any] = {"usage": {}, "cost_usd": None, "by_kind": {}, "by_model": {}}
         self.error: Optional[str] = None
         self._write_run(RUN_RUNNING, ended=None)
         self._items = (self.path / "items.jsonl").open("a", encoding="utf-8")

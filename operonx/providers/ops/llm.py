@@ -10,7 +10,7 @@ import asyncio
 import random
 import re
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
 from operonx.core import LOGGER
 from operonx.core.configs import OpType
@@ -235,25 +235,49 @@ def price(llm: Any, usage: Optional[Dict[str, Any]]) -> Optional[float]:
 
 
 class _Spend:
-    """What one run of an llm block spent: every answer it got back, summed."""
+    """What one run of an llm block spent: every answer it got back, summed, and the
+    same per model (``by_model``: the resource that answered, ``flash`` for
+    ``llm:flash``; a fallback's answers under the fallback's name)."""
 
-    __slots__ = ("usage", "cost", "requests")
+    __slots__ = ("usage", "cost", "requests", "models", "name_of")
 
-    def __init__(self) -> None:
+    def __init__(self, name_of: Optional[Callable[[Any], str]] = None) -> None:
         self.usage: Dict[str, int] = {k: 0 for k in USAGE_KEYS}
         self.cost: Optional[float] = None
         self.requests = 0
+        self.models: Dict[str, "_Spend"] = {}
+        self.name_of = name_of
 
-    def add(self, usage: Dict[str, Any], cost: Optional[float]) -> None:
+    def add(
+        self, usage: Dict[str, Any], cost: Optional[float], model: Optional[str] = None
+    ) -> None:
         self.requests += 1
         for key, value in usage.items():
             if _number(value):
                 self.usage[key] = self.usage.get(key, 0) + value
         if cost is not None:
             self.cost = (self.cost or 0.0) + cost
+        if model is not None:
+            self.models.setdefault(model, _Spend()).add(usage, cost)
 
     def outputs(self) -> Dict[str, Any]:
-        return {"usage": {**self.usage, "requests": self.requests}, "cost_usd": self.cost}
+        out: Dict[str, Any] = {
+            "usage": {**self.usage, "requests": self.requests},
+            "cost_usd": self.cost,
+        }
+        if self.models:
+            out["by_model"] = {
+                name: {"usage": {**m.usage, "requests": m.requests}, "cost_usd": m.cost}
+                for name, m in self.models.items()
+            }
+        return out
+
+
+def model_name(resource: Any) -> str:
+    """The name a model's spending is kept under (``by_model``): an llm resource's
+    name, ``flash`` for ``llm:flash`` and for ``flash``."""
+    key = str(resource)
+    return key.split(":", 1)[1] if key.startswith("llm:") else key
 
 
 #: The tally of the block run in progress (``LLMOp._generate_core``); None outside one.
@@ -267,7 +291,8 @@ def _count(completion: Any, llm: Any) -> None:
         return
     try:
         usage = LLMOp._normalize_usage(_usage_dump(completion))
-        spend.add(usage, price(llm, usage))
+        name = spend.name_of(llm) if spend.name_of is not None else None
+        spend.add(usage, price(llm, usage), name)
     except Exception:  # pragma: no cover - counting must never fail a call
         LOGGER.debug("usage count failed for %s", type(llm).__name__, exc_info=True)
 
@@ -379,6 +404,9 @@ class LLMOp(BaseOp):
             ``cache_write_tokens``, ``reasoning_tokens``, and ``requests``, how many.
         cost_usd (float): Their price (:func:`price`), each answer at its own
             resource's rates; None when no resource is priced.
+        by_model (dict): The same two per model that answered, by resource name
+            (``{"flash": {"usage": {...}, "cost_usd": ...}}``): a fallback's answers under
+            its own name. A job's record sums it (``JobRun.by_model``).
         extras (dict): Bag of uncommon fields (``thinking_content``, ``refusal``, ``logprobs``,
             ``citations`` — a provider's native citations as spans of ``content``;
             Anthropic only for now, None elsewhere).
@@ -461,6 +489,8 @@ class LLMOp(BaseOp):
                 "tool_calls": Param(type=list, default=[]),
                 "usage": Param(type=dict, default={}),
                 "cost_usd": Param(type=float, default=None),
+                # the same two per model that answered (`_Spend`): a re-ask, a fallback
+                "by_model": Param(type=dict, default={}),
                 "extras": Param(type=dict, default={}),
             },
         }
@@ -864,6 +894,20 @@ class LLMOp(BaseOp):
             return self.resource[self._llms.index(llm)]
         return self.resource
 
+    def _model_of(self, llm: "BaseLLM") -> str:
+        """The name *llm*'s answers are counted under (:func:`model_name`): the key it was
+        declared by, among the resources and the fallbacks."""
+        declared = getattr(self, "resource", None)
+        keys = declared if isinstance(declared, list) else [declared]
+        pairs = list(zip(keys, getattr(self, "_llms", None) or []))
+        pairs += list(
+            zip(getattr(self, "fallback", None) or [], getattr(self, "_fallback_llms", None) or [])
+        )
+        for key, one in pairs:
+            if one is llm:
+                return model_name(key)
+        return type(llm).__name__
+
     def _llm_for_resource(self, resource: str) -> Optional["BaseLLM"]:
         """Inverse of `_get_resource_key` — the LLM a key resolved to.
 
@@ -935,7 +979,7 @@ class LLMOp(BaseOp):
         """
         llm_params = self._build_llm_params(kwargs)
 
-        spend = _Spend()
+        spend = _Spend(self._model_of)
         token = _SPEND.set(spend)
         try:
             if self._extract_fields is None:
@@ -1319,7 +1363,7 @@ class LLMOp(BaseOp):
         """
         usage = self._normalize_usage(acc["usage_raw"])
         spend = _Spend()  # the stream's one answer, counted as a batch call's
-        spend.add(usage, self._cost_usd(resource, usage))
+        spend.add(usage, self._cost_usd(resource, usage), model_name(resource))
         return {
             "role": "assistant",
             "final": True,
