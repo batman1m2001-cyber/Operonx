@@ -30,7 +30,7 @@ RECIPES = [
     "open a websocket stream", "add a job over a list", "add a job that drains a queue",
     "run a job on a clock", "handle a failure", "share state in a run",
     "declare the project", "move a 1.57 project", "write a command-line program",
-    "run a case through model stages",
+    "run a case through model stages", "start a project from a spec",
 ]  # fmt: skip
 FENCE = re.compile(r"^```(\w+)([^\n]*)\n(.*?)^```\s*$", re.S | re.M)
 
@@ -143,7 +143,7 @@ def _out_ports(kind, kc, verb):
 
 def _examples(path):
     for m in FENCE.finditer(path.read_text(encoding="utf-8")):
-        yield m.group(1), m.group(3)
+        yield m.group(1), m.group(2), m.group(3)
 
 
 PAGES = sorted(know.CARDS.glob("*.md")) + sorted(know.RECIPES.glob("*.md"))
@@ -187,8 +187,8 @@ def _field_outputs(fields) -> set:
 
 def _check_page(page):
     classes = _classes()
-    for lang, body in _examples(page):
-        if lang == "yaml":
+    for lang, info, body in _examples(page):
+        if lang == "yaml" and "file=gen.yaml" not in info:  # resources.yaml
             for key in yaml.safe_load(body) or {}:
                 assert key.split(":")[0] in CATEGORIES, (page.name, key)
             continue

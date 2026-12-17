@@ -1,10 +1,9 @@
 # 5. Project layout and conventions
 
 A product built on operonx looks like this. The files below are a complete,
-working project. `operonx init` writes the same layout with a feature of its
-own (its ops and graph in `src/<feature>.py`; its zone, with its job and,
-with `--http`, its service, in `app/<feature>.py`), `src/_shared/config.py`, `data/` for
-what jobs read and `tests/<feature>/`.
+working project. A new one starts from its spec: `operonx init` writes a starter
+`gen.yaml` and `operonx gen` writes the generated files beside the project's own
+(`operonx know start a project from a spec`).
 
 ```text
 scorer/

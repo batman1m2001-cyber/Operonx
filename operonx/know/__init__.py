@@ -3,7 +3,7 @@
 ``docs/V2_BLOCKS_PLAN.md`` §3. Three parts, shipped as Markdown beside this module:
 
 * **the map** (``map.md``): every kind in one line, the three rules, the tree, how a
-  block fails and how to look things up. ``operonx init`` puts it in ``AGENTS.md``.
+  block fails and how to look things up (``operonx know``).
 * **a card** per kind (``cards/<kind>.md``): what it is, use it when, do not use it
   when, ports, config, one example, pitfalls, neighbours.
 * **a recipe** per job a developer does (``recipes/<name>.md``): numbered steps, each

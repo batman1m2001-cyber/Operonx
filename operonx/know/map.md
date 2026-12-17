@@ -43,6 +43,8 @@ a loop in code: `operonx know retry`.
 
 ## Start from the task
 
+- A new project, or a requirement to build: `operonx know start a project from a spec`
+  (`gen.yaml`, then one node at a time from its packet). Read it first.
 - A program run as `python tool.py <command>`: `operonx know cli`.
 - A service: `operonx know open an http endpoint`. A batch: `operonx know add a job over a list`.
 - The project's tables: `operonx know add a store and its operations`.
