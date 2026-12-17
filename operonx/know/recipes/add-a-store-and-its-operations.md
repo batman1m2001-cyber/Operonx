@@ -4,12 +4,15 @@ The project's records, read and written by named operations. The card: `operonx 
 
 1. [easy] Declare where in `resources.yaml`, and only there: `store:main` with
    `api_type: sqlite` and `path:` (read from that file's folder), or `api_type: postgres`
-   and `dsn: ${PG_DSN}`. A test points the store elsewhere by registering the resource
-   again: `hub.register(StoreConfig(path=...), "store:main", persist=False)`.
+   and `dsn: ${PG_DSN}`. A test, or a command given `--db PATH`, points the store
+   elsewhere by registering the resource again: `hub = bootstrap()`, then
+   `hub.register(StoreConfig(path=...), "store:main", persist=False)`
+   (`from operonx.providers.stores import StoreConfig`; `operonx know cli`).
 2. [easy] In the feature's `store.py`: `LEDGER = Store("ledger", "One sentence.",
    resource="store:main", tables=["transactions"], schema=SCHEMA)`. `SCHEMA` is DDL safe
    to run twice (`create table if not exists`); the library runs it once, at the first
-   open. Leave `schema=` out when a job with DDL rights makes the tables.
+   open. Leave `schema=` out when a job with DDL rights makes the tables, or when a file
+   someone gives is only checked (the first open would add the tables to it).
 3. [easy] A read: `@LEDGER.reads def name(db, ...) -> ...:` with a docstring. `db` is
    the backend's handle (sqlite: a connection with `sqlite3.Row` rows; postgres: a
    psycopg connection). An `async def` operation gets the async handle.
@@ -22,3 +25,9 @@ The project's records, read and written by named operations. The card: `operonx 
 6. [easy] In a graph, call it with keywords: `rows = transactions(until=day)`. Its output
    is `rows["value"]`.
 7. [easy] Test the operation once, outside a graph: `transactions(until="2026-01-01")`.
+8. [easy] Vectors in the project's own sqlite file (a few thousand rows, exact scores):
+   keep each as JSON text in a column, read the rows with an operation and rank them in a
+   `transform`. `search` is for a `vector:` index (faiss, pgvector, qdrant).
+
+<!-- also: StoreConfig, Store, sqlite, sqlite3, database, db, schema, ResourceHub, register, hub.register, table, tables -->
+

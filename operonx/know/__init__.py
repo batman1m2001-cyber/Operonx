@@ -13,7 +13,9 @@ What the kind registry (:mod:`operonx.core.kinds`) knows is never typed in these
 the kind lines of the map, and each card's tier, verbs, resource, built-on and ports, are
 written from it when the text is shown (:func:`card`, :func:`render_map`). A card marks
 where they go with ``<!-- facts -->`` and names its neighbours with
-``<!-- neighbours: a, b -->``. ``operonx know`` prints them.
+``<!-- neighbours: a, b -->``. ``operonx know`` prints them. A page may also be found by
+other words, a class or a function it teaches (``<!-- also: Retry, timeout -->``, never
+shown); a block class finds its kind's card on its own (:func:`also`).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ __all__ = [
     "card",
     "card_path",
     "facts",
+    "also",
     "kind_line",
     "lookup",
     "names",
@@ -57,6 +60,8 @@ GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
 
 FACTS = "<!-- facts -->"
 NEIGHBOURS = re.compile(r"<!--\s*neighbours:\s*([\w,\s]+?)\s*-->")
+#: Other words a page is found by (a class or function name, a word of the job): never shown.
+ALSO = re.compile(r"\n?<!--\s*also:\s*([^>]*?)\s*-->")
 KINDS_MARK = "<!-- kinds -->"
 
 
@@ -130,7 +135,8 @@ def _class_lines(kind: object) -> List[str]:
         except Exception:  # pragma: no cover — a package that fails to import
             cls = None
         if cls is None:
-            missing.append(f"- `{kc.name}` (not installed)")
+            how = ': `uv add "operonx[providers]"`' if kc.name.startswith("operonx.") else ""
+            missing.append(f"- `{kc.name}` (not installed{how})")
             continue
         ports = class_ports(cls, kind.class_verbs(kc))
         if ports is None:
@@ -211,11 +217,29 @@ def card(name: str) -> str:
     """The card of the kind *name*, with its generated parts written in."""
     text = card_path(name).read_text(encoding="utf-8")
     text = text.replace(FACTS, facts(name))
-    return _neighbours(text).rstrip() + "\n"
+    return ALSO.sub("", _neighbours(text)).rstrip() + "\n"
 
 
 def recipe(name: str) -> str:
-    return recipe_path(name).read_text(encoding="utf-8").rstrip() + "\n"
+    return ALSO.sub("", recipe_path(name).read_text(encoding="utf-8")).rstrip() + "\n"
+
+
+def also() -> Dict[str, str]:
+    """Each word a page is also found by (lower case) -> the kind or the recipe."""
+    found: Dict[str, str] = {}
+    pages = [(k, card_path(k)) for _, ks in GROUPS for k in ks]
+    pages += [(_title(p), p) for p in sorted(RECIPES.glob("*.md"))]
+    for name, path in pages:
+        for m in ALSO.finditer(path.read_text(encoding="utf-8")):
+            for word in m.group(1).split(","):
+                if word.strip():
+                    found.setdefault(word.strip().lower(), name)
+    for kind in _kinds().values():  # a block class finds its kind's card: `EmbeddingOp`
+        for kc in kind.classes:
+            short = kc.name.rpartition(".")[2]
+            if short != "FuncOp":
+                found.setdefault(short.lower(), kind.name)
+    return found
 
 
 def render_map() -> str:
@@ -246,6 +270,9 @@ def lookup(words: str) -> Tuple[bool, str]:
         return True, card(query)
     if recipe_path(query).is_file():
         return True, recipe(query)
+    other = also().get(query)
+    if other is not None:
+        return True, card(other) if other in _kinds() else recipe(other)
     every = names()
     hits = [r for r in every["recipes"] if set(query.split()) <= set(r.lower().split())]
     if len(hits) == 1:

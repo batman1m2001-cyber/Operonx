@@ -37,12 +37,20 @@ Wire `block.on_error(handler)`: the handler gets `failed`, a dict with `type`,
 `message`, `attempts`, `block`, `kind`. `type` is one of: timeout, transport,
 refused, denied, limit, not_found, conflict, invalid, internal.
 Retry and timeout are set on the block (`retry=Retry(...)`) or its resource, never
-a loop in code.
+a loop in code: `operonx know retry`.
+
+## Start from the task
+
+- A program run as `python tool.py <command>`: `operonx know cli`.
+- A service: `operonx know open an http endpoint`. A batch: `operonx know add a job over a list`.
+- The project's tables: `operonx know add a store and its operations`.
 
 ## Look things up
 
 - `operonx know KIND` (`operonx know llm`): the card of a kind.
 - `operonx know RECIPE` (`operonx know add an llm step`): the steps of a job.
+- `operonx know WORD`: a class, a function or a word (`Retry`, `StoreConfig`, `cli`).
 - `operonx know --list`: every kind and recipe.
+- The library's source in `.venv` is not the guide: ask `operonx know` first.
 - `operonx blocks --json`: the registry; `operonx lint`: the rules, checked.
 - Read the project's code with grep. Never write an operonx API from memory.

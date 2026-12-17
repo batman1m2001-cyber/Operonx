@@ -29,7 +29,7 @@ RECIPES = [
     "add a store and its operations", "call an outside API", "open an http endpoint",
     "open a websocket stream", "add a job over a list", "add a job that drains a queue",
     "run a job on a clock", "handle a failure", "share state in a run",
-    "declare the project", "move a 1.57 project",
+    "declare the project", "move a 1.57 project", "write a command-line program",
 ]  # fmt: skip
 FENCE = re.compile(r"^```(\w+)([^\n]*)\n(.*?)^```\s*$", re.S | re.M)
 
@@ -234,3 +234,29 @@ def test_lookup_finds_a_kind_a_recipe_and_words_and_suggests_the_nearest():
     found, text = know.lookup("lmm")
     assert not found and "operonx know llm" in text
     assert know.lookup("") == (True, know.render_map())
+
+
+def test_a_class_a_function_or_a_word_finds_the_page_that_teaches_it():
+    """What a model asks after reading the code it is to write: ``operonx know Retry``."""
+    assert know.lookup("EmbeddingOp") == (True, know.card("embed"))
+    assert know.lookup("retry") == (True, know.recipe("handle a failure"))
+    assert know.lookup("Timeout") == (True, know.recipe("handle a failure"))
+    assert know.lookup("StoreConfig") == (True, know.recipe("add a store and its operations"))
+    assert know.lookup("cli") == (True, know.recipe("write a command-line program"))
+    assert know.lookup("bootstrap") == (True, know.recipe("write a command-line program"))
+
+
+def test_the_words_a_page_is_also_found_by_are_never_shown():
+    for kind in KIND_NAMES:
+        assert "<!-- also" not in know.card(kind), kind
+    for name in know.recipes():
+        assert "<!-- also" not in know.recipe(name), name
+
+
+def test_every_lookup_the_map_and_the_recipes_name_is_found():
+    pages = [know.render_map()] + [know.recipe(r) for r in know.recipes()]
+    for text in pages:
+        for name in re.findall(r"`operonx know ([A-Za-z0-9 .]+)`", text):
+            if name.isupper():  # KIND, RECIPE, WORD: placeholders
+                continue
+            assert know.lookup(name)[0], name

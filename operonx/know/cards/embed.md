@@ -13,29 +13,38 @@ Texts to vectors (`EmbeddingOp`).
 
 ## Config
 ```yaml file=resources.yaml
-embed:bge:
-  api_type: openai  # or azure, gemini, tei, vllm, hf, onnx, triton
-  api_key: ${EMBED_API_KEY}
-  model: text-embedding-3-small
+embed:bge:  # an OpenAI-style server
+  api_type: vllm  # the whole endpoint (openai: the root .../v1)
+  base_url: ${EMBED_URL:http://127.0.0.1:8000}/v1/embeddings
+  api_key: ${EMBED_API_KEY:}
+  model: bge-m3
+  dimensions: 1024  # vllm needs it
 ```
 
 ## Example
-Not run in the tests: it needs an embedding server.
 ```python norun
-from operonx import END, START, graph
-from operonx.providers.ops import EmbeddingOp, VectorUpsertOp
+from operonx import END, START, Retry, Timeout, graph
+from operonx.core.policy import failure_type
+from operonx.providers.ops import EmbeddingOp
+
+AGAIN = ("timeout", "transport", "limit")  # no answer, 5xx, 429
 
 
 @graph
-def index(ids, texts):
-    emb = EmbeddingOp.of(resource="embed:bge", texts=texts)  # out: embeddings
-    put = VectorUpsertOp.of(resource="vector:docs", ids=ids, vectors=emb["embeddings"])
-    START >> emb >> put >> END
+def vectors(texts):
+    emb = EmbeddingOp.of(resource="embed:bge", texts=texts,  # out: embeddings
+                         retry=Retry(max_attempts=3, initial=1, jitter=False,
+                                     on=lambda e: failure_type(e) in AGAIN),
+                         timeout=Timeout(run=30))  # per attempt
+    START >> emb >> END
 ```
 
 ## Pitfalls
-- Index and query with the same `embed:` resource: vectors of two models do not mix.
-- `texts` is a list; `embeddings` has one vector per text, in order.
-- One text (a query): `text=` gives one `embedding`.
+- Retry, timeout: on the block (the resource's: `triton` only), `on=` as above:
+  plain `Retry()` misses a 5xx inside the op's error.
+- One request per run (`triton` batches): cut the list yourself.
+- `openai` retries twice itself: `vllm` when attempts count.
+- `text=` gives one `embedding`.
 
 <!-- neighbours: search, rerank -->
+<!-- also: EmbeddingOp, EmbeddingConfig, embedding, embeddings, vectors -->
