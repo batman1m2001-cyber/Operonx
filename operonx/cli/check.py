@@ -512,6 +512,8 @@ def guide_note(root: Path) -> str:
 
 #: the most lines ``--hook`` writes: the count, the problems, then "… N more"
 HOOK_LINES = 12
+#: the same problems this many times in a row: said once more with advice, then one line only
+HOOK_REPEATS = 3
 #: lint rules about the project's layout, not about the code just edited
 HOOK_QUIET = ("C12", "C16")
 #: what ``--hook`` reacts to besides a ``.py``: the project's declarations, at its root
@@ -597,6 +599,32 @@ def _hook_report(problems: List[str], edited: str) -> str:
     return "\n".join([f"operonx check{where}: {len(problems)} problem(s)", *ordered]) + "\n"
 
 
+def _hook_repeats(root: Path, problems: List[str]) -> int:
+    """How many times in a row the hook has now found these same problems (line numbers
+    aside); the count is kept in ``.operonx/hook.json`` and forgotten when the check passes."""
+    import hashlib
+    import json
+    import re
+
+    state = root / ".operonx" / "hook.json"
+    if not problems:
+        state.unlink(missing_ok=True)
+        return 0
+    text = "\n".join(sorted(re.sub(r":\d+", "", p) for p in problems))
+    key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    try:
+        last = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        last = {}
+    count = last.get("count", 0) + 1 if last.get("key") == key else 1
+    try:
+        state.parent.mkdir(exist_ok=True)
+        state.write_text(json.dumps({"key": key, "count": count}), encoding="utf-8")
+    except OSError:
+        pass
+    return count
+
+
 def hook(timeout: float = 20.0) -> int:
     """``operonx check --hook``: 0 and silent when fine, 2 and the problems on stderr when
     not. Never raises: a broken hook must not stop the agent."""
@@ -640,9 +668,18 @@ def _hook(timeout: float) -> int:
         os.dup2(saved[1], 2)
         for fd in (*saved, null):
             os.close(fd)
+    repeats = _hook_repeats(root, problems)
     if not problems:
         return 0
     report = _hook_report(problems, edited)
+    if repeats == HOOK_REPEATS:
+        # the same finding again and again is an agent guessing: say so once, plainly
+        report += (
+            f"The same problem {repeats} times in a row: stop re-editing. Read its reason above, "
+            "or look the block up once (`operonx know <Name>`), then fix it in one edit.\n"
+        )
+    elif repeats > HOOK_REPEATS:
+        report = f"operonx check: the same {len(problems)} problem(s) as before (x{repeats})\n"
     if hasattr(sys.stderr, "buffer"):  # utf-8 whatever the console's code page
         sys.stderr.flush()
         sys.stderr.buffer.write(report.encode("utf-8"))

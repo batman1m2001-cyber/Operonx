@@ -294,3 +294,15 @@ def test_gen_writes_the_hook_once(tmp_path, capsys):
     assert main(["gen", str(root)]) == 0
     out = capsys.readouterr().out
     assert ".claude/settings.json" not in out and "nothing to change" in out
+
+
+def test_the_same_problem_again_and_again_is_said_once_with_advice_then_in_one_line(tmp_path):
+    root = _program(tmp_path, entry=ENV_READ + ENTRY)
+    first = _hook(root, _event(root, "src/flow.py"))
+    _hook(root, _event(root, "src/flow.py"))
+    third = _hook(root, _event(root, "src/flow.py"))
+    fourth = _hook(root, _event(root, "src/flow.py"))
+    assert "times in a row" not in first.stderr
+    assert third.returncode == 2 and "The same problem 3 times in a row" in third.stderr
+    assert fourth.returncode == 2
+    assert fourth.stderr == "operonx check: the same 1 problem(s) as before (x4)\n"
