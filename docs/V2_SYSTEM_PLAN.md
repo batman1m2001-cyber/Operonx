@@ -3318,3 +3318,60 @@ The order of what is tried, each measured on milestones 1-2 first:
    with no tool loop (the harness applies it and runs its test; a session only when it fails).
 7. The learning loop as a command of the library (the second rule above).
 8. Weaker models (18.5) on node filling.
+
+### 18.13 Rounds r6 to r17, and the layout by flow (the owner, 2026-12-18)
+
+**Rounds since 18.12** (arm B, Sonnet, input tokens; A's numbers are the old ones, A is only a mark: the
+owner, 2026-12-18, "optimise B against itself").
+
+| round | what changed | result |
+|---|---|---|
+| r7 | after the r6 fixes | M1 0.87M, M2 0.84M |
+| r8 | the sheet in AGENTS.md, NOTES.md | M1 0.79M, M2 0.70M, M3 stopped at 0.94M |
+| r9 | advice "small files" | M1 1.17M at call 35, stopped; advice removed |
+| r10 | `operonx check --hook` | M1 1.58M, stopped: the hook's message had no reason and named layout rules; the agent rewrote resources.yaml about 15 times |
+| r11, r12 | the hook says the reason, lint of the edited file only | M1 0.72M (old hook), 0.42M (new); M2 1.02M |
+| r13, r15 | the fake's 404 says where the request leaves the recording; `operonx map` | M3 0.92M (71/71) and 1.05M: no gain from the map at M3 |
+| r16 | the same kit, M3 to M6 in one go | M3 0.64M, M4 0.78M, M5 0.35M, M6 0.19M, all tests |
+| r17 | cases in one pytest file, `check --read-hook`, sheet rule 10, the hook stops repeating | M2 0.61M (17 calls) |
+
+Best whole run of B: 3.40M (r12 M1-M2 + r16 M3-M6), 148/148; A 8.15M. B below A at every milestone, the
+ratio 21, 30, 73, 79, 77, 52 %. One run each; M3 of B varied from 0.64M to 1.05M with one kit.
+
+**Where B's 3.40M goes** (a thing in the context is paid again by every later call): the coding tool's fixed
+prompt 24 %, the requirement 27 %, AGENTS.md with the sheet 17 %, the model's own writing 11 %, its own code
+read back 10 %, the rest 11 %. Look-ups of the library are near zero.
+
+**What the code looks like** (r16): right (148/148) and built on the library, but one file of 724 lines,
+sqlite opened directly twice, five broad `except`. The grader measures behaviour only. The owner: code must
+follow a structure, lean and clean; effectiveness decides.
+
+**The layout by flow** (approved by the owner, 2026-12-18). The mapped layout of 18.9 groups by kind
+(`graphs.py`, `steps.py`, `hooks.py`): in g1 the model wrote 1,659 lines by hand (a 266-line map of 42 steps,
+1,032 lines of steps, 361 of hooks) against B's 724. The new layout groups by flow, and the model writes no
+map file:
+
+```
+qc.py                  the entry: nothing but the call of commands.main
+resources.yaml  operonx.toml  .env.example
+src/qc/
+  commands.py          one function per command: reads the input, runs the graph, writes the output (all I/O)
+  stores.py            the stores and their reads and writes
+  flows/
+    ingest.py          one flow, one file: the graph and its own blocks
+    score/             a large flow is a folder, one file per stage
+      __init__.py      the wiring only
+      kid.py  scanner.py  decider.py  primary.py
+  shared.py            the free part: what two flows or more use
+tests/
+```
+
+Rules, checked by lint, not said in words: a graph lives in `flows/` only; a file is at most 250 lines;
+files are read and written and text is printed in `commands.py` only, data is reached in `stores.py` only;
+the entry holds no logic. At the first milestone the model lays the flows and stages out from the
+requirement's headings as empty files (name, one line, the requirement's section) and copies the tree to
+NOTES.md: coarse on purpose (about ten names, no signatures), since the fine map of g1 was the dearest part.
+
+Order: (1) the skeleton and the three lint rules in the library, beside the mapped layout; (2) arm B on it,
+M1 to M4, measured against B's own 3.40M run, and the code read; (3) if it holds, `operonx gen` and
+`operonx init` move to this layout and the layout by kind is removed (no leftover kept as deprecated).
