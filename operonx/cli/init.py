@@ -16,7 +16,8 @@ default uv when it is on PATH). Only the commands the project's docs name differ
 ``pyproject.toml`` works with both, its test tools being the ``test`` extra that
 uv's ``dev`` group points at. The project also gets ``.operonx/guide/``, the
 guides of every installed operonx package (what ``operonx guide`` writes), and
-``.claude/settings.json``'s hook that runs ``operonx check --hook`` after each edit
+``.claude/settings.json``'s hooks: ``operonx check --hook`` after each edit and
+``--read-hook`` before a read
 (:func:`operonx.guide.refresh_claude_settings`; ``gen`` keeps it too).
 """
 

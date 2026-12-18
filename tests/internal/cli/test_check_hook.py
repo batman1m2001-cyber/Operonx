@@ -226,6 +226,12 @@ ENTRY_UV = {
         {"type": "command", "command": "uv run --no-sync operonx check --hook", "timeout": 30}
     ],
 }
+READ_UV = {
+    "matcher": "Read",
+    "hooks": [
+        {"type": "command", "command": "uv run --no-sync operonx check --read-hook", "timeout": 15}
+    ],
+}
 
 
 def _settings(root: Path) -> dict:
@@ -236,7 +242,7 @@ def test_init_writes_the_hook(tmp_path, capsys):
     root = tmp_path / "demo"
     assert main(["init", str(root), "--uv"]) == 0
     assert "  + .claude/settings.json" in capsys.readouterr().out
-    assert _settings(root) == {"hooks": {"PostToolUse": [ENTRY_UV]}}
+    assert _settings(root) == {"hooks": {"PostToolUse": [ENTRY_UV], "PreToolUse": [READ_UV]}}
 
 
 def test_a_pip_project_runs_the_installed_command():
@@ -263,7 +269,7 @@ def test_the_hook_is_refreshed_and_everything_else_kept(tmp_path):
     assert _settings(tmp_path) == {
         "permissions": {"allow": ["Bash(ls)"]},
         "hooks": {
-            "PreToolUse": [other],
+            "PreToolUse": [other, READ_UV],  # the guard before a whole read of a large file
             "PostToolUse": [other, {"matcher": "Write", "hooks": [mine]}, ENTRY_UV],
         },
     }

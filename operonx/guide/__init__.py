@@ -52,6 +52,7 @@ __all__ = [
     "files",
     "find_project",
     "hook_entry",
+    "read_hook_entry",
     "installed",
     "pages",
     "path",
@@ -76,6 +77,8 @@ CLAUDE_SETTINGS = Path(".claude") / "settings.json"
 HOOK_COMMAND = {"uv": "uv run --no-sync operonx check --hook", "pip": "operonx check --hook"}
 #: What marks a hook as operonx's own, whatever runs it.
 HOOK_MARK = "operonx check --hook"
+#: The same for the hook before a read.
+READ_HOOK_MARK = "operonx check --read-hook"
 _COMMANDS = re.compile(r"^## Commands\n(.*?)(?=^## |\Z)", re.M | re.S)
 _HEADER = re.compile(r"<!--\s*operonx-guide\s*(.*?)\s*-->")
 
@@ -322,44 +325,66 @@ def hook_entry(toolchain: str = "uv") -> Dict[str, Any]:
     }
 
 
-def _ours(hook: Any) -> bool:
-    return isinstance(hook, dict) and HOOK_MARK in str(hook.get("command", ""))
+def read_hook_entry(toolchain: str = "uv") -> Dict[str, Any]:
+    """The ``PreToolUse`` entry: before Claude Code reads a file, ``operonx check
+    --read-hook``, which refuses a large file asked for whole and names ``operonx map``."""
+    command = HOOK_COMMAND[toolchain].replace(HOOK_MARK, READ_HOOK_MARK)
+    return {"matcher": "Read", "hooks": [{"type": "command", "command": command, "timeout": 15}]}
+
+
+def _placed(entries: List[Any], want: Dict[str, Any], mark: str) -> List[Any]:
+    """*entries* with *want* in the place of the entry whose command holds *mark* (at the
+    end when there is none); other entries, and other hooks of that entry, are kept."""
+
+    def ours(hook: Any) -> bool:
+        return isinstance(hook, dict) and mark in str(hook.get("command", ""))
+
+    out: List[Any] = []
+    placed = False
+    for entry in entries:
+        inner = entry.get("hooks") if isinstance(entry, dict) else None
+        if not isinstance(inner, list) or not any(ours(h) for h in inner):
+            out.append(entry)
+            continue
+        others = [h for h in inner if not ours(h)]
+        if others:
+            out.append({**entry, "hooks": others})
+        if not placed:
+            out.append(want)
+            placed = True
+    if not placed:
+        out.append(want)
+    return out
 
 
 def refresh_claude_settings(project: Union[str, Path], toolchain: Optional[str] = None) -> bool:
-    """Put :func:`hook_entry` in *project*'s ``.claude/settings.json`` (``operonx init``
-    and ``operonx gen`` call it): the file's other keys and hooks are kept, and only an
-    entry whose command runs ``operonx check --hook`` is replaced. A file that is not a
-    JSON object is left alone. True when the file changed."""
+    """Put :func:`hook_entry` and :func:`read_hook_entry` in *project*'s
+    ``.claude/settings.json`` (``operonx init`` and ``operonx gen`` call it): the file's
+    other keys and hooks are kept, and only an entry whose command runs ``operonx check
+    --hook`` or ``--read-hook`` is replaced. A file that is not a JSON object is left
+    alone. True when the file changed."""
     import json
 
     project = Path(project)
     path = project / CLAUDE_SETTINGS
-    want = hook_entry(toolchain or _named_toolchain(project))
+    toolchain = toolchain or _named_toolchain(project)
     try:
         settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     except (OSError, ValueError):
         return False
     hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
-    after = hooks.get("PostToolUse", []) if isinstance(hooks, dict) else None
-    if not isinstance(after, list):
+    if not isinstance(hooks, dict):
         return False
-    entries: List[Any] = []
-    placed = False
-    for entry in after:
-        inner = entry.get("hooks") if isinstance(entry, dict) else None
-        if not isinstance(inner, list) or not any(_ours(h) for h in inner):
-            entries.append(entry)
-            continue
-        others = [h for h in inner if not _ours(h)]
-        if others:
-            entries.append({**entry, "hooks": others})
-        if not placed:
-            entries.append(want)
-            placed = True
-    if not placed:
-        entries.append(want)
-    new = {**settings, "hooks": {**hooks, "PostToolUse": entries}}
+    wanted = (
+        ("PostToolUse", hook_entry(toolchain), HOOK_MARK),
+        ("PreToolUse", read_hook_entry(toolchain), READ_HOOK_MARK),
+    )
+    if not all(isinstance(hooks.get(event, []), list) for event, _, _ in wanted):
+        return False
+    new_hooks = dict(hooks)
+    for event, want, mark in wanted:
+        new_hooks[event] = _placed(hooks.get(event, []), want, mark)
+    new = {**settings, "hooks": new_hooks}
     if path.is_file() and new == settings:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
