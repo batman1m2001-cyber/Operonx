@@ -174,6 +174,45 @@ def test_a_program_is_laid_out_by_flow_and_still_builds(tmp_path, capsys):
     assert split_mod._built(root) == {"add": (True, ""), "find": (True, "")}
 
 
+def _large() -> str:
+    """One graph of eight blocks, 30 lines each: its file would be past 250 lines."""
+    pad = "".join(f"    v{i} = text\n" for i in range(26))
+    blocks, wires = "", ""
+    for n in range(8):
+        helper = "only3" if n == 3 else "tidy"
+        blocks += f"\n\n@transform\ndef step{n}(text: str) -> dict:\n{pad}"
+        blocks += '    return {"text": ' + helper + "(text)}\n"
+        source = "text" if n == 0 else f's{n - 1}["text"]'
+        wires += f"    s{n} = step{n}(text={source})\n"
+    chain = " >> ".join(f"s{n}" for n in range(8))
+    head = '"""Big: one long flow."""\n\nimport sys\n\n'
+    head += "from operonx import END, START, graph, transform\n\n\n"
+    head += "def tidy(text):\n    return text.strip()\n\n\n"
+    head += "def only3(text):\n    return tidy(text).lower()\n"
+    tail = f"\n\n@graph\ndef big(text):\n{wires}    START >> {chain} >> END\n\n\n"
+    tail += "def main(argv=None):\n    print(big.__name__)\n    return 0\n\n\n"
+    tail += 'if __name__ == "__main__":\n    sys.exit(main())\n'
+    return head + blocks + tail
+
+
+def test_a_large_graph_becomes_a_folder_by_stage(tmp_path, capsys):
+    root = _project(tmp_path, _large())
+    assert main([str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "over 250 lines" not in out and "1 of 1 graph(s) build, as before" in out
+    made = sorted(p.relative_to(root / "src").as_posix() for p in (root / "src").rglob("*.py"))
+    assert made[:2] == ["big/__init__.py", "big/common.py"] and len(made) >= 4
+    assert "big/step0.py" in made  # a stage file is named after its first block
+    graph_file = _text(root, "src/big/__init__.py")
+    assert "def big(text):" in graph_file and "def step0" not in graph_file
+    assert "from src.big.step0 import" in graph_file
+    assert "def tidy(text):" in _text(root, "src/big/common.py")  # every stage uses it
+    with3 = next(r for r in made if "def step3" in _text(root, f"src/{r}"))
+    assert "def only3(text):" in _text(root, f"src/{with3}")  # one stage alone uses it
+    assert "from src.big.common import tidy" in _text(root, f"src/{with3}")
+    assert "from src.big import big" in _text(root, "notes.py")
+
+
 def test_dry_run_writes_nothing(tmp_path, capsys):
     root = _project(tmp_path)
     before = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
