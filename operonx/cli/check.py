@@ -513,7 +513,7 @@ def guide_note(root: Path) -> str:
 #: the most lines ``--hook`` writes: the count, the problems, then "… N more"
 HOOK_LINES = 12
 #: a file larger than this is not read whole (``--read-hook``)
-READ_CHARS = 12000
+READ_CHARS = 16000
 #: the same problems this many times in a row: said once more with advice, then one line only
 HOOK_REPEATS = 3
 #: lint rules about the project's layout, not about the code just edited
