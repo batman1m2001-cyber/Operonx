@@ -115,17 +115,16 @@ def test_a_generated_project_that_passes_says_nothing(tmp_path):
     assert (got.returncode, got.stdout, got.stderr) == (0, "", "")
 
 
-def test_a_wiring_error_is_one_line_and_the_edited_files_come_first(tmp_path):
-    root = _program(tmp_path, entry=ENV_READ + ENTRY)  # qc.py: a lint error, listed first
+def test_a_wiring_error_is_one_line_and_another_files_lint_is_left_out(tmp_path):
+    root = _program(tmp_path, entry=ENV_READ + ENTRY)  # qc.py: a lint error, not this edit's
     got = _hook(root, _event(root, "src/flow.py"))
     assert got.returncode == 2 and got.stdout == ""
     lines = got.stderr.splitlines()
-    assert lines[0] == "operonx check after editing src/flow.py: 2 problem(s)"
+    assert lines[0] == "operonx check after editing src/flow.py: 1 problem(s)"
     at = _line(FLOW, "return Verdict(True, result=new)")
     assert lines[1].startswith(f"src/flow.py:{at}: graph score: check 'gate' says yes"), lines
     assert "Write Verdict(True, result={'new': new}) and read ok['new']" in lines[1]  # the fix
-    assert lines[2].startswith("qc.py:3: [C15] "), lines
-    assert len(lines) == 3 and "Traceback" not in got.stderr
+    assert len(lines) == 2 and "Traceback" not in got.stderr
 
 
 def test_lint_errors_are_capped_at_12_lines(tmp_path):
@@ -133,13 +132,12 @@ def test_lint_errors_are_capped_at_12_lines(tmp_path):
     root = _program(tmp_path, flow=FLOW.replace("result=new)", ")"))
     (root / "src" / "many.py").write_text(many)
     (root / "qc.py").write_text(ENV_READ + ENTRY)
-    got = _hook(root, _event(root, "qc.py"))
+    got = _hook(root, _event(root, "src/many.py"))
     assert got.returncode == 2, got.stderr
     lines = got.stderr.splitlines()
-    assert lines[0] == "operonx check after editing qc.py: 15 problem(s)"
-    assert lines[1].startswith("qc.py:3: [C15] ")
-    assert all(x.startswith("src/many.py:") and "[C15]" in x for x in lines[2:11]), lines
-    assert lines[11] == "… 5 more" and len(lines) == 12
+    assert lines[0] == "operonx check after editing src/many.py: 14 problem(s)"
+    assert all(x.startswith("src/many.py:") and "[C15]" in x for x in lines[1:11]), lines
+    assert lines[11] == "… 4 more" and len(lines) == 12
 
 
 def test_out_of_time_it_says_nothing(tmp_path):
@@ -157,7 +155,7 @@ def test_out_of_time_it_says_nothing(tmp_path):
 def ran(monkeypatch):
     """The projects the hook checked, nothing run."""
     seen = []
-    monkeypatch.setattr(check, "_fast_problems", lambda root: seen.append(root) or [])
+    monkeypatch.setattr(check, "_fast_problems", lambda root, edited="": seen.append(root) or [])
     return seen
 
 
@@ -207,7 +205,7 @@ def test_no_stdin_at_all_in_a_subprocess(tmp_path):
 def test_its_own_failure_is_silent_unless_debugging(tmp_path, monkeypatch, capfd):
     root = _program(tmp_path)
 
-    def broken(root):
+    def broken(root, edited=""):
         raise RuntimeError("the hook broke")
 
     monkeypatch.setattr(check, "_fast_problems", broken)

@@ -94,9 +94,21 @@ class Line:
         return "\n".join([head, *(f"        {x}" for x in self.more)])
 
 
+def _reason(text: str, limit: int) -> str:
+    """The first line of an error; when that line only announces what follows (it ends
+    with a colon), the lines under it too: an error without its reason cannot be fixed."""
+    lines = [" ".join(x.split()) for x in str(text).splitlines() if x.strip()]
+    if not lines:
+        return ""
+    line = lines[0]
+    if line.endswith(":") and len(lines) > 1:
+        line = f"{line} {'; '.join(lines[1:6])}"
+        limit = max(limit, 400)
+    return line if len(line) <= limit else line[: limit - 3] + "..."
+
+
 def _first(text: str) -> str:
-    line = next((x for x in str(text).splitlines() if x.strip()), "")
-    return line if len(line) <= 160 else line[:157] + "..."
+    return _reason(text, 160)
 
 
 def _error(exc: BaseException) -> str:
@@ -500,6 +512,8 @@ def guide_note(root: Path) -> str:
 
 #: the most lines ``--hook`` writes: the count, the problems, then "… N more"
 HOOK_LINES = 12
+#: lint rules about the project's layout, not about the code just edited
+HOOK_QUIET = ("C12", "C16")
 #: what ``--hook`` reacts to besides a ``.py``: the project's declarations, at its root
 HOOK_DECLARED = ("resources.yaml", "operonx.toml", "gen.yaml")
 #: folders whose files are never the project's own (and any folder named with a dot)
@@ -550,13 +564,20 @@ def _hook_target(event: Dict[str, Any]) -> Tuple[Optional[Path], str]:
     return root, rel.as_posix()
 
 
-def _fast_problems(root: Path) -> List[str]:
+def _fast_problems(root: Path, edited: str = "") -> List[str]:
     """What gen, lint and the build find, one line each: the checks that need no test, no
     route and no network."""
     from operonx.cli.gen import check_lines
 
     out = check_lines(root) if (root / "gen.yaml").is_file() else []
-    out += _lint_errors(root)[0]
+    # the layout rules (which folders and files the project holds) are `operonx lint`'s to
+    # say, once: after every edit they are noise the edit did not cause
+    out += [
+        x
+        for x in _lint_errors(root)[0]
+        if not any(f"[{c}]" in x for c in HOOK_QUIET)
+        and (not edited or x.startswith(edited + ":"))
+    ]
     build, _ = _build(root, program=not _has_app(root))
     if build.state == "FAIL":
         out += list(build.more) or [build.detail]
@@ -565,8 +586,7 @@ def _fast_problems(root: Path) -> List[str]:
 
 def _hook_report(problems: List[str], edited: str) -> str:
     def one(text: str) -> str:
-        line = next((x.strip() for x in str(text).splitlines() if x.strip()), "")
-        return line if len(line) <= 600 else line[:597] + "..."
+        return _reason(text, 600)
 
     mine = [p for p in problems if edited and p.startswith(edited + ":")]
     ordered = [one(p) for p in mine + [p for p in problems if p not in mine]]
@@ -612,7 +632,7 @@ def _hook(timeout: float) -> int:
         os.dup2(null, 1)
         os.dup2(null, 2)
         sys.stdout = sys.stderr = io.StringIO()
-        problems = _fast_problems(root)
+        problems = _fast_problems(root, edited)
     finally:
         watchdog.cancel()
         sys.stdout, sys.stderr = streams
