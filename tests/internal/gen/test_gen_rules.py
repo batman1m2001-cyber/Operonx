@@ -22,7 +22,11 @@ SPECS = Path(__file__).parent / "specs"
 
 
 @pytest.fixture
-def notes(tmp_path, capsys) -> Path:
+def notes(tmp_path, capsys, monkeypatch) -> Path:
+    from operonx.core.registry import ResourceHub
+
+    # a hub an earlier test left would answer for this project (`gen --test` runs in-process)
+    monkeypatch.setattr(ResourceHub, "_instance", None)
     root = tmp_path / "notes"
     shutil.copytree(SPECS / "notes", root)
     assert main(["gen", str(root)]) == 0
