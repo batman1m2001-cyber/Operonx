@@ -17,6 +17,7 @@
     operonx doctor [DIR] [--json]   # what this machine lacks to run the project (operonx.cli.doctor)
     operonx blocks [--json]         # the kinds of block, their classes and ports (operonx.cli.blocks)
     operonx map [DIR] [--json]      # each file's definitions and their lines, read not run (operonx.cli.map)
+    operonx split [DIR] [--dry-run] # a one-file program laid out by flow into src/ (operonx.cli.split)
 
 ``run``, ``serve``, ``play``, ``eval``, ``lint``, ``gen``, ``check``, ``prompt``, ``claude``,
 ``extract``, ``edit``, ``doctor``, ``blocks`` and ``map`` are handed the rest of the
@@ -90,6 +91,10 @@ DELEGATED = {
     "map": (
         "operonx.cli.map",
         "where everything is: each file's definitions and their lines, from the source",
+    ),
+    "split": (
+        "operonx.cli.split",
+        "lay a one-file command-line program out by flow: src/<graph>.py and src/_shared/",
     ),
 }
 
