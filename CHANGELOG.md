@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0rc1] - 2026-12-18
+
+The first release candidate of operonx 2 (`docs/V2_SYSTEM_PLAN.md`, `MIGRATION.md`). With it:
+`operonx-agents` 0.5.0rc1 and `operonx-kb` 0.3.0rc1, which need it.
+
 ### Added
 
 - **`@operon(uses=[...])`** (operonx 2, wave L): what the project's middleware and hooks
