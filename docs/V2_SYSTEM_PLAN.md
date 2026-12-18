@@ -3346,32 +3346,59 @@ read back 10 %, the rest 11 %. Look-ups of the library are near zero.
 sqlite opened directly twice, five broad `except`. The grader measures behaviour only. The owner: code must
 follow a structure, lean and clean; effectiveness decides.
 
-**The layout by flow** (approved by the owner, 2026-12-18). The mapped layout of 18.9 groups by kind
-(`graphs.py`, `steps.py`, `hooks.py`): in g1 the model wrote 1,659 lines by hand (a 266-line map of 42 steps,
-1,032 lines of steps, 361 of hooks) against B's 724. The new layout groups by flow, and the model writes no
-map file:
+**The layout by flow, tried and measured** (the owner, 2026-12-18: code must follow a structure).
+The library already had the layout: the entry at the root, `src/<flow>.py` (one file per flow, its
+blocks then its graph), `src/<flow>/` for a large flow, `src/_shared/` for what flows share, checked by
+lint C13, C15, C16, C20. Arm B wrote one file only because its guide never said so. Added: lint C24 (a
+file of the project's own code holds at most 250 lines).
 
-```
-qc.py                  the entry: nothing but the call of commands.main
-resources.yaml  operonx.toml  .env.example
-src/qc/
-  commands.py          one function per command: reads the input, runs the graph, writes the output (all I/O)
-  stores.py            the stores and their reads and writes
-  flows/
-    ingest.py          one flow, one file: the graph and its own blocks
-    score/             a large flow is a folder, one file per stage
-      __init__.py      the wiring only
-      kid.py  scanner.py  decider.py  primary.py
-  shared.py            the free part: what two flows or more use
-tests/
-```
+Writing by the layout during the sessions costs more:
 
-Rules, checked by lint, not said in words: a graph lives in `flows/` only; a file is at most 250 lines;
-files are read and written and text is printed in `commands.py` only, data is reached in `stores.py` only;
-the entry holds no logic. At the first milestone the model lays the flows and stages out from the
-requirement's headings as empty files (name, one line, the requirement's section) and copies the tree to
-NOTES.md: coarse on purpose (about ten names, no signatures), since the fine map of g1 was the dearest part.
+| round | what | M1 | M2 | M3 |
+|---|---|---|---|---|
+| best, one file | r12, r17, r16 | 0.42M | 0.61M | 0.64M (0.92M, 1.05M in other runs), 71/71 |
+| r18 | the layout in the guide, flows laid out coarse at M1 | 0.90M | 0.91M | 1.43M, stopped; 69/71 |
+| r19 | M3 again from r18:2: read only what is edited, one graph per flow, resources first | | | 1.63M, stopped, not graded |
 
-Order: (1) the skeleton and the three lint rules in the library, beside the mapped layout; (2) arm B on it,
-M1 to M4, measured against B's own 3.40M run, and the code read; (3) if it holds, `operonx gen` and
-`operonx init` move to this layout and the layout by kind is removed (no leftover kept as deprecated).
+Why: the model writes about 45 % more at M3 (27.6k and 25.4k output tokens against about 18k: imports
+and wiring between files), the context ends at 81k instead of 57k, and it reads the neighbour files
+whole all the same. The extra tokens are cache reads: M1 cost $0.38 against $0.23, M2 $0.47 against
+$0.41. r19 is partly confounded: the rule "one graph per flow", new in that round, made the agent merge
+files r18 had split. Guidance alone did not bring the cost down.
+
+**So: write in one file, lay it out by a command.** `operonx split [DIR] [--dry-run]` (commit c966cfc4)
+reads the entry's source and moves each definition by what uses it: a graph to `src/<graph>.py` with
+what it alone reaches, the stores and what they use to `src/_shared/stores.py`, what two graphs or more
+use to `src/_shared/common.py`, the commands stay in the entry. Source text is copied by line range
+(comments kept), imports are cut to what each file uses, the original is kept in `.operonx/split/`, the
+build is checked before and after and the original restored when it differs. No model call. On r16's
+724-line program: six files, and the hidden grader gives 148/148 again. Not done yet: a flow that is one
+large graph is not split by stage (`src/score_call.py` 390 lines, `qc.py` 294, both past C24); files are
+named after graphs, not after the business; a name nothing uses stays in the entry and is reported.
+
+**Other changes of this day** (all on `v2-gen`): `check --hook` gives an error's reason, speaks of the
+edited file only, and says the same problems once with advice on the third time, then in one line;
+`check --read-hook` (a PreToolUse hook on Read: a file over 16,000 characters is not read whole; set by
+the harness, not yet written by `operonx init`); `operonx map`; the sheet's rule 10 (an unparsed or
+rejected model answer, what `validators=` is). In the kit: the fake's 404 says where the request leaves
+the nearest recording; several cases go in one pytest file; `cd` named among the refused forms.
+
+**Kept**: tag `b-best-20261218` on the library (c966cfc4) and on the bench repository (7e0c0f4), whose
+`qc-snatcher/best/` holds the best program as written (`one-file/`) and after the split (`split/`).
+Arm B's guide is back to the measured-best form; the layout guidance is in the bench history (6fdba2f,
+91f909c).
+
+**Waste found by scanning 415 calls of arm B** (r7 to r16, 15.4M): runs of four calls or more that probe
+without an edit 22 %, a file over 16k characters read whole 11 %, look-ups of the library 7.5 %, one
+file edited in six calls or more 7 %, runs that hit the fake's 404 6 %, commands the harness refused
+5 %. After the fixes, M2 (r17) showed none of them.
+
+**Next, in this order** (no measurement round without the owner's word: the day cost about $60 of the
+weekly limit):
+1. `operonx split`: a large graph's file split by stage; file names from the business, not the graph.
+2. `operonx init` writes the read hook; `operonx gen` and `init` move to the layout by flow and the
+   layout by kind (`graphs.py`, `steps.py`, `hooks.py`) is removed.
+3. One whole run of B, M1 to M6, with every fix (the best run is stitched from r12 and r16; M2 with the
+   fixes was measured once).
+4. The fault matrix as a command of the library; the requirement read by slices (27 % of B's tokens).
+5. The final number on qc-analyze; weaker models (18.5).
