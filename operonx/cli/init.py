@@ -15,7 +15,9 @@ A project is set up and run with uv or with plain pip (``--uv`` / ``--pip``; by
 default uv when it is on PATH). Only the commands the project's docs name differ:
 ``pyproject.toml`` works with both, its test tools being the ``test`` extra that
 uv's ``dev`` group points at. The project also gets ``.operonx/guide/``, the
-guides of every installed operonx package (what ``operonx guide`` writes).
+guides of every installed operonx package (what ``operonx guide`` writes), and
+``.claude/settings.json``'s hook that runs ``operonx check --hook`` after each edit
+(:func:`operonx.guide.refresh_claude_settings`; ``gen`` keeps it too).
 """
 
 from __future__ import annotations
@@ -407,4 +409,8 @@ def init_project(
     from operonx import guide
 
     guide.sync(root, toolchain=toolchain)  # generated, so always current — never "kept"
+    settings = guide.CLAUDE_SETTINGS.as_posix()
+    new = not (root / settings).exists()
+    if guide.refresh_claude_settings(root, toolchain) and new:  # operonx check after each edit
+        result.created.append(settings)
     return result

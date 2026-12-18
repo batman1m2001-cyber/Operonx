@@ -34,25 +34,29 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 __all__ = [
     "AGENTS_BEGIN",
     "AGENTS_END",
+    "CLAUDE_SETTINGS",
     "COMMANDS_BEGIN",
     "COMMANDS_END",
     "COPY_DIR",
     "Guide",
+    "HOOK_COMMAND",
     "agents_block",
     "commands_block",
     "toolchain_of",
     "changes",
     "files",
     "find_project",
+    "hook_entry",
     "installed",
     "pages",
     "path",
     "refresh_agents_md",
+    "refresh_claude_settings",
     "sync",
 ]
 
@@ -66,6 +70,12 @@ AGENTS_END = "<!-- /operonx:guide -->"
 #: The marked block under AGENTS.md's "## Commands" that :func:`sync` rewrites.
 COMMANDS_BEGIN = "<!-- operonx:commands -->"
 COMMANDS_END = "<!-- /operonx:commands -->"
+#: Claude Code's project settings, where :func:`refresh_claude_settings` puts the hook.
+CLAUDE_SETTINGS = Path(".claude") / "settings.json"
+#: The hook's command, per toolchain: run from the project folder.
+HOOK_COMMAND = {"uv": "uv run --no-sync operonx check --hook", "pip": "operonx check --hook"}
+#: What marks a hook as operonx's own, whatever runs it.
+HOOK_MARK = "operonx check --hook"
 _COMMANDS = re.compile(r"^## Commands\n(.*?)(?=^## |\Z)", re.M | re.S)
 _HEADER = re.compile(r"<!--\s*operonx-guide\s*(.*?)\s*-->")
 
@@ -284,15 +294,77 @@ def refresh_agents_md(project: Union[str, Path], toolchain: Optional[str] = None
     nothing changed or the project has no AGENTS.md. Without *toolchain*, the one its
     commands block already names (a new uv project has no ``uv.lock`` yet)."""
     project = Path(project)
-    if toolchain is None:
-        try:
-            text = (project / "AGENTS.md").read_text(encoding="utf-8")
-        except OSError:
-            return False
-        begin, end = text.find(COMMANDS_BEGIN), text.find(COMMANDS_END)
-        named = "uv" if begin != -1 and "uv run " in text[begin:end] else None
-        toolchain = named or toolchain_of(project)
+    if not (project / "AGENTS.md").is_file():
+        return False
+    toolchain = toolchain or _named_toolchain(project)
     return _sync_agents_md(project, agents_block(toolchain=toolchain), commands_block(toolchain))
+
+
+def _named_toolchain(project: Path) -> str:
+    """The toolchain AGENTS.md's commands block names, else :func:`toolchain_of`."""
+    try:
+        text = (project / "AGENTS.md").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    begin, end = text.find(COMMANDS_BEGIN), text.find(COMMANDS_END)
+    if begin != -1 and "uv run " in text[begin:end]:
+        return "uv"
+    return toolchain_of(project)
+
+
+def hook_entry(toolchain: str = "uv") -> Dict[str, Any]:
+    """The ``PostToolUse`` entry of ``.claude/settings.json``: after Claude Code edits a
+    file, ``operonx check --hook`` (:mod:`operonx.cli.check`). uv's ``--no-sync`` runs the
+    project's environment as it is, with no sync on each edit."""
+    return {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [{"type": "command", "command": HOOK_COMMAND[toolchain], "timeout": 30}],
+    }
+
+
+def _ours(hook: Any) -> bool:
+    return isinstance(hook, dict) and HOOK_MARK in str(hook.get("command", ""))
+
+
+def refresh_claude_settings(project: Union[str, Path], toolchain: Optional[str] = None) -> bool:
+    """Put :func:`hook_entry` in *project*'s ``.claude/settings.json`` (``operonx init``
+    and ``operonx gen`` call it): the file's other keys and hooks are kept, and only an
+    entry whose command runs ``operonx check --hook`` is replaced. A file that is not a
+    JSON object is left alone. True when the file changed."""
+    import json
+
+    project = Path(project)
+    path = project / CLAUDE_SETTINGS
+    want = hook_entry(toolchain or _named_toolchain(project))
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        return False
+    hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
+    after = hooks.get("PostToolUse", []) if isinstance(hooks, dict) else None
+    if not isinstance(after, list):
+        return False
+    entries: List[Any] = []
+    placed = False
+    for entry in after:
+        inner = entry.get("hooks") if isinstance(entry, dict) else None
+        if not isinstance(inner, list) or not any(_ours(h) for h in inner):
+            entries.append(entry)
+            continue
+        others = [h for h in inner if not _ours(h)]
+        if others:
+            entries.append({**entry, "hooks": others})
+        if not placed:
+            entries.append(want)
+            placed = True
+    if not placed:
+        entries.append(want)
+    new = {**settings, "hooks": {**hooks, "PostToolUse": entries}}
+    if path.is_file() and new == settings:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
 
 
 def sync(project: Union[str, Path], toolchain: Optional[str] = None) -> List[str]:

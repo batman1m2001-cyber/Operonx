@@ -107,9 +107,13 @@ def _generate(root: Path) -> int:
         print(f"  test    {rel}")
     from operonx import guide
 
-    if guide.refresh_agents_md(root):  # the sheet follows the installed operonx
+    agents = guide.refresh_agents_md(root)  # the sheet follows the installed operonx
+    if agents:
         print("  wrote   AGENTS.md (its operonx blocks)")
-    elif not p.changes:
+    hook = guide.refresh_claude_settings(root)
+    if hook:
+        print(f"  wrote   {guide.CLAUDE_SETTINGS.as_posix()} (operonx check after each edit)")
+    if not (agents or hook or p.changes):
         print("  nothing to change")
     for s in p.stale:
         print(f"  note: {s} is no longer in gen.yaml; delete it when done")

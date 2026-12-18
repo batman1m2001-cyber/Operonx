@@ -3,6 +3,7 @@
     operonx check [DIR]          lint, the tests, every graph built, every route reached
     operonx check --call         also call each POST/PUT/PATCH route once, models faked
     operonx check --no-tests     skip pytest (the rest takes a few seconds)
+    operonx check --hook         a coding tool's after-edit hook: the fast checks, quiet when fine
 
 One line per check, then a verdict; it exits 1 when a check fails. It runs
 in this process and binds no port, so run it in the project's environment
@@ -35,6 +36,14 @@ every wiring change rather than finding them when the batch runs.
 When ``.operonx/guide/`` is stale (an operonx package was added, removed or
 upgraded), one more line says so and names ``operonx guide``; check itself
 never writes it.
+
+``--hook`` is the command of Claude Code's ``PostToolUse`` hook that ``operonx init`` and
+``operonx gen`` put in ``.claude/settings.json``. It reads the hook's JSON on stdin and,
+when the edited file is the project's code or declarations, runs gen, lint and the build
+only (no tests, no route, no network), within ``--timeout`` seconds. Fine: no output,
+exit 0. Wrong: at most :data:`HOOK_LINES` lines on stderr, the edited file's problems
+first, and exit 2, which hands them to the model. Its own failure, or the time running
+out, is silent (``OPERONX_HOOK_DEBUG=1`` prints the traceback).
 """
 
 from __future__ import annotations
@@ -97,25 +106,33 @@ def _error(exc: BaseException) -> str:
 # -- lint -------------------------------------------------------------------
 
 
-def _lint(root: Path) -> Line:
+def _lint_errors(root: Path) -> Tuple[List[str], int]:
+    """Every lint error past the baseline, ``path:line: [rule] message``, and the warnings'
+    count."""
     from operonx.cli.lint import _baseline, _hold, _manifest
     from operonx.lint.rules import lint_path
 
     problems = _manifest(root)
     if problems:
-        return Line("FAIL", "lint", problems[0])
+        return problems, 0
     findings, _ = _hold(lint_path(root), _baseline(root))
     errors = [f for f in findings if f.severity == "error"]
-    warnings = len(findings) - len(errors)
+    out = []
+    for f in errors:
+        try:
+            where = f.file.resolve().relative_to(root).as_posix()
+        except ValueError:
+            where = str(f.file)
+        out.append(f"{where}:{f.line}: [{f.rule}] {f.message}")
+    return out, len(findings) - len(errors)
+
+
+def _lint(root: Path) -> Line:
+    errors, warnings = _lint_errors(root)
     if not errors:
         return Line("ok", "lint", "clean" + (f" ({warnings} warning(s))" if warnings else ""))
-    f = errors[0]
-    try:
-        where = f.file.resolve().relative_to(root)
-    except ValueError:
-        where = f.file
     more = f"; `operonx lint` for all {len(errors)}" if len(errors) > 1 else ""
-    return Line("FAIL", "lint", f"{where}:{f.line}: [{f.rule}] {f.message}{more}")
+    return Line("FAIL", "lint", errors[0] + more)
 
 
 # -- tests ------------------------------------------------------------------
@@ -479,6 +496,142 @@ def guide_note(root: Path) -> str:
     )
 
 
+# -- the hook ---------------------------------------------------------------
+
+#: the most lines ``--hook`` writes: the count, the problems, then "… N more"
+HOOK_LINES = 12
+#: what ``--hook`` reacts to besides a ``.py``: the project's declarations, at its root
+HOOK_DECLARED = ("resources.yaml", "operonx.toml", "gen.yaml")
+#: folders whose files are never the project's own (and any folder named with a dot)
+HOOK_SKIPPED = frozenset(
+    ("venv", "__pycache__", "node_modules", "site-packages", "out", "scratch", "tmp", "temp")
+)
+
+
+def _project_of(start: Path) -> Optional[Path]:
+    return next((p for p in (start, *start.parents) if (p / "operonx.toml").is_file()), None)
+
+
+def _hook_event() -> Dict[str, Any]:
+    """The hook's JSON from stdin; ``{}`` when there is none."""
+    import json
+
+    stream = sys.stdin
+    if stream is None or stream.isatty():
+        return {}
+    text = stream.read()
+    try:
+        event = json.loads(text) if text.strip() else {}
+    except ValueError:
+        return {}
+    return event if isinstance(event, dict) else {}
+
+
+def _hook_target(event: Dict[str, Any]) -> Tuple[Optional[Path], str]:
+    """The project to check and the edited file in it (posix, relative to it); no project
+    when the file is not the project's own code or declarations. No file named: the
+    project at the hook's ``cwd``, as a whole."""
+    cwd = Path(event.get("cwd") or os.getcwd())
+    given = event.get("tool_input")
+    given = given if isinstance(given, dict) else {}
+    raw = given.get("file_path") or given.get("notebook_path")
+    if not raw or not isinstance(raw, str):
+        return _project_of(cwd.resolve()), ""
+    path = Path(raw) if Path(raw).is_absolute() else cwd / raw
+    path = path.resolve()
+    root = _project_of(path.parent)
+    if root is None:
+        return None, ""
+    rel = path.relative_to(root)
+    if any(p in HOOK_SKIPPED or p.startswith(".") for p in rel.parts[:-1]):
+        return None, ""
+    if path.suffix != ".py" and rel.as_posix() not in HOOK_DECLARED:
+        return None, ""
+    return root, rel.as_posix()
+
+
+def _fast_problems(root: Path) -> List[str]:
+    """What gen, lint and the build find, one line each: the checks that need no test, no
+    route and no network."""
+    from operonx.cli.gen import check_lines
+
+    out = check_lines(root) if (root / "gen.yaml").is_file() else []
+    out += _lint_errors(root)[0]
+    build, _ = _build(root, program=not _has_app(root))
+    if build.state == "FAIL":
+        out += list(build.more) or [build.detail]
+    return out
+
+
+def _hook_report(problems: List[str], edited: str) -> str:
+    def one(text: str) -> str:
+        line = next((x.strip() for x in str(text).splitlines() if x.strip()), "")
+        return line if len(line) <= 600 else line[:597] + "..."
+
+    mine = [p for p in problems if edited and p.startswith(edited + ":")]
+    ordered = [one(p) for p in mine + [p for p in problems if p not in mine]]
+    if len(ordered) > HOOK_LINES - 1:
+        keep = HOOK_LINES - 2
+        ordered = ordered[:keep] + [f"… {len(ordered) - keep} more"]
+    where = f" after editing {edited}" if edited else ""
+    return "\n".join([f"operonx check{where}: {len(problems)} problem(s)", *ordered]) + "\n"
+
+
+def hook(timeout: float = 20.0) -> int:
+    """``operonx check --hook``: 0 and silent when fine, 2 and the problems on stderr when
+    not. Never raises: a broken hook must not stop the agent."""
+    try:
+        return _hook(timeout)
+    except BaseException:  # noqa: BLE001 — silent unless asked
+        if os.environ.get("OPERONX_HOOK_DEBUG") == "1":
+            import traceback
+
+            traceback.print_exc()
+            return 1
+        return 0
+
+
+def _hook(timeout: float) -> int:
+    import io
+    import threading
+
+    root, edited = _hook_target(_hook_event())
+    if root is None:
+        return 0
+    # out of time: leave at once, saying nothing (the project's import may hang)
+    watchdog = threading.Timer(timeout, os._exit, (0,))
+    watchdog.daemon = True
+    watchdog.start()
+    # the project's modules may print while imported: only the report is written
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = os.dup(1), os.dup(2)
+    null = os.open(os.devnull, os.O_WRONLY)
+    streams = sys.stdout, sys.stderr
+    try:
+        os.dup2(null, 1)
+        os.dup2(null, 2)
+        sys.stdout = sys.stderr = io.StringIO()
+        problems = _fast_problems(root)
+    finally:
+        watchdog.cancel()
+        sys.stdout, sys.stderr = streams
+        os.dup2(saved[0], 1)
+        os.dup2(saved[1], 2)
+        for fd in (*saved, null):
+            os.close(fd)
+    if not problems:
+        return 0
+    report = _hook_report(problems, edited)
+    if hasattr(sys.stderr, "buffer"):  # utf-8 whatever the console's code page
+        sys.stderr.flush()
+        sys.stderr.buffer.write(report.encode("utf-8"))
+    else:
+        sys.stderr.write(report)
+    sys.stderr.flush()
+    return 2
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="operonx check",
@@ -492,7 +645,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "(what the route writes is written); models are always faked",
     )
     parser.add_argument("--no-tests", action="store_true", help="skip pytest")
+    parser.add_argument(
+        "--hook",
+        action="store_true",
+        help="a PostToolUse hook's command: the hook's JSON on stdin; gen, lint and the build "
+        "of the edited project; silent when fine, else the problems on stderr and exit 2",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=20.0,
+        metavar="SECONDS",
+        help="with --hook: say nothing past this (default 20)",
+    )
     args = parser.parse_args(argv)
+    if args.hook:
+        return hook(args.timeout)
 
     start = Path(args.dir) if args.dir else Path.cwd()
     root = next(

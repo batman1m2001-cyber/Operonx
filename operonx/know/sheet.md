@@ -49,7 +49,7 @@ Other kinds ({{rare}}): `operonx know <kind>`.
 5. Settings come from `${VAR:default}` in resources.yaml; never `os.environ` in code. `bootstrap()` after argparse.
 6. A transform or check does no I/O; files are read and written by the entry around the run.
 7. A job's results are its last block's outputs; never name a graph parameter `name`.
-8. Run `operonx check` after every wiring change: each wiring error is one line with its fix.
+8. `operonx check` runs by itself after each edit and speaks only when something is wrong; run it yourself only for the full verdict.
 9. Never read or patch the library's source: `operonx know <Name>` answers from the code.
 
 ## Example: `python notes.py tag --input data/notes.txt`, one note per line
