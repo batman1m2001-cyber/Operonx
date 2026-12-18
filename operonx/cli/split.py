@@ -4,7 +4,7 @@
     operonx split [DIR] --dry-run  print what would be written, write nothing
 
 A coding agent writes a program cheapest as one file (``qc.py``); the project it delivers
-keeps the layout (lint C13, C16, C20, C24). This moves the code there with no model call,
+keeps the layout (lint C13, C16, C20, C25). This moves the code there with no model call,
 deterministically, by ``ast`` and text only:
 
     <program>.py            the entry: imports, argparse, the commands, ``__main__``

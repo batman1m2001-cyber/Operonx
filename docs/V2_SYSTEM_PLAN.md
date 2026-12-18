@@ -3349,7 +3349,7 @@ follow a structure, lean and clean; effectiveness decides.
 **The layout by flow, tried and measured** (the owner, 2026-12-18: code must follow a structure).
 The library already had the layout: the entry at the root, `src/<flow>.py` (one file per flow, its
 blocks then its graph), `src/<flow>/` for a large flow, `src/_shared/` for what flows share, checked by
-lint C13, C15, C16, C20. Arm B wrote one file only because its guide never said so. Added: lint C24 (a
+lint C13, C15, C16, C20. Arm B wrote one file only because its guide never said so. Added: lint C25 (a
 file of the project's own code holds at most 250 lines).
 
 Writing by the layout during the sessions costs more:
@@ -3373,7 +3373,7 @@ use to `src/_shared/common.py`, the commands stay in the entry. Source text is c
 (comments kept), imports are cut to what each file uses, the original is kept in `.operonx/split/`, the
 build is checked before and after and the original restored when it differs. No model call. On r16's
 724-line program: six files, and the hidden grader gives 148/148 again. Not done yet: a flow that is one
-large graph is not split by stage (`src/score_call.py` 390 lines, `qc.py` 294, both past C24); files are
+large graph is not split by stage (`src/score_call.py` 390 lines, `qc.py` 294, both past C25); files are
 named after graphs, not after the business; a name nothing uses stays in the entry and is reported.
 
 **Other changes of this day** (all on `v2-gen`): `check --hook` gives an error's reason, speaks of the

@@ -259,7 +259,7 @@ def test_a_main_guard_inside_src_is_no_entry_script(tmp_path):
     assert ("C8", "tool.py") in {(f.rule, f.file.name) for f in lint_path(root)}
 
 
-def test_c24_a_file_over_250_lines_is_split(tmp_path):
+def test_c25_a_file_over_250_lines_is_split(tmp_path):
     from operonx.lint.shape import FILE_LINES, lint_shape
 
     src = tmp_path / "src"
@@ -268,6 +268,7 @@ def test_c24_a_file_over_250_lines_is_split(tmp_path):
     long.write_text("x = 1\n" * (FILE_LINES + 5), encoding="utf-8")
     short = src / "ingest.py"
     short.write_text("x = 1\n" * 40, encoding="utf-8")
-    found = [f for f in lint_shape(tmp_path, [long, short]) if f.rule == "C24"]
+    found = [f for f in lint_shape(tmp_path, [long, short]) if f.rule == "C25"]
     assert [f.file.name for f in found] == ["scoring.py"]
     assert "split it" in found[0].message and "src/<feature>/" in found[0].message
+    assert found[0].severity == "warning"  # advice: a project that has long files still passes

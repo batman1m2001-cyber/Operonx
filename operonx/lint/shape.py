@@ -20,7 +20,7 @@
   ``agent_service`` (``operonx.agents``), and a call through the module
   (``app.ServiceOp(...)``). Helpers such as ``last_run`` stay allowed.
 
-- **C24** a file of the project's own code holds at most :data:`FILE_LINES`
+- **C25** a file of the project's own code holds at most :data:`FILE_LINES`
   lines: a longer feature is a folder, one file per stage (a file read to
   change one stage is then that stage, not the whole feature).
 
@@ -60,7 +60,7 @@ ROOT_ALLOWED = {
     *SKIP_DIRS,
 }  # fmt: skip
 
-#: The most lines a file of the project's own code holds (C24).
+#: The most lines a file of the project's own code holds (C25).
 FILE_LINES = 250
 
 _ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "route", "websocket", "api_route"}
@@ -298,12 +298,13 @@ def lint_shape(root: Path, files: Iterable[Path]) -> List[Finding]:
         if lines > FILE_LINES:
             found.append(
                 Finding(
-                    "C24",
+                    "C25",
                     path,
                     1,
                     f"{lines} lines (the most is {FILE_LINES}): split it. A feature becomes a "
                     "folder, src/<feature>/, one file per stage and the graph in __init__.py; "
                     "an entry keeps its commands and moves the rest to src/",
+                    severity="warning",
                 )
             )
         if rel.parts[0] == "src":
