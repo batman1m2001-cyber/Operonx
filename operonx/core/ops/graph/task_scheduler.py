@@ -238,6 +238,7 @@ class Scheduler:
         "_join_edges",
         "_sibling_edges",
         "_release_cells",
+        "_ending",
     )
 
     def __init__(self, graph):
@@ -450,6 +451,17 @@ class Scheduler:
                     is_branch = getattr(graph._ops[u], "type", None) == "branch"
                     self._loop_watch[u] = (frozenset(back), frozenset(exits), is_branch)
 
+        # Checks that can end this graph (`@check ... -> Verdict`; each has a
+        # hidden exit node, `check._GraphEnd`). A check that ends routes only
+        # to its exit node, as a branch to its arm; from then on nothing more
+        # starts in that context or below it. Empty for a graph with no such
+        # check, and the hot path tests that first.
+        self._ending: frozenset = frozenset(
+            child.of.name
+            for child in graph._ops.values()
+            if (getattr(child, "hidden", None) or {}).get("role") == "exit"
+        )
+
     def _reachable(self, origin: str) -> frozenset:
         """``origin`` and every op downstream of it (normal and soft edges)."""
         found = self._reach.get(origin)
@@ -545,8 +557,9 @@ class Scheduler:
         own ``timeout=`` or :data:`FINAL_TIMEOUT_S` instead. A failure is
         recorded as handled and logged — the run's status and answer stay
         what the run made — and stops the ops after it, which may read its
-        output. Skipped when a journalled run parked or drained: that run is
-        not over.
+        output. A ``check`` in the chain that says no stops the ops after it
+        too, quietly: it is an answer, not a failure. Skipped when a
+        journalled run parked or drained: that run is not over.
         """
         durable = getattr(state, "_durable", None)
         if durable is not None and getattr(durable, "stopping", None) is not None:
@@ -577,6 +590,17 @@ class Scheduler:
                     rest = g._finals[i + 1 :]
                     if rest:
                         LOGGER.error("ops after END skipped, %r did not finish: %s", name, rest)
+                    break
+                if op.kind == "check" and state[op.full_name, "ok", context_id] is False:
+                    # A check that says no stops the chain quietly: not a failure.
+                    rest = g._finals[i + 1 :]
+                    if rest:
+                        LOGGER.debug(
+                            "check %r after END said no (%s): %s not run",
+                            name,
+                            state[op.full_name, "reason", context_id],
+                            rest,
+                        )
                     break
         finally:
             _reset_state(token)
@@ -689,6 +713,10 @@ class Scheduler:
         # arrival forwarded (`_forward`).
         join_edges = self._join_edges
         sibling_edges = self._sibling_edges
+        # Contexts a check ended (`Scheduler._ending`): nothing more is
+        # routed in them or below them, but the ending check to its exit node.
+        ending = self._ending
+        ended: List[tuple] = []
         arrivals: Dict[tuple, List[Tuple[str, str, bool]]] = {}
         below: Dict[tuple, List[Tuple[tuple, str]]] = {}
 
@@ -775,7 +803,7 @@ class Scheduler:
         # Concurrency gate: limits how many async _pump tasks run simultaneously.
         # Prevents thundering herd when many stream items dispatch at once.
         _sem = asyncio.Semaphore(g.concurrency)
-        # `Operon(max_concurrency=N)`: one semaphore for the whole run, shared
+        # `ExecOp(max_concurrency=N)`: one semaphore for the whole run, shared
         # by this scheduler and every nested one. Taken by leaf ops only — a
         # subgraph holding a slot while its ops wait for one deadlocks at N=1.
         run_policy = state._run_policy
@@ -1037,6 +1065,22 @@ class Scheduler:
                 queued_n.pop(ctx, None)
             return queued_at.pop((key, ctx), None)
 
+        def _skip_ended(key: tuple, q: deque, ctx: tuple) -> Optional[tuple]:
+            """The first of *ctx* and edge *key*'s parked items not under a context a check ended.
+
+            An item under an ended context never starts (as `_route` refuses
+            it): it is unparked and freed, and its place gives back room on
+            the edge. None when no such item is left.
+            """
+            while True:
+                if not any(ctx[: len(e)] == e for e in ended):
+                    return ctx
+                _unpark(key, ctx)
+                _release_if_done(ctx)
+                if not q:
+                    return None
+                ctx = q.popleft()
+
         def _waited(key: tuple, ctx: tuple) -> None:
             """An item leaves an edge's queue for its consumer: note its wait."""
             parked = _unpark(key, ctx)
@@ -1183,25 +1227,45 @@ class Scheduler:
         def _on_failure(event: Failure) -> None:
             """Route a failed op along its error edges (``op.on_error(handler)``).
 
-            The handler's ``error`` / ``op`` / ``inputs`` parameters get the
-            failure, written into its own input cells at the failing context
+            The handler's ``error`` / ``op`` / ``inputs`` / ``failed``
+            parameters get the failure, written into its own input cells at the failing context
             (as ``_flush_collect`` writes a collect's lists); then the error
-            edge counts as an arrival, like any hard edge.
+            edge counts as an arrival, like any hard edge. The error edges into one handler
+            are one arrival between them: a handler of several ops runs for the first of
+            them to fail at a context, and the others' failures are in ``$errors`` only. An
+            op that is also the failed op's successor (``a >> h`` and ``a.on_error(h)``)
+            counts the failure on that edge's own slot: it runs once, either way.
             """
             rc = ready.get(event.ctx)
             if rc is None:
                 return  # the context was swept
             src_op = g._ops[event.op]
-            payload = {"error": event.error, "op": src_op.full_name, "inputs": event.inputs}
+            payload = {
+                "error": event.error,
+                "op": src_op.full_name,
+                "inputs": event.inputs,
+                "failed": event.failed,
+            }
             schema = state.schema
+            pairs = g._err_pairs
             for dst, fed in err_adj.get(event.op, ()):
                 if dst not in rc:
                     continue
+                paired = pairs.get((event.op, dst)) if pairs else None
+                if paired is None:
+                    mark = ("on_error", dst)
+                    if mark in rc:
+                        continue
+                    rc[mark] = 1
                 dst_name = g._ops[dst].full_name
                 for var in fed:
                     state._write_cell(schema.get_index(dst_name, var), event.ctx, payload[var])
-                rc[dst] -= 1
-                if rc[dst] == 0:
+                if paired is None:
+                    rc[dst] -= 1
+                    if rc[dst] == 0:
+                        _route(event.op, dst, event.ctx, {})
+                elif _count(rc, dst, paired):
+                    # Also the op after it: the failure arrives on that edge's slot.
                     _route(event.op, dst, event.ctx, {})
 
         def _count(rc: Dict[str, int], dst: str, soft: bool) -> bool:
@@ -1292,6 +1356,8 @@ class Scheduler:
             # that routes nowhere. Only an absent key means "not a branch".
             is_branch = "__branch_target__" in result
             branch_target = result.get("__branch_target__")
+            if is_branch and ending and src in ending:
+                ended.append(ctx)
 
             if loop_watch:
                 watched = loop_watch.get(src)
@@ -1322,6 +1388,12 @@ class Scheduler:
 
         def _route(src: str, dst: str, ctx: tuple, result: dict) -> None:
             """Dispatch dst using the correct stream policy (seq/parallel/collect)."""
+            if (
+                ended
+                and result.get("__branch_target__") != dst
+                and any(ctx[: len(e)] == e for e in ended)
+            ):
+                return  # a check ended the graph here: nothing more starts
             if getattr(g._ops.get(src), "transient", False):
                 transient_ctxs[ctx] = src
 
@@ -1474,9 +1546,14 @@ class Scheduler:
                 q = seq_queues.get(key)
                 if q:
                     next_ctx = q.popleft()
-                    _waited(key, next_ctx)
-                    seq_origins[(dst, next_ctx)] = key
-                    dispatch(dst, next_ctx)
+                    if ended:
+                        next_ctx = _skip_ended(key, q, next_ctx)
+                    if next_ctx is not None:
+                        _waited(key, next_ctx)
+                        seq_origins[(dst, next_ctx)] = key
+                        dispatch(dst, next_ctx)
+                    else:
+                        seq_running[key] -= 1
                     if wait_bounds and src in bp_waiters:
                         _bp_wake(src)
                 else:
@@ -1702,8 +1779,10 @@ class Scheduler:
                 for gone in q:
                     if _is_descendant_or_equal(gone, ctx_prefix):
                         _unpark(seq_key, gone)
-                if kept:
-                    next_ctx = kept.popleft()
+                next_ctx = kept.popleft() if kept else None
+                if ended and next_ctx is not None:
+                    next_ctx = _skip_ended(seq_key, kept, next_ctx)
+                if next_ctx is not None:
                     _waited(seq_key, next_ctx)
                     seq_queues[seq_key] = kept
                     seq_origins[(dst, next_ctx)] = seq_key

@@ -18,7 +18,7 @@ a file-backed cache can be reloaded. Each store is a bounded LRU.
 
 Before 1.15 the key was ``op.full_name`` plus an FNV hash of
 ``json.dumps(inputs, default=str)``. The full name is spelled from
-variable names, so two different graphs built under ``engine = Operon(...)``
+variable names, so two different graphs built under ``engine = ExecOp(...)``
 with an op bound to the same name returned each other's results
 (``docs/roadmap/evidence/probes/p2_interrupt_cache_ckpt.py``, P6).
 """

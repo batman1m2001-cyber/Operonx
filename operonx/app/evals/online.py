@@ -66,11 +66,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.telemetry.runs.model import RunFilter, RunSummary
 from operonx.telemetry.scores import ScoreFilter, ScoreStore
 
-from ..jobs import Job
+from ..jobs.job import Job
 from ..jobs.record import ITEM_EMPTY, ITEM_OK
 from .evaluators import _name, judge_all, prepare
 from .fingerprint import evaluator_version
@@ -230,7 +230,7 @@ class OnlineEval(Job):
             conversation (the run's ``session_id`` metadata).
         budget_usd_per_day: What judges may spend in a UTC day.
         queue: ``{"to": "<queue>", "when": "any_failed" | "all",
-            "sample": 1.0}`` — judged runs to put in a review queue.
+            "sample": 1.0}`` — judged runs to put in a review list (a ``[[review]]``).
         queues_dir: Where queues live (``.operonx/queues``).
         trace: Trace consumers for the judges' runs.
         judge_concurrency: Judge runs in flight at once.
@@ -315,7 +315,7 @@ class OnlineEval(Job):
         super().__init__(
             name,
             # the item's run is judged in `judge`; the graph only hands it on, untraced
-            graph=Operon(online_pass, params={"run": None}, trace=[]),
+            graph=ExecOp(online_pass, params={"run": None}, trace=[]),
             items=self._runs,
             key=lambda run: run.trace_id,
             input="run",
@@ -470,7 +470,7 @@ class OnlineEval(Job):
         }
         self._writer.submit(self._scores_of(raw, view, checks, session))
         if self.queue is not None and self._wants_queue(raw.trace_id, failed):
-            from .queues import enqueue
+            from .reviews import enqueue
 
             await asyncio.to_thread(
                 enqueue,

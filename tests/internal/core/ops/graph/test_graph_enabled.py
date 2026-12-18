@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx.core import END, START, GraphOp, Operon, graph
+from operonx.core import END, START, ExecOp, GraphOp, graph
 from operonx.core.ops.transform.func_op import op
 
 
@@ -88,7 +88,7 @@ class TestDisabledSubgraph:
         child.enabled = False
         import asyncio
 
-        asyncio.run(Operon(parent).run(inputs={"n": 1}))
+        asyncio.run(ExecOp(parent).run(inputs={"n": 1}))
         assert ran == [], "a disabled subgraph must not execute its children"
 
     def test_enabled_by_default(self):
@@ -96,7 +96,7 @@ class TestDisabledSubgraph:
         parent, _child = _graph_with_child()
         import asyncio
 
-        asyncio.run(Operon(parent).run(inputs={"n": 1}))
+        asyncio.run(ExecOp(parent).run(inputs={"n": 1}))
         assert ran == ["inner"]
 
     def test_re_enabling_works(self):
@@ -106,9 +106,9 @@ class TestDisabledSubgraph:
         child.enabled = False
         import asyncio
 
-        asyncio.run(Operon(parent).run(inputs={"n": 1}))
+        asyncio.run(ExecOp(parent).run(inputs={"n": 1}))
         child.enabled = True
-        asyncio.run(Operon(parent).run(inputs={"n": 1}))
+        asyncio.run(ExecOp(parent).run(inputs={"n": 1}))
         assert ran == ["inner"]
 
     def test_the_rest_of_the_graph_still_runs(self):
@@ -118,7 +118,7 @@ class TestDisabledSubgraph:
         child.enabled = False
         import asyncio
 
-        out = asyncio.run(Operon(parent).run(inputs={"n": 3}))
+        out = asyncio.run(ExecOp(parent).run(inputs={"n": 3}))
         assert out is not None
         assert ran == []
 
@@ -142,7 +142,7 @@ class TestDisabledPlainOp:
 
         import asyncio
 
-        asyncio.run(Operon(g).run(inputs={"n": 1}))
+        asyncio.run(ExecOp(g).run(inputs={"n": 1}))
         assert ran == []
 
 
@@ -173,7 +173,7 @@ class TestDisabledDoesNotStallTheGraph:
         ran = RAN
         g, child = self._chain()
         child.enabled = False
-        out = asyncio.run(Operon(g).run(inputs={}))
+        out = asyncio.run(ExecOp(g).run(inputs={}))
         assert "after" in ran, "a disabled op must not block what comes next"
         assert "inner" not in ran, "...while still not running its own children"
         assert "out" in out
@@ -185,5 +185,5 @@ class TestDisabledDoesNotStallTheGraph:
         ran = RAN
         g, child = self._chain()
         child.enabled = False
-        out = asyncio.run(Operon(g).run(inputs={}))
+        out = asyncio.run(ExecOp(g).run(inputs={}))
         assert out.get("out") is None

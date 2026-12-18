@@ -10,7 +10,7 @@ known before it runs is not checked.
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.ops import if_
 from operonx.core.ops.graph import GraphValidationError
 
@@ -34,7 +34,7 @@ def typo_output(x):
 
 def test_unknown_output_key():
     with pytest.raises(GraphValidationError) as exc_info:
-        Operon(typo_output, params={"x": None})
+        ExecOp(typo_output, params={"x": None})
 
     message = str(exc_info.value)
     assert "'totl' is not an output of make()" in message
@@ -52,7 +52,7 @@ def branchy(x):
 
 def test_misspelled_key_inside_a_condition():
     with pytest.raises(GraphValidationError, match="'totl' is not an output of make()"):
-        Operon(branchy, params={"x": None})
+        ExecOp(branchy, params={"x": None})
 
 
 @graph
@@ -64,7 +64,7 @@ def fine(x):
 
 
 async def test_known_outputs_and_metadata_still_build():
-    out = await Operon(fine, params={"x": None}).run(inputs={"x": 1})
+    out = await ExecOp(fine, params={"x": None}).run(inputs={"x": 1})
     assert not out.get("$errors")
 
 
@@ -99,7 +99,7 @@ def g(x):
 
 
 async def test_dynamic_outputs_are_not_checked():
-    out = await Operon(g, params={"x": None}).run(inputs={"x": 1})
+    out = await ExecOp(g, params={"x": None}).run(inputs={"x": 1})
     assert not out.get("$errors")
 
 
@@ -118,7 +118,7 @@ def optional_get(x):
 async def test_get_reads_an_optional_output_with_the_readers_default():
     """`op.get("key")`: not checked at build, the reader's default at run."""
 
-    out = await Operon(optional_get, params={"x": None}).run(inputs={"x": 1})
+    out = await ExecOp(optional_get, params={"x": None}).run(inputs={"x": 1})
     assert out["line"] == "2/none"
 
 
@@ -137,7 +137,7 @@ def mixed_get(x):
 
 
 def test_get_survives_transforms_and_a_plain_read_is_still_checked():
-    Operon(transformed, params={"x": None})  # builds
+    ExecOp(transformed, params={"x": None})  # builds
 
     with pytest.raises(GraphValidationError, match="did you mean 'total'"):
-        Operon(mixed_get, params={"x": None})
+        ExecOp(mixed_get, params={"x": None})

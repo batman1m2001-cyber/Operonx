@@ -11,7 +11,7 @@ import textwrap
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.durable import MemoryJournal, SqliteJournal
 
 pytestmark = pytest.mark.unit
@@ -37,7 +37,7 @@ def _history(out):
 
 
 def _engine(journal):
-    return Operon(chat, params={"text": None}, journal=journal, carry=["history"])
+    return ExecOp(chat, params={"text": None}, journal=journal, carry=["history"])
 
 
 def test_a_thread_carries_cells_between_runs():
@@ -58,9 +58,9 @@ def test_a_thread_carries_cells_between_runs():
 
 def test_carry_names_declared_cells_and_needs_a_journal():
     with pytest.raises(ValueError, match="journal="):
-        Operon(chat, params={"text": None}, carry=["history"])
+        ExecOp(chat, params={"text": None}, carry=["history"])
     with pytest.raises(ValueError, match=r"\['nope'\] not declared"):
-        Operon(chat, params={"text": None}, journal=MemoryJournal(), carry=["nope"])
+        ExecOp(chat, params={"text": None}, journal=MemoryJournal(), carry=["nope"])
 
 
 def test_a_resumed_run_starts_from_what_its_thread_gave_it():
@@ -81,7 +81,7 @@ def test_a_resumed_run_starts_from_what_its_thread_gave_it():
 _CHILD = """
 import asyncio, operator, sys
 sys.path.insert(0, {root!r})
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.durable import SqliteJournal
 
 @op
@@ -95,7 +95,7 @@ def chat(text):
     r["said"] >> PARENT["history"]
     START >> r >> END
 
-engine = Operon(chat, params={{"text": None}}, journal=SqliteJournal({db!r}), carry=["history"])
+engine = ExecOp(chat, params={{"text": None}}, journal=SqliteJournal({db!r}), carry=["history"])
 out = asyncio.run(engine.run({{"text": sys.argv[1]}}, thread_id="cust-7"))
 state = out["$state"]
 print("COUNT", len(state[state.schema.name, "history"]), flush=True)

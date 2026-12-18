@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 
 CALLS: list = []
@@ -75,7 +75,7 @@ def exit_arm():
 
 async def test_exit_arm_op_runs_once_with_the_final_values():
     CALLS.clear()
-    out = await Operon(exit_arm).run(inputs={})
+    out = await ExecOp(exit_arm).run(inputs={})
     assert _calls("step") == [("step", 0), ("step", 1), ("step", 2)]
     assert _calls("finish") == [("finish", 3)]
     assert _calls("after") == [("after", 3)]
@@ -86,7 +86,7 @@ async def test_exit_arm_op_runs_once_with_the_final_values():
 
 async def test_exit_arm_runs_once_when_the_loop_exits_on_the_first_iteration():
     CALLS.clear()
-    out = await Operon(exit_arm).run(inputs={"n": 5})
+    out = await ExecOp(exit_arm).run(inputs={"n": 5})
     assert _calls("step") == [("step", 5)]
     assert _calls("finish") == [("finish", 6)]
     assert out["after"] == 6
@@ -113,14 +113,14 @@ def two_exits():
 
 async def test_exit_to_end_does_not_run_the_other_exit_arm():
     CALLS.clear()
-    await Operon(two_exits).run(inputs={})
+    await ExecOp(two_exits).run(inputs={})
     assert len(_calls("step")) == 3
     assert _calls("on_error") == []
 
 
 async def test_the_exit_arm_taken_runs_once():
     CALLS.clear()
-    out = await Operon(two_exits).run(inputs={"fail_at": 2})
+    out = await ExecOp(two_exits).run(inputs={"fail_at": 2})
     assert len(_calls("step")) == 2
     assert _calls("on_error") == [("on_error", 2)]
     assert out["handled"] == 2
@@ -146,7 +146,7 @@ def after_loop_subgraph():
 
 async def test_op_after_a_loop_subgraph_runs_once():
     CALLS.clear()
-    out = await Operon(after_loop_subgraph).run(inputs={})
+    out = await ExecOp(after_loop_subgraph).run(inputs={})
     assert len(_calls("step")) == 3
     assert _calls("after") == [("after", 3)]
     assert out["after"] == 3
@@ -183,7 +183,7 @@ def loop_then_join():
 
 async def test_join_after_the_loop_sees_the_final_iteration():
     CALLS.clear()
-    out = await Operon(loop_then_join).run(inputs={})
+    out = await ExecOp(loop_then_join).run(inputs={})
     assert _calls("join") == [("join", 3, "P")]
     assert out["joined"] == [3, "P"]
 
@@ -215,7 +215,7 @@ def plain_exit_edge():
 
 async def test_plain_exit_edge_runs_once_after_the_loop():
     CALLS.clear()
-    out = await Operon(plain_exit_edge).run(inputs={})
+    out = await ExecOp(plain_exit_edge).run(inputs={})
     assert len(_calls("bump")) == 3
     assert _calls("relay") == [("relay", 3)]
     assert out["out"] == 3
@@ -276,7 +276,7 @@ def _errors(state, op_name):
 async def _stops_at_the_failing_iteration(g):
     CALLS.clear()
     CHECKS["n"] = 0
-    out = await asyncio.wait_for(Operon(g).run(inputs={}), timeout=10)
+    out = await asyncio.wait_for(ExecOp(g).run(inputs={}), timeout=10)
     # step(0) -> check(1) ok -> step(1) -> check(2) raises -> stop.
     assert len(_calls("step")) == 2
     assert CHECKS["n"] == 2
@@ -325,7 +325,7 @@ def raising_collect_source():
 async def test_a_raising_back_edge_source_behind_a_fan_out_stops_the_loop():
     CALLS.clear()
     CHECKS["n"] = 0
-    await asyncio.wait_for(Operon(raising_collect_source).run(inputs={}), timeout=10)
+    await asyncio.wait_for(ExecOp(raising_collect_source).run(inputs={}), timeout=10)
     # step(0): items [1, 2] -> gather raises on the first iteration.
     assert len(_calls("step")) == 1
     assert CHECKS["n"] == 1

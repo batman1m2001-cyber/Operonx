@@ -12,7 +12,7 @@ import textwrap
 
 import pytest
 
-from operonx import END, START, InterruptOp, Operon, graph, op
+from operonx import END, START, ExecOp, InterruptOp, graph, op
 from operonx.app.serve import ingress
 from operonx.durable import JournalError, MemoryJournal, SqliteJournal
 
@@ -51,7 +51,7 @@ def approval(x):
 
 
 def _engine(journal):
-    return Operon(approval, params={"x": None}, journal=journal, durability="sync")
+    return ExecOp(approval, params={"x": None}, journal=journal, durability="sync")
 
 
 async def _start(engine, run_id="r"):
@@ -118,11 +118,11 @@ def chain(i):
 
 
 def test_drain_then_resume_ends_as_the_run_that_never_stopped():
-    expected = asyncio.run(Operon(chain, params={"i": None}).run({"i": 0}))
+    expected = asyncio.run(ExecOp(chain, params={"i": None}).run({"i": 0}))
 
     CALLS.clear()
     journal = MemoryJournal()
-    engine = Operon(chain, params={"i": None}, journal=journal, durability="sync")
+    engine = ExecOp(chain, params={"i": None}, journal=journal, durability="sync")
 
     async def drained():
         handle = engine.start({"i": 0}, run_id="d")
@@ -146,7 +146,7 @@ def test_drain_then_resume_ends_as_the_run_that_never_stopped():
 
 def test_drain_needs_a_journal():
     async def go():
-        handle = Operon(approval, params={"x": None}).start({"x": 1})
+        handle = ExecOp(approval, params={"x": None}).start({"x": 1})
         try:
             await handle.drain()
         finally:
@@ -170,7 +170,7 @@ def served():
 
 def test_a_graph_with_a_door_is_journalled_but_not_resumed():
     journal = MemoryJournal()
-    engine = Operon(served, journal=journal)
+    engine = ExecOp(served, journal=journal)
     with pytest.raises(JournalError, match=r"door .*ingress"):
         asyncio.run(engine.resume("any"))
 
@@ -178,7 +178,7 @@ def test_a_graph_with_a_door_is_journalled_but_not_resumed():
 _CHILD = """
 import asyncio, sys
 sys.path.insert(0, {root!r})
-from operonx import END, START, InterruptOp, Operon, graph, op
+from operonx import END, START, InterruptOp, ExecOp, graph, op
 from operonx.durable import SqliteJournal
 
 LOG = {log!r}
@@ -204,7 +204,7 @@ def refunds(order):
     r = refund(response=ask["response"], amount=c["amount"])
     START >> c >> ask >> r >> END
 
-engine = Operon(refunds, params={{"order": None}}, journal=SqliteJournal({db!r}))
+engine = ExecOp(refunds, params={{"order": None}}, journal=SqliteJournal({db!r}))
 
 async def main():
     if sys.argv[1] == "start":

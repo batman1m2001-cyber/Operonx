@@ -12,7 +12,7 @@ import asyncio
 import pytest
 
 from operonx.checkpoint import ObserveBudgetExceeded
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 from operonx.core.ops.base import BaseOp
 
 
@@ -42,7 +42,7 @@ def _two_failing():
 
 class TestErrorsKey:
     async def test_run_reports_each_raising_op_with_its_error_cell_text(self):
-        engine = Operon(_two_failing())
+        engine = ExecOp(_two_failing())
         out = await engine.run(inputs={"x": "not a number"})
 
         state = out["$state"]
@@ -62,7 +62,7 @@ class TestErrorsKey:
         with GraphOp(name="clean") as g:
             k = ok(x=PARENT["x"])
             START >> k >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         out = await engine.run(inputs={"x": "hi"})
         assert "$errors" not in out
@@ -73,7 +73,7 @@ class TestErrorsKey:
         assert handle.errors == {}
 
     async def test_handle_errors_matches_collect_and_result(self):
-        engine = Operon(_two_failing())
+        engine = ExecOp(_two_failing())
 
         handle = engine.start(inputs={"x": "nope"})
         collected = await handle.collect()
@@ -94,7 +94,7 @@ class TestErrorsKey:
             k = ok(x=PARENT["x"])
             START >> [b, k]
             [b, k] >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         out = await engine.run(inputs={"x": "hi"})
         assert out["echo"] == "hi"
@@ -107,7 +107,7 @@ class TestErrorsKey:
                 p = parse(x=PARENT["x"])
                 START >> p >> END
             START >> sub >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         out = await engine.run(inputs={"x": "nope"})
         # The subgraph that produced nothing because of it has an entry
@@ -135,7 +135,7 @@ class TestErrorsKey:
                 k = ok(x=PARENT["x"])
                 START >> k >> END
             START >> sub >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         monkeypatch.setattr(_GraphOp, "get_inputs", failing)
         out = await engine.run(inputs={"x": "hi"})
@@ -165,7 +165,7 @@ class TestErrorsKey:
             s = items(n=PARENT["n"])
             p = picky(i=s["i"])
             START >> s >> p >> END
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         out = await engine.run(inputs={"n": 3})
         assert list(out["$errors"]) == [f"{engine.name}.p"]
@@ -187,7 +187,7 @@ class TestWhatStillRaises:
             START >> b >> END
 
         with pytest.raises(ObserveBudgetExceeded):
-            await Operon(g).run(inputs={})
+            await ExecOp(g).run(inputs={})
 
     async def test_a_failure_outside_the_op_body_is_raised_not_swallowed(self, monkeypatch):
         """Only the op body is the op's to fail. An exception escaping
@@ -215,4 +215,4 @@ class TestWhatStillRaises:
 
         monkeypatch.setattr(BaseOp, "_store_metrics", failing)
         with pytest.raises(RuntimeError, match="escaped the op's own handler"):
-            await asyncio.wait_for(Operon(g).run(inputs={"x": 1}), 5)
+            await asyncio.wait_for(ExecOp(g).run(inputs={"x": 1}), 5)

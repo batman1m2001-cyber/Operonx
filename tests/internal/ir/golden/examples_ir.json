@@ -1,0 +1,577 @@
+{
+ "ex17_jobs": {
+  "application": true,
+  "dependencies": {
+   "declared": true,
+   "dependencies": [
+    "operonx"
+   ],
+   "extras": {},
+   "name": "operonx-ex17-jobs",
+   "requires_python": ">=3.10"
+  },
+  "description": "One graph: served as HTTP, and run over a JSONL file by a Job with a record per run.",
+  "graphs": [
+   {
+    "edges": [
+     {
+      "from": "src",
+      "id": "src->scored",
+      "origin": "authored",
+      "soft": false,
+      "to": "scored",
+      "type": "normal"
+     },
+     {
+      "from": "scored",
+      "id": "scored->out",
+      "origin": "authored",
+      "soft": false,
+      "to": "out",
+      "type": "normal"
+     }
+    ],
+    "entries": [
+     "src"
+    ],
+    "entry": "main:score_call",
+    "exits": [
+     "out"
+    ],
+    "exports": [
+     {
+      "as": "sent",
+      "from": "out",
+      "output": "sent"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "name": "score_call",
+    "nodes": [
+     {
+      "bound": "io",
+      "description": "Yield each item the session receives, one per item.",
+      "end": false,
+      "id": "score_call.src",
+      "inputs": [
+       {
+        "binding": {
+         "kind": "unset"
+        },
+        "name": "items",
+        "required": false,
+        "type": "any"
+       }
+      ],
+      "is_gen": true,
+      "kind": "FuncOp",
+      "name": "src",
+      "op_type": "code",
+      "outputs": [
+       "item"
+      ],
+      "serve_role": "ingress",
+      "show_keys": [],
+      "source": {
+       "defined_at": {
+        "file": "<repo>/operonx/app/serve/ops.py",
+        "line": 33
+       },
+       "wired_at": {
+        "file": "main.py",
+        "line": 64
+       }
+      },
+      "start": true,
+      "transient": true
+     },
+     {
+      "bound": "sync",
+      "code": "@op(bound=\"sync\")\ndef score(call: dict = None) -> dict:\n    \"\"\"A stand-in for the LLM: score a transcript by how much was said.\"\"\"\n    transcript = (call or {}).get(\"transcript\", \"\")\n    if not transcript.strip():\n        raise ValueError(\"empty transcript\")\n    words = len(transcript.split())\n    return {\n        \"result\": {\n            \"call_id\": call[\"call_id\"],\n            \"words\": words,\n            \"verdict\": \"engaged\" if words >= 5 else \"brief\",\n        }\n    }\n",
+      "description": "A stand-in for the LLM: score a transcript by how much was said.",
+      "end": false,
+      "id": "score_call.scored",
+      "inputs": [
+       {
+        "binding": {
+         "from": "score_call.src",
+         "kind": "ref",
+         "output": "item",
+         "transforms": 0
+        },
+        "name": "call",
+        "required": false,
+        "type": "dict"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "scored",
+      "op_type": "code",
+      "outputs": [
+       "result"
+      ],
+      "show_keys": [
+       "result"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "main.py",
+        "line": 46
+       },
+       "wired_at": {
+        "file": "main.py",
+        "line": 65
+       }
+      },
+      "start": false,
+      "transient": false
+     },
+     {
+      "bound": "io",
+      "description": "Write one item back to the session that minted this run.",
+      "end": true,
+      "id": "score_call.out",
+      "inputs": [
+       {
+        "binding": {
+         "from": "score_call.scored",
+         "kind": "ref",
+         "output": "result",
+         "transforms": 0
+        },
+        "name": "item",
+        "required": false,
+        "type": "any"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "out",
+      "op_type": "code",
+      "outputs": [
+       "sent"
+      ],
+      "serve_role": "egress",
+      "show_keys": [],
+      "source": {
+       "defined_at": {
+        "file": "<repo>/operonx/app/serve/ops.py",
+        "line": 73
+       },
+       "wired_at": {
+        "file": "main.py",
+        "line": 66
+       }
+      },
+      "start": false,
+      "transient": false
+     }
+    ]
+   },
+   {
+    "edges": [],
+    "entries": [
+     "t"
+    ],
+    "entry": "main:report",
+    "exits": [
+     "t"
+    ],
+    "exports": [
+     {
+      "as": "report",
+      "from": "t",
+      "output": "report"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "name": "report",
+    "nodes": [
+     {
+      "bound": "sync",
+      "code": "@op(bound=\"sync\")\ndef tally(results: list = None) -> dict:\n    verdicts = [r[\"verdict\"] for r in results or []]\n    return {\"report\": {\"calls\": len(verdicts), \"engaged\": verdicts.count(\"engaged\")}}\n",
+      "end": true,
+      "id": "report.t",
+      "inputs": [
+       {
+        "binding": {
+         "from": "report",
+         "kind": "ref",
+         "output": "results",
+         "transforms": 0
+        },
+        "name": "results",
+        "required": false,
+        "type": "list"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "t",
+      "op_type": "code",
+      "outputs": [
+       "report"
+      ],
+      "show_keys": [
+       "report"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "main.py",
+        "line": 73
+       },
+       "wired_at": {
+        "file": "main.py",
+        "line": 81
+       }
+      },
+      "start": true,
+      "transient": false
+     }
+    ]
+   }
+  ],
+  "ir_version": 1,
+  "jobs": [
+   {
+    "description": "Score every call in data/calls.jsonl; one run per call.",
+    "graph": "score_call",
+    "items": "<project>/data/calls.jsonl",
+    "key": "call_id",
+    "kind": "job",
+    "name": "score_calls",
+    "record_dir": "/tmp/operonx_jobs/ex17/jobs",
+    "reduce": "report",
+    "sinks": [
+     "trace_local:default"
+    ],
+    "sinks_from": "application",
+    "steps": null
+   },
+   {
+    "description": "The same graph over a loader function.",
+    "graph": "score_call",
+    "items": "main:recent_calls",
+    "key": "call_id",
+    "kind": "job",
+    "name": "score_recent",
+    "record_dir": "/tmp/operonx_jobs/ex17/jobs",
+    "reduce": null,
+    "sinks": [
+     "trace_local:default"
+    ],
+    "sinks_from": "application",
+    "steps": null
+   },
+   {
+    "description": "Score the recent calls, then the file.",
+    "graph": null,
+    "items": null,
+    "key": null,
+    "kind": "steps",
+    "name": "nightly",
+    "record_dir": "/tmp/operonx_jobs/ex17/jobs",
+    "reduce": null,
+    "sinks": [
+     "trace_local:default"
+    ],
+    "sinks_from": "application",
+    "steps": [
+     "score_recent",
+     "score_calls"
+    ]
+   }
+  ],
+  "outside": [],
+  "project": "ex17-jobs",
+  "resources": {
+   "details": {
+    "default": {
+     "category": "trace_local"
+    }
+   },
+   "env": {
+    "optional": {},
+    "required": []
+   },
+   "keys": [
+    "trace_local"
+   ]
+  },
+  "serves": [],
+  "services": [
+   {
+    "app": null,
+    "description": "One call in, one score out.",
+    "doors": true,
+    "graph": "main:score_call",
+    "host": "0.0.0.0",
+    "input": null,
+    "job": null,
+    "key_ops": [],
+    "kind": "http",
+    "name": "score",
+    "on_startup": [],
+    "path": "/score",
+    "playground": null,
+    "port": 8017,
+    "replay": false,
+    "resume": null,
+    "sinks": [
+     "trace_local:default"
+    ],
+    "sinks_from": "application",
+    "variants": [],
+    "workers": 1
+   }
+  ],
+  "stores": [],
+  "zones": []
+ },
+ "ex18_variants": {
+  "application": true,
+  "dependencies": {
+   "declared": true,
+   "dependencies": [
+    "operonx[serve]"
+   ],
+   "extras": {},
+   "name": "operonx-ex18-variants",
+   "requires_python": ">=3.10"
+  },
+  "description": "",
+  "graphs": [
+   {
+    "edges": [
+     {
+      "from": "request",
+      "id": "request->reply",
+      "origin": "authored",
+      "soft": false,
+      "to": "reply",
+      "type": "normal"
+     },
+     {
+      "from": "reply",
+      "id": "reply->out",
+      "origin": "authored",
+      "soft": false,
+      "to": "out",
+      "type": "normal"
+     }
+    ],
+    "entries": [
+     "request"
+    ],
+    "entry": "greet.graph:greet",
+    "exits": [
+     "out"
+    ],
+    "exports": [
+     {
+      "as": "sent",
+      "from": "out",
+      "output": "sent"
+     }
+    ],
+    "finals": [],
+    "inputs": {},
+    "name": "greet",
+    "nodes": [
+     {
+      "bound": "io",
+      "description": "Yield each item the session receives, one per item.",
+      "end": false,
+      "id": "greet.request",
+      "inputs": [
+       {
+        "binding": {
+         "kind": "unset"
+        },
+        "name": "items",
+        "required": false,
+        "type": "any"
+       }
+      ],
+      "is_gen": true,
+      "kind": "FuncOp",
+      "name": "request",
+      "op_type": "code",
+      "outputs": [
+       "item"
+      ],
+      "serve_role": "ingress",
+      "show_keys": [],
+      "source": {
+       "defined_at": {
+        "file": "<repo>/operonx/app/serve/ops.py",
+        "line": 33
+       },
+       "wired_at": {
+        "file": "greet/graph.py",
+        "line": 15
+       }
+      },
+      "start": true,
+      "transient": true
+     },
+     {
+      "bound": "sync",
+      "code": "@op(bound=\"sync\")\ndef greeting(who: str = \"\", style=None, sign_off: str = \"\") -> dict:\n    \"\"\"One line: the style's opening, the name, the sign-off.\"\"\"\n    return {\"text\": f\"{style(who)} {sign_off}.\"}\n",
+      "description": "One line: the style's opening, the name, the sign-off.",
+      "end": false,
+      "id": "greet.reply",
+      "inputs": [
+       {
+        "binding": {
+         "from": "greet.request",
+         "kind": "ref",
+         "output": "item",
+         "transforms": 0
+        },
+        "default": "",
+        "name": "who",
+        "required": false,
+        "type": "str"
+       },
+       {
+        "binding": {
+         "from": "greet",
+         "kind": "ref",
+         "output": "style",
+         "transforms": 0
+        },
+        "name": "style",
+        "required": false,
+        "type": "any"
+       },
+       {
+        "binding": {
+         "from": "greet",
+         "kind": "ref",
+         "output": "sign_off",
+         "transforms": 0
+        },
+        "default": "",
+        "name": "sign_off",
+        "required": false,
+        "type": "str"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "reply",
+      "op_type": "code",
+      "outputs": [
+       "text"
+      ],
+      "show_keys": [
+       "text"
+      ],
+      "source": {
+       "defined_at": {
+        "file": "src/greet/ops.py",
+        "line": 6
+       },
+       "wired_at": {
+        "file": "greet/graph.py",
+        "line": 16
+       }
+      },
+      "start": false,
+      "transient": false
+     },
+     {
+      "bound": "io",
+      "description": "Write one item back to the session that minted this run.",
+      "end": true,
+      "id": "greet.out",
+      "inputs": [
+       {
+        "binding": {
+         "from": "greet.reply",
+         "kind": "ref",
+         "output": "text",
+         "transforms": 0
+        },
+        "name": "item",
+        "required": false,
+        "type": "any"
+       }
+      ],
+      "is_gen": false,
+      "kind": "FuncOp",
+      "name": "out",
+      "op_type": "code",
+      "outputs": [
+       "sent"
+      ],
+      "serve_role": "egress",
+      "show_keys": [],
+      "source": {
+       "defined_at": {
+        "file": "<repo>/operonx/app/serve/ops.py",
+        "line": 73
+       },
+       "wired_at": {
+        "file": "greet/graph.py",
+        "line": 17
+       }
+      },
+      "start": false,
+      "transient": false
+     }
+    ],
+    "variants": [
+     "formal",
+     "casual"
+    ]
+   }
+  ],
+  "ir_version": 1,
+  "jobs": [],
+  "outside": [],
+  "project": "ex18-variants",
+  "resources": {
+   "details": {},
+   "env": {
+    "optional": {},
+    "required": []
+   },
+   "keys": []
+  },
+  "serves": [],
+  "services": [
+   {
+    "app": null,
+    "description": "POST /greet?variant=formal|casual with a JSON name; the reply is that style's greeting.",
+    "doors": true,
+    "graph": "greet.graph:greet",
+    "host": "0.0.0.0",
+    "input": null,
+    "job": null,
+    "key_ops": [],
+    "kind": "http",
+    "name": "greet",
+    "on_startup": [],
+    "path": "/greet",
+    "playground": null,
+    "port": 8018,
+    "replay": false,
+    "resume": null,
+    "sinks": [],
+    "sinks_from": "default",
+    "variants": [
+     "formal",
+     "casual"
+    ],
+    "workers": 1
+   }
+  ],
+  "stores": [],
+  "zones": []
+ }
+}

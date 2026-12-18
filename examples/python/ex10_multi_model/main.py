@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.providers import LLMOp
 
@@ -162,7 +162,7 @@ async def main() -> None:
     ]
     for label, g, inputs in runs:
         try:
-            result = await Operon(g).run(inputs=inputs)
+            result = await ExecOp(g).run(inputs=inputs)
             content = {k: v for k, v in result.items() if k != "$state"}
             print(f"[{label}] {content}")
         except Exception as e:
@@ -196,3 +196,19 @@ def main_flow():
     judged = ensemble(query=fields["query"])
     out = egress(item=judged["content"])
     START >> request >> fields >> compared >> routed >> balanced >> guarded >> judged >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex10_multi_model"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex10-multi-model")
+def ex10_multi_model():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

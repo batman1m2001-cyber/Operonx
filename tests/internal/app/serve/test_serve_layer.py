@@ -13,68 +13,24 @@ from typing import Any, AsyncIterator
 
 import pytest
 
-from operonx.app.manifest import (
-    Manifest,
-    ManifestError,
-    ServeSpec,
-    _toml,  # the tomllib/tomli pick that ships
-)
+from operonx.app import ServiceOp, asgi, http, operon, websocket
+from operonx.app.manifest import ManifestError, ServeSpec
 from operonx.app.serve import (
     MemoryTransport,
     RunRequest,
     ServeRunner,
-    current_session,
+    current_connection,
     egress,
     ingress,
     resolve_transport,
-    serve_session,
+    serve_connection,
 )
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 # -- manifest ------------------------------------------------------------
 
-MANIFEST = """
-[project]
-name = "demo"
-
-[[serve]]
-name = "call"
-kind = "websocket"
-path = "/ws/call"
-port = "${DEMO_PORT:9922}"
-graph = "demo.pipeline:main"
-session = "per_connection"
-max_inflight = 4000
-
-[[serve]]
-name = "predict"
-kind = "http"
-path = "/v1/predict"
-port = 8080
-graph = "demo.pipeline:predict"
-"""
-
-
-def test_a_manifest_parses_and_fills_in_what_it_leaves_out():
-    m = Manifest.from_dict(_toml.loads(MANIFEST))
-    call = m.serve("call")
-    assert call.graph == "demo.pipeline:main"
-    assert call.session == "per_connection"
-    assert call.port == 9922  # ${DEMO_PORT:9922} default applied
-    assert call.max_inflight == 4000
-    # http defaults to per_request without being told
-    assert m.serve("predict").session == "per_request"
-
-
-def test_graph_must_be_an_entry_point_not_a_name():
-    """A bare name used to mean "look it up in [[graph]]".
-
-    That indirection existed so `[[serve]]` had something to refer to. Now
-    serve names its entry point outright, and a name is just wrong.
-    """
-    with pytest.raises(ManifestError, match="not a `module:function`"):
-        Manifest.from_dict({"serve": [{"kind": "http", "path": "/x", "graph": "pipeline"}]})
+# Services are declared in Python (`[[serve]]` in operonx.toml was removed in operonx 2).
 
 
 def test_a_stream_kind_must_declare_a_bound():
@@ -86,43 +42,36 @@ def test_a_stream_kind_must_declare_a_bound():
     it is how `operonx.io.Channel` came to exist.
     """
     with pytest.raises(ManifestError, match="max_inflight"):
-        Manifest.from_dict({"serve": [{"kind": "websocket", "path": "/ws", "graph": "m:g"}]})
+        ServiceOp("ws", websocket("/ws"), graph="m:g")
 
 
 def test_asgi_mounts_an_app_and_takes_no_graph():
-    m = Manifest.from_dict(
-        {"serve": [{"name": "admin", "kind": "asgi", "path": "/", "app": "demo.admin:app"}]}
-    )
-    assert m.serve("admin").app == "demo.admin:app"
-    with pytest.raises(ManifestError, match="cannot also name a `graph`"):
-        Manifest.from_dict({"serve": [{"kind": "asgi", "app": "a:b", "graph": "m:g"}]})
+    spec = ServiceOp("admin", asgi("/"), app="demo.admin:app")
+    assert spec.app == "demo.admin:app"
+    with pytest.raises(ManifestError, match="cannot also take a graph"):
+        ServiceOp("admin", asgi("/"), app="a:b", graph="m:g")
 
 
 def test_endpoints_group_onto_listeners_by_address():
-    m = Manifest.from_dict(
-        {
-            "serve": [
-                {"name": "a", "kind": "http", "path": "/a", "port": 8080, "graph": "m:g"},
-                {"name": "b", "kind": "http", "path": "/b", "port": 8080, "graph": "m:g"},
-                {"name": "c", "kind": "http", "path": "/c", "port": 9090, "graph": "m:g"},
-            ]
-        }
-    )
-    listeners = m.listeners()
+    @operon("t")
+    def t():
+        ServiceOp("a", http("POST", "/a", port=8080), graph="m:g")
+        ServiceOp("b", http("POST", "/b", port=8080), graph="m:g")
+        ServiceOp("c", http("POST", "/c", port=9090), graph="m:g")
+
+    listeners = t._application().manifest.listeners()
     assert len(listeners) == 2
     assert [s.name for s in listeners[("0.0.0.0", 8080)]] == ["a", "b"]
 
 
 def test_duplicate_routes_are_refused():
+    @operon("t")
+    def t():
+        ServiceOp("a", http("POST", "/x"), graph="m:g")
+        ServiceOp("b", http("POST", "/x"), graph="m:g")
+
     with pytest.raises(ManifestError, match="both serve"):
-        Manifest.from_dict(
-            {
-                "serve": [
-                    {"name": "a", "kind": "http", "path": "/x", "graph": "m:g"},
-                    {"name": "b", "kind": "http", "path": "/x", "graph": "m:g"},
-                ]
-            }
-        )
+        t._application()
 
 
 # -- a graph that is served ---------------------------------------------
@@ -141,7 +90,7 @@ def echo_pipeline():
     START >> src >> loud >> out >> END
 
 
-ENGINE = Operon(echo_pipeline)
+ENGINE = ExecOp(echo_pipeline)
 
 
 @pytest.mark.asyncio
@@ -152,7 +101,7 @@ async def test_memory_transport_round_trip():
         await session.feed(word)
     session.end_input()
 
-    await serve_session(ENGINE, session)
+    await serve_connection(ENGINE, session)
     assert session.sent == ["a!", "b!", "c!"]
     assert session.closed
 
@@ -168,7 +117,7 @@ async def test_run_finishes_when_the_peer_vanishes():
     session = transport.open()
     await session.feed("only")
     session.end_input()  # peer hung up
-    await serve_session(ENGINE, session)
+    await serve_connection(ENGINE, session)
     assert session.sent == ["only!"]  # the item still went through
 
 
@@ -204,19 +153,6 @@ async def test_ending_input_on_a_full_bound_does_not_raise():
     session.end_input()  # full, and must not raise
     assert [item async for item in session.recv()] == ["1", "2"]
     assert [item async for item in session.recv()] == []  # ended, for every reader
-
-
-@pytest.mark.asyncio
-async def test_on_session_hook_can_refuse_a_connection():
-    spec = ServeSpec(name="t", kind="memory", graph="x:y", max_inflight=8)
-    transport = MemoryTransport()
-    runner = ServeRunner(ENGINE, spec, transport=transport)
-    runner._on_session = lambda session: None  # refuse everything
-
-    session = transport.open()
-    transport.stop()
-    await runner.run()
-    assert session.closed and session.sent == []
 
 
 # -- the gate ------------------------------------------------------------
@@ -265,7 +201,7 @@ async def test_third_party_transport_drives_a_graph():
     Written before any network transport exists, so the interface cannot
     be quietly defined by its first implementation.
     """
-    spec = ServeSpec(name="third", kind="x:y", graph="m:g", session="per_connection")
+    spec = ServeSpec(name="third", kind="x:y", graph="m:g")
     transport = ThirdPartyTransport([["hello", "world"], ["again"]])
     await ServeRunner(ENGINE, spec, transport=transport).run()
 

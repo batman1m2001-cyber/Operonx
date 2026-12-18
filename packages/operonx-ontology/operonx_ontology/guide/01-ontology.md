@@ -286,16 +286,21 @@ of object types and links, a query box, `check`'s findings and the action
 record. It only reads, and it loads the file again when the file changes.
 
 ```python norun
-from operonx.app import Service, asgi
+from operonx.app import ServiceOp, asgi, operon
 
 import operonx_ontology as onto
 from operonx_ontology.admin import ontology_admin_app, record_to
 
-Service(
-    "ontology",
-    asgi("/ontology", port=8022),
-    app=ontology_admin_app("shop.yaml", {"default": "shop.db"}, record="acts.jsonl"),
-)
+
+@operon
+def shop():  # the project's @operon: operonx.toml, [project] app = "main:shop"
+    ServiceOp(
+        "ontology",
+        asgi("/ontology", port=8022),
+        app=ontology_admin_app("shop.yaml", {"default": "shop.db"}, record="acts.jsonl"),
+    )
+
+
 o = onto.load("shop.yaml", sources={"default": "shop.db"}, on_act=record_to("acts.jsonl"))
 ```
 

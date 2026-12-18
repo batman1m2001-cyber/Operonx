@@ -29,7 +29,7 @@ failing quietly, so each is tested here:
 
 import pytest
 
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.core.ops.base import END, START
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.ops.graph.graph_op import GraphOp
@@ -115,7 +115,7 @@ class TestAutoWiring:
 class TestRouting:
     @pytest.mark.parametrize("n,want", [(3, "kid"), (6, "kid"), (7, "scanner"), (99, "scanner")])
     async def test_the_predicate_decides_the_arm(self, n, want):
-        out = await Operon(_graph(n)).run(inputs={"n": n})
+        out = await ExecOp(_graph(n)).run(inputs={"n": n})
         assert out["w"] == want
 
     async def test_false_is_an_answer_not_a_missing_value(self):
@@ -124,7 +124,7 @@ class TestRouting:
         It is a falsy dict value away from being dropped, and a dropped
         cell reads downstream as "the op did not run".
         """
-        out = await Operon(_graph(99)).run(inputs={"n": 99})
+        out = await ExecOp(_graph(99)).run(inputs={"n": 99})
         state = out["$state"]
         assert state["g.is_short", "value", None] is False
 
@@ -249,7 +249,7 @@ class TestRefFormStillWorks:
             START >> fmt >> if_(fmt["n_turns"] <= CAP, a).else_(b)
             a >> END
             b >> END
-        out = await Operon(g).run(inputs={"n": n})
+        out = await ExecOp(g).run(inputs={"n": n})
         assert out["w"] == want
 
 
@@ -303,7 +303,7 @@ class TestBranchTargetingBranch:
 
     @pytest.mark.parametrize("n,want", [(1, "kid"), (7, "scanner")])
     async def test_it_routes(self, n, want):
-        out = await Operon(self._graph(n)).run(inputs={"n": n})
+        out = await ExecOp(self._graph(n)).run(inputs={"n": n})
         assert out["w"] == want
 
 
@@ -346,7 +346,7 @@ class TestPredicateIsTheSource:
 
     @pytest.mark.parametrize("n,want", [(1, "kid"), (9, "scanner")])
     async def test_it_routes(self, n, want):
-        out = await Operon(self._graph(n)).run(inputs={"n": n})
+        out = await ExecOp(self._graph(n)).run(inputs={"n": n})
         assert out["w"] == want, "a deadlocked graph returns nothing at all"
 
 
@@ -374,5 +374,5 @@ class TestPredicateIsAGraphEntry:
 
     @pytest.mark.parametrize("n,want", [(1, "kid"), (9, "scanner")])
     async def test_it_routes(self, n, want):
-        out = await Operon(self._graph(n)).run(inputs={"n": n})
+        out = await ExecOp(self._graph(n)).run(inputs={"n": n})
         assert out["w"] == want

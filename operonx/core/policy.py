@@ -2,19 +2,19 @@
 
 Declared, never coded into an op body::
 
-    from operonx import Operon, Retry, Timeout, op
+    from operonx import ExecOp, Retry, Timeout, op
 
     @op(retry=Retry(max_attempts=4), timeout=Timeout(run=30))
     async def call_crm(order_id: str) -> dict: ...
 
-    Operon(g, errors="raise", max_concurrency=32)
+    ExecOp(g, errors="raise", max_concurrency=32)
 
 * :class:`Retry` — attempts, backoff and which errors are worth another try.
 * :class:`Timeout` — a deadline per attempt (``run``) and, for a generator,
   between yields (``idle``).
 * :data:`TRANSIENT` — the default ``Retry(on=...)``: timeouts, connection
   errors, HTTP 429 and 5xx.
-* :class:`OpFailed` — what ``Operon(g, errors="raise")`` raises.
+* :class:`OpFailed` — what ``ExecOp(g, errors="raise")`` raises.
 
 Failures the op does not retry are recorded as they always were (``"$errors"``,
 the op's ``error`` cell, a failed trace node) unless the run asked to fail fast.
@@ -29,13 +29,16 @@ import re
 import sys
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, NamedTuple, Optional, Tuple, Type, Union
+from typing import Any, Callable, NamedTuple, Optional, Tuple, Type, TypedDict, Union
 
 __all__ = [
+    "FAILURE_TYPES",
     "TRANSIENT",
+    "Failed",
     "OpFailed",
     "Retry",
     "Timeout",
+    "failure_type",
     "mark_retried",
     "resource_retry",
     "retry_call",
@@ -110,6 +113,32 @@ def _grpc_code(error: BaseException) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def _chain(error: Optional[BaseException]):
+    """*error*, then the error it was raised from, and so on down its ``__cause__``
+    chain (each once). The one walk every reading of an error takes:
+    :data:`TRANSIENT`, :func:`failure_type`, the retried mark and ``Retry-After``.
+    A wrapper (``EmbeddingError``, ``RerankError``) raised ``from`` a 503 is read
+    as the 503."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        yield error
+        error = error.__cause__
+
+
+def _first(error: BaseException, row: Callable[[BaseException], Any]) -> Any:
+    """The first answer *row* gives along *error*'s chain (:func:`_chain`), or None.
+    A row that raises on a strange error is no answer."""
+    for link in _chain(error):
+        try:
+            found = row(link)
+        except Exception:  # noqa: BLE001 — a strange error is still a failure
+            found = None
+        if found is not None:
+            return found
+    return None
+
+
 class _Transient:
     """Is this error worth another attempt? The one answer every retry asks.
 
@@ -121,7 +150,9 @@ class _Transient:
 
     ``httpx`` and ``openai`` transport errors count as connection failures
     when those packages are already imported; this module never imports
-    them. Asked on the failure path only.
+    them. An error none of these decide is read again through its
+    ``__cause__`` chain, as :func:`failure_type` reads it (:func:`_chain`).
+    Asked on the failure path only.
     """
 
     __slots__ = ("_types", "_names")
@@ -171,9 +202,8 @@ class _Transient:
             if found not in self._types:
                 self._types += (found,)
 
-    def __call__(self, error: BaseException) -> bool:
-        if isinstance(error, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
-            return True
+    def added(self, error: BaseException) -> bool:
+        """Is *error* one of the types the project added with :meth:`also`?"""
         if self._names:
             try:
                 self.check()
@@ -181,7 +211,16 @@ class _Transient:
                 from operonx.core.loggings import LOGGER
 
                 LOGGER.error("%s; it is not counted as transient", e)
-        if self._types and isinstance(error, self._types):
+        return bool(self._types) and isinstance(error, self._types)
+
+    def __call__(self, error: BaseException) -> bool:
+        return bool(_first(error, self._row))
+
+    def _row(self, error: BaseException) -> Optional[bool]:
+        """The answer for *error* itself; None when nothing here decides it."""
+        if isinstance(error, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
+            return True
+        if self.added(error):
             return True
         status = _http_status(error)
         if status is not None:
@@ -193,7 +232,7 @@ class _Transient:
         if openai is not None and isinstance(error, openai.APIConnectionError):
             return True
         code = _grpc_code(error)
-        return code in _GRPC_CODES if code else False
+        return code in _GRPC_CODES if code else None
 
     def __repr__(self) -> str:
         return "TRANSIENT"
@@ -207,6 +246,265 @@ RetryOn = Union[
     Type[BaseException], Tuple[Type[BaseException], ...], Callable[[BaseException], bool]
 ]
 
+#: The nine types of failure (``docs/V2_BLOCK_CONTRACTS.md`` §1.3), the same
+#: for every kind of block. ``failed["type"]`` is one of them.
+FAILURE_TYPES = (
+    "timeout",
+    "transport",
+    "refused",
+    "denied",
+    "limit",
+    "not_found",
+    "conflict",
+    "invalid",
+    "internal",
+)
+
+# gRPC status -> failure type. DEADLINE_EXCEEDED is a timeout, tried first.
+_GRPC_TYPES = {
+    "DEADLINE_EXCEEDED": "timeout",
+    "UNAVAILABLE": "transport",
+    "INTERNAL": "transport",
+    "RESOURCE_EXHAUSTED": "limit",
+    "UNAUTHENTICATED": "denied",
+    "PERMISSION_DENIED": "denied",
+    "NOT_FOUND": "not_found",
+    "ALREADY_EXISTS": "conflict",
+    "ABORTED": "conflict",
+    "INVALID_ARGUMENT": "refused",
+    "FAILED_PRECONDITION": "refused",
+}
+
+# HTTP status -> failure type; any other 4xx is "refused", any 5xx "transport".
+_HTTP_TYPES = {
+    429: "limit",
+    401: "denied",
+    403: "denied",
+    404: "not_found",
+    409: "conflict",
+}
+
+
+def _row(error: BaseException) -> Optional[str]:
+    """The type of *error* itself, by the rows of the map tried from the top;
+    None when no row matches. The same reading :data:`TRANSIENT` does."""
+    if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
+        return "timeout"
+    httpx = sys.modules.get("httpx")
+    openai = sys.modules.get("openai")
+    # A timeout that is also a transport error is a timeout, except one while
+    # connecting: the request never reached the other side, as with a refusal.
+    if httpx is not None and isinstance(error, httpx.ConnectTimeout):
+        return "transport"
+    if httpx is not None and isinstance(error, httpx.TimeoutException):
+        return "timeout"
+    if openai is not None and isinstance(error, openai.APITimeoutError):
+        # the openai client wraps the httpx timeout; the cause says where it passed
+        if httpx is not None and isinstance(error.__cause__, httpx.ConnectTimeout):
+            return "transport"
+        return "timeout"
+    status = _http_status(error)
+    code = None if status is not None else _grpc_code(error)
+    if code == "DEADLINE_EXCEEDED":
+        return "timeout"
+    if (
+        isinstance(error, ConnectionError)
+        or (status is not None and 500 <= status <= 599)
+        or (httpx is not None and isinstance(error, httpx.TransportError))
+        or (openai is not None and isinstance(error, openai.APIConnectionError))
+        or TRANSIENT.added(error)
+    ):
+        return "transport"
+    if status is not None:
+        if 400 <= status <= 499:
+            return _HTTP_TYPES.get(status, "refused")
+    elif code is not None:
+        found = _GRPC_TYPES.get(code)
+        if found is not None:
+            return found
+    found = _sqlite_type(error) or _postgres_type(error) or _redis_type(error)
+    if found is not None:
+        return found
+    from operonx.core.exceptions import LLMRefusalError, ParserError, ValidatorError
+
+    if isinstance(error, LLMRefusalError):
+        return "refused"
+    if isinstance(error, (ParserError, ValidatorError)):
+        return "invalid"
+    registry = sys.modules.get("operonx.core.registry.errors")
+    if registry is not None and isinstance(error, registry.ResourceConfigError):
+        return "invalid"  # a resources.yaml value of the wrong type
+    # httpx's own: a redirect loop, too many hops, or one the client refused
+    if httpx is not None and isinstance(error, httpx.TooManyRedirects):
+        return "invalid"
+    # operonx-agents' model errors, read only when it is loaded: an answer that never
+    # validated, and every model refusing (a model that failed is raised from its error)
+    agents = sys.modules.get("operonx_agents.errors")
+    if agents is not None:
+        if isinstance(error, agents.OutputInvalid):
+            return "invalid"
+        if isinstance(error, agents.ModelRefused):
+            return "refused"
+    return None
+
+
+def _sqlite_type(error: BaseException) -> Optional[str]:
+    """The type of an error a ``store:`` resource's sqlite backend raises: a unique key or
+    another constraint is a ``conflict``; a lock not given in time a ``timeout``; a write on
+    a read's connection (``query_only``) or a read-only file ``denied``; a file that cannot
+    be opened ``transport``. ``sqlite3`` is read only when already imported."""
+    sqlite3 = sys.modules.get("sqlite3")
+    if sqlite3 is None:
+        return None
+    if isinstance(error, sqlite3.IntegrityError):
+        return "conflict"
+    if isinstance(error, sqlite3.OperationalError):
+        text = str(error).lower()
+        if "locked" in text or "busy" in text:
+            return "timeout"
+        if "readonly" in text:
+            return "denied"
+        if "unable to open" in text:
+            return "transport"
+        if "no such table" in text:
+            return "not_found"
+    return None
+
+
+#: A postgres error's SQLSTATE (or its class, the first two characters) -> failure type.
+_PG_STATES = {
+    "42P01": "not_found",  # undefined_table
+    "40001": "conflict",  # serialization_failure: a concurrent write won
+    "40P01": "conflict",  # deadlock_detected
+    "23": "conflict",  # integrity: a unique key, a foreign key, a check
+    "55P03": "timeout",  # lock_not_available: a lock wait past lock_timeout
+    "57014": "timeout",  # query_canceled: past statement_timeout
+    "42501": "denied",  # insufficient_privilege
+    "25006": "denied",  # read_only_sql_transaction: a read that writes
+    "28": "denied",  # invalid authorization
+    "08": "transport",  # connection exception
+}
+
+
+def _postgres_type(error: BaseException) -> Optional[str]:
+    """The type of an error a ``store:`` resource's postgres backend raises (psycopg 3),
+    by its SQLSTATE: a missing table ``not_found``, a unique key or a lost race
+    ``conflict``, a lock wait past the timeout ``timeout``, a privilege ``denied``; no
+    connection (the pool gave none in time, the server did not answer) ``transport``.
+    ``psycopg`` is read only when already imported."""
+    psycopg = sys.modules.get("psycopg")
+    if psycopg is None or not isinstance(error, psycopg.Error):
+        return None
+    pool = sys.modules.get("psycopg_pool")
+    if pool is not None and isinstance(error, pool.PoolTimeout):
+        return "transport"
+    state = getattr(error, "sqlstate", None) or ""
+    found = _PG_STATES.get(state) or _PG_STATES.get(state[:2])
+    if found is not None:
+        return found
+    if isinstance(error, psycopg.OperationalError):
+        return "transport"
+    return None
+
+
+def _redis_type(error: BaseException) -> Optional[str]:
+    """The type of an error a ``store:`` resource's redis backend raises (redis-py): a
+    refused login or a command the user may not run ``denied``; a command past its time
+    ``timeout``; no connection, a cluster down or moving (a slot not served, a replica that
+    took a write while failing over) ``transport``. A cluster's "cannot be connected" is
+    read through its ``__cause__``. ``redis`` is read only when already imported."""
+    redis = sys.modules.get("redis.exceptions")
+    if redis is None:
+        return None
+    if isinstance(error, (redis.AuthenticationError, redis.AuthorizationError)):
+        return "denied"
+    if isinstance(error, redis.NoPermissionError):
+        return "denied"
+    if isinstance(error, redis.TimeoutError):
+        return "timeout"
+    if isinstance(
+        error,
+        (
+            redis.ConnectionError,
+            redis.ClusterDownError,
+            redis.TryAgainError,
+            redis.SlotNotCoveredError,
+            redis.ReadOnlyError,
+        ),
+    ):
+        return "transport"
+    return None
+
+
+def failure_type(error: BaseException) -> str:
+    """Which of :data:`FAILURE_TYPES` *error* is.
+
+    Asked on the failure path only, once an op has given up. The rows are
+    the ones :data:`TRANSIENT` reads (the HTTP status, the gRPC status, the
+    connection errors, ``TRANSIENT.also``), tried from the top. An error that
+    matches none is looked up again through its ``__cause__`` chain: a
+    wrapper (``EmbeddingError``, ``RerankError``) raised ``from`` a timeout
+    is a timeout. Nothing matches: ``"internal"``.
+    """
+    return _first(error, _row) or "internal"
+
+
+class Failed(TypedDict):
+    """What an error edge's handler gets as ``failed`` (``block.on_error(handler)``).
+
+    ``type`` is one of :data:`FAILURE_TYPES`; ``message`` the error's text
+    (for ``internal``, ``"TypeName: text"``); ``attempts`` the attempts the
+    op made under its own ``retry=`` (a resource's call retries inside one
+    attempt are not counted); ``block`` the op's name in its graph, as its
+    error record has it; ``kind`` the op's kind of block (``"llm"``).
+    """
+
+    type: str
+    message: str
+    attempts: int
+    block: str
+    kind: Optional[str]
+
+
+#: The kinds whose backend is a file on disk: a ``blob``'s local folder, a job's record read
+#: as a ``store`` (``runs:<job>``), a ``memory`` kept in its store's file, and a ``decide``
+#: classifier's ONNX file. For them, and only them, a file error is typed.
+_FILE_KINDS = ("blob", "store", "memory", "decide")
+
+
+def _file_type(error: BaseException) -> Optional[str]:
+    """The type of a file error a ``blob`` or ``store`` block's backend raises: a file that is
+    not there is ``not_found``, one the process may not touch ``denied``, any other ``OSError``
+    (a disk gone, a share that does not answer) ``transport``. Read only for those kinds, so
+    a ``transform`` that opens a missing file stays ``internal``."""
+    if isinstance(error, FileNotFoundError):
+        return "not_found"
+    if isinstance(error, PermissionError):
+        return "denied"
+    if isinstance(error, OSError):
+        return "transport"
+    return None
+
+
+def failed_of(error: BaseException, *, attempts: int, block: str, kind: Optional[str]) -> Failed:
+    """The :class:`Failed` value of *error*, which ended op *block*.
+
+    Any exception a ``check`` raises is ``invalid``: a check judges data, and a
+    rule that cannot be applied to it is the data's fault
+    (``V2_BLOCK_CONTRACTS.md``, ``check``). A file error of a ``blob`` or ``store``
+    block is typed by :func:`_file_type`, read from the error or the one it was raised from
+    (the hub's, when a backend's file is missing as it is built)."""
+    found = "invalid" if kind == "check" else failure_type(error)
+    if found == "internal" and kind in _FILE_KINDS:
+        found = _file_type(error) or _file_type(error.__cause__) or found
+    text = str(error)
+    name = type(error).__name__
+    if found == "internal" or not text:
+        message = f"{name}: {text}" if text else name
+    else:
+        message = text
+    return Failed(type=found, message=message, attempts=attempts, block=block, kind=kind)
+
 
 def _is_exception_type(value: Any) -> bool:
     return isinstance(value, type) and issubclass(value, BaseException)
@@ -215,7 +513,7 @@ def _is_exception_type(value: Any) -> bool:
 def _retry_after(error: BaseException) -> Optional[float]:
     """Seconds a rate-limited server asked to wait, from the error's response
     (``retry-after-ms`` or ``retry-after`` in seconds), or None."""
-    headers = getattr(getattr(error, "response", None), "headers", None)
+    headers = _first(error, lambda e: getattr(getattr(e, "response", None), "headers", None))
     if headers is None:
         return None
     try:
@@ -302,8 +600,8 @@ class Retry:
 
     def retries(self, error: BaseException) -> bool:
         """Is *error* one this policy retries (attempts left aside)?"""
-        if getattr(error, _RETRIED_ATTR, False):
-            return False
+        if _first(error, lambda e: getattr(e, _RETRIED_ATTR, None) or None):
+            return False  # an inner layer (or one it wraps) already retried it
         on = self.on
         if isinstance(on, (type, tuple)):
             return isinstance(error, on)
@@ -409,7 +707,7 @@ def resource_retry(
             "max_interval": max_interval,
             "min_interval": min_interval,
         }
-        return Retry(**{**base, **table})
+        return Retry(**{**base, **{k: _retry_value(k, v) for k, v in table.items()}})
 
     def number(name: str, default: float) -> float:
         value = getattr(cfg, name, None)
@@ -423,6 +721,29 @@ def resource_retry(
         max_interval=number("retry_max_delay", max_interval),
         min_interval=number("retry_min_delay", min_interval),
     )
+
+
+_TRUE, _FALSE = ("true", "yes", "on", "1"), ("false", "no", "off", "0")
+
+
+def _retry_value(key: str, value: Any) -> Any:
+    """A ``retry:`` value as its ``Retry`` field's type. A string is what a ``${VAR}``
+    leaves (``max_attempts: ${QC_MAX_ATTEMPTS}``), read as the field's number or bool;
+    one that is not fails naming the field. Anything else is checked by ``Retry``."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    try:
+        if key == "max_attempts":
+            return int(text)
+        if key == "jitter":
+            if text.lower() in _TRUE + _FALSE:
+                return text.lower() in _TRUE
+            raise ValueError(text)
+        return float(text)
+    except ValueError:
+        kind = {"max_attempts": "a whole number", "jitter": "true or false"}.get(key, "a number")
+        raise ValueError(f"retry: {key} takes {kind}; got {value!r}") from None
 
 
 def check_resource_retry(cfg: Any, *, attempts: int, initial: float, max_interval: float) -> None:
@@ -536,7 +857,7 @@ def op_policy(retry: Any, timeout: Any) -> Optional[OpPolicy]:
 
 
 class OpFailed(Exception):
-    """An op failed in a run started with ``Operon(g, errors="raise")``.
+    """An op failed in a run started with ``ExecOp(g, errors="raise")``.
 
     ``op`` is the op's full name (its key in ``"$errors"``) and ``error``
     the message recorded for it there (``"$errors"[op]["message"]``); the
@@ -547,8 +868,7 @@ class OpFailed(Exception):
     def __init__(self, op: str, error: str) -> None:
         self.op = op
         self.error = error
-        last = error.strip().splitlines()[-1] if error and error.strip() else error
-        super().__init__(f"{op} failed: {last}")
+        super().__init__(f"{op} failed: {error_line(error) if error else error}")
 
 
 class _FailFast(BaseException):
@@ -580,7 +900,7 @@ def fail_fast(state: Any, op: str, cause: Optional[BaseException]) -> _FailFast:
 class RunPolicy:
     """What a run does on failure and how many ops it runs at once.
 
-    Created by ``Operon.start`` for each run and kept on its
+    Created by ``ExecOp.start`` for each run and kept on its
     ``MemoryState``; ``None`` there (an op called directly) means the
     defaults: record and carry on, no shared limit.
     """
@@ -588,7 +908,7 @@ class RunPolicy:
     errors: str = "record"
     limiter: Optional[asyncio.Semaphore] = None
     #: The default ``Retry`` of every op without one of its own
-    #: (``Operon(retry=)``, ``[retry]`` in ``operonx.toml``).
+    #: (``ExecOp(retry=)``, ``[retry]`` in ``operonx.toml``).
     retry: Optional["Retry"] = None
 
     @property
@@ -646,6 +966,53 @@ class _Slots:
 
 #: The running scheduler's slots; set per scheduler run, inherited by its pumps.
 _SLOTS: ContextVar[Optional[_Slots]] = ContextVar("operonx_slots", default=None)
+
+#: Set by a job while it runs an attempt of an item that it tries again if this one fails
+#: (``operonx.app.jobs.runner``): how the one line a failure is logged with says so.
+TRIED_AGAIN: ContextVar[Optional[str]] = ContextVar("operonx_tried_again", default=None)
+
+
+def handled_how(op: Any) -> Optional[str]:
+    """How *op*'s failure is taken care of, when it is: its ``on_error`` handler takes it,
+    or the job tries the item again (:data:`TRIED_AGAIN`). Such a failure is logged in one
+    line, its traceback kept in the trace node; ``None``, an unhandled failure, keeps the
+    traceback in the log."""
+    if getattr(op, "_error_routes", False):
+        return "its on_error handler takes it"
+    return TRIED_AGAIN.get()
+
+
+def error_line(text: str) -> str:
+    """The one line that says what failed, from a recorded error (a traceback, or an
+    error's message): the last exception's own line, ``Type: message``, and when that
+    error's message names its cause on an indented ``Error:`` line (an op error's
+    ``[EMBEDDING] Embedding backend failed`` / ``  Error: ...``), the cause after it.
+    Never a context line (``  text_count: 1``) nor a traceback frame."""
+    lines = (text or "").strip().splitlines()
+    if not lines:
+        return ""
+    frames = [i for i, line in enumerate(lines) if line.startswith("  File ")]
+    at = frames[-1] + 1 if frames else 0
+    # past the last frame's own source lines (indented) to the exception's line
+    while at < len(lines) and (not lines[at].strip() or lines[at][0].isspace()):
+        at += 1
+    if at >= len(lines):
+        return lines[-1].strip()
+    head = lines[at].strip()
+    for line in lines[at + 1 :]:
+        if line.strip() and not line[0].isspace():
+            break  # the message's own lines end here
+        said = line.strip()
+        if said.startswith("Error: "):
+            return f"{head}: {said[len('Error: ') :]}"
+    return head
+
+
+def one_line(error: Any) -> str:
+    """``Type: message``, the message's first line."""
+    text = str(error).strip().splitlines()
+    head = text[0] if text else ""
+    return f"{type(error).__name__}: {head}" if isinstance(error, BaseException) else head
 
 
 def _handed_off(name: str, ctx: tuple) -> bool:

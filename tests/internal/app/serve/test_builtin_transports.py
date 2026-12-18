@@ -7,10 +7,11 @@ cannot have quietly defined the interface.
 
 import pytest
 
-from operonx.app.manifest import Manifest, ServeSpec
+from operonx.app import ServiceOp, http, operon
+from operonx.app.manifest import ServeSpec
 from operonx.app.serve import egress, ingress
 from operonx.app.serve.app import build_app, engine_for
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 starlette = pytest.importorskip("starlette")
@@ -56,9 +57,9 @@ def failing_pipeline():
     START >> src >> x >> out >> END
 
 
-ENGINE = Operon(loud_pipeline)
-SILENT = Operon(silent_pipeline)
-FAILING = Operon(failing_pipeline)
+ENGINE = ExecOp(loud_pipeline)
+SILENT = ExecOp(silent_pipeline)
+FAILING = ExecOp(failing_pipeline)
 
 
 def _spec(**kw) -> ServeSpec:
@@ -106,7 +107,7 @@ def test_an_op_that_raises_answers_500_without_its_error_text():
 
 
 def test_websocket_connection_is_one_long_lived_run():
-    spec = _spec(name="w", kind="websocket", path="/ws", session="per_connection", max_inflight=64)
+    spec = _spec(name="w", kind="websocket", path="/ws", max_inflight=64)
     app = build_app((spec,), engines={"w": ENGINE})
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:
@@ -139,27 +140,14 @@ admin_app = Starlette(
 
 
 def test_endpoints_on_one_port_share_a_listener():
-    m = Manifest.from_dict(
-        {
-            "serve": [
-                {
-                    "name": "a",
-                    "kind": "http",
-                    "path": "/a",
-                    "port": 8080,
-                    "graph": "tests.internal.app.serve.test_builtin_transports:loud_pipeline",
-                },
-                {
-                    "name": "b",
-                    "kind": "http",
-                    "path": "/b",
-                    "port": 8080,
-                    "graph": "tests.internal.app.serve.test_builtin_transports:loud_pipeline",
-                },
-            ]
-        }
-    )
-    ((addr, specs),) = m.listeners().items()
+    loud = "tests.internal.app.serve.test_builtin_transports:loud_pipeline"
+
+    @operon("t")
+    def t():
+        ServiceOp("a", http("POST", "/a", port=8080), graph=loud)
+        ServiceOp("b", http("POST", "/b", port=8080), graph=loud)
+
+    ((addr, specs),) = t._application().manifest.listeners().items()
     app = build_app(specs)
     with TestClient(app) as client:
         assert client.post("/a", json="x").json() == "X"
@@ -173,4 +161,4 @@ def test_engine_for_declares_every_graph_parameter_as_an_input():
     parameters are declared rather than discovered at the first call.
     """
     spec = _spec(graph="tests.internal.app.serve.test_builtin_transports:loud_pipeline")
-    assert isinstance(engine_for(spec), Operon)
+    assert isinstance(engine_for(spec), ExecOp)

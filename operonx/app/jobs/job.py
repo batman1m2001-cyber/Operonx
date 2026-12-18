@@ -1,19 +1,20 @@
-"""`Job` — an Operon run over data that does not talk back.
+"""`Job` — an Operon run over data that does not talk back. The base of
+``JobOp`` (the entry a project declares in its ``@operon``) and ``Eval``.
 
 A job is not an op and not a graph. It says which graph runs, over which
 items, what identifies an item, what to do with all the results, and what
 a failure means. The graph stays what it was; the job is everything the
 graph should not know::
 
-    qc = Job("qc", graph=check_case, items="cases.jsonl", input="case", key="id",
-             reduce=score_cases, concurrency=4)
+    qc = JobOp("qc", graph=check_case, items="cases.jsonl", input="case", key="id",
+               reduce=score_cases, concurrency=4)
     run = qc.run_sync()        # or: operonx run qc  /  operonx run qc --resume
     run.results                # {key: result}
     run.reduced                # what score_cases returned
 
 Jobs that must run in order, as one command, are a job of ``steps``::
 
-    nightly = Job("nightly", steps=[fetch, qc, publish])
+    nightly = JobOp("nightly", steps=[fetch, qc, publish])
 
 Design and the reasons for each choice: ``docs/JOBS_AND_GUIDES_PLAN.md``.
 """
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from operonx.core.policy import Retry
+from operonx.core.utils.context import _current_operon
 
 from .items import check_items
 from .record import JobRun
@@ -41,6 +43,8 @@ __all__ = ["Job", "ON_ERROR", "default_record_dir"]
 ON_ERROR = ("skip", "stop")
 
 KeyFn = Callable[[Any], Any]
+#: ``preflight=`` as a function: the run's inputs in, the resource keys to check out.
+PreflightFn = Callable[[Dict[str, Any]], Sequence[str]]
 
 #: ``keep_runs=`` left unsaid: a job on a clock keeps :data:`KEEP_ON_A_CLOCK`
 #: runs, any other job every run.
@@ -74,20 +78,22 @@ def _compile(
     journal: Any = None,
     durability: str = "async",
 ) -> Any:
-    """A graph as a compiled Operon: an ``Operon`` as is, a ``GraphOp``
+    """A graph as a compiled ExecOp: an ``ExecOp`` as is, a ``GraphOp``
     wrapped, a module-level ``@graph`` with every parameter a run input.
     ``retry`` is the project's default op retry (``[retry]``) and
     ``journal`` its ``[durable]`` journal, taken by a graph without a door
-    (a door's items come from a live connection no journal holds); an
-    ``Operon`` given as is keeps its own."""
-    from operonx.core.engine import Operon, _ingress_of
+    (a door's items come from a live connection no journal holds). An
+    ``ExecOp`` given as is (``ExecOp(g, params={...})``: the graph's build
+    parameters) keeps what it was given and takes the rest of these."""
+    from operonx.core.engine import ExecOp, _ingress_of
     from operonx.core.ops.graph import GraphOp
 
     if isinstance(g, str):
         from operonx.app.serve.registry import load_object
 
         g = load_object(g, field=f"job {job!r} {what}")
-    if isinstance(g, Operon):
+    if isinstance(g, ExecOp):
+        g._take_project_settings(trace, retry, journal, durability)
         return g
 
     def durable(graph: Any) -> dict:
@@ -96,18 +102,19 @@ def _compile(
         return {"journal": journal, "durability": durability}
 
     if isinstance(g, GraphOp):
-        return Operon(g, trace=trace, retry=retry, **durable(g))
+        return ExecOp(g, trace=trace, retry=retry, **durable(g))
     if callable(g) and getattr(g, "_operonx_graph", False):
         try:
             params = {p: None for p in inspect.signature(g).parameters}
         except (TypeError, ValueError):
             params = {}
-        # Named after the graph explicitly: built inside `Operon(...)` it
-        # would take its name from the code around this call.
-        built = g(name=g.__name__, **params)
-        return Operon(built, params=params or None, trace=trace, retry=retry, **durable(built))
+        # Named after the graph explicitly: built inside `ExecOp(...)` it
+        # would take its name from the code around this call. A setting, so
+        # a graph parameter called `name` stays an input.
+        built = g.configure(name=g.__name__)(**params)
+        return ExecOp(built, params=params or None, trace=trace, retry=retry, **durable(built))
     raise TypeError(
-        f"job {job!r}: {what} is a {type(g).__name__}, not an Operon, a GraphOp "
+        f"job {job!r}: {what} is a {type(g).__name__}, not an ExecOp, a GraphOp "
         "or a module-level @graph"
     )
 
@@ -117,11 +124,12 @@ class Job:
 
     Args:
         name: The job's name: the CLI argument and the record's folder.
-        graph: A module-level ``@graph``, a ``GraphOp``, an ``Operon``, or
+        graph: A module-level ``@graph``, a ``GraphOp``, an ``ExecOp``, or
             ``"module:attr"`` naming one. Runs once per item.
         items: What to loop over: a function returning an iterable (called
-            on every run), an iterable or async iterable, or a ``.jsonl``
-            path. ``None`` runs the graph once.
+            on every run), an iterable or async iterable, a ``.jsonl``
+            path, or a ``Queue`` (what is waiting in it, one message for
+            each item). ``None`` runs the graph once.
         input: The graph parameter that receives the whole item. Without
             it, a dict item fills parameters by name and anything else goes
             to the graph's only free parameter. A graph with ``ingress``
@@ -148,11 +156,14 @@ class Job:
         timeout: Seconds one item's run may take; past it, the run is
             cancelled and the item recorded ``timeout``.
         preflight: Resource keys (``"llm:x"``) that must answer before any
-            item runs, so a dead endpoint fails the job once, in seconds.
+            item runs, so a dead endpoint fails the job once, in seconds. Or
+            a function of the run's ``inputs`` (after ``--set``) giving those
+            keys, for a run that does not reach them all: a dry run that
+            writes nothing needs no store.
         steps: Instead of ``graph``: jobs to run in order, as one command.
             The first step whose run is not ``ok`` stops the rest.
         trace: Trace consumers for the runs (``[tracing]`` in operonx.toml
-            overrides it). Ignored when ``graph`` is already an ``Operon``.
+            overrides it). Ignored when ``graph`` is already an ``ExecOp``.
         keep_results: Keep each result in the record's ``results.jsonl``.
             ``False`` for results too big to keep; ``reduce`` then has
             nothing to read and is refused.
@@ -200,7 +211,7 @@ class Job:
         on_error: str = "skip",
         retry: Optional[Retry] = None,
         timeout: Optional[float] = None,
-        preflight: Optional[Sequence[str]] = None,
+        preflight: Union[Sequence[str], PreflightFn, None] = None,
         steps: Optional[Sequence["Job"]] = None,
         trace: Any = None,
         keep_results: bool = True,
@@ -270,7 +281,9 @@ class Job:
         self.journal: Any = None
         self.durability: str = "async"
         self.timeout = float(timeout) if timeout is not None else None
-        self.preflight: List[str] = list(preflight or [])
+        self.preflight: Union[List[str], PreflightFn] = (
+            preflight if callable(preflight) else list(preflight or [])
+        )
         self.trace = trace
         self.keep_results = bool(keep_results)
         if keep_runs is _UNSAID:
@@ -290,6 +303,11 @@ class Job:
         self._doors: Optional[bool] = None
         self._swept_at = 0.0  # when this job's old traces were last swept
         self._sweeping: Optional[threading.Thread] = None
+        if _current_operon.get() is not None:
+            # made while an `@operon` is built: an entry of that project
+            from operonx.app.tree import register
+
+            register(self)
 
     @staticmethod
     def _check_steps(steps: Any, **given: Any) -> None:
@@ -308,7 +326,7 @@ class Job:
     # -- the graph ---------------------------------------------------------
 
     def engine(self) -> Any:
-        """The compiled Operon, built once."""
+        """The compiled ExecOp, built once."""
         if self._engine is None:
             if self.steps is not None:
                 raise TypeError(f"job {self.name!r} runs steps; it has no graph")
@@ -538,12 +556,22 @@ class Job:
             "on_error": self.on_error,
             "retry": self.retry.max_attempts if self.retry is not None else None,
             "timeout": self.timeout,
-            "preflight": list(self.preflight) or None,
+            "preflight": getattr(self.preflight, "__name__", "fn")
+            if callable(self.preflight)
+            else list(self.preflight) or None,
             "description": self.description,
         }
         if clock:
             out["schedule"] = clock
         return out
+
+    def __rshift__(self, other: Any) -> Any:
+        raise TypeError(
+            f"`{self.name} >> ...`: `>>` is for a @graph, where data flows. Entries are not "
+            "wired: a job of steps lists them, steps=[a, b]"
+        )
+
+    __rrshift__ = __rshift__
 
     def __copy__(self) -> "Job":
         """A shallow copy whose own bound methods (an `Eval`'s ``items``)
@@ -557,6 +585,9 @@ class Job:
 
     def __repr__(self) -> str:
         if self.steps is not None:
-            return f"Job({self.name!r}, steps={[s.name for s in self.steps]})"
+            return f"{type(self).__name__}({self.name!r}, steps={[s.name for s in self.steps]})"
         d = self.describe()
-        return f"Job({self.name!r}, graph={d['graph']!r}, items={d['items']!r}, key={d['key']!r})"
+        kind = type(self).__name__
+        return (
+            f"{kind}({self.name!r}, graph={d['graph']!r}, items={d['items']!r}, key={d['key']!r})"
+        )

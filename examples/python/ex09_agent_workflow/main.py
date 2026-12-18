@@ -21,7 +21,7 @@ import asyncio
 import json
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.providers import LLMOp
 
@@ -177,7 +177,7 @@ async def main() -> None:
     for label, query in queries:
         try:
             g = agent(query=PARENT["query"])
-            result = await Operon(g).run(inputs={"query": query})
+            result = await ExecOp(g).run(inputs={"query": query})
             print(f"[{label}] {result.get('answer', result)}")
         except Exception as e:
             print(f"[{label}] error: {e!r}")
@@ -207,3 +207,19 @@ def main_flow():
     runner = agent(query=fields["query"])
     out = egress(item=runner["answer"])
     START >> request >> fields >> runner >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex09_agent_workflow"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex09-agent-workflow")
+def ex09_agent_workflow():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

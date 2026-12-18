@@ -16,7 +16,7 @@ import operator
 
 import pytest
 
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.core.ops.base import END, PARENT, START
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.ops.graph.graph_op import GraphOp, graph
@@ -91,13 +91,13 @@ class TestRefComparedWithRef:
     @pytest.mark.parametrize("a,b", [(1, 100), (100, 1), (5, 5)])
     async def test_every_comparison_routes_on_both_values(self, cmp, a, b):
         g = _pair_graph(lambda p: cmp(p["a"], p["b"]), a, b)
-        out = await Operon(g).run(inputs={})
+        out = await ExecOp(g).run(inputs={})
         assert out["w"] == ("first" if cmp(a, b) else "second")
 
     @pytest.mark.parametrize("a,b,want", [(1, 100, "first"), (1, 2, "second")])
     async def test_arithmetic_on_two_refs(self, a, b, want):
         g = _pair_graph(lambda p: p["a"] + p["b"] > 10, a, b)
-        out = await Operon(g).run(inputs={})
+        out = await ExecOp(g).run(inputs={})
         assert out["w"] == want
 
     @pytest.mark.parametrize("a,b,want", [(1, 100, "second"), (100, 1, "first")])
@@ -108,14 +108,14 @@ class TestRefComparedWithRef:
             START >> p >> if_(PARENT["a"] >= PARENT["b"], f).else_(s)
             f >> END
             s >> END
-        out = await Operon(g).run(inputs={"a": a, "b": b})
+        out = await ExecOp(g).run(inputs={"a": a, "b": b})
         assert out["w"] == want
 
     @pytest.mark.parametrize("a,b,want", [(1, 100, "second"), (100, 1, "first")])
     async def test_inside_a_subgraph(self, a, b, want):
         """Names change when a graph is nested; the lookup must not care."""
 
-        out = await Operon(outer, params={"a": None, "b": None}).run(inputs={"a": a, "b": b})
+        out = await ExecOp(outer, params={"a": None, "b": None}).run(inputs={"a": a, "b": b})
         assert out["w"] == want
 
     def test_the_right_hand_ref_is_a_declared_input(self):
@@ -153,13 +153,13 @@ class TestSameVarFromTwoOps:
     )
     async def test_each_ref_reads_its_own_op(self, x, y, want):
         g = _two_sources_graph(x, y, lambda a, b: (a["n"] > 5) & (b["n"] < 3))
-        out = await Operon(g).run(inputs={})
+        out = await ExecOp(g).run(inputs={})
         assert out["w"] == want
 
     @pytest.mark.parametrize("x,y,want", [(10, 1, "first"), (1, 10, "second")])
     async def test_compared_with_each_other(self, x, y, want):
         g = _two_sources_graph(x, y, lambda a, b: a["n"] > b["n"])
-        out = await Operon(g).run(inputs={})
+        out = await ExecOp(g).run(inputs={})
         assert out["w"] == want
 
     @pytest.mark.parametrize("x,y,want", [(10, 1, "first"), (1, 1, "second")])
@@ -170,7 +170,7 @@ class TestSameVarFromTwoOps:
             START >> a >> if_((a["n"] > 5) & (PARENT["n"] < 3), f).else_(s)
             f >> END
             s >> END
-        out = await Operon(g).run(inputs={"x": x, "n": y})
+        out = await ExecOp(g).run(inputs={"x": x, "n": y})
         assert out["w"] == want
 
     def test_one_input_per_source(self):

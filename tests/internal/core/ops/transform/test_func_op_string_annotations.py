@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Dict
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.ops.base import SCALAR_OUTPUT
 
 
@@ -61,5 +61,5 @@ def flow(x):
 
 
 async def test_an_op_returning_a_helpers_dict_runs_in_a_graph():
-    out = await Operon(flow, params={"x": None}).run({"x": 1})
+    out = await ExecOp(flow, params={"x": None}).run({"x": 1})
     assert out["b"] == 2 and "$errors" not in out

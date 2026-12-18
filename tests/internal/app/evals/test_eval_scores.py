@@ -192,7 +192,9 @@ async def test_without_scores_nothing_is_written_and_the_cost_is_on_the_verdict(
     assert not (tmp_path / "runs" / "scores").exists()
     order = next(i.verdict for i in run.items if i.key == "order")
     assert order["cost_usd"] == pytest.approx(COST)
-    assert (order["tokens_in"], order["tokens_out"]) == (12, 4)
+    usage = order["usage"]
+    assert (usage["prompt_tokens"], usage["completion_tokens"], usage["requests"]) == (12, 4, 1)
+    assert "tokens_in" not in order and "tokens_out" not in order
 
 
 async def test_scores_take_a_key_or_a_spec(tmp_path, llm, monkeypatch):
@@ -247,9 +249,11 @@ def _project(tmp_path, scores):
 
     name = f"ev_{uuid.uuid4().hex[:6]}"
     app = (
-        "\nfrom operonx.app import Application, Eval\n\n"
-        'APP = Application("evdemo", jobs=[Eval("labels", graph=flow, input="text", '
-        f'dataset="dataset:labels", evaluators=[label_ok], scores={scores!r})])\n'
+        "\nfrom operonx.app import Eval, operon\n\n"
+        '@operon("evdemo")\n'
+        "def evdemo():\n"
+        '    Eval("labels", graph=flow, input="text", '
+        f'dataset="dataset:labels", evaluators=[label_ok], scores={scores!r})\n'
     )
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(MOD) + app, encoding="utf-8")
     (tmp_path / "datasets").mkdir()
@@ -261,7 +265,7 @@ def _project(tmp_path, scores):
         encoding="utf-8",
     )
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "evdemo"\napp = "{name}:APP"\n\n[resources]\n'
+        f'[project]\nname = "evdemo"\napp = "{name}:evdemo"\n\n[resources]\n'
         'overlay = "resources.yaml"\n',
         encoding="utf-8",
     )

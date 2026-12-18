@@ -12,7 +12,7 @@ the whole stream and hands over one list.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -55,17 +55,17 @@ def all_together(text):
 
 async def main():
     text = {"text": "a b c"}
-    assert (await Operon(per_item, params={"text": None}).run(inputs=text))["loud"] == [
+    assert (await ExecOp(per_item, params={"text": None}).run(inputs=text))["loud"] == [
         "A",
         "B",
         "C",
     ]
-    assert sorted((await Operon(at_once, params={"text": None}).run(inputs=text))["loud"]) == [
+    assert sorted((await ExecOp(at_once, params={"text": None}).run(inputs=text))["loud"]) == [
         "A",
         "B",
         "C",
     ]
-    assert (await Operon(all_together, params={"text": None}).run(inputs=text))["line"] == "a b c"
+    assert (await ExecOp(all_together, params={"text": None}).run(inputs=text))["line"] == "a b c"
 
 
 asyncio.run(main())
@@ -93,7 +93,7 @@ reaches whatever feeds it.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 seen = {"ahead": 0, "done": 0, "yielded": 0}
 
@@ -120,7 +120,7 @@ def bounded(n):
     START >> p >> d >> END
 
 
-out = asyncio.run(Operon(bounded, params={"n": None}).run(inputs={"n": 50}))
+out = asyncio.run(ExecOp(bounded, params={"n": None}).run(inputs={"n": 50}))
 assert out["out"] == list(range(50))
 assert seen["ahead"] <= 4  # without max_pending it reaches ~49
 ```
@@ -143,7 +143,7 @@ back with `op["x"] >> PARENT["x"]`, and loop with a back-edge through
 ```python
 import asyncio
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 
 
@@ -161,7 +161,7 @@ def count_to_3():
 
 
 async def main():
-    out = await Operon(count_to_3).run(inputs={})
+    out = await ExecOp(count_to_3).run(inputs={})
     assert out["n"] == [1, 2, 3]  # one value per iteration; the last is out["n"][-1]
 
 
@@ -186,7 +186,7 @@ asyncio.run(main())
 ```python
 import asyncio
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 
 
@@ -204,7 +204,7 @@ def wait_for_ready():
 
 
 async def main():
-    engine = Operon(wait_for_ready)
+    engine = ExecOp(wait_for_ready)
     out = await engine.run(inputs={})
     assert out["n"] == [1, 2, 3, 4, 5]  # stopped at the cap
     assert out["$errors"][f"{engine.name}.__loop_0__"]["type"] == "LoopLimitExceeded"
@@ -224,7 +224,7 @@ once per item.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -247,7 +247,7 @@ def invoice(items):
 
 async def main():
     items = [{"name": "pen", "qty": 2, "unit": 3}, {"name": "pad", "qty": 1, "unit": 5}]
-    out = await Operon(invoice, params={"items": None}).run(inputs={"items": items})
+    out = await ExecOp(invoice, params={"items": None}).run(inputs={"items": items})
     assert out["line"] == ["1. pen: 6", "2. pad: 5"]
 
 
@@ -263,7 +263,7 @@ an op fed by both arms runs once, when the arm that ran finishes.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.ops import if_
 
 
@@ -302,7 +302,7 @@ def classify(n):
 
 
 async def main():
-    engine = Operon(classify, params={"n": None})
+    engine = ExecOp(classify, params={"n": None})
     assert (await engine.run(inputs={"n": 3}))["answer"] == "small"
     assert (await engine.run(inputs={"n": 30}))["answer"] == "big"
 
@@ -352,7 +352,7 @@ which is why operonx cannot infer it: without `~`, the op waits for both.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 ORDER = []
 
@@ -387,7 +387,7 @@ def fastest():
 
 
 async def main():
-    out = await Operon(fastest).run(inputs={})
+    out = await ExecOp(fastest).run(inputs={})
     assert out["text"] == "cached"
     assert ORDER == ["reply", "slow finished"]  # replied before the slow op was done
 

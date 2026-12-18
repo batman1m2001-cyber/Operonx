@@ -1,7 +1,7 @@
 """Mock trace → Langfuse Edupia — cover every case in TRACING_V2_PLAN.md §6.
 
 Each case is a real operonx graph: one or more ``@op`` functions composed
-in a ``GraphOp``, executed via ``Operon(g).run(sink=..., trace_id=...)``.
+in a ``GraphOp``, executed via ``ExecOp(g).run(sink=..., trace_id=...)``.
 This exercises the FULL stack — engine → ContextVar → user op body →
 event()/span() → LangfuseSink → ingestion API.
 
@@ -40,7 +40,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(ROOT / ".env")
 
 from operonx import event, span  # noqa: E402
-from operonx.core import END, PARENT, START, GraphOp, Operon, op  # noqa: E402
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op  # noqa: E402
 from operonx.telemetry.backends.langfuse import LangfuseClient, LangfuseConfig  # noqa: E402
 from operonx.telemetry.sinks import LangfuseSink  # noqa: E402
 
@@ -240,7 +240,7 @@ def _single_op_graph(name: str, op_factory, **inputs_map):
 async def case_sync_call(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_sync_call] trace_id={trace_id}")
     g = _single_op_graph("case_sync_call", op_sync_add, a=PARENT["a"], b=PARENT["b"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"a": 3, "b": 4}, sink=sink, trace_id=trace_id)
     finally:
@@ -250,7 +250,7 @@ async def case_sync_call(sink: LangfuseSink, trace_id: str) -> None:
 async def case_streaming(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_streaming] trace_id={trace_id}")
     g = _single_op_graph("case_streaming", op_stt_stream, audio_id=PARENT["audio_id"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"audio_id": "clip-42"}, sink=sink, trace_id=trace_id)
     finally:
@@ -260,7 +260,7 @@ async def case_streaming(sink: LangfuseSink, trace_id: str) -> None:
 async def case_many_inputs(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_many_inputs] trace_id={trace_id}")
     g = _single_op_graph("case_many_inputs", op_many_io, nothing=PARENT["seed"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"seed": 0}, sink=sink, trace_id=trace_id)
     finally:
@@ -277,7 +277,7 @@ async def case_path_grouping(sink: LangfuseSink, trace_id: str) -> None:
         st = op_state_transition(fro=PARENT["state"], evt=PARENT["evt"])
         t = op_tts(text=PARENT["reply"])
         START >> [n, s, m, st, t] >> END
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(
             inputs={
@@ -299,7 +299,7 @@ async def case_path_grouping(sink: LangfuseSink, trace_id: str) -> None:
 async def case_nested_iterations(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_nested_iterations] trace_id={trace_id}")
     g = _single_op_graph("case_nested_iterations", op_loop_iterations, items=PARENT["items"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(
             inputs={"items": ["alpha", "bravo", "charlie", "delta"]},
@@ -313,7 +313,7 @@ async def case_nested_iterations(sink: LangfuseSink, trace_id: str) -> None:
 async def case_error(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_error] trace_id={trace_id}")
     g = _single_op_graph("case_error", op_risky, x=PARENT["x"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"x": "not-a-number"}, sink=sink, trace_id=trace_id)
     finally:
@@ -323,7 +323,7 @@ async def case_error(sink: LangfuseSink, trace_id: str) -> None:
 async def case_log_annotation(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_log_annotation] trace_id={trace_id}")
     g = _single_op_graph("case_log_annotation", op_llm_generate, prompt=PARENT["prompt"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"prompt": "hi"}, sink=sink, trace_id=trace_id)
     finally:
@@ -333,7 +333,7 @@ async def case_log_annotation(sink: LangfuseSink, trace_id: str) -> None:
 async def case_media_upload(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_media_upload] trace_id={trace_id}")
     g = _single_op_graph("case_media_upload", op_media, marker=PARENT["marker"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"marker": "some info"}, sink=sink, trace_id=trace_id)
     finally:
@@ -343,7 +343,7 @@ async def case_media_upload(sink: LangfuseSink, trace_id: str) -> None:
 async def case_mixed_kinds(sink: LangfuseSink, trace_id: str) -> None:
     print(f"\n[case_mixed_kinds] trace_id={trace_id}")
     g = _single_op_graph("case_mixed_kinds", op_agent_orchestrate, task=PARENT["task"])
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"task": "book meeting"}, sink=sink, trace_id=trace_id)
     finally:
@@ -358,7 +358,7 @@ async def case_ctx_streaming(sink: LangfuseSink, trace_id: str) -> None:
         audio_a=PARENT["a"],
         audio_b=PARENT["b"],
     )
-    engine = Operon(g)
+    engine = ExecOp(g)
     try:
         await engine.run(inputs={"a": "A", "b": "B"}, sink=sink, trace_id=trace_id)
     finally:

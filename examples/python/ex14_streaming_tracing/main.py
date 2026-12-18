@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 
 
 @op
@@ -77,7 +77,7 @@ async def main() -> None:
         ("async_counter", async_pipeline(n=5), {}),
     ]
     for label, g, inputs in runs:
-        result = await Operon(g).run(inputs=inputs)
+        result = await ExecOp(g).run(inputs=inputs)
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[{label}] {content}")
 
@@ -111,3 +111,19 @@ def main_flow():
     squares = async_pipeline(n=fields["n"])
     out = egress(item=squares["label"])
     START >> request >> fields >> chunks >> squares >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex14_streaming_tracing"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex14-streaming-tracing")
+def ex14_streaming_tracing():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

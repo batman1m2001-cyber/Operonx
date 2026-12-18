@@ -14,7 +14,7 @@ import sqlite3
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.workflow_trace import OpExecution, WorkflowTrace
 from operonx.telemetry.runs.model import PREVIEW_LIMIT, meta_of_trace, run_preview, summarize
 from tests.internal.telemetry._stores import BACKENDS, open_backend
@@ -43,13 +43,13 @@ def _run(engine, inputs, trace_id):
 
 
 def test_the_trace_carries_the_runs_inputs_and_output():
-    trace = _run(Operon(hello(name=None, times=None)), {"name": "Minh", "times": 2}, "h-1")
+    trace = _run(ExecOp(hello(name=None, times=None)), {"name": "Minh", "times": 2}, "h-1")
     assert trace.inputs == {"name": "Minh", "times": 2}
     assert trace.output == {"reply": "hello Minhhello Minh"}
 
 
 def test_meta_and_summary_hold_the_previews():
-    trace = _run(Operon(hello(name=None, times=None)), {"name": "Minh", "times": 1}, "h-2")
+    trace = _run(ExecOp(hello(name=None, times=None)), {"name": "Minh", "times": 1}, "h-2")
     meta = meta_of_trace(trace)
     assert json.loads(meta["input"]) == {"name": "Minh", "times": 1}
     assert json.loads(meta["output"]) == {"reply": "hello Minh"}
@@ -124,7 +124,7 @@ def test_the_langfuse_trace_gets_the_runs_input_and_output():
     from tests.internal.telemetry.test_langfuse_consumer import FakeLangfuseClient
 
     client = FakeLangfuseClient()
-    trace = _run(Operon(hello(name=None, times=None)), {"name": "Minh", "times": 1}, "h-lf")
+    trace = _run(ExecOp(hello(name=None, times=None)), {"name": "Minh", "times": 1}, "h-lf")
     LangfuseConsumer(config={"client": client}).consume(trace)
     body = client.calls[0][0]["body"]
     assert body["input"] == {"name": "Minh", "times": 1}
@@ -188,17 +188,17 @@ class _Keep(Consumer):
 
 
 def test_a_door_graphs_input_and_output_are_its_items():
-    from operonx.app.serve import MemoryTransport, serve_session
+    from operonx.app.serve import MemoryTransport, serve_connection
 
     keep = _Keep()
-    engine = Operon(_doors, trace=[keep])
+    engine = ExecOp(_doors, trace=[keep])
     session = MemoryTransport().open(meta={})
 
     async def go():
         for word in ("a", "b"):
             await session.feed(word)
         session.end_input()
-        await serve_session(engine, session)
+        await serve_connection(engine, session)
 
     asyncio.run(go())
     (trace,) = keep.traces

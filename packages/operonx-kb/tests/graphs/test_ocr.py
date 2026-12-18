@@ -59,7 +59,7 @@ def scans(kbx, tmp_path):
         "scans",
         CollectionSpec(
             chunker=ChunkerSpec(max_tokens=120, min_tokens=8),
-            dense=DenseIndexSpec(embedder="hash", store="vector_store:kb"),
+            dense=DenseIndexSpec(embedder="hash", store="vector:kb"),
             lexical=LexicalIndexSpec(collection="lex_scans"),
             ocr=OcrSpec(languages="vie"),
         ),

@@ -25,7 +25,7 @@ __all__ = ["VectorSearchOp", "VectorStoreOpBase"]
 
 
 class VectorStoreOpBase(BaseOp):
-    """What every op over a ``vector_store:`` resource shares.
+    """What every op over a ``vector:`` resource shares.
 
     Resolving the backend lazily from ResourceHub, adopting its ``bound``
     (a local FAISS index is CPU-bound, a networked store I/O-bound, and
@@ -47,7 +47,7 @@ class VectorStoreOpBase(BaseOp):
 
         Args:
             resource: Resource key for the vector store. A bare name is
-                looked up as ``vector_store:{resource}``; a key that
+                looked up as ``vector:{resource}``; a key that
                 already contains ``:`` is used verbatim.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
@@ -80,7 +80,7 @@ class VectorStoreOpBase(BaseOp):
     @property
     def _key(self) -> str:
         """The ResourceHub key ``resource`` names."""
-        return self.resource if ":" in (self.resource or "") else f"vector_store:{self.resource}"
+        return self.resource if ":" in (self.resource or "") else f"vector:{self.resource}"
 
     def warmup(self) -> None:
         """Eagerly resolve the backend on engine startup."""
@@ -173,22 +173,29 @@ class VectorSearchOp(VectorStoreOpBase):
     __slots__ = []
 
     type: OpType = "vector-search"
+    kind_default = "search"
 
-    def _ports(self):
-        return (
-            {
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """The ports every VectorSearchOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
                 "query_vector": Param(type=list, required=True),
                 "top_k": Param(type=int, required=False, default=10),
                 "filter": Param(type=(dict, str), required=False, default=None),
                 "collection": Param(type=str, required=False, default=None),
             },
-            {
+            "out": {
                 "ids": Param(type=list, required=True),
                 "scores": Param(type=list, required=True),
                 "metadata": Param(type=list, required=False),
                 "empty_index": Param(type=bool, required=False),
             },
-        )
+        }
+
+    def _ports(self):
+        ports = self.static_ports()
+        return ports["in"], ports["out"]
 
     async def _process(
         self,

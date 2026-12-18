@@ -157,6 +157,7 @@ class LLMStepOp(BaseOp):
     ]
 
     type = "llm"
+    kind_default = "llm"
 
     def __init__(
         self,
@@ -188,7 +189,8 @@ class LLMStepOp(BaseOp):
         self.strategy = strategy
         self.settings = settings
 
-        input_schema: Dict[str, Param] = {"messages": Param(type=list, default=None)}
+        ports = self.static_ports()
+        input_schema: Dict[str, Param] = ports["in"]
         for name in _template_names(system, user):
             input_schema[name] = Param(required=False, default=None)
         source = getattr(output, "from_input", None)
@@ -197,18 +199,26 @@ class LLMStepOp(BaseOp):
         normalized = self._normalize_params(inputs)
         for name in normalized:
             input_schema.setdefault(name, Param(required=False, default=None))
-        output_schema = {
-            "value": Param(default=None),
-            "confidence": Param(type=float, default=None),
-            "outcome": Param(type=str, required=True),
-            "error": Param(type=str, default=None),
-            "usage": Param(type=dict, default={}),
-            "latency_ms": Param(type=float, required=True),
-            "model_used": Param(type=str, default=None),
-        }
         self.inputs = self._merge_params(input_schema, normalized)
-        self.outputs = self._merge_params(output_schema, self._normalize_params(outputs))
+        self.outputs = self._merge_params(ports["out"], self._normalize_params(outputs))
         self._set_core(self._run)
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """``messages`` in (each template name of the prompts is an input too, per block);
+        the step's value and how it went out."""
+        return {
+            "in": {"messages": Param(type=list, default=None)},
+            "out": {
+                "value": Param(default=None),
+                "confidence": Param(type=float, default=None),
+                "outcome": Param(type=str, required=True),
+                "error": Param(type=str, default=None),
+                "usage": Param(type=dict, default={}),
+                "latency_ms": Param(type=float, required=True),
+                "model_used": Param(type=str, default=None),
+            },
+        }
 
     def warmup(self) -> None:
         """Resolve the model's resources at engine start, so a missing one

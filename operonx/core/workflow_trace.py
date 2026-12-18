@@ -75,9 +75,8 @@ SUBGRAPH = "subgraph"
 
 def unhandled(errors: Optional[Dict[str, Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
     """The records of *errors* (``handle.errors``, a run's ``"$errors"``)
-    that fail the run: every one but those the graph handled — an
-    ``LLMOp(on_failure="error")`` hard failure, a failure an error edge
-    took. A job's item, a served request, a judge and a trace's status all
+    that fail the run: every one but those the graph handled — a failure
+    an error edge took. A job's item, a served request, a judge and a trace's status all
     decide "failed" from this, never from ``errors`` itself."""
     return {
         op: r for op, r in (errors or {}).items() if not (isinstance(r, dict) and r.get("handled"))
@@ -238,6 +237,10 @@ class OpExecution:
                       run's status ignores it).
         error:        Formatted traceback string when `status ==
                       STATUS_ERROR`; `None` otherwise.
+        failed:       The failure's type, one of the nine of
+                      `operonx.core.policy.FAILURE_TYPES` (`"timeout"`,
+                      `"limit"`…), on the record of an op that failed;
+                      `None` otherwise.
     """
 
     op_id: str
@@ -251,6 +254,7 @@ class OpExecution:
     upstreams: List[UpstreamRef] = field(default_factory=list)
     status: str = STATUS_OK
     error: Optional[str] = None
+    failed: Optional[str] = None
     # The op's kind ("code", "llm", "graph", "branch", …) so a consumer
     # can type an observation (an LLM call is a generation) without
     # reaching back into the graph.
@@ -499,7 +503,7 @@ def all_edges(
 # Engine-internal ContextVars
 # ---------------------------------------------------------------------------
 
-# `Operon.start()` sets this at the top of the run task; `BaseOp.run()`
+# `ExecOp.start()` sets this at the top of the run task; `BaseOp.run()`
 # reads it to append `OpExecution` records as ops complete. `None` means
 # no tracing installed → recording is a cheap no-op guard.
 _current_trace: ContextVar[Optional[WorkflowTrace]] = ContextVar(
@@ -514,7 +518,7 @@ _current_trace: ContextVar[Optional[WorkflowTrace]] = ContextVar(
 #
 # Some facts are true of every run a process makes: which commit of the
 # code is running, which project it belongs to. `Application.bootstrap()`
-# states them once here; `Operon.start()` merges the metadata into every
+# states them once here; `ExecOp.start()` merges the metadata into every
 # trace it creates, so a consumer — local, Langfuse, a run store — sees
 # the version without any author passing it along. The project root is
 # where consumers resolve a relative directory (``.operonx/runs``).

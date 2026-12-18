@@ -21,7 +21,7 @@ import operator
 
 import pytest
 
-from operonx import PARENT, SCRATCH, EmitOp, InterruptOp, Operon, op
+from operonx import PARENT, SCRATCH, EmitOp, ExecOp, InterruptOp, op
 from operonx.checkpoint import (
     CustomEvent,
     InMemoryCheckpointer,
@@ -181,7 +181,7 @@ class TestT3ObserveBudgetExceededBaseException:
 
         cp = InMemoryCheckpointer()
         with pytest.raises(ObserveBudgetExceeded):
-            await Operon(g).run(inputs={}, checkpointer=cp)
+            await ExecOp(g).run(inputs={}, checkpointer=cp)
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +196,7 @@ class TestT1CustomStreamE2E:
             tel = EmitOp(name="tel", payload=src["n"], channel="ui")
             START >> src >> tel >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         got: list = []
         async for evt in engine.stream(inputs={}, mode="custom"):
             got.append(evt)
@@ -214,7 +214,7 @@ class TestT1CustomStreamE2E:
             b = EmitOp(name="b", payload=src["m"], channel="metrics")
             START >> src >> a >> b >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         got: list = []
         async for evt in engine.stream(inputs={}, mode="custom", channels=["ui"]):
             got.append(evt)
@@ -255,7 +255,7 @@ class TestT2SampleEveryEndToEnd:
             START >> n1 >> n2 >> n3 >> n4 >> END
 
         cp = InMemoryCheckpointer(sample_every=2)
-        await Operon(g).run(inputs={}, checkpointer=cp)
+        await ExecOp(g).run(inputs={}, checkpointer=cp)
 
         # step_id starts at 0 for the first op and increments per op-complete.
         # With sample_every=2, only even-numbered steps land — expect a subset.
@@ -289,7 +289,7 @@ class TestT4T5CancelWithPendingInterrupt:
             gate = InterruptOp(name="gate")
             START >> gate >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         cp = _CancelCountingCheckpointer()
         handle = engine.start(inputs={}, checkpointer=cp)
 
@@ -332,7 +332,7 @@ class TestT6DetachOnRunEnd:
             n = worker(name="n")
             START >> n >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         cp = InMemoryCheckpointer()
         handle = engine.start(inputs={}, checkpointer=cp)
         await handle.collect(unwrap=True)
@@ -396,7 +396,7 @@ class TestT7PerObserverFilterOnCustomBus:
             tel = EmitOp(name="tel", payload=src["n"], channel="ui", include=[])
             START >> src >> tel >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         got = []
         async for evt in engine.stream(inputs={}, mode="custom"):
             got.append(evt)
@@ -410,7 +410,7 @@ class TestT7PerObserverFilterOnCustomBus:
             gate = InterruptOp(name="gate", include=[])
             START >> gate >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         state_container = {}
         events: list = []
 

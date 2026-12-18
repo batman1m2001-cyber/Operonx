@@ -100,6 +100,7 @@ def item_of(experiment_id: str, item: ItemResult) -> Optional[ExperimentItem]:
     v = item.verdict
     if not v:
         return None
+    usage = v.get("usage") or {}
     return ExperimentItem(
         experiment_id=experiment_id,
         case_id=str(v.get("case", item.key)),
@@ -109,8 +110,8 @@ def item_of(experiment_id: str, item: ItemResult) -> Optional[ExperimentItem]:
         status=item.status,
         ms=float(item.ms or 0.0),
         cost_usd=v.get("cost_usd"),
-        tokens_in=int(v.get("tokens_in") or 0),
-        tokens_out=int(v.get("tokens_out") or 0),
+        tokens_in=int(usage.get("prompt_tokens") or 0),
+        tokens_out=int(usage.get("completion_tokens") or 0),
         passed=v.get("passed"),
         tags=list(v.get("tags") or []),
         cluster=v.get("cluster"),

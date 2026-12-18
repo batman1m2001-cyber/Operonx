@@ -1,20 +1,21 @@
 # 17 · Jobs — one graph, run over a file
 
 ```
-                         ┌────────────────────────────┐
- data/calls.jsonl ─[Job]─►  ingress ─► score ─► egress ├─► results ─► report
-                         └────────────────────────────┘
-                                      ▲
-                         the same graph a Service puts
-                         behind an HTTP route, unchanged
+                           ┌────────────────────────────┐
+ data/calls.jsonl ─[JobOp]─►  ingress ─► score ─► egress ├─► results ─► report
+                           └────────────────────────────┘
+                                        ▲
+                         the same graph a ServiceOp puts
+                           behind an HTTP route, unchanged
 ```
 
-A `Job` names a graph, the items it runs over, what identifies an item,
+A `JobOp` names a graph, the items it runs over, what identifies an item,
 and what a failure means. One run per item; the graph is not told it is
-in a batch.
+in a batch. It is written in the project's `@operon` (`main.py`), where it
+registers itself:
 
 ```python
-score_calls = Job(
+score_calls = JobOp(
     "score_calls",
     graph=score_call,
     items=HERE / "data" / "calls.jsonl",  # or a list, or a function that yields
@@ -56,7 +57,7 @@ Give call `c3` a transcript in `data/calls.jsonl`, then:
 ```bash
 uv run operonx run score_calls --resume     # ok=1 skipped=2; the report covers all three
 uv run operonx run score_calls --show       # what would run, and exit
-uv run operonx run --list                   # every job of the application
+uv run operonx run --list                   # every job of the project
 uv run operonx serve --only score           # the served form of the same graph
 ```
 
@@ -70,13 +71,13 @@ def recent_calls():
     yield {"call_id": "r1", "transcript": "..."}
 
 
-score_recent = Job("score_recent", graph=score_call, items=recent_calls, key="call_id")
+score_recent = JobOp("score_recent", graph=score_call, items=recent_calls, key="call_id")
 ```
 
 ## Jobs in order: steps
 
 ```python
-nightly = Job("nightly", steps=[score_recent, score_calls])
+JobOp("nightly", steps=[score_recent, score_calls])  # or steps=["score_recent", ...]
 ```
 
 ```bash

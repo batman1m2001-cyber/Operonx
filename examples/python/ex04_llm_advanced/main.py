@@ -14,7 +14,7 @@ import asyncio
 import json
 
 import operonx
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.providers import LLMOp
 
 # ── Tool-calling helpers ────────────────────────────────────────────────
@@ -165,7 +165,7 @@ async def main() -> None:
         ("multi_turn", multi_turn(history=[], message="Xin chào! Tên tôi là An.")),
     ]
     for label, g in runs:
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[{label}] {content}")
 
@@ -199,3 +199,19 @@ def main_flow():
     turn = multi_turn(history=[], message=fields["message"])
     out = egress(item=turn["new_history"])
     START >> request >> fields >> sentiment >> tools >> turn >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex04_llm_advanced"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex04-llm-advanced")
+def ex04_llm_advanced():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

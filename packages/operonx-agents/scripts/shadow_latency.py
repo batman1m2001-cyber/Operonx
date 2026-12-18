@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
 import operonx
 from dotenv import load_dotenv
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 
 from operonx_agents import Choice, Model, ModelSettings, llm_step
 from scripts.shadow_replay import CALLBOT_ENV, RESOURCES, control, pct, recorded_turns
@@ -49,7 +49,7 @@ def step_nolp(system=None, user=None, allowed=None):
 
 
 def mk(g):
-    return Operon(g, params={"system": None, "user": None, "allowed": None})
+    return ExecOp(g, params={"system": None, "user": None, "allowed": None})
 
 
 async def main():
@@ -60,7 +60,7 @@ async def main():
 
     llm = ResourceHub.instance().get("llm:inhouse")
     eng = {
-        "control": Operon(control, params={"system": None, "user": None}),
+        "control": ExecOp(control, params={"system": None, "user": None}),
         "step_lp": mk(step_lp),
         "step_nolp": mk(step_nolp),
     }

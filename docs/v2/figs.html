@@ -1,0 +1,328 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root{
+    --bg:#ffffff; --ink:#1d1f2b; --mute:#6b7083; --line:#d9dbe6; --panel:#f6f6fa;
+    --door:#2f7d6b; --model:#6a4fc4; --retr:#2c6fb7; --data:#b0661a; --out:#a8456b; --ctrl:#4a5568; --guard:#a33b3b; --pure:#5b6470;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#e9eaf0;font:14px/1.4 "Segoe UI",system-ui,sans-serif;color:var(--ink)}
+  .fig{width:1280px;background:var(--bg);padding:28px 32px 30px;margin:24px auto}
+  h1{font-size:20px;margin:0 0 4px;font-weight:650}
+  .sub{color:var(--mute);margin:0 0 20px;font-size:13.5px}
+  /* ---------- figure 1 ---------- */
+  .map{display:grid;grid-template-columns:200px 1fr 300px;gap:18px;align-items:stretch}
+  .col{display:flex;flex-direction:column;gap:14px}
+  .grp{border:1.5px solid var(--c);border-radius:10px;background:color-mix(in srgb,var(--c) 5%,white);padding:10px 12px 12px}
+  .grp h2{margin:0 0 2px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--c);font-weight:700}
+  .grp p{margin:0 0 9px;color:var(--mute);font-size:12px}
+  .chips{display:flex;flex-wrap:wrap;gap:7px}
+  .chip{border:1.5px solid var(--c);background:#fff;border-radius:7px;padding:5px 9px 6px;min-width:84px}
+  .chip b{display:block;font:600 13.5px/1.2 Consolas,"Cascadia Mono",monospace;color:var(--ink)}
+  .chip i{display:block;font-style:normal;font-size:11.5px;color:var(--mute);margin-top:2px}
+  .chip u{display:block;text-decoration:none;margin-top:5px;padding-top:3px;border-top:1.5px solid var(--c);font:600 10.5px Consolas,monospace;color:var(--c)}
+  .chip.new{border-style:dashed;background:color-mix(in srgb,var(--c) 9%,white)}
+  .chip.new b::after{content:"new";font:700 9.5px/1 "Segoe UI",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:var(--c);border-radius:3px;padding:2px 4px;margin-left:6px;vertical-align:1px}
+  .chip.re b::after{content:"reshaped";font:700 9.5px/1 "Segoe UI",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--c);border:1px solid var(--c);border-radius:3px;padding:1px 4px;margin-left:6px;vertical-align:1px}
+  .mid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .mid .wide{grid-column:1/3}
+  .flowband{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:12px;margin:0 0 14px}
+  .flowband span{flex:1;height:1.5px;background:var(--line)}
+  .band{margin-top:18px;border:1.5px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .band h2{margin:0 8px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+  .pill{border:1px solid var(--line);background:#fff;border-radius:20px;padding:3px 11px;font:600 12.5px Consolas,monospace}
+  .legend{display:flex;gap:18px;margin-top:14px;color:var(--mute);font-size:12.5px;align-items:center}
+  .legend .chip{min-width:0;padding:2px 8px}
+  .legend .chip b{font-size:12px}
+  /* ---------- figure 2 ---------- */
+  .case{border:1.5px solid var(--line);border-radius:10px;padding:14px 16px 16px;margin-bottom:18px}
+  .case h2{margin:0 0 2px;font-size:15px}
+  .case .why{color:var(--mute);font-size:12.5px;margin:0 0 12px}
+  .lane{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:10px;padding:10px 0}
+  .lane + .lane{border-top:1px dashed var(--line)}
+  .tag{font:700 11px/1 "Segoe UI";letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+  .tag.now{color:#a33b3b}.tag.v2{color:#2f7d6b}
+  .row{display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap}
+  .n{border:1.5px solid var(--c,#9aa0b4);border-radius:7px;background:#fff;padding:5px 9px;min-width:92px;text-align:left}
+  .n b{display:block;font:600 12.5px Consolas,monospace}
+  .n i{display:block;font-style:normal;font-size:11px;color:var(--mute)}
+  .n k{display:block;font:700 9.5px/1 "Segoe UI";letter-spacing:.07em;text-transform:uppercase;color:var(--c);margin-bottom:3px}
+  .n.glue{border-style:dotted;background:#f3f3f6;color:#8a8fa3}
+  .n.glue b{color:#8a8fa3}
+  .n.fat{border-color:#a33b3b;background:#fdf3f3}
+  .ar{color:#9aa0b4;font-size:16px;padding-top:9px}
+  .res{margin-top:5px;font:600 10.5px Consolas,monospace;color:var(--c);border-top:1.5px solid var(--c);padding-top:3px}
+  .count{margin:8px 0 0 80px;font-size:12.5px;color:var(--mute)}
+  .count b{color:var(--ink)}
+  .agentbox{display:flex;gap:14px;border:1.5px solid var(--model);border-radius:10px;padding:12px;background:color-mix(in srgb,var(--model) 4%,white)}
+  .part{border-right:1px dashed var(--line);padding-right:14px}
+  .part:last-child{border-right:0;padding-right:0}
+  .part h3{margin:0 0 7px;font:700 11px/1 'Segoe UI';letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+  /* ---------- figure 3 ---------- */
+  .k3{display:grid;grid-template-columns:330px 1fr;gap:20px}
+  .ctx{border:1.5px solid var(--line);border-radius:10px;padding:14px;background:var(--panel)}
+  .ctx h2,.layer h2{margin:0 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+  .bar{border-radius:6px;padding:7px 10px;color:#fff;font-size:12.5px;margin-bottom:6px}
+  .bar small{display:block;opacity:.85;font-size:11.5px}
+  .bar.old{background:#a33b3b}
+  .bar.a{background:#2f7d6b;width:62%}.bar.b{background:#2c6fb7;width:74%}.bar.c{background:#6a4fc4;width:86%}
+  .vs{color:var(--mute);font-size:12px;margin:10px 0 6px}
+  .layer{border:1.5px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+  .gr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .o{border:1.5px solid var(--c,#4a5568);border-radius:18px;padding:4px 12px;background:#fff;font:600 13px "Segoe UI"}
+  .o.gen{background:color-mix(in srgb,var(--c,#4a5568) 8%,white)}
+  .o.hand{border-style:dashed}
+  .e{color:var(--mute);font-size:11.5px;white-space:nowrap}
+  .e::before{content:"— "}.e::after{content:" →"}
+  .note{color:var(--mute);font-size:12.5px;margin:6px 0 0}
+  .join{text-align:center;color:var(--mute);font-size:12.5px;margin:-6px 0 8px}
+</style></head><body>
+
+<!-- ================= FIGURE 1 ================= -->
+<div class="fig" id="blocks">
+  <h1>operonx 2 · the block map</h1>
+  <p class="sub">A closed set of 28 kinds in 8 groups. Every node of a flow is exactly one kind. A <b>primitive</b> kind touches the world through one resource. A <b>composite</b> kind is built on primitives and says which (the line under it). <b>transform</b> touches nothing.</p>
+  <div class="map">
+    <div class="col">
+      <div class="grp" style="--c:var(--door);flex:1">
+        <h2>Doors</h2><p>How a run starts and what leaves it.</p>
+        <div class="chips" style="flex-direction:column">
+          <div class="chip re"><b>trigger</b><i>http · websocket · webhook · schedule · queue</i></div>
+          <div class="chip re"><b>reply</b><i>the answer to the caller (stream or whole)</i></div>
+          <div class="chip new"><b>notify</b><i>a message sent outward: CRM, mail, chat</i><u>on http · queue</u></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="mid">
+        <div class="grp" style="--c:var(--ctrl)">
+          <h2>Control</h2><p>The shape of the flow. No work of its own.</p>
+          <div class="chips">
+            <div class="chip re"><b>branch</b><i>routes, and joins its arms</i></div>
+            <div class="chip new"><b>map</b><i>one flow per item, in parallel</i></div>
+            <div class="chip"><b>flow</b><i>a flow inside a flow</i></div>
+            <div class="chip"><b>human</b><i>wait for a person</i></div>
+          </div>
+        </div>
+        <div class="grp" style="--c:var(--guard)">
+          <h2>Guard</h2><p>Says yes or no; changes nothing.</p>
+          <div class="chips">
+            <div class="chip new"><b>check</b><i>a rule on the data</i></div>
+            <div class="chip re"><b>guardrail</b><i>a safety rule on text</i><u>on check · decide · llm</u></div>
+            <div class="chip re"><b>auth</b><i>who may call</i><u>on http</u></div>
+          </div>
+        </div>
+        <div class="grp wide" style="--c:var(--model)">
+          <h2>Models</h2><p>Anything that infers. Parsing and the failure path are inside the block.</p>
+          <div class="chips">
+            <div class="chip re"><b>llm</b><i>prompt in, parsed answer out</i></div>
+            <div class="chip"><b>embed</b><i>text to vector</i></div>
+            <div class="chip"><b>rerank</b><i>order by relevance</i></div>
+            <div class="chip re"><b>decide</b><i>classifier or decision model</i></div>
+            <div class="chip new"><b>speech</b><i>stt · tts · vad</i></div>
+            <div class="chip new"><b>ocr</b><i>image to text</i></div>
+            <div class="chip re"><b>agent</b><i>an llm that picks its own steps</i><u>on llm · its tools · memory</u></div>
+          </div>
+        </div>
+        <div class="grp wide" style="--c:var(--pure)">
+          <h2>Pure</h2><p>Plain code between blocks.</p>
+          <div class="chips">
+            <div class="chip re"><b>transform</b><i>data in, data out — no database, no network, no file, no clock. Lint enforces it.</i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="grp" style="--c:var(--retr)">
+        <h2>Retrieval</h2><p>Find what is already known.</p>
+        <div class="chips">
+          <div class="chip"><b>search</b><i>nearest vectors</i></div>
+          <div class="chip"><b>fetch</b><i>documents by id</i></div>
+        </div>
+      </div>
+      <div class="grp" style="--c:var(--data);flex:1">
+        <h2>Data</h2><p>Where state lives. Reads and writes are nodes.</p>
+        <div class="chips">
+          <div class="chip re"><b>store</b><i>rows, by named reads and writes</i></div>
+          <div class="chip new"><b>cache</b><i>key → value, with a ttl</i></div>
+          <div class="chip new"><b>blob</b><i>files and objects</i></div>
+          <div class="chip new"><b>queue</b><i>publish · consume</i></div>
+          <div class="chip re"><b>memory</b><i>what an agent keeps between runs</i><u>on store · embed · search</u></div>
+          <div class="chip new"><b>session</b><i>state shared in one run</i><u>on the run · cache</u></div>
+        </div>
+      </div>
+      <div class="grp" style="--c:var(--out)">
+        <h2>Outside</h2><p>Systems the project does not own.</p>
+        <div class="chips">
+          <div class="chip new"><b>http</b><i>call an API</i></div>
+          <div class="chip re"><b>tool</b><i>an outside tool server (MCP)</i></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="band">
+    <h2>On any block, not a node</h2>
+    <span class="pill">retry</span><span class="pill">timeout</span><span class="pill">fallback</span><span class="pill">rate limit</span><span class="pill">trace</span><span class="pill">eval</span>
+  </div>
+  <div class="legend" style="--c:#4a5568">
+    <span>Compared with operonx 1.57:</span>
+    <span class="chip"><b>kept</b></span>
+    <span class="chip re"><b>kind</b></span><span>exists in part; contract changes</span>
+    <span class="chip new"><b>kind</b></span><span>hand-written in every project today</span><span class="chip"><b>kind</b><u style="margin-top:2px">on …</u></span><span>composite: built on those kinds</span>
+  </div>
+</div>
+
+<!-- ================= FIGURE 2 ================= -->
+<div class="fig" id="flows">
+  <h1>The same work, drawn in 1.57 and in 2</h1>
+  <p class="sub">Two real cases from the projects, as read on 2026-12-14. The v2 rows are the proposed shape, not built yet.</p>
+
+  <div class="case">
+    <h2>A · Glue goes away — qc-snatcher, the card_number case</h2>
+    <p class="why">Every LLM call is followed by a <code>parsed</code> node and every branch ends in an <code>exit</code> constant. In the whole scoring flow: about 38 llm nodes, 38 parsed, 36 exit.</p>
+    <div class="lane"><span class="tag now">1.57</span>
+      <div class="row">
+        <div class="n"><b>is_suspicious</b><i>code</i></div><span class="ar">→</span>
+        <div class="n"><b>format</b><i>code</i></div><span class="ar">→</span>
+        <div class="n"><b>LLMOp</b><i>llm</i></div><span class="ar">→</span>
+        <div class="n glue"><b>parsed</b><i>error glue</i></div><span class="ar">→</span>
+        <div class="n"><b>gate_digit_count</b><i>code</i></div><span class="ar">→</span>
+        <div class="n"><b>expand_evidence</b><i>code</i></div>
+        <span class="ar">·</span>
+        <div class="n glue"><b>exit</b><i>constant result</i></div>
+      </div>
+    </div>
+    <div class="lane"><span class="tag v2">2</span>
+      <div class="row">
+        <div class="n" style="--c:var(--guard)"><k>check</k><b>is_suspicious</b></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--pure)"><k>transform</k><b>format</b></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--model)"><k>llm</k><b>detect_card</b><i>parses; has a <u>failed</u> port</i><div class="res">llm:databricks-sonnet</div></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--guard)"><k>check</k><b>digit_count</b></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--pure)"><k>transform</k><b>expand_evidence</b></div>
+      </div>
+    </div>
+    <p class="count">7 nodes → <b>5 nodes</b>, each with a kind. A check that says no ends the case with its own result: no exit node.</p>
+  </div>
+
+  <div class="case">
+    <h2>B · Hidden work comes out — mr-finance, taking a bank mail</h2>
+    <p class="why">Today the flow is <code>START → receive → END</code>. One op validates, keeps the raw mail, parses it by bank rules and writes the ledger. The picture shows none of it.</p>
+    <div class="lane"><span class="tag now">1.57</span>
+      <div class="row">
+        <div class="n fat" style="min-width:230px"><b>receive</b><i>code · validate + store mail + parse + write ledger</i></div>
+      </div>
+    </div>
+    <div class="lane"><span class="tag v2">2</span>
+      <div class="row">
+        <div class="n" style="--c:var(--door)"><k>trigger</k><b>inbox</b><i>http POST /api/inbox</i></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--guard)"><k>check</k><b>valid_mail</b></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--data)"><k>store · write</k><b>inbox.keep</b><div class="res">store:inbox</div></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--pure)"><k>transform</k><b>parse_by_bank</b></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--data)"><k>store · write</k><b>ledger.book</b><div class="res">store:ledger</div></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--door)"><k>reply</k><b>received</b></div>
+      </div>
+    </div>
+    <p class="count">1 node → <b>6 nodes</b>. More boxes, and each is a standard block a small model can add or change by its card.</p>
+  </div>
+</div>
+
+<!-- ================= FIGURE 3 ================= -->
+<div class="fig" id="knowledge">
+  <h1>The knowledge graph over the blocks</h1>
+  <p class="sub">Two layers that join at <b>kind</b>. Filled shapes are generated from code and never edited by hand; dashed shapes are written, reviewed and rarely change.</p>
+  <div class="k3">
+    <div class="ctx">
+      <h2>What the model reads</h2>
+      <div class="bar old">Today: guide pages, read on demand<small>19 pages · about 56k tokens for all of them · the same in every project</small></div>
+      <div class="vs">In 2, three steps, each only when needed:</div>
+      <div class="bar a">1 · the map<small>always · target ≤ 1.5k tokens</small></div>
+      <div class="bar b">2 · a card, by lookup<small>one kind or recipe · target ≤ 400 tokens</small></div>
+      <div class="bar c">3 · the code, by grep<small>as now, but pointed at file:line</small></div>
+      <p class="note">Token figures: today's is bytes ÷ 4 of the files; the v2 ones are targets to be measured.</p>
+    </div>
+    <div>
+      <div class="layer">
+        <h2>Standard layer · ships with the library, one per version</h2>
+        <div class="gr">
+          <span class="o gen" style="--c:var(--ctrl)">Group</span><span class="e">has</span>
+          <span class="o gen" style="--c:var(--model)"><b>Kind</b></span><span class="e">needs</span>
+          <span class="o gen" style="--c:var(--data)">Resource category</span><span class="e">served by</span>
+          <span class="o gen" style="--c:var(--out)">Backend</span>
+        </div>
+        <div class="gr">
+          <span class="o gen" style="--c:var(--model)"><b>Kind</b></span><span class="e">has</span>
+          <span class="o gen">Port</span><span class="o gen">Verb</span><span class="o gen">Config key</span><span class="o gen">Policy</span><span class="e" style="margin-left:14px">built on</span><span class="o gen" style="--c:var(--model)"><b>Kind</b></span>
+        </div>
+        <div class="gr">
+          <span class="o hand" style="--c:var(--door)">Card</span><span class="e">explains</span>
+          <span class="o gen" style="--c:var(--model)"><b>Kind</b></span>
+          <span class="e" style="margin-left:14px">used by</span>
+          <span class="o hand" style="--c:var(--door)">Recipe</span>
+          <span class="e">checked by</span>
+          <span class="o gen" style="--c:var(--guard)">Lint rule</span>
+          <span class="e">warns of</span>
+          <span class="o hand" style="--c:var(--guard)">Pitfall</span>
+        </div>
+        <p class="note">A recipe is the steps of one job ("add an llm step", "add a store", "open an endpoint"), each step marked easy or hard, so a small model does the easy ones.</p>
+      </div>
+      <div class="join">▲ every project node <b>is a</b> kind ▲</div>
+      <div class="layer">
+        <h2>Project layer · extracted from the project's code on every change</h2>
+        <div class="gr">
+          <span class="o gen" style="--c:var(--door)">Service</span><span class="e">opens</span>
+          <span class="o gen" style="--c:var(--ctrl)">Flow</span><span class="e">holds</span>
+          <span class="o gen" style="--c:var(--model)"><b>Node</b></span><span class="e">uses</span>
+          <span class="o gen" style="--c:var(--data)">Resource</span>
+          <span class="o gen" style="--c:var(--data)">Store</span><span class="e">has</span><span class="o gen" style="--c:var(--data)">Operation</span>
+          <span class="o gen" style="--c:var(--out)">Outside</span>
+        </div>
+        <div class="gr">
+          <span class="o hand" style="--c:var(--pure)">Note</span><span class="e">attached to</span>
+          <span class="o gen" style="--c:var(--model)"><b>Node</b></span><span class="o gen" style="--c:var(--ctrl)">Flow</span><span class="o gen" style="--c:var(--data)">Store</span>
+          <span style="margin-left:14px;color:var(--mute);font-size:11.5px">every shape carries its file:line</span>
+        </div>
+        <p class="note">Notes are what a project has learnt (why, traps, its own rules). They pass a gate before they are kept; that part is a later plan.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= FIGURE 4 ================= -->
+<div class="fig" id="agent">
+  <h1>A composite, shut and open: the agent, and a memory on a store</h1>
+  <p class="sub">In a flow an agent is one box. Opened, it shows its parts. Its tools are ordinary blocks and flows of the project, picked from a list; it can call nothing else. The names are examples.</p>
+  <div class="case" style="margin-bottom:0">
+    <div class="lane"><span class="tag">shut</span>
+      <div class="row">
+        <div class="n" style="--c:var(--door)"><k>trigger</k><b>chat</b><i>http POST /api/ask</i></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--model);min-width:150px"><k>agent</k><b>ong</b><i>3 tools · 1 memory</i><div class="res">llm:assistant</div></div><span class="ar">→</span>
+        <div class="n" style="--c:var(--door)"><k>reply</k><b>answer</b><i>stream</i></div>
+      </div>
+    </div>
+    <div class="lane"><span class="tag">open</span>
+      <div class="agentbox">
+        <div class="part">
+          <h3>thinks with</h3>
+          <div class="n" style="--c:var(--model)"><k>llm</k><b>ong</b><div class="res">llm:assistant</div></div>
+        </div>
+        <div class="part">
+          <h3>may call (its tools)</h3>
+          <div class="row">
+            <div class="n" style="--c:var(--data)"><k>store · read</k><b>ledger.holdings</b><div class="res">store:ledger</div></div>
+            <div class="n" style="--c:var(--out)"><k>http</k><b>latest_prices</b><div class="res">http:prices</div></div>
+            <div class="n" style="--c:var(--ctrl)"><k>flow</k><b>plan_allocation</b><i>a whole flow as one tool</i></div>
+          </div>
+        </div>
+        <div class="part">
+          <h3>remembers with</h3>
+          <div class="n" style="--c:var(--data)"><k>memory</k><b>ong_memory</b><i>recall · keep · forget</i><div class="res">on store:main · embed:bge</div></div>
+        </div>
+      </div>
+    </div>
+    <p class="count">The loop inside (llm, tool, llm…) is not drawn as a flow: the model picks the path. Each call it makes is a node run in the trace, under the agent.</p>
+  </div>
+</div>
+</body></html>

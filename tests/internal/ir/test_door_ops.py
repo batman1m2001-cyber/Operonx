@@ -1,7 +1,7 @@
 """A door op says what it is: `@op(door="ingress")` / `@op(door="egress")`.
 
 A project's own door — one that reads or writes the session over
-`current_session()` — draws as a door without any list naming it, and
+`current_connection()` — draws as a door without any list naming it, and
 keeps its code in the inspector; an ordinary op is not a door.
 """
 
@@ -55,18 +55,20 @@ def graph(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("door_ops")
     tag = uuid.uuid4().hex[:6]
     (tmp_path / f"flow_{tag}.py").write_text(textwrap.dedent(FLOW), encoding="utf-8")
-    (tmp_path / "operonx.toml").write_text(
+    (tmp_path / f"app_{tag}.py").write_text(
         textwrap.dedent(f"""
-        [project]
-        name = "door_ops"
+        from operonx.app import ServiceOp, http, operon
+        from flow_{tag} import echo
 
-        [[serve]]
-        name  = "echo"
-        kind  = "http"
-        path  = "/echo"
-        graph = "flow_{tag}:echo"
+
+        @operon
+        def door_ops():
+            ServiceOp("echo", http("POST", "/echo"), graph=echo)
         """),
         encoding="utf-8",
+    )
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "door_ops"\napp = "app_{tag}:door_ops"\n', encoding="utf-8"
     )
     return extract_project(Manifest.load(tmp_path))["graphs"][0]
 

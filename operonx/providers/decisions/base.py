@@ -18,7 +18,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional
 
-from operonx.core.exceptions import DecisionError
+from operonx.core.exceptions import DecisionError, ParserError
 
 __all__ = [
     "BaseDecider",
@@ -59,7 +59,13 @@ class Decision:
 
 
 class BaseDecider(ABC):
-    """A ``decision:`` resource's instance."""
+    """A ``decision:`` resource's instance.
+
+    ``verb`` is the one :class:`~operonx.providers.ops.DecisionOp` verb it answers:
+    ``decide`` (System One questions) or ``classify`` (an ONNX classifier).
+    """
+
+    verb = "decide"
 
     def __init__(self, config: Any, name: str = "") -> None:
         self.config = config
@@ -125,20 +131,23 @@ def normalize_answers(
     ``confidence`` added where the server sent none. Nothing is removed.
 
     A wrong ``base_url`` can answer 200 with a page that is not an answer:
-    the shape is what tells, not the status.
+    the shape is what tells, not the status. A reply of the wrong shape raises a
+    ``DecisionError`` from a ``ParserError``: its failure type is ``invalid``.
     """
     if not isinstance(answers, Mapping) or set(answers) != set(questions):
         got = sorted(answers) if isinstance(answers, Mapping) else type(answers).__name__
-        raise DecisionError(
+        why = (
             f"the server answered without the expected answers (got {got}); "
-            "check the resource's base_url and model",
-            resource=resource,
-            questions=list(questions),
+            "check the resource's base_url and model"
+        )
+        raise DecisionError(why, resource=resource, questions=list(questions)) from ParserError(
+            why, str(answers)[:500], "json"
         )
     out: Dict[str, Dict[str, Any]] = {}
     for name, raw in answers.items():
         if not isinstance(raw, Mapping):
-            raise DecisionError(f"answer {name!r} is not an object: {raw!r}", resource=resource)
+            why = f"answer {name!r} is not an object: {raw!r}"
+            raise DecisionError(why, resource=resource) from ParserError(why, repr(raw), "json")
         a = dict(raw)
         kind = a.get("type") or questions[name].get("type")
         a.setdefault("type", kind)

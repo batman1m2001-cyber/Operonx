@@ -2,13 +2,12 @@
 
 An Operon is compute. An application is what puts work into one: the
 services that listen, the jobs that read a source, and the resources
-both reach. It is declared in Python (`Service`, `Job`) or in
-``operonx.toml``; this object is that declaration, with one method per
-thing production does::
+both reach. It is declared in Python, an ``@operon`` whose ``ServiceOp``
+and ``JobOp`` are its entries, and found through ``operonx.toml``; this
+object is that declaration, with one method per thing production does::
 
-    APP = Application("callbot", services=[...], jobs=[...])   # app/main.py
-    app = Application.find()            # the nearest operonx.toml — or the
-                                        # APP it points at with [project] app
+    app = Application.find()            # the nearest operonx.toml, and the
+                                        # @operon it names with [project] app
     app.serve(only=["call"])            # what operonx serve does
     app.run_sync("nightly")             # what operonx run does
     app.describe()                      # what --list and the studio read
@@ -23,7 +22,6 @@ has become a framework object, which is the thing it must not be.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,12 +33,13 @@ from .declare import (
     graph_refs,
     load_declared,
     manifest_from,
-    project_root,
+    options_of,
     ref_name,
     settle_jobs,
 )
 from .manifest import Manifest, ManifestError, ServeSpec
 from .origin import stamp_process
+from .program import program_refs, resources_of
 from .tracing import check_sinks, resettle
 
 __all__ = ["Application", "GraphRef"]
@@ -54,13 +53,13 @@ class GraphRef:
     name: str
     entry: str
     used_by: Tuple[str, ...] = field(default_factory=tuple)
-    #: A variant's bound parameters (see `[serve.variants]`); empty otherwise.
+    #: A variant's bound parameters (see `ServiceOp(variants=...)`); empty otherwise.
     bind: Dict[str, Any] = field(default_factory=dict, compare=False)
     #: The graph object itself when the application was declared in Python.
     graph: Any = field(default=None, compare=False, repr=False)
 
     def compile(self, **kwargs: Any) -> Any:
-        """An ``Operon`` for this graph, the way a served graph is compiled:
+        """An ``ExecOp`` for this graph, the way a served graph is compiled:
         every unbound parameter becomes a runtime input."""
         from .serve.app import compile_graph
 
@@ -69,42 +68,37 @@ class GraphRef:
 
 
 class Application:
-    """See the module docstring."""
+    """See the module docstring. It comes from an ``operonx.toml``
+    (:meth:`find`, :meth:`load`) or from an ``@operon`` built
+    (:meth:`_of_tree`); its options are ``declare._OPTIONS``."""
 
-    def __init__(
-        self,
-        manifest: Union[Manifest, str],
-        *,
-        services: Sequence[ServeSpec] = (),
-        jobs: Sequence[Any] = (),
-        on_startup: Sequence[Any] = (),
-        middleware: Sequence[Any] = (),  # ASGI, around each listener, outermost first
-        root: Union[str, Path, None] = None,
-        src: Sequence[str] = ("src", "."),
-        resources: Optional[str] = "resources.yaml",
-        description: str = "",
-        trace: Optional[Sequence[Any]] = None,
-    ):
-        if isinstance(manifest, Manifest):
-            self.manifest = manifest
-            self._jobs: Dict[str, Any] = {}
-        else:
-            here = Path(inspect.stack()[1].filename).resolve().parent
-            base = Path(root).resolve() if root else project_root(here)
-            self.manifest = manifest_from(
-                manifest,
-                services=services,
-                jobs=jobs,
-                on_startup=on_startup,
-                middleware=middleware,
-                root=base,
-                src=src,
-                resources=resources,
-                description=description,
-                trace=trace,
+    def __init__(self, manifest: Manifest):
+        if not isinstance(manifest, Manifest):
+            raise TypeError(  # the 1.x form, Application(name, services=, jobs=)
+                "an Application comes from operonx.toml (Application.find) or an @operon "
+                "of ServiceOp(...) / JobOp(...) entries, not from " + type(manifest).__name__
             )
-            self._jobs = {j.name: j for j in jobs}
+        self.manifest, self.tree, self._jobs = manifest, None, {}  # tree: the @operon's zones
         self._bootstrapped = False
+
+    @classmethod
+    def _of_tree(cls, name: str, tree: Any, *, services: Sequence[ServeSpec],
+                 jobs: Sequence[Any], options: Dict[str, Any]) -> "Application":  # fmt: skip
+        """What an ``@operon`` is built into (``operonx.app.tree._build``): its
+        entries, the root's options and the tree itself. Not a public way in."""
+        opts = options_of(options, f"@operon({name!r})")
+        root = Path(opts.pop("root")).resolve()
+        opts.pop("uses")  # the tree keeps it (`tree.uses`), resolved: only drawn
+        app = cls(manifest_from(name, services=services, jobs=jobs, root=root, **opts))
+        app._jobs = {j.name: j for j in jobs}
+        app.tree = tree
+        return app
+
+    def _named(self, name: str) -> str:
+        """An entry's address in the tree (``reports/weekly``, §2.4) as its name."""
+        if "/" not in name or self.tree is None:
+            return name
+        return self.tree.find(name, "operonx", "the name").name
 
     # -- loading -----------------------------------------------------------
 
@@ -146,7 +140,7 @@ class Application:
             path = str((self.root / src).resolve())
             if path not in sys.path:
                 sys.path.insert(0, path)
-        overlay = self.manifest.resources_overlay
+        overlay = resources_of(self.manifest)
         if overlay and (self.root / overlay).exists():
             import operonx
 
@@ -167,8 +161,11 @@ class Application:
     @property
     def graphs(self) -> List[GraphRef]:
         """Every graph the application names, once each, with who uses it
-        (:func:`graph_refs`: the manifest's, then what the jobs run)."""
-        return [GraphRef(*ref) for ref in graph_refs(self.manifest, self._jobs.values())]
+        (:func:`graph_refs`: the manifest's, then what the jobs run). A command-line
+        program's are what its code defines (:func:`operonx.app.program.program_refs`):
+        its modules are imported, its entry files' ``__main__`` never run."""
+        refs = graph_refs(self.manifest, self._jobs.values())
+        return [GraphRef(*ref) for ref in program_refs(self, refs)]
 
     @property
     def jobs(self) -> List[Any]:
@@ -179,6 +176,7 @@ class Application:
         return list(self._jobs.values())
 
     def job(self, name: str) -> Any:
+        name = self._named(name)
         for j in self.jobs:
             if j.name == name:
                 return j
@@ -194,7 +192,8 @@ class Application:
 
         self.bootstrap()
         self.jobs  # settled (tracing, record folder) before a clock runs one
-        serve_manifest(self.manifest, only=list(only) if only else None, **bind)
+        only = [self._named(n) for n in only] if only else None
+        serve_manifest(self.manifest, only=only, **bind)
 
     def asgi(
         self,
@@ -211,6 +210,7 @@ class Application:
 
         self.bootstrap()
         self.jobs  # settled (tracing, record folder) before a clock runs one
+        only = [self._named(n) for n in only] if only else None
         specs = [s for s in self.services if s.kind != "asgi" or s.app]
         specs = [s for s in specs if (not only or s.name in only) and port in (None, s.port)]
         listeners = {s.listener for s in specs}

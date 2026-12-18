@@ -91,7 +91,8 @@ def test_a_reply_that_does_not_parse_fails_loudly(loaded, llm):
     with pytest.raises(QueryError) as caught:
         run(loaded.ask("docs", "anything", "answerer", k=2))
     message = str(caught.value)
-    assert "failed in answer.model: ParserError: Parse error (json)" in message
+    assert "failed in answer.model: " in message and "ParserError: " in message
+    assert "Parse error (json)" in message
     assert "{'type'" not in message  # the record is read, not printed
 
 
@@ -108,7 +109,7 @@ def test_a_citation_into_a_pdf_resolves_to_page_and_box(kbx, llm):
 
 
 def test_the_answer_flow_runs_behind_doors(loaded, llm, tmp_path):
-    from operonx.app.jobs import Job
+    from operonx.app import JobOp
 
     from operonx_kb.graphs.answer import answer_flow
 
@@ -123,9 +124,9 @@ def test_the_answer_flow_runs_behind_doors(loaded, llm, tmp_path):
         "catalog": "kb_catalog:main",
         "blobs": "kb_blob:main",
     }
-    job = Job("ask_docs", graph=answer_flow, inputs=inputs,
-              items=[{"id": "a", "query": "meeting", "collection": "docs"}],
-              key="id", record_dir=str(tmp_path / "jobs"))  # fmt: skip
+    job = JobOp("ask_docs", graph=answer_flow, inputs=inputs,
+                items=[{"id": "a", "query": "meeting", "collection": "docs"}],
+                key="id", record_dir=str(tmp_path / "jobs"))  # fmt: skip
     record = run(job.run())
     assert record.status == "ok", record
     got = record.results["a"]

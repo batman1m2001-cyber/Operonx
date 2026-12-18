@@ -14,8 +14,8 @@ from operonx.core import (
     END,
     PARENT,
     START,
+    ExecOp,
     GraphOp,
-    Operon,
     graph,
     op,
 )
@@ -78,7 +78,7 @@ class TestInlineSyncOp:
             d = double(x=PARENT["x"])
             START >> d >> END
 
-        result = await Operon(g).run(inputs={"x": 5})
+        result = await ExecOp(g).run(inputs={"x": 5})
         assert result["result"] == 10
 
     @pytest.mark.asyncio
@@ -104,7 +104,7 @@ class TestInlineSyncGenerator:
             step = process_item(value=gen["value"])
             START >> gen >> step >> END
 
-        result = await Operon(g).run(inputs={"items": [1, 2, 3]})
+        result = await ExecOp(g).run(inputs={"items": [1, 2, 3]})
         results = result.get("result", [])
         if not isinstance(results, list):
             results = [results]
@@ -133,7 +133,7 @@ class TestInlineFanout:
             m = merge(a=a["result"], b=b["result"])
             START >> [a, b] >> m >> END
 
-        result = await Operon(g).run(inputs={"x": 5})
+        result = await ExecOp(g).run(inputs={"x": 5})
         # double(5) = 10, add_ten(5) = 15, merge = 25
         assert result["result"] == 25
 
@@ -152,7 +152,7 @@ class TestMixedFanout:
             m = merge(a=a["result"], b=b["result"])
             START >> [a, b] >> m >> END
 
-        result = await Operon(g).run(inputs={"x": 5})
+        result = await ExecOp(g).run(inputs={"x": 5})
         assert result["result"] == 20  # 10 + 10
 
 
@@ -168,7 +168,7 @@ class TestIOBound:
             d = async_double(x=PARENT["x"])
             START >> d >> END
 
-        result = await Operon(g).run(inputs={"x": 7})
+        result = await ExecOp(g).run(inputs={"x": 7})
         assert result["result"] == 14
 
     @pytest.mark.asyncio
@@ -194,7 +194,7 @@ class TestCPUBound:
             step = thread_double(x=PARENT["x"])
             START >> step >> END
 
-        result = await Operon(g).run(inputs={"x": 3})
+        result = await ExecOp(g).run(inputs={"x": 3})
         assert result["result"] == 6
         assert result["tid"] != main_tid
 
@@ -219,7 +219,7 @@ class TestInlineErrorPropagation:
             step = failing_op(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.run(inputs={"x": 1})
         # Error should be captured, not crash engine
         state = result.get("$state")
@@ -254,7 +254,7 @@ class TestNestedGraph:
             a = add_ten(x=sub["result"])
             START >> sub >> a >> END
 
-        result = await Operon(g).run(inputs={"x": 5})
+        result = await ExecOp(g).run(inputs={"x": 5})
         assert result["result"] == 20  # double(5)=10, add_ten(10)=20
 
     @pytest.mark.asyncio
@@ -341,11 +341,11 @@ class TestInlineBranch:
             router >> lo >> END
 
         # High score
-        result = await Operon(g).run(inputs={"x": 80})
+        result = await ExecOp(g).run(inputs={"x": 80})
         assert result["label"] == "high"
 
         # Low score
-        result = await Operon(g).run(inputs={"x": 20})
+        result = await ExecOp(g).run(inputs={"x": 20})
         assert result["label"] == "low"
 
 
@@ -382,7 +382,7 @@ class TestGraphOpBoundOverride:
             sub = io_bound_inner_checked(x=PARENT["x"])
             START >> sub >> END
 
-        result = await Operon(g).run(inputs={"x": 5})
+        result = await ExecOp(g).run(inputs={"x": 5})
         assert result["result"] == 10
 
 
@@ -399,7 +399,7 @@ class TestConcurrentInline:
             a = add_ten(x=d["result"])
             START >> d >> a >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         results = await asyncio.gather(*[engine.run(inputs={"x": i}) for i in range(5)])
         for i, r in enumerate(results):
             assert r["result"] == i * 2 + 10

@@ -7,89 +7,109 @@ into Dict[str, Param] suitable for BaseOp.inputs / BaseOp.outputs.
 from typing import Any, Dict
 
 from operonx.core.states.ref import Ref
+from operonx.core.states.scratch_ref import ScratchRef
 from operonx.core.utils.common import Param
 
 
-def _find_nested_ref(
-    value: Any, path: str = "", _seen: set[int] | None = None
-) -> tuple[str, Ref] | None:
-    """Return ``(path, ref)`` for the first Ref buried in a container.
+class _Part:
+    """Where a reference stood in a literal: the input that now holds it."""
 
-    A Ref is only wired when it is *the* value of a param — one param maps
-    to one state cell, which holds one pull-ref. A Ref nested inside a
-    dict or list has no cell to live in, so it silently stays a ``Ref``
-    object: the op receives it verbatim, no dependency edge is created,
-    and the cross-graph scope check in ``GraphOp._validate`` never sees
-    it. Callers use this to reject the syntax at construction time
-    instead of letting it fail as wrong data at runtime.
+    __slots__ = ("name",)
 
-    The walk is exhaustive rather than depth-capped. A cap would make the
-    original bug reappear one level past it — silently, which is the
-    whole failure mode being fixed here. Cost is one pass over a
-    hand-written literal at construction time; self-referential
-    structures terminate via ``_seen``.
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"<{self.name}>"
+
+
+class Packed(ScratchRef):
+    """A list, tuple or dict literal holding references: ``sink(v=[a["x"], 2])``.
+
+    One input is one cell holding one reference, so each reference in the literal becomes an
+    input of its own, named by its place (``v[0]``, ``v['k']``): it is wired, ordered, checked
+    for scope and drawn as any input is. The op is handed the literal with their values in place
+    (``BaseOp.get_inputs``, where a ``SCRATCH[...]`` marker is resolved too: this is one with no
+    key), and never the parts themselves. The literal filled is kept in the op's own cell, so the
+    blocks inside a graph given one read it as any input of the graph.
     """
-    if _seen is None:
-        _seen = set()
 
-    # A Ref carries transforms (`s["a"] + 1`, `s["a"] >= 5`) and stream
-    # policy (`.parallel()`, `.collect()`) but is still a Ref, so it is
-    # checked before the container branches — every operator in ref.py
-    # returns a new Ref rather than some other type.
-    if isinstance(value, Ref):
-        return path, value
+    __slots__ = ("shape", "parts")
 
-    if not isinstance(value, (dict, list, tuple)):
-        return None
+    def __init__(self, shape: Any, parts: Dict[str, Ref]) -> None:
+        self.key = None
+        #: The literal, a ``_Part`` where each reference stood.
+        self.shape = shape
+        #: The inputs made of the references, by name.
+        self.parts = parts
 
-    marker = id(value)
-    if marker in _seen:
-        return None
-    _seen.add(marker)
+    def fill(self, state: Any, op: str, ctx: Any) -> Any:
+        """The literal, each part read as *op*'s input at *ctx*."""
+        return _filled(self.shape, lambda name: state[op, name, ctx])
 
-    # Dict *keys* and set members need no handling: Ref overloads __eq__
-    # to build branch conditions and so is unhashable — Python rejects
-    # `{ref: v}` and `{ref}` before we ever see them.
+    def __repr__(self) -> str:
+        return repr(self.shape)
+
+
+def _filled(value: Any, read: Any) -> Any:
+    if isinstance(value, _Part):
+        return read(value.name)
     if isinstance(value, dict):
-        items = ((f"{path}[{k!r}]", v) for k, v in value.items())
-    else:
-        items = ((f"{path}[{i}]", v) for i, v in enumerate(value))
-
-    for sub_path, v in items:
-        found = _find_nested_ref(v, sub_path, _seen)
-        if found:
-            return found
-    return None
+        return {k: _filled(v, read) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_filled(v, read) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_filled(v, read) for v in value)
+    return value
 
 
-def _reject_nested_ref(key: str, value: Any) -> None:
-    """Raise if ``value`` is a container hiding a Ref. No-op otherwise.
+def pack(key: str, value: Any, parent: Any) -> Any:
+    """*value* as given, or a :class:`Packed` when a list, tuple or dict in it holds a reference.
 
-    Top-level Refs are handled by :func:`resolve_value` and never reach
-    here as containers, so this only fires on the unwired form.
+    The walk is total (no depth cap: a cap would let a reference one level past it reach the op
+    as a ``Ref`` object). A literal that holds itself is left as it is: there is nothing to
+    rebuild, and it cannot have been written by hand around a reference.
     """
-    found = _find_nested_ref(value)
-    if found is None:
-        return
+    parts: Dict[str, Ref] = {}
+    within: set = set()
 
-    path, ref = found
-    source = getattr(ref.raw_source, "name", None) or repr(ref.raw_source)
-    raise TypeError(
-        f"Input '{key}' has a Ref nested inside a {type(value).__name__} "
-        f"at '{key}{path}' → {source}.{ref.var}.\n"
-        f"\n"
-        f"Operonx wires one param to one state cell holding one ref, so a "
-        f"Ref inside a container is never resolved: the op would receive "
-        f"the Ref object itself, no dependency edge would be created, and "
-        f"cross-graph scope checks would not see it.\n"
-        f"\n"
-        f"Pass it as its own param:\n"
-        f"    my_op({key}_part=<source>['{ref.var}'], ...)\n"
-        f"or assemble the container in an upstream @op and pass one ref:\n"
-        f"    @op\n"
-        f"    def build_{key}(part): return {{'{key}': {{...part...}}}}\n"
-        f"    my_op({key}=build_{key}(part=<source>['{ref.var}'])['{key}'])"
+    def walk(v: Any, path: str) -> Any:
+        if isinstance(v, Ref):
+            name = key + path
+            parts[name] = resolve_value(name, v, parent)
+            return _Part(name)
+        if not isinstance(v, (dict, list, tuple)) or id(v) in within:
+            return v
+        within.add(id(v))
+        try:
+            if isinstance(v, dict):
+                # Dict keys need no walk: a Ref is unhashable (it overloads __eq__).
+                out = {k: walk(x, f"{path}[{k!r}]") for k, x in v.items()}
+            else:
+                out = type(v)(walk(x, f"{path}[{i}]") for i, x in enumerate(v))
+        finally:
+            within.discard(id(v))
+        return out
+
+    shape = walk(value, "")
+    return Packed(shape, parts) if parts else value
+
+
+def parts_of(params: Dict[str, Param]) -> frozenset:
+    """The names of the inputs made of references in a literal (:class:`Packed`)."""
+    return frozenset(
+        name for p in params.values() if isinstance(p.value, Packed) for name in p.value.parts
     )
+
+
+def _with_parts(params: Dict[str, Param]) -> Dict[str, Param]:
+    """*params* and, for each :class:`Packed` value, an input per reference in it."""
+    for param in list(params.values()):
+        value = getattr(param, "value", None)  # the `*` forward marker is an op, not a Param
+        if isinstance(value, Packed):
+            for name, ref in value.parts.items():
+                params.setdefault(name, Param(value=ref))
+    return params
 
 
 def _reject_ref_operands(key: str, ref: Ref) -> None:
@@ -136,11 +156,8 @@ def resolve_value(key: str, value: Any, parent) -> Any:
         - Ref(op, "var") → kept as-is
         - PARENT["x"] → Ref(parent, "x")
         - literal → kept as-is
-
-    Raises:
-        TypeError: if ``value`` is a container with a Ref buried in it —
-            a form operonx cannot wire, and which used to degrade to a
-            literal silently. See :func:`_reject_nested_ref`.
+        - a list, tuple or dict holding a Ref → :class:`Packed` (each Ref
+          its own input, see :func:`pack`)
     """
 
     def resolve_parent(source):
@@ -148,6 +165,14 @@ def resolve_value(key: str, value: Any, parent) -> Any:
         if hasattr(source, "name") and source.name == "__PARENT__":
             return parent if parent else source
         return source
+
+    # A session given as an input (``inputs={"session": CALL}`` on a block class): the
+    # run's live object, by reference, as ``session=CALL`` gives a function block.
+    if not isinstance(value, Ref) and type(value).__name__ == "Session":
+        from operonx.sessions import Session
+
+        if isinstance(value, Session):
+            return value._ref
 
     # Handle Ref directly — keep transforms + streaming attrs intact
     if isinstance(value, Ref):
@@ -166,11 +191,7 @@ def resolve_value(key: str, value: Any, parent) -> Any:
         resolved = resolve_parent(value)
         return Ref(resolved, key)
 
-    # Literal value — but a "literal" holding a Ref is the silent-failure
-    # case, not a literal. Reject it here, where we still know the param
-    # name, rather than at runtime where it surfaces as wrong data.
-    _reject_nested_ref(key, value)
-    return value
+    return pack(key, value, parent)
 
 
 def normalize_params(params: Any, parent) -> Dict[str, Param]:
@@ -221,7 +242,7 @@ def normalize_params(params: Any, parent) -> Dict[str, Param]:
                 resolved_value = resolve_value(key, value, parent)
                 result[key] = Param(value=resolved_value)
 
-    return result
+    return _with_parts(result)
 
 
 def merge_params(
@@ -298,4 +319,4 @@ def merge_params(
             if key not in explicitly_set:
                 result[key].value = Ref(resolved_source, key)
 
-    return result
+    return _with_parts(result)

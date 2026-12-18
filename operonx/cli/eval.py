@@ -902,9 +902,9 @@ def _parser() -> argparse.ArgumentParser:
     on.add_argument("--since", required=True, help="7d, 24h, 30m ago, or epoch seconds")
     on.add_argument("--until", default=None, help="the window's end (default: now)")
 
-    qu = command("queue", "fill a review queue, or list what waits in it")
+    qu = command("review", "fill a review list, or list what waits in it")
     qu.add_argument("action", choices=("add", "list"))
-    qu.add_argument("queue", help="a [[queue]] the project declares")
+    qu.add_argument("review", help="a [[review]] the project declares")
     qu.add_argument("--traces", nargs="+", default=None, metavar="ID", help="runs to add")
     qu.add_argument("--experiment", default=None, help="add this experiment's cases")
     qu.add_argument("--failed", action="store_true", help="with --experiment: failed cases only")
@@ -951,18 +951,18 @@ def _cmd_online(project: _Project, args: argparse.Namespace) -> int:
     return 0 if run.status == "ok" else 1
 
 
-def _queue_spec(project: _Project, name: str) -> Any:
-    specs = {q.name: q for q in (project.app.manifest.queues if project.app else ())}
+def _review_spec(project: _Project, name: str) -> Any:
+    specs = {q.name: q for q in (project.app.manifest.reviews if project.app else ())}
     if name not in specs:
         known = ", ".join(sorted(specs)) or "none"
-        raise _Usage(f"no [[queue]] named {name!r} in operonx.toml (declared: {known})")
+        raise _Usage(f"no [[review]] named {name!r} in operonx.toml (declared: {known})")
     return specs[name]
 
 
-def _cmd_queue(project: _Project, args: argparse.Namespace) -> int:
-    from operonx.app.evals.queues import enqueue, pending
+def _cmd_review(project: _Project, args: argparse.Namespace) -> int:
+    from operonx.app.evals.reviews import enqueue, pending
 
-    spec = _queue_spec(project, args.queue)
+    spec = _review_spec(project, args.review)
     queues_dir = project.root / ".operonx" / "queues"
     if args.action == "add":
         added = 0
@@ -989,7 +989,7 @@ def _cmd_queue(project: _Project, args: argparse.Namespace) -> int:
                 )
                 added += 1
         if not added:
-            raise _Usage("queue add takes --traces ID … or --experiment ID [--failed]")
+            raise _Usage("review add takes --traces ID … or --experiment ID [--failed]")
         print(f"{spec.name}: {added} added")
         return 0
     left = pending(project.scores(), queues_dir, spec)
@@ -1002,7 +1002,7 @@ def _cmd_queue(project: _Project, args: argparse.Namespace) -> int:
 
 
 def _cmd_migrate_reviews(project: _Project, args: argparse.Namespace) -> int:
-    from operonx.app.evals.queues import migrate_reviews
+    from operonx.app.evals.reviews import migrate_reviews
 
     path = project.root / ".operonx" / "reviews.jsonl"
     n = migrate_reviews(path, project.scores())
@@ -1021,7 +1021,7 @@ _COMMANDS = {
     "list": _cmd_list,
     "dataset": _cmd_dataset,
     "online": _cmd_online,
-    "queue": _cmd_queue,
+    "review": _cmd_review,
     "migrate-reviews": _cmd_migrate_reviews,
 }
 

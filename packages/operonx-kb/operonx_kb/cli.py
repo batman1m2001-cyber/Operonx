@@ -1,7 +1,7 @@
 """``operonx-kb`` — the command line.
 
     operonx-kb collections
-    operonx-kb create handbook --embedder bge-m3 --store vector_store:kb
+    operonx-kb create handbook --embedder bge-m3 --store vector:kb
     operonx-kb create manuals --embedder bge-m3 --lexical kb_lexical:main --tree-llm gpt-4o-mini
     operonx-kb create wiki --embedder bge-m3 --lexical kb_lexical:main --graph
     operonx-kb add handbook raw/ --recursive
@@ -18,7 +18,7 @@
     operonx-kb mcp handbook --acl team:hr        # kb_search / kb_read over MCP (stdio)
 
 Resources come from ``resources.yaml`` (``--resources`` to point elsewhere).
-The dense index is an operonx ``vector_store:``; an in-memory FAISS index
+The dense index is an operonx ``vector:``; an in-memory FAISS index
 (``dim:`` without ``path:``) lives for one process only, so use pgvector,
 Qdrant or a persisted FAISS index for a KB driven from the command line.
 """
@@ -245,9 +245,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("create", help="create a collection or update its spec")
     p.add_argument("collection")
-    p.add_argument("--embedder", help="embedding resource (a bare name means embedding:<name>)")
+    p.add_argument("--embedder", help="embedding resource (a bare name means embed:<name>)")
     p.add_argument(
-        "--store", default="vector_store:kb", help="vector_store resource key of the dense index"
+        "--store", default="vector:kb", help="vector_store resource key of the dense index"
     )
     p.add_argument(
         "--store-collection", help="collection inside the vector store (default: the resource's)"

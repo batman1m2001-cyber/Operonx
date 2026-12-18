@@ -33,7 +33,7 @@ def wiki(hub, tmp_path):
     from operonx_kb.model.collection import LexicalIndexSpec
     from operonx_kb.testing import RecordingConsumer
 
-    hub.alias("embedding:hash", "fake_embedding:hash")
+    hub.alias("embed:hash", "fake_embedding:hash")
     recorder = RecordingConsumer()
     kb = KnowledgeBase(trace=recorder)
     kb.recorder = recorder
@@ -41,7 +41,7 @@ def wiki(hub, tmp_path):
         "wiki",
         CollectionSpec(
             chunker=ChunkerSpec(max_tokens=120, min_tokens=16),
-            dense=DenseIndexSpec(embedder="hash", store="vector_store:kb"),
+            dense=DenseIndexSpec(embedder="hash", store="vector:kb"),
             lexical=LexicalIndexSpec(),
             filterable={"dept": "keyword"},
             graph=GraphSpec(seeds=1, max_df_min=3),  # one seed: the hops are what is tested

@@ -20,9 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from operonx.app import Application, Service, websocket
+from operonx.app import JobOp, ServiceOp, operon, websocket
 from operonx.app.declare import inherit_trace
-from operonx.app.jobs import Job
 from operonx.app.manifest import Manifest, ServeSpec, _toml
 from operonx.app.origin import (
     code_version,
@@ -32,7 +31,7 @@ from operonx.app.origin import (
     stamp_process,
 )
 from operonx.app.serve import MemoryTransport, ServeRunner, egress, ingress
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.core.workflow_trace import (
     WorkflowTrace,
     project_root,
@@ -101,7 +100,7 @@ def test_in_runbook_scopes_the_runbook_run_and_restores_it():
 
 async def test_a_service_run_carries_its_service():
     cap = Capture()
-    engine = Operon(shout_flow, trace=[cap])
+    engine = ExecOp(shout_flow, trace=[cap])
     spec = ServeSpec(name="shouter", kind="memory", graph="x:y", max_inflight=8)
     transport = MemoryTransport(max_inflight=8)
     runner = ServeRunner(engine, spec, transport=transport)
@@ -122,7 +121,7 @@ async def test_a_service_run_carries_its_service():
 
 async def test_the_steps_of_a_job_carry_its_run(tmp_path):
     cap = Capture()
-    a = Job(
+    a = JobOp(
         "a",
         graph=shout_flow,
         items=[{"id": 1}],
@@ -130,7 +129,7 @@ async def test_the_steps_of_a_job_carry_its_run(tmp_path):
         trace=[cap],
         record_dir=tmp_path,
     )
-    b = Job(
+    b = JobOp(
         "b",
         graph=shout_flow,
         items=[{"id": 2}],
@@ -138,7 +137,7 @@ async def test_the_steps_of_a_job_carry_its_run(tmp_path):
         trace=[cap],
         record_dir=tmp_path,
     )
-    run = await Job("nightly", steps=[a, b], record_dir=tmp_path).run()
+    run = await JobOp("nightly", steps=[a, b], record_dir=tmp_path).run()
     assert run.status == "ok" and len(cap.traces) == 2
     for t in cap.traces:
         assert t.metadata["origin"] == "job"
@@ -154,77 +153,77 @@ async def test_the_steps_of_a_job_carry_its_run(tmp_path):
 
 
 def _svc(name, **kw):
-    return Service(name, websocket(f"/{name}", port=9101), graph=shout_flow, max_inflight=8, **kw)
+    return ServiceOp(name, websocket(f"/{name}", port=9101), graph=shout_flow, max_inflight=8, **kw)
 
 
 def test_services_inherit_the_applications_consumers_unless_they_name_their_own(tmp_path):
-    app = Application(
-        "demo",
-        root=tmp_path,
-        trace=["trace_local:default"],
-        services=[_svc("plain"), _svc("own", trace=["trace_langfuse:x"]), _svc("silent", trace=[])],
-    )
+    @operon("demo", root=tmp_path, trace=["trace_local:default"])
+    def demo():
+        _svc("plain")
+        _svc("own", trace=["trace_langfuse:x"])
+        _svc("silent", trace=[])
+
+    app = demo._application()
     by = {s.name: s.options.get("trace") for s in app.services}
     assert by == {"plain": ["trace_local:default"], "own": ["trace_langfuse:x"], "silent": []}
 
 
 def test_without_an_application_default_a_service_stays_as_declared(tmp_path):
-    app = Application("demo", root=tmp_path, services=[_svc("plain")])
+    @operon("demo", root=tmp_path)
+    def demo():
+        _svc("plain")
+
+    app = demo._application()
     assert "trace" not in app.services[0].options
 
 
-def test_project_trace_in_the_manifest_reaches_serves_and_jobs():
+def test_project_trace_in_the_manifest_is_the_application_default():
+    """`[project] trace` is read from the file; the services of the application it points
+    at inherit it as they inherit `@operon(trace=...)` (above)."""
     m = Manifest.from_dict(
         _toml.loads("""
 [project]
 name = "demo"
 trace = ["trace_local:default"]
-
-[[serve]]
-name = "a"
-kind = "http"
-path = "/a"
-graph = "m:f"
-
-[[serve]]
-name = "b"
-kind = "http"
-path = "/b"
-graph = "m:f"
-trace = ["trace_langfuse:x"]
 """)
     )
-    assert m.serve("a").options["trace"] == ["trace_local:default"]
-    assert m.serve("b").options["trace"] == ["trace_langfuse:x"]
     assert m.project["trace"] == ["trace_local:default"]
 
 
 def test_a_job_inherits_the_app_default_or_records_locally_but_keeps_an_explicit_choice(tmp_path):
-    none = Job("none", graph=shout_flow, items=[], record_dir=tmp_path)
-    own = Job(
+    none = JobOp("none", graph=shout_flow, items=[], record_dir=tmp_path)
+    own = JobOp(
         "own",
         graph=shout_flow,
         items=[],
         record_dir=tmp_path,
         trace=["trace_langfuse:x"],
     )
-    silent = Job("silent", graph=shout_flow, items=[], record_dir=tmp_path, trace=[])
+    silent = JobOp("silent", graph=shout_flow, items=[], record_dir=tmp_path, trace=[])
     inherit_trace(none, None)
     inherit_trace(own, None)
     inherit_trace(silent, None)
     assert len(none.trace) == 1 and isinstance(none.trace[0], LocalConsumer)
     assert own.trace == ["trace_langfuse:x"] and silent.trace == []
 
-    fresh = Job("fresh", graph=shout_flow, items=[], record_dir=tmp_path)
-    app = Application("demo", root=tmp_path, trace=["trace_local:default"], jobs=[fresh])
+    @operon("demo", root=tmp_path, trace=["trace_local:default"])
+    def demo():
+        JobOp("fresh", graph=shout_flow, items=[], record_dir=tmp_path)
+
+    app = demo._application()
     assert app.job("fresh").trace == ["trace_local:default"]
 
 
 def test_a_job_of_steps_passes_the_default_to_each_step(tmp_path):
-    a = Job("a", graph=shout_flow, items=[], record_dir=tmp_path)
-    b = Job("b", graph=shout_flow, items=[], record_dir=tmp_path, trace=[])
-    rb = Job("rb", steps=[a, b], record_dir=tmp_path)
-    Application("demo", root=tmp_path, trace=["trace_local:default"], jobs=[rb]).jobs
+    # the steps are made outside the project: only the job of steps is its entry
+    a = JobOp("a", graph=shout_flow, items=[], record_dir=tmp_path)
+    b = JobOp("b", graph=shout_flow, items=[], record_dir=tmp_path, trace=[])
+
+    @operon("demo", root=tmp_path, trace=["trace_local:default"])
+    def demo():
+        JobOp("rb", steps=[a, b], record_dir=tmp_path)
+
+    demo._application().jobs
     assert a.trace == ["trace_local:default"] and b.trace == []
 
 
@@ -263,7 +262,7 @@ async def test_every_run_carries_the_process_metadata_and_its_own_ids_win(tmp_pa
     stamp_process(tmp_path, "demo")
     set_run_metadata(version="abc123def456", request_id="must-not-win")
     cap = Capture()
-    engine = Operon(shout_flow, trace=[cap])
+    engine = ExecOp(shout_flow, trace=[cap])
     handle = engine.start(inputs={}, request_id="r-1")
     await handle.collect()
     await asyncio.sleep(0.05)
@@ -331,14 +330,18 @@ def test_the_consumer_writes_under_the_origin_and_points_latest_at_it(tmp_path):
 
 def test_an_applications_job_records_its_items_under_the_project(tmp_path, monkeypatch):
     monkeypatch.delenv("OPERONX_RUNS_DIR", raising=False)
-    job = Job(
-        "score",
-        graph=shout_flow,
-        items=[{"id": 1}, {"id": 2}],
-        key="id",
-        record_dir=tmp_path / "records",
-    )
-    app = Application("demo", root=tmp_path, jobs=[job])  # no trace declared anywhere
+
+    @operon("demo", root=tmp_path)  # no trace declared anywhere
+    def demo():
+        JobOp(
+            "score",
+            graph=shout_flow,
+            items=[{"id": 1}, {"id": 2}],
+            key="id",
+            record_dir=tmp_path / "records",
+        )
+
+    app = demo._application()
     run = app.run_sync("score")
     assert run.status == "ok" and len(run.items) == 2
     runs = tmp_path / ".operonx" / "runs" / "jobs" / "score" / run.run_id

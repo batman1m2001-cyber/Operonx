@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.durable import JournalError, MemoryJournal
 
 pytestmark = pytest.mark.unit
@@ -42,7 +42,7 @@ def _reset():
     BROKEN["on"] = True
 
 
-async def _failed_run(engine: Operon, run_id: str) -> dict:
+async def _failed_run(engine: ExecOp, run_id: str) -> dict:
     out = await engine.run({"order": 7}, run_id=run_id)
     assert "done" not in out and out.get("$errors"), out
     assert CALLS == ["charge", "ship"]
@@ -50,7 +50,7 @@ async def _failed_run(engine: Operon, run_id: str) -> dict:
 
 
 async def test_retry_failed_runs_the_failed_op_again_and_not_what_ended_before():
-    engine = Operon(order, params={"order": None}, journal=MemoryJournal())
+    engine = ExecOp(order, params={"order": None}, journal=MemoryJournal())
     await _failed_run(engine, "o-1")
     BROKEN["on"] = False  # the courier is back (or the bug is fixed)
     handle = await engine.resume("o-1", retry_failed=True)
@@ -60,7 +60,7 @@ async def test_retry_failed_runs_the_failed_op_again_and_not_what_ended_before()
 
 
 async def test_a_plain_resume_keeps_the_failure():
-    engine = Operon(order, params={"order": None}, journal=MemoryJournal())
+    engine = ExecOp(order, params={"order": None}, journal=MemoryJournal())
     await _failed_run(engine, "o-2")
     BROKEN["on"] = False
     out = await (await engine.resume("o-2")).result()
@@ -70,7 +70,7 @@ async def test_a_plain_resume_keeps_the_failure():
 
 async def test_retry_failed_of_a_run_that_did_not_fail_is_refused():
     BROKEN["on"] = False
-    engine = Operon(order, params={"order": None}, journal=MemoryJournal())
+    engine = ExecOp(order, params={"order": None}, journal=MemoryJournal())
     out = await engine.run({"order": 7}, run_id="o-3")
     assert out["done"] == "R-7:shipped"
     with pytest.raises(JournalError, match="no op of the run failed"):

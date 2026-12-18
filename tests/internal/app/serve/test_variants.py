@@ -1,12 +1,11 @@
-"""One door, several compiled graphs: `[serve.variants]`.
+"""One door, several compiled graphs: `ServiceOp(variants=...)`.
 
 A door whose graph has parameters that differ per caller — a callbot
-with one turn graph per agent — declares the variants in the manifest
+with one turn graph per agent — declares the variants on its service
 (each binds some of the module-level `@graph`'s parameters), gets one
-engine per variant at boot, and `on_session` names
-one per session with `RunRequest.variant`. The gate refuses a session
-that names none or an unknown one, so a bad name is a refusal at the
-door and never a run that fails on its first item.
+engine per variant at boot, and a caller picks one with `?variant=` (the
+first when it names none). The gate refuses an unknown one, so a bad name
+is a refusal at the door and never a run that fails on its first item.
 """
 
 from __future__ import annotations
@@ -17,56 +16,24 @@ import uuid
 
 import pytest
 
-from operonx.app import Application, ManifestError
-from operonx.app.manifest import Manifest, ServeSpec, _toml
+from operonx.app import Application, ManifestError, ServiceOp, http
+from operonx.app.manifest import Manifest, ServeSpec
 from operonx.app.serve import MemoryTransport, RunRequest, ServeRunner, egress, ingress
 from operonx.app.serve.app import compile_graph
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.ops import op
 
 # -- the manifest --------------------------------------------------------
 
-MANIFEST = """
-[project]
-name = "demo"
-src  = ["src"]
 
-[[serve]]
-name = "call"
-kind = "http"
-path = "/call"
-port = 8080
-graph = "demo.call:styled"
-[serve.variants]
-loud  = { style = "demo.styles:LOUD",  suffix = "!" }
-quiet = { style = "demo.styles:QUIET", suffix = "." }
-"""
-
-
-def test_variants_parse_as_a_table_of_bindings():
-    m = Manifest.from_dict(_toml.loads(MANIFEST))
-    assert m.src == ("src",)
-    call = m.serve("call")
-    assert call.variants == {
-        "loud": {"style": "demo.styles:LOUD", "suffix": "!"},
-        "quiet": {"style": "demo.styles:QUIET", "suffix": "."},
-    }
+def test_src_is_read_from_the_project_table():
+    assert Manifest.from_dict({"project": {"name": "x", "src": ["src"]}}).src == ("src",)
     assert Manifest.from_dict({"project": {"name": "x"}}).src == (".",)
 
 
-def test_variants_must_be_tables_and_never_on_an_asgi_mount():
-    with pytest.raises(ManifestError, match="must be a table of the graph's parameters"):
-        Manifest.from_dict(
-            {"serve": [{"name": "c", "kind": "http", "graph": "a:b", "variants": {"x": 1}}]}
-        )
-    with pytest.raises(ManifestError, match="non-empty table"):
-        Manifest.from_dict(
-            {"serve": [{"name": "c", "kind": "http", "graph": "a:b", "variants": {}}]}
-        )
-    with pytest.raises(ManifestError, match="asgi.*cannot have variants"):
-        Manifest.from_dict(
-            {"serve": [{"name": "c", "kind": "asgi", "app": "a:b", "variants": {"x": {}}}]}
-        )
+def test_a_variant_must_be_a_mapping_of_parameters():
+    with pytest.raises(ManifestError, match="must be a mapping of parameters"):
+        ServiceOp("c", http("POST", "/c"), graph="a:b", variants={"x": 1})
 
 
 # -- the graph -----------------------------------------------------------
@@ -114,10 +81,10 @@ def build(style, suffix: str):
 
 def test_compile_graph_loads_entry_point_values_and_keeps_literals():
     engine = compile_graph(f"{ME}:styled", bind={"style": f"{ME}:LOUD", "suffix": "!"})
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
     # a value that does not read as module:attr is a literal
     engine = compile_graph(f"{ME}:styled", bind={"style": f"{ME}:QUIET", "suffix": "a:b:c"})
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
 
 
 def test_a_graph_factory_is_refused_naming_the_rule():
@@ -127,62 +94,12 @@ def test_a_graph_factory_is_refused_naming_the_rule():
 
 def test_a_graph_binds_its_own_parameters():
     engine = compile_graph(f"{ME}:styled", bind={"style": f"{ME}:LOUD", "suffix": "!"})
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
 
 
 def test_binding_a_parameter_the_graph_does_not_have_says_so():
     with pytest.raises(TypeError, match="has no parameter \\['style'\\]"):
         compile_graph(f"{ME}:plain", bind={"style": f"{ME}:LOUD"})
-
-
-# -- the gate ------------------------------------------------------------
-
-
-def _runner(transport, on_session):
-    spec = ServeSpec(
-        name="call",
-        kind="memory",
-        graph="x:y",
-        max_inflight=8,
-        variants={"loud": {}, "quiet": {}},
-    )
-    runner = ServeRunner(
-        None,
-        spec,
-        transport=transport,
-        variants={
-            "loud": compile_graph(f"{ME}:styled", bind={"style": f"{ME}:LOUD", "suffix": "!"}),
-            "quiet": compile_graph(f"{ME}:styled", bind={"style": f"{ME}:QUIET", "suffix": "."}),
-        },
-    )
-    runner._on_session = on_session
-    return runner
-
-
-@pytest.mark.asyncio
-async def test_the_session_picks_the_variant():
-    transport = MemoryTransport()
-    runner = _runner(transport, lambda s: RunRequest(variant=s.meta["v"]))
-    a = transport.open(meta={"v": "loud"})
-    b = transport.open(meta={"v": "quiet"})
-    for s in (a, b):
-        await s.feed("Hi")
-        s.end_input()
-    transport.stop()
-    await runner.run()
-    assert a.sent == ["HI!"] and b.sent == ["hi."]
-
-
-@pytest.mark.asyncio
-async def test_no_variant_and_an_unknown_variant_are_refused_at_the_door():
-    transport = MemoryTransport()
-    runner = _runner(transport, lambda s: RunRequest(variant=s.meta.get("v")))
-    none = transport.open(meta={})
-    wrong = transport.open(meta={"v": "shouty"})
-    transport.stop()
-    await runner.run()
-    assert none.closed and none.sent == []
-    assert wrong.closed and wrong.sent == []
 
 
 # -- the application, end to end ----------------------------------------
@@ -202,10 +119,6 @@ def pipeline(style, suffix):
     loud = shout(item=src["item"], style=style, suffix=suffix)
     out = egress(item=loud["reply"])
     START >> src >> loud >> out >> END
-
-def open_call(session):
-    from operonx.app.serve import RunRequest
-    return RunRequest(variant=session.meta["query"].get("v"))
 """
 
 STYLES = """
@@ -221,28 +134,32 @@ def project(tmp_path, monkeypatch):
     src.mkdir()
     (src / f"{name}.py").write_text(textwrap.dedent(PROJECT), encoding="utf-8")
     (src / "styles.py").write_text(textwrap.dedent(STYLES), encoding="utf-8")
-    (tmp_path / "operonx.toml").write_text(
+    (tmp_path / f"{name}_app.py").write_text(
         textwrap.dedent(f"""
-        [project]
-        name = "door"
-        src  = ["src"]
+        from operonx.app import ServiceOp, http, operon
 
-        [[serve]]
-        name  = "call"
-        kind  = "http"
-        path  = "/call"
-        port  = 8124
-        graph = "{name}:pipeline"
-        on_session = "{name}:open_call"
-        [serve.variants]
-        loud  = {{ style = "styles:LOUD",  suffix = "!" }}
-        quiet = {{ style = "styles:QUIET", suffix = "." }}
+        @operon
+        def door():
+            ServiceOp(
+                "call",
+                http("POST", "/call", port=8124),
+                graph="{name}:pipeline",
+                variants={{
+                    "loud": {{"style": "styles:LOUD", "suffix": "!"}},
+                    "quiet": {{"style": "styles:QUIET", "suffix": "."}},
+                }},
+            )
     """),
+        encoding="utf-8",
+    )
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname = "door"\nsrc  = ["src", "."]\napp  = "{name}_app:door"\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
     yield name, tmp_path
     sys.modules.pop(name, None)
+    sys.modules.pop(f"{name}_app", None)
     sys.modules.pop("styles", None)
     sys.path[:] = [p for p in sys.path if not p.startswith(str(tmp_path))]
 
@@ -260,7 +177,7 @@ def test_src_roots_go_on_sys_path_and_variants_are_graphs(project):
     app.bootstrap()
     assert str(root / "src") in sys.path
     engine = next(g for g in app.graphs if g.name == "pipeline[quiet]").compile()
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
 
 
 def test_one_door_serves_every_variant(project):
@@ -270,8 +187,8 @@ def test_one_door_serves_every_variant(project):
     _, root = project
     app = Application.find(root)
     with TestClient(app.asgi(port=8124)) as client:
-        assert client.post("/call?v=loud", json="hey").json() == "HEY!"
-        assert client.post("/call?v=quiet", json="HEY").json() == "hey."
-        # refused at the door: no run, so no reply — the http door says 500
-        assert client.post("/call?v=nope", json="x").status_code == 500
-        assert client.post("/call", json="x").status_code == 500
+        assert client.post("/call?variant=loud", json="hey").json() == "HEY!"
+        assert client.post("/call?variant=quiet", json="HEY").json() == "hey."
+        assert client.post("/call", json="hey").json() == "HEY!"  # the first, when absent
+        # refused at the door: no run
+        assert client.post("/call?variant=nope", json="x").status_code >= 400

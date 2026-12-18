@@ -47,10 +47,10 @@ def regen(fixture_dir: Path) -> None:
     inputs = json.loads(inputs_path.read_text()) if inputs_path.exists() else {}
     scratch = json.loads(scratch_path.read_text()) if scratch_path.exists() else None
 
-    from operonx.core import Operon
+    from operonx.core import ExecOp
 
     async def _run():
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         return await engine.run(inputs=inputs, scratch=scratch)
 
     result = asyncio.run(_run())

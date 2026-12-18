@@ -6,22 +6,28 @@ tier-1 install (no `httpx`). The missing-dep ImportError surfaces only
 when a caller actually instantiates the auth provider.
 """
 
-from .config import KeycloakTokenConfig, OAuth2TokenConfig
+from .config import AuthConfig, HmacConfig, KeycloakTokenConfig, OAuth2TokenConfig
 
 
-def create_auth(config: KeycloakTokenConfig) -> "KeycloakTokenProvider":  # noqa: F821
-    """Create a KeycloakTokenProvider from config.
+def create_auth(config: AuthConfig) -> "KeycloakTokenProvider":  # noqa: F821
+    """Create the backend of an ``auth:`` resource: an :class:`HmacSigner` for
+    ``api_type: hmac``, an :class:`OAuth2TokenProvider` for ``api_type: oauth2``, else a
+    KeycloakTokenProvider.
 
     Args:
-        config: KeycloakTokenConfig instance.
+        config: KeycloakTokenConfig instance (or an OAuth2TokenConfig).
 
     Returns:
-        KeycloakTokenProvider instance.
+        KeycloakTokenProvider instance (OAuth2TokenProvider for an OAuth2TokenConfig).
 
     Raises:
         ImportError: with a pointer to the right `operonx[<extra>]`
             install if `httpx` (or another keycloak dep) is missing.
     """
+    if isinstance(config, HmacConfig):
+        from .hmac import HmacSigner
+
+        return HmacSigner(config)
     try:
         from .keycloak import KeycloakTokenProvider
     except ImportError as e:
@@ -30,6 +36,8 @@ def create_auth(config: KeycloakTokenConfig) -> "KeycloakTokenProvider":  # noqa
             "  Install with: pip install operonx[providers]\n"
             f"  Original error: {e}"
         ) from e
+    if isinstance(config, OAuth2TokenConfig):
+        return create_oauth2(config)
     return KeycloakTokenProvider(config)
 
 

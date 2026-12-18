@@ -24,36 +24,30 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, Mapping, Optional, Protocol, runtime_checkable
 
 __all__ = [
-    "Session",
+    "Connection",
     "json_object",
     "Transport",
     "RunRequest",
-    "BoundedSession",
-    "current_session",
-    "SESSION_KEY",
+    "BoundedConnection",
+    "current_connection",
+    "CONNECTION_KEY",
 ]
 
 #: Where the serve layer parks the session on the run's scratch. Reserved
-#: and internal: ops reach it through :func:`current_session`, so the
+#: and internal: ops reach it through :func:`current_connection`, so the
 #: binding is typed and greppable instead of a string literal spread
 #: through project code.
-SESSION_KEY = "__operonx_session__"
+CONNECTION_KEY = "__operonx_session__"
 
 
 @dataclass
 class RunRequest:
     """A connection, turned into the arguments for one run.
 
-    Returned by a project's ``on_session`` hook. Turning
-    ``?call_id=&customer_info=`` into real inputs, refusing an unknown
-    agent, hitting a customer store — that is project logic, and no amount
-    of TOML will express it. One declared hook is the honest answer;
-    frameworks that pretended config was enough grew a plugin system
-    instead.
+    Built by the door's gate (``ServeRunner._request_for``): the query bound
+    to the graph's parameters, or ``None`` when the connection is refused.
 
-    Returning ``None`` from the hook refuses the connection.
-
-    ``variant`` names one of the door's ``[serve.variants]`` — the compiled
+    ``variant`` names one of the door's variants (``ServiceOp(variants=...)``) — the compiled
     graph this session runs. Required when the door declares variants,
     refused when it names one the door does not have.
     """
@@ -99,7 +93,7 @@ def json_object(
 
 
 @runtime_checkable
-class Session(Protocol):
+class Connection(Protocol):
     """One connection, for as long as it lives.
 
     ``recv`` ending is the **only** end-of-input signal, and a transport
@@ -127,13 +121,13 @@ class Transport(Protocol):
     connection, per request, or per file, depending on what it is.
     """
 
-    def sessions(self) -> AsyncIterator[Session]: ...
+    def sessions(self) -> AsyncIterator[Connection]: ...
 
     async def close(self) -> None: ...
 
 
-class BoundedSession:
-    """A `Session` whose inbound side has a ceiling.
+class BoundedConnection:
+    """A `Connection` whose inbound side has a ceiling.
 
     The bound lives here rather than in the ingress op, because this is
     where items enter. When the buffer is full the transport stops reading
@@ -155,7 +149,7 @@ class BoundedSession:
     #: (a websocket, an HTTP caller accepting ``text/event-stream``), or
     #: waits for one reply (a JSON HTTP caller, a job's sink: one row per
     #: item). A graph that can answer either way — every event of an agent
-    #: run, or only its result — reads it from :func:`current_session`.
+    #: run, or only its result — reads it from :func:`current_connection`.
     stream: bool = True
 
     def __init__(
@@ -250,7 +244,7 @@ class BoundedSession:
     async def run_failed(self) -> None:
         """The run this session minted ended with an error.
 
-        Called by the serve runner after the run, before ``on_close``. A
+        Called by the serve runner after the run. A
         transport whose peer would otherwise wait in silence tells it
         here; the default does nothing, because a transport such as HTTP
         answers from its own endpoint (a ``500``). Never pass the error
@@ -279,7 +273,7 @@ class _Eof:
 _EOF = _Eof()
 
 
-def current_session() -> Optional[Session]:
+def current_connection() -> Optional[Connection]:
     """The session that minted the run this op is running inside.
 
     Reads the run's state through the same ContextVar `SCRATCH` uses, so
@@ -294,4 +288,4 @@ def current_session() -> Optional[Session]:
         state = _current_state_var.get()
     except LookupError:
         return None
-    return state._scratch.get(SESSION_KEY)
+    return state._scratch.get(CONNECTION_KEY)

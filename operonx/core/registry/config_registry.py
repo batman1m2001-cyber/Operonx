@@ -1,7 +1,7 @@
 """Unified config registry for all resource types."""
 
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional, Type
+from typing import Any, Callable, Dict, Optional, Tuple, Type
 
 from operonx.core.loggings import LOGGER
 from operonx.core.utils.yaml_model import YamlModel

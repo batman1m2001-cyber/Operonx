@@ -29,7 +29,7 @@ import time
 import uuid
 from urllib.parse import urlparse
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.telemetry.consumer import Consumer
 from operonx.telemetry.runs.clickhouse import ClickHouseRunStore
 
@@ -101,9 +101,9 @@ def timed_sink(batch):
 
 store.consume, store.writer.sink = timed_consume, timed_sink
 engines = {
-    "no consumer": Operon(flow, params={"n": None}),
-    "no-op consumer": Operon(flow, params={"n": None}, trace=[Noop()]),
-    "clickhouse consumer": Operon(flow, params={"n": None}, trace=[store]),
+    "no consumer": ExecOp(flow, params={"n": None}),
+    "no-op consumer": ExecOp(flow, params={"n": None}, trace=[Noop()]),
+    "clickhouse consumer": ExecOp(flow, params={"n": None}, trace=[store]),
 }
 for e in engines.values():
     run(e)

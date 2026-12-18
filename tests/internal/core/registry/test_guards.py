@@ -158,7 +158,7 @@ def test_a_guard_must_be_callable():
 
 
 def test_an_llm_op_in_a_graph_is_refused_by_the_guard_and_nothing_is_sent(tmp_path):
-    from operonx import END, START, Operon, graph
+    from operonx import END, START, ExecOp, graph
     from operonx.providers.ops import LLMOp
 
     path = tmp_path / "resources.yaml"
@@ -178,7 +178,7 @@ def test_an_llm_op_in_a_graph_is_refused_by_the_guard_and_nothing_is_sent(tmp_pa
 
     remove = ResourceHub.guard("llm:", check)
     try:
-        engine = Operon(ask, params={"q": None})
+        engine = ExecOp(ask, params={"q": None})
         ok = asyncio.run(engine.run({"q": "hello"}))
         refused = asyncio.run(engine.run({"q": "my secret"}))
         assert ok["content"] == "fine"

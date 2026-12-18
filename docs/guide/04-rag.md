@@ -91,7 +91,7 @@ sequential scan.
 ```python
 import asyncio
 import operonx
-from operonx.core import Operon, graph, op, START, END, PARENT
+from operonx.core import ExecOp, graph, op, START, END, PARENT
 from operonx.providers import DocFetchOp, EmbeddingOp, LLMOp, RerankOp, VectorSearchOp
 
 @op
@@ -142,7 +142,7 @@ def rag(question, tenant):
 
 async def main():
     operonx.bootstrap()
-    engine = Operon(rag(question=PARENT["question"], tenant=PARENT["tenant"]))
+    engine = ExecOp(rag(question=PARENT["question"], tenant=PARENT["tenant"]))
     result = await engine.run(inputs={"question": "What is Operonx?", "tenant": "acme"})
     print(result["answer"])
 

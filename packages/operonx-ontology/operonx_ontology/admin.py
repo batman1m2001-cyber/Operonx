@@ -4,11 +4,13 @@ A studio never imports this package or a project. It asks a served ``asgi``
 service for ``GET <path>/.well-known/operonx-ontology`` and speaks the HTTP
 contract below, which is versioned (:data:`API`) so the two release apart.
 
-    from operonx.app import Service, asgi
+    from operonx.app import ServiceOp, asgi, operon
     from operonx_ontology.admin import ontology_admin_app, record_to
 
-    Service("ontology", asgi("/ontology", port=8022),
-            app=ontology_admin_app("shop.yaml", {"default": "shop.db"}, record="acts.jsonl"))
+    @operon
+    def shop():  # the project's @operon, beside its other entries
+        ServiceOp("ontology", asgi("/ontology", port=8022),
+                  app=ontology_admin_app("shop.yaml", {"default": "shop.db"}, record="acts.jsonl"))
 
     o = onto.load("shop.yaml", sources=..., on_act=record_to("acts.jsonl"))  # the agent's own
 

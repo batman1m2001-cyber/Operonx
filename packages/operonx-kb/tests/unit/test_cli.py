@@ -18,7 +18,7 @@ def test_cli_create_add_list_status_verify_delete(hub, tmp_path, capsys):
                 "--embedder",
                 "fake_embedding:hash",
                 "--store",
-                "vector_store:kb",
+                "vector:kb",
             ]
         )
         == 0
@@ -64,7 +64,7 @@ def test_cli_reports_a_failed_ingest_with_exit_1(hub, tmp_path, capsys):
             "--embedder",
             "fake_embedding:hash",
             "--store",
-            "vector_store:kb",
+            "vector:kb",
         ]
     )
     bad = tmp_path / "x.docx"
@@ -76,7 +76,7 @@ def test_cli_reports_a_failed_ingest_with_exit_1(hub, tmp_path, capsys):
 def test_cli_query_and_eval_on_a_lexical_collection(hub, tmp_path, capsys):
     res = str(hub.source_path)
     assert main(["--resources", res, "create", "notes", "--embedder", "fake_embedding:hash",
-                 "--store", "vector_store:kb", "--lexical", "kb_lexical:main", "--analyzer", "vi"]) == 0  # fmt: skip
+                 "--store", "vector:kb", "--lexical", "kb_lexical:main", "--analyzer", "vi"]) == 0  # fmt: skip
     path = DOCS / "quy_trinh_vi.html"
     assert main(["--resources", res, "add", "notes", str(path)]) == 0
     capsys.readouterr()

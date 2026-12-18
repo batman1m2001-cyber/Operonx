@@ -76,11 +76,11 @@ def resources(work: Path, sets: List[str], llm_block: str) -> Path:
         f"kb_catalog:main:\n  path: {work}/kb/catalog.db",
         f"kb_blob:main:\n  root: {work}/kb/blobs",
         f"kb_lexical:main:\n  path: {work}/kb/lexical.db",
-        f"embedding:e5:\n  api_type: hf\n  model: {EMBEDDER}",
+        f"embed:e5:\n  api_type: hf\n  model: {EMBEDDER}",
     ]
     for name in sets:
         for coll in (name, f"{name}_ctx"):
-            lines.append(f"vector_store:{coll}:\n  api_type: faiss\n  metric: cosine\n  dim: 384")
+            lines.append(f"vector:{coll}:\n  api_type: faiss\n  metric: cosine\n  dim: 384")
     path = work / "resources.yaml"
     path.write_text("\n".join(lines) + "\n" + llm_block, encoding="utf-8")
     return path
@@ -110,7 +110,7 @@ def spec(name: str, llm: str, contextual: bool):
     coll = f"{name}_ctx" if contextual else name
     return CollectionSpec(
         chunker=ChunkerSpec(),
-        dense=DenseIndexSpec(embedder="e5", store=f"vector_store:{coll}", batch_size=32,
+        dense=DenseIndexSpec(embedder="e5", store=f"vector:{coll}", batch_size=32,
                              passage_template="passage: {text}", query_template="query: {text}"),
         lexical=LexicalIndexSpec(collection=coll, analyzer=AnalyzerSpec(**analyzer)),
         language=LANGS[name],

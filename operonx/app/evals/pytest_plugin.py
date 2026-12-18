@@ -63,7 +63,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import pytest
 
-from ..jobs import Job
+from ..jobs.job import Job
 from ..jobs.record import (
     ITEM_EMPTY,
     ITEM_OK,

@@ -8,7 +8,7 @@ A graph is run in one of two shapes, and services and jobs agree on which:
   answer. A stream (a call, a socket) needs this shape.
 - **doorless** — no ingress op anywhere. The caller's data fills the
   graph's parameters by name, and the run's outputs are the answer: what
-  ``Operon.run`` returns for the same inputs, without the ``$`` keys.
+  ``ExecOp.run`` returns for the same inputs, without the ``$`` keys.
 
 One rule for both, here, so a graph served on Monday and run over a file
 on Tuesday is read the same way. Design: ``docs/DOORLESS_SERVICES_PLAN.md``.
@@ -20,6 +20,8 @@ import copy
 import inspect
 from collections.abc import Mapping
 from typing import Any, Dict, Iterable, Optional, Sequence
+
+from operonx.core.kinds import door_of
 
 __all__ = [
     "BindError",
@@ -48,7 +50,7 @@ class BindError(ValueError):
 
 
 def body_contract(fn: Any, where: str = "body=") -> tuple:
-    """``Service(body=fn)``: *fn*'s signature as one route's request
+    """``ServiceOp(body=fn)``: *fn*'s signature as one route's request
     contract — ``(names, defaults)``, the fields a caller may send and the
     values of those it may leave out. *fn* is never called; a route's old
     handler (an ``@op`` included) keeps its signature this way after it
@@ -74,7 +76,7 @@ def _label(fn: Any) -> str:
 
 
 def _graph_of(target: Any) -> Any:
-    """The ``GraphOp`` of an ``Operon``, a ``GraphOp``, or a module-level
+    """The ``GraphOp`` of an ``ExecOp``, a ``GraphOp``, or a module-level
     ``@graph`` (built with every parameter left open)."""
     graph = getattr(target, "graph", None)
     if graph is not None and hasattr(graph, "_ops"):
@@ -86,21 +88,21 @@ def _graph_of(target: Any) -> Any:
             params = {p: None for p in inspect.signature(target).parameters}
         except (TypeError, ValueError):
             params = {}
-        return target(name=target.__name__, **params)
+        return target.configure(name=target.__name__)(**params)  # `name` may be a parameter
     raise TypeError(f"{type(target).__name__} is not a graph")
 
 
 def has_doors(target: Any) -> bool:
-    """True when any op in the graph, at any depth, is an ingress door
-    (``op.door == "ingress"``). Takes an ``Operon``, a ``GraphOp`` or a
-    module-level ``@graph``; the answer is kept on a compiled ``Operon``."""
+    """True when any op in the graph, at any depth, is a door that takes the
+    caller's items in (``door_of(op) == "trigger"``). Takes an ``ExecOp``, a ``GraphOp`` or a
+    module-level ``@graph``; the answer is kept on a compiled ``ExecOp``."""
     cached = getattr(target, "_doors", None) if hasattr(target, "graph") else None
     if cached is not None:
         return cached
 
     def walk(g: Any) -> bool:
         for op in (getattr(g, "_ops", None) or {}).values():
-            if getattr(op, "door", None) == "ingress" or walk(op):
+            if door_of(op) == "trigger" or walk(op):
                 return True
         return False
 
@@ -114,16 +116,16 @@ def has_doors(target: Any) -> bool:
 
 
 def sends(target: Any) -> bool:
-    """True when any op in the graph, at any depth, is an egress door: the
+    """True when any op in the graph, at any depth, is a ``reply`` door: the
     run answers with what it sends, not with its outputs. Takes what
-    :func:`has_doors` takes; the answer is kept on a compiled ``Operon``."""
+    :func:`has_doors` takes; the answer is kept on a compiled ``ExecOp``."""
     cached = getattr(target, "_sends", None) if hasattr(target, "graph") else None
     if cached is not None:
         return cached
 
     def walk(g: Any) -> bool:
         for op in (getattr(g, "_ops", None) or {}).values():
-            if getattr(op, "door", None) == "egress" or walk(op):
+            if door_of(op) == "reply" or walk(op):
                 return True
         return False
 
@@ -199,23 +201,20 @@ def serve_inputs(
     item: Any,
     *,
     defaults: Optional[Mapping[str, Any]] = None,
-    tick: bool = False,
     reserved: Iterable[str] = (),
     input: Optional[str] = None,  # noqa: A002 — the parameter's name
 ) -> Dict[str, Any]:
     """The run inputs a served doorless graph gets for one request.
 
-    ``given`` comes from the connection — its query string, or what an
-    ``on_session`` hook built; names in ``reserved`` that are not
-    parameters are dropped from it. ``item`` is the request's body, or a
-    schedule's tick (``tick=True``: only its fields the graph takes as
-    parameters are kept, the rest dropped). A name in both ``given`` and
+    ``given`` comes from the connection — its query string; names in
+    ``reserved`` that are not
+    parameters are dropped from it. ``item`` is the request's body. A name in both ``given`` and
     the body is refused, and so is a parameter that neither sets and that
     has no default. Defaults fill what is left.
 
     ``input`` names the parameter that takes the whole body as it is — a
     third party's payload whose fields the graph does not declare (a mail
-    server's webhook), as ``Job(input=...)`` takes a whole item.
+    server's webhook), as ``JobOp(input=...)`` takes a whole item.
     """
     params = list(params)
     defaults = dict(defaults or {})
@@ -238,10 +237,6 @@ def serve_inputs(
                 field=input,
             )
         inputs = {**given, input: item}
-    elif tick:
-        fields = item if isinstance(item, Mapping) else {}
-        inputs = dict(given)
-        inputs.update({k: v for k, v in fields.items() if k in params and k not in given})
     elif item is None or (isinstance(item, Mapping) and not item):
         inputs = dict(given)
     else:

@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.providers import DocFetchOp, EmbeddingOp, LLMOp, VectorSearchOp
 
 # ── The corpus ──────────────────────────────────────────────────────────
@@ -137,17 +137,17 @@ async def seed() -> None:
     hub = ResourceHub.instance()
 
     # 1. Embed every document once.
-    embedder = hub.get("embedding:openai")
+    embedder = hub.get("embed:openai")
     texts = [f"{d['title']}. {d['content']}" for d in DOCUMENTS]
     result = await embedder.run(texts)
     vectors = result["embeddings"]
 
     # 2. Vector index gets ids + vectors. No content.
-    store = hub.get("vector_store:docs-faiss")
+    store = hub.get("vector:docs-faiss")
     await store.upsert(ids=[d["id"] for d in DOCUMENTS], vectors=vectors)
 
     # 3. Document store gets the content — the source of truth.
-    docs = hub.get("doc_store:corpus")
+    docs = hub.get("doc:corpus")
     docs.put(DOCUMENTS, collection="docs")
 
 
@@ -155,7 +155,7 @@ async def main() -> None:
     operonx.bootstrap()
     await seed()
 
-    engine = Operon(rag(question=PARENT["question"]))
+    engine = ExecOp(rag(question=PARENT["question"]))
 
     questions = [
         "How long do refunds take?",
@@ -191,3 +191,19 @@ def main_flow():
     answered = rag(question=fields["question"])
     out = egress(item=answered["answer"])
     START >> request >> fields >> answered >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex16_rag_pipeline"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex16-rag-pipeline")
+def ex16_rag_pipeline():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

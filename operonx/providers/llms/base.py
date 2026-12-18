@@ -240,31 +240,6 @@ def openai_message(message: Any) -> Any:
     return message
 
 
-def cache_metrics(completion: ChatCompletion) -> Dict[str, int]:
-    """Extract normalized cache metrics from a ChatCompletion.
-
-    Returns a dict with:
-      - cached_input_tokens: tokens served from cache (hit)
-      - cache_write_tokens: tokens newly written to cache (Anthropic only)
-
-    Works uniformly for OpenAI/Azure/Gemini (via prompt_tokens_details.cached_
-    tokens) and Anthropic (via the extras we stash during conversion).
-    """
-    usage = getattr(completion, "usage", None)
-    if usage is None:
-        return {"cached_input_tokens": 0, "cache_write_tokens": 0}
-
-    details = getattr(usage, "prompt_tokens_details", None)
-    cached = getattr(details, "cached_tokens", 0) if details else 0
-    # Anthropic write count is stashed as a model_extra on the usage object.
-    extra = getattr(usage, "model_extra", None) or {}
-    write = extra.get("cache_write_tokens", 0)
-    return {
-        "cached_input_tokens": int(cached or 0),
-        "cache_write_tokens": int(write or 0),
-    }
-
-
 def configure_event_loop():
     """Configure appropriate event loop policy based on platform."""
     if sys.platform.startswith("win"):
@@ -280,6 +255,15 @@ configure_event_loop()
 
 class BaseLLM(ABC):
     """Base class for LLM implementations (OpenAI, Azure, Gemini, etc...)"""
+
+    #: What this backend's usage numbers count, which is a fact of the client
+    #: and not of a resource. ``prompt_tokens`` already holds the tokens
+    #: written to the cache (the library's Anthropic client adds them in);
+    #: when False they are billed on top of it.
+    prompt_has_cache_writes: bool = False
+    #: ``completion_tokens`` already holds the thinking tokens; when False
+    #: ``reasoning_tokens`` are billed on top of it, at the output rate.
+    completion_has_reasoning: bool = True
 
     def __init__(self, config: LLMConfig) -> None:
         """Initialize LLM with configuration."""

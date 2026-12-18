@@ -1,6 +1,6 @@
 """``"$errors"`` says what failed, how often, and where first (C12, F10/F19/F27).
 
-Each entry is ``{type, message, count, first_ctx}``. Before, the value was
+Each entry is ``{type, message, count, first_ctx, failed}``. Before, the value was
 the first failure's text and nothing else: two items failing in a stream
 read as one, the text was a traceback that began in operonx's own frames,
 and a structured ``LLMOp`` step that failed returned ``error`` without the
@@ -12,7 +12,7 @@ import asyncio
 import json
 from unittest.mock import patch
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 from operonx.core.workflow_trace import STATUS_ERROR, format_ctx
 from operonx.telemetry.consumers.local import LocalConsumer
 
@@ -47,13 +47,14 @@ ORDERS = [{"id": i, "amount": 10} for i in range(3)] + [
 class TestStructuredEntry:
     async def test_two_failing_items_are_counted_not_merged(self):
         """`probe_errors.py`: orders 100 and 200 both raise."""
-        engine = Operon(_pipeline())
+        engine = ExecOp(_pipeline())
         handle = engine.start(inputs={"orders": ORDERS})
         out = await handle.result()
 
         entry = out["$errors"][f"{engine.name}.en"]
-        assert set(entry) == {"type", "message", "count", "first_ctx"}
+        assert set(entry) == {"type", "message", "count", "first_ctx", "failed"}
         assert entry["type"] == "ValueError"
+        assert entry["failed"] == "internal"
         assert entry["count"] == 2
         assert "order 100 has a negative amount" in entry["message"]
 
@@ -64,7 +65,7 @@ class TestStructuredEntry:
         assert f"{engine.name}.en#{entry['first_ctx']}" == failed[0].op_id
 
     async def test_message_keeps_user_frames_and_trace_keeps_the_rest(self):
-        engine = Operon(_pipeline())
+        engine = ExecOp(_pipeline())
         handle = engine.start(inputs={"orders": ORDERS})
         out = await handle.result()
 
@@ -84,7 +85,7 @@ class TestStructuredEntry:
             # A missing required input fails in operonx's own code.
             e = enrich(order=PARENT["order"])
             START >> e >> END
-        out = await Operon(g).run(inputs={"order": None})
+        out = await ExecOp(g).run(inputs={"order": None})
         entry = out["$errors"]["g.e"]
         assert entry["type"] == "TypeError"
         assert entry["message"].startswith("TypeError: ")
@@ -96,7 +97,7 @@ class TestStructuredEntry:
                 p = enrich(order=PARENT["order"])
                 START >> p >> END
             START >> sub >> END
-        out = await Operon(g).run(inputs={"order": {"id": 1, "amount": -1}})
+        out = await ExecOp(g).run(inputs={"order": {"id": 1, "amount": -1}})
         entry = out["$errors"]["outer.inner"]
         assert entry["type"] == "SubgraphError"
         assert "'outer.inner.p' raised" in entry["message"]
@@ -108,15 +109,15 @@ class TestStructuredEntry:
         with GraphOp(name="g") as g:
             p = enrich(order=PARENT["order"])
             START >> p >> END
-        out = await Operon(g).run(inputs={"order": {"id": 1, "amount": -1}})
+        out = await ExecOp(g).run(inputs={"order": {"id": 1, "amount": -1}})
         cell = out["$state"]["g.p", "error"]
         assert isinstance(cell, str) and "/operonx/core/ops/base.py" in cell
         assert out["$errors"]["g.p"]["type"] == "ValueError"
 
 
 class TestStructuredLLMFailure:
-    """p1 edge C: extraction fails, the next templated step raises
-    `PromptError`; the cause — the parse failure — must be in `$errors`."""
+    """p1 edge C: extraction fails. The parse failure fails the llm (operonx 2), so
+    it is the run's one `$errors` entry and the next templated step never runs."""
 
     def _run(self, responses, **ex_kwargs):
         from operonx.providers.ops import LLMOp
@@ -127,6 +128,7 @@ class TestStructuredLLMFailure:
             mock_cls.instance.return_value = mock_hub
             with GraphOp(name="chain") as g:
                 ex = LLMOp.of(
+                    name="ex",
                     resource="mock",
                     prompt={"user": "{text}"},
                     fields=["urgency: int", "summary: str"],
@@ -141,28 +143,33 @@ class TestStructuredLLMFailure:
                     summary=ex["summary"],
                 )
                 START >> ex >> dr >> END
-            return asyncio.run(Operon(g).run(inputs={"text": "ticket"}))
+            return asyncio.run(ExecOp(g).run(inputs={"text": "ticket"}))
+
+    @staticmethod
+    def _entry(out):
+        (key,) = out["$errors"]  # the llm's own failure; the step after it never ran
+        assert key.endswith(".ex"), key
+        return out["$errors"][key]
 
     def test_parse_failure_lands_in_errors(self):
         out = self._run(["not json at all"])
-        entry = out["$errors"]["chain.ex"]
-        assert entry["type"] == "ParserError"
-        assert entry["message"].startswith("ParserError: Parse error (json)")
+        entry = self._entry(out)
+        assert entry["type"] == "ParserError" and entry["failed"] == "invalid"
+        assert "Parse error (json)" in entry["message"]
         assert entry["count"] == 1
         assert entry["first_ctx"] == "main"
-        # The op's `error` output is unchanged, and is where the text came from.
-        assert entry["message"] == f"ParserError: {out['$state']['chain.ex', 'error']}"
+        assert "handled" not in entry
 
-    def test_a_hard_failure_reported_as_error_lands_in_errors(self):
+    def test_a_hard_failure_lands_in_errors(self):
         from operonx.providers.ops import LLMOp
 
         async def boom(self, params):
             raise ConnectionError("gateway down")
 
         with patch.object(LLMOp, "_call_once", boom):
-            out = self._run(["unused"], on_failure="error")
-        entry = out["$errors"]["chain.ex"]
-        assert entry["type"] == "ConnectionError"
+            out = self._run(["unused"])
+        entry = self._entry(out)
+        assert entry["type"] == "ConnectionError" and entry["failed"] == "transport"
         assert "gateway down" in entry["message"]
 
     def test_success_records_nothing(self):
@@ -172,7 +179,7 @@ class TestStructuredLLMFailure:
 
 class TestMetaJson:
     async def _meta(self, tmp_path, inputs):
-        engine = Operon(_pipeline(), trace=LocalConsumer(config={"root": str(tmp_path)}))
+        engine = ExecOp(_pipeline(), trace=LocalConsumer(config={"root": str(tmp_path)}))
         await engine.run(inputs=inputs)
         (meta_path,) = tmp_path.rglob("meta.json")
         return json.loads(meta_path.read_text())

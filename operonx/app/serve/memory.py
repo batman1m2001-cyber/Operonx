@@ -12,12 +12,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any, AsyncIterator, List, Mapping, Optional
 
-from .protocol import BoundedSession
+from .protocol import BoundedConnection
 
-__all__ = ["MemorySession", "MemoryTransport"]
+__all__ = ["MemoryConnection", "MemoryTransport"]
 
 
-class MemorySession(BoundedSession):
+class MemoryConnection(BoundedConnection):
     """A session whose outbound side is a list you can assert against."""
 
     def __init__(
@@ -43,11 +43,11 @@ class MemoryTransport:
         self.max_inflight = max_inflight
         self._incoming: asyncio.Queue = asyncio.Queue()
         self._done = False
-        self.opened: List[MemorySession] = []
+        self.opened: List[MemoryConnection] = []
 
-    def open(self, meta: Optional[Mapping[str, Any]] = None) -> MemorySession:
+    def open(self, meta: Optional[Mapping[str, Any]] = None) -> MemoryConnection:
         """Create a session and offer it to whoever is serving."""
-        session = MemorySession(meta=meta, max_inflight=self.max_inflight)
+        session = MemoryConnection(meta=meta, max_inflight=self.max_inflight)
         self.opened.append(session)
         self._incoming.put_nowait(session)
         return session
@@ -56,7 +56,7 @@ class MemoryTransport:
         self._done = True
         self._incoming.put_nowait(None)
 
-    async def sessions(self) -> AsyncIterator[MemorySession]:
+    async def sessions(self) -> AsyncIterator[MemoryConnection]:
         while True:
             session = await self._incoming.get()
             if session is None:

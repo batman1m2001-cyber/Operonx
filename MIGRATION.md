@@ -1,5 +1,7 @@
 # Migrating operonx
 
+- [To 2.0.0](#migrating-to-operonx-200) — `operonx migrate` reports every change and
+  writes the renames; what was removed is in the changelog
 - [To 1.17.0](#migrating-to-operonx-1170) — one `Job`: `items=` replaces sources, results
   are kept, `reduce=` and `steps=` replace sinks and `Runbook`; jobs are declared in Python only
 - [To 1.16.0](#migrating-to-operonx-1160) — the built-in `operonx.agents` is removed
@@ -11,6 +13,17 @@
   `operonx.tools` → `operonx.cli`
 - [To 1.0.0](#migrating-to-operonx-100) — `PARENT.shared`, `GraphOp.loop`,
   `@graph(until=)`, `ParserOp`, `ask()` removed
+
+---
+
+# Migrating to operonx 2.0.0
+
+Run `operonx migrate` in the project: it reads the files (it never imports them) and reports,
+with file and line, every rename it would make and every change to make by hand.
+`operonx migrate --write` applies the renames; running it twice changes nothing more.
+Then `operonx lint` and `operonx check`. What 2.0 added, changed and removed is in
+`CHANGELOG.md`; the design is `docs/V2_SYSTEM_PLAN.md`. `operonx-agents` 0.5 and
+`operonx-kb` 0.3 are the releases that work with it.
 
 ---
 

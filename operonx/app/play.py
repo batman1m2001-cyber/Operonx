@@ -8,23 +8,22 @@ small process the studio starts there and talks to in JSON lines::
     python -m operonx.app.play [--root DIR]      # stdin: requests, stdout: events
 
 Nothing here is a second way to run a service. A playground session is a
-:class:`~operonx.app.serve.protocol.BoundedSession` driven through the
-same :class:`~operonx.app.serve.runner.ServeRunner` gate (the service's own
-``on_session`` hook, its variants, its input contract), the same
-:func:`~operonx.app.serve.runner.serve_session`, the same door ops and the
+:class:`~operonx.app.serve.protocol.BoundedConnection` driven through the
+same :class:`~operonx.app.serve.runner.ServeRunner` gate (the service's
+variants, its input contract), the same
+:func:`~operonx.app.serve.runner.serve_connection`, the same door ops and the
 same trace consumers as production — only the origin differs:
 ``origin=playground``, so the run is filed apart and kept 7 days.
 
 **Codecs.** Toys speak one small protocol — messages ``{"kind": "text",
 "text": …}``, ``{"kind": "json", "value": …}``, ``{"kind": "bytes", "size":
 …}`` — and a door speaks whatever it speaks. A codec translates between
-them: :meth:`Codec.to_door` turns a toy message into an ingress item,
-:meth:`Codec.from_door` an egress item into a toy message. The built-ins
+them: :meth:`PlayCodec.to_door` turns a toy message into an ingress item,
+:meth:`PlayCodec.from_door` an egress item into a toy message. The built-ins
 cover plain transports (http JSON, websocket text); a service whose
-protocol is its own declares ``Service(..., playground=MyCodec)`` (or
-``playground = "module:attr"`` in ``[[serve]]``). A door with no codec
-offers no toy. Session hooks can tell a playground session apart by
-``session.meta["playground"]``.
+protocol is its own declares ``ServiceOp(..., playground=MyCodec)`` (or
+``ServiceOp(playground="module:attr")``). A door with no codec
+offers no toy.
 
 **Audio.** A codec that sets ``audio = {"rate": 8000, …}`` offers the
 Voice toy: the browser sends ``{"kind": "audio", "b64": <pcm16 mono at that
@@ -105,15 +104,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from operonx.core.loggings import LOGGER
 
 from .origin import ORIGIN_PLAYGROUND, origin_metadata
-from .serve.protocol import BoundedSession, RunRequest
+from .serve.protocol import BoundedConnection, RunRequest
 from .serve.registry import resolve_ref
 
 __all__ = [
     "Bridge",
-    "Codec",
-    "JsonCodec",
-    "PcmCodec",
-    "TextCodec",
+    "PlayCodec",
+    "JsonPlayCodec",
+    "PcmPlayCodec",
+    "TextPlayCodec",
     "codec_for",
     "main",
     "toy_message",
@@ -168,7 +167,7 @@ def toy_message(item: Any) -> Dict[str, Any]:
         return {"kind": "json", "value": repr(item)}
 
 
-class Codec:
+class PlayCodec:
     """Toy messages ↔ door items. Subclass for a door with its own protocol.
 
     ``toys`` names the toys the codec can drive (``form``, ``chat``; the
@@ -203,7 +202,7 @@ class Codec:
     def to_toy(self, item: Any) -> Dict[str, Any]:
         """What a client sent the door, as a toy message — the inverse of
         :meth:`to_door`, for recording a real session so it can be replayed
-        (``Service(replay=True)``). A door whose items carry audio inside
+        (``ServiceOp(replay=True)``). A door whose items carry audio inside
         JSON overrides this to say so (``{"kind": "audio", "size": …}``):
         audio is never kept."""
         if isinstance(item, (bytes, bytearray)):
@@ -211,23 +210,23 @@ class Codec:
         return toy_message(item)
 
 
-class JsonCodec(Codec):
+class JsonPlayCodec(PlayCodec):
     """An http door: a JSON payload in, JSON replies out — the Form toy."""
 
     toys = ("form",)
 
 
-class TextCodec(Codec):
+class TextPlayCodec(PlayCodec):
     """A websocket door: text frames both ways (the Chat toy); JSON frames
     are sent as objects and come back as events."""
 
     toys = ("chat", "form")
 
 
-class PcmCodec(Codec):
+class PcmPlayCodec(PlayCodec):
     """A door that takes raw 16-bit mono PCM frames and sends them back —
-    the Voice toy. Declared, never guessed: ``Service(...,
-    playground=PcmCodec(rate=16000, frame_ms=20))``. What the door sends
+    the Voice toy. Declared, never guessed: ``ServiceOp(...,
+    playground=PcmPlayCodec(rate=16000, frame_ms=20))``. What the door sends
     that is not audio (a transcript, an event) still reaches the toy."""
 
     toys = ("voice",)
@@ -266,15 +265,18 @@ def pcm_frames(pcm: bytes, rate: int, frame_ms: int) -> List[bytes]:
     return out
 
 
-BUILTIN_CODECS: Dict[str, Callable[[], Codec]] = {"http": JsonCodec, "websocket": TextCodec}
+BUILTIN_CODECS: Dict[str, Callable[[], PlayCodec]] = {
+    "http": JsonPlayCodec,
+    "websocket": TextPlayCodec,
+}
 
 
-def codec_for(spec: Any) -> Optional[Codec]:
+def codec_for(spec: Any) -> Optional[PlayCodec]:
     """The codec a service's playground uses: its declared one, else the
     built-in for its transport, else None (no toy)."""
     declared = spec.options.get("playground")
     if declared:
-        obj = resolve_ref(declared, field=f"[[serve]] {spec.name!r} playground")
+        obj = resolve_ref(declared, field=f"service {spec.name!r} playground")
         return obj() if isinstance(obj, type) else obj
     make = BUILTIN_CODECS.get(spec.kind)
     return make() if make else None
@@ -378,11 +380,11 @@ def _conditions(raw: Any) -> Dict[str, Any]:
 def _split_consumers(trace: Any) -> Tuple[List[Any], List[Any]]:
     """A service's consumers as (local, remote): local ones write files or a
     run store in the project; the rest (Langfuse…) ship somewhere else."""
-    from operonx.core.engine import Operon
+    from operonx.core.engine import ExecOp
     from operonx.telemetry.consumers.local import LocalConsumer
     from operonx.telemetry.runs.base import RunStore
 
-    consumers = Operon._resolve_trace_consumers(trace)
+    consumers = ExecOp._resolve_trace_consumers(trace)
     local = [c for c in consumers if isinstance(c, (LocalConsumer, RunStore))]
     return local, [c for c in consumers if c not in local]
 
@@ -408,7 +410,7 @@ def _remote_names(spec: Any) -> List[str]:
 # ── sessions ──────────────────────────────────────────────────────────────
 
 
-class PlaySession(BoundedSession):
+class PlayConnection(BoundedConnection):
     """A session whose peer is a toy: egress items become ``out`` events."""
 
     def __init__(
@@ -416,7 +418,7 @@ class PlaySession(BoundedSession):
         sid: str,
         meta: Dict[str, Any],
         emit: Callable[[Dict[str, Any]], None],
-        codec: Codec,
+        codec: PlayCodec,
         max_inflight: Optional[int] = None,
     ):
         super().__init__(meta=meta, max_inflight=max_inflight)
@@ -549,7 +551,7 @@ class Bridge:
         self.emit = emit
         self._runners: Dict[str, Any] = {}
         self._started_hooks: set = set()
-        self._sessions: Dict[str, PlaySession] = {}
+        self._sessions: Dict[str, PlayConnection] = {}
         self._tasks: set = set()
         self._flow_doors: Optional[Dict[str, Tuple[Any, Dict[str, Any]]]] = None
 
@@ -563,7 +565,7 @@ class Bridge:
         graph's name, and a job's first item as an example of its input."""
         if self._flow_doors is not None:
             return self._flow_doors
-        from .declare import Service, http, ref_name
+        from .declare import _service, http, ref_name
 
         served = {ref_name(s.graph) for s in self.app.services if s.graph}
         names = {s.name for s in self.app.services}
@@ -585,7 +587,7 @@ class Bridge:
             if entry in served or door in names or door in out:
                 continue
             try:
-                spec = Service(
+                spec = _service(
                     door,
                     http("POST", f"/flow/{name}"),
                     graph=graph,
@@ -628,7 +630,7 @@ class Bridge:
             try:
                 # a route with body= is filled by its own contract, not the feature graph's
                 graph_fn = resolve_ref(
-                    spec.options.get("body") or spec.graph, field=f"[[serve]] {spec.name!r} graph"
+                    spec.options.get("body") or spec.graph, field=f"service {spec.name!r} graph"
                 )
                 signature = inspect.signature(graph_fn).parameters
                 params = list(signature)
@@ -643,7 +645,6 @@ class Bridge:
                 {
                     "service": spec.name,
                     "kind": spec.kind,
-                    "session": spec.session,
                     "path": spec.path,
                     "inputs": params,
                     # what the connection form shows: each parameter, its
@@ -651,7 +652,6 @@ class Bridge:
                     "defaults": defaults,
                     "required": [n for n in params if n not in defaults],
                     "variants": list(spec.variants),
-                    "custom_hook": bool(spec.on_session),
                     "toys": list(codec.toys) if codec else [],
                     "codec": type(codec).__name__ if codec else None,
                     "codec_error": codec_err,
@@ -716,7 +716,7 @@ class Bridge:
 
     async def open(self, msg: Dict[str, Any]) -> None:
         from .doors import BindError
-        from .serve.runner import serve_session
+        from .serve.runner import serve_connection
 
         sid = str(msg.get("sid") or uuid.uuid4().hex[:12])
         service = str(msg.get("service") or "")
@@ -736,7 +736,7 @@ class Bridge:
             "client": "playground",
             "playground": True,
         }
-        session = PlaySession(sid, meta, self.emit, codec, spec.max_inflight)
+        session = PlayConnection(sid, meta, self.emit, codec, spec.max_inflight)
         request = runner._request_for(session)
         if request is None:
             why = getattr(session, "refusal_reason", None)
@@ -745,7 +745,7 @@ class Bridge:
                 "sid": sid,
                 "reason": why["error"]
                 if why
-                else "the service's on_session refused the session (see the bridge log)",
+                else "the door refused the session (see the bridge log)",
             }
             if why and why.get("field"):
                 refused["field"] = why["field"]
@@ -797,7 +797,7 @@ class Bridge:
         )
 
         # The run's ops as they finish, so a canvas can follow the session
-        # live: serve_session hands over the handle as the run starts, and
+        # live: serve_connection hands over the handle as the run starts, and
         # this watches its trace grow. Batches go out every ~120 ms; the
         # last one before "ended".
         follow: Dict[str, Any] = {"trace": None, "sent": 0, "done": False}
@@ -833,7 +833,7 @@ class Bridge:
             doorless = runner._doorless(engine)
             try:
                 bound = await runner._bind(engine, request, session) if doorless else request
-                handle = await serve_session(
+                handle = await serve_connection(
                     engine,
                     session,
                     bound,
@@ -846,7 +846,6 @@ class Bridge:
             except Exception as exc:  # noqa: BLE001 — reported as the session's end
                 error = f"{type(exc).__name__}: {exc}"
             finally:
-                await runner._close_one(session, handle)
                 self._sessions.pop(sid, None)
                 follow["done"] = True
                 try:
@@ -1006,8 +1005,9 @@ class Bridge:
             self.end({"sid": sid})
 
     async def _persona_line(self, llm: str, persona: str, history: List[Tuple[str, str]]) -> str:
-        from operonx.core import END, START, Operon
+        from operonx.core import END, START, ExecOp
         from operonx.core.ops.graph.graph_op import GraphOp
+        from operonx.core.workflow_trace import unhandled
         from operonx.providers.ops import LLMOp
 
         system = (
@@ -1030,9 +1030,11 @@ class Bridge:
                 temperature=0.7,
             )
             START >> node >> END
-        out = await Operon(g).run(inputs={})
-        if out.get("error"):
-            raise RuntimeError(str(out["error"]))
+        out = await ExecOp(g).run(inputs={})
+        failed = unhandled(out.get("$errors"))
+        if failed:  # the llm's failure, from the run's record
+            record = next(iter(failed.values()))
+            raise RuntimeError(str(record.get("message") or record.get("type")))
         return str(out.get("content") or "").strip()
 
     # -- one op, again -----------------------------------------------------

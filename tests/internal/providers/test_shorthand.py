@@ -107,8 +107,8 @@ class TestEmbeddingShorthand:
     def test_embedding_shorthand_basic(self, hub):
         from operonx.providers.ops.embedding import EmbeddingOp
 
-        if not hub.has("embedding:bge-m3"):
-            pytest.skip("embedding:bge-m3 not configured")
+        if not hub.has("embed:bge-m3"):
+            pytest.skip("embed:bge-m3 not configured")
 
         node = EmbeddingOp.of("bge-m3", texts=["hello"])
         assert isinstance(node, EmbeddingOp)
@@ -118,8 +118,8 @@ class TestEmbeddingShorthand:
     def test_embedding_shorthand_auto_name(self, hub):
         from operonx.providers.ops.embedding import EmbeddingOp
 
-        if not hub.has("embedding:bge-m3"):
-            pytest.skip("embedding:bge-m3 not configured")
+        if not hub.has("embed:bge-m3"):
+            pytest.skip("embed:bge-m3 not configured")
 
         my_embed = EmbeddingOp.of("bge-m3", texts=[])
         assert my_embed.name == "my_embed"
@@ -128,8 +128,8 @@ class TestEmbeddingShorthand:
         from operonx.core.ops.base import PARENT
         from operonx.providers.ops.embedding import EmbeddingOp
 
-        if not hub.has("embedding:bge-m3"):
-            pytest.skip("embedding:bge-m3 not configured")
+        if not hub.has("embed:bge-m3"):
+            pytest.skip("embed:bge-m3 not configured")
 
         node = EmbeddingOp.of("bge-m3", texts=[], outputs={"*": PARENT})
         assert "embeddings" in node.outputs
@@ -149,7 +149,7 @@ class TestRerankShorthand:
         try:
             hub.reranker("bge-m3-onnx")
         except (KeyError, Exception):
-            pytest.skip("reranking:bge-m3-onnx not available (model files missing)")
+            pytest.skip("rerank:bge-m3-onnx not available (model files missing)")
 
         node = RerankOp.of("bge-m3-onnx", query="test", documents=["a", "b"])
         assert isinstance(node, RerankOp)
@@ -163,7 +163,7 @@ class TestRerankShorthand:
         try:
             hub.reranker("bge-m3-onnx")
         except (KeyError, Exception):
-            pytest.skip("reranking:bge-m3-onnx not available (model files missing)")
+            pytest.skip("rerank:bge-m3-onnx not available (model files missing)")
 
         my_rerank = RerankOp.of("bge-m3-onnx", query="q", documents=[])
         assert my_rerank.name == "my_rerank"
@@ -175,7 +175,7 @@ class TestRerankShorthand:
         try:
             hub.reranker("bge-m3-onnx")
         except (KeyError, Exception):
-            pytest.skip("reranking:bge-m3-onnx not available (model files missing)")
+            pytest.skip("rerank:bge-m3-onnx not available (model files missing)")
 
         node = RerankOp.of("bge-m3-onnx", query="q", documents=[], outputs={"*": PARENT})
         assert "reranks" in node.outputs

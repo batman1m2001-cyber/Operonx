@@ -104,8 +104,7 @@ def test_a_clickhouse_run_store_sink_counts_too(tmp_path):
 def test_a_per_service_sink_does_not_choose_the_project_store(tmp_path):
     root = _project(
         tmp_path,
-        '[tracing]\nsinks = ["local"]\n\n[tracing.services.call]\nsinks = ["trace_clickhouse:team"]\n'
-        '\n[[serve]]\nname = "call"\ngraph = "m:g"\nport = 9000\n',
+        '[tracing]\nsinks = ["local"]\n\n[tracing.services.call]\nsinks = ["trace_clickhouse:team"]\n',
         CLICKHOUSE,
         env="CH_HOST=h\nCH_PASSWORD=p\n",
     )

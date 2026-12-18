@@ -14,10 +14,10 @@ import operonx
 from operonx_kb import CollectionSpec, DenseIndexSpec, KnowledgeBase
 from operonx_kb.model.collection import LexicalIndexSpec
 
-operonx.bootstrap(resources="resources.yaml")  # kb_catalog:, kb_blob:, kb_lexical:, embedding:, vector_store:, llm:
+operonx.bootstrap(resources="resources.yaml")  # kb_catalog:, kb_blob:, kb_lexical:, embed:, vector:, llm:
 kb = KnowledgeBase()
 kb.create_collection("handbook", CollectionSpec(
-    dense=DenseIndexSpec(embedder="e5", store="vector_store:kb",
+    dense=DenseIndexSpec(embedder="e5", store="vector:kb",
                          passage_template="passage: {text}", query_template="query: {text}"),
     lexical=LexicalIndexSpec(),  # SQLite FTS5 or Postgres FTS
     filterable={"dept": "keyword"},
@@ -52,7 +52,7 @@ def answer_flow(question, catalog):
     reply = cite(hits=found["hits"])          # your own op
     START >> found >> reply >> END
 
-engine = Operon(answer_flow, params={"question": None, "catalog": None})
+engine = ExecOp(answer_flow, params={"question": None, "catalog": None})
 out = await engine.run(inputs={"question": "...", "catalog": "kb_catalog:main"})
 ```
 
@@ -85,11 +85,15 @@ one of the project's services:
 
 ```python
 import operonx
-from operonx.app import Service, asgi
+from operonx.app import ServiceOp, asgi, operon
 from operonx_kb.admin import kb_admin_app
 
 operonx.bootstrap()  # operonx serve loads no resources for an asgi service
-Service("kb_admin", asgi("/kb", port=8021), app=kb_admin_app(llm="assistant"))
+
+
+@operon
+def project():  # operonx.toml: [project] app = "main:project"
+    ServiceOp("kb_admin", asgi("/kb", port=8021), app=kb_admin_app(llm="assistant"))
 ```
 
 Outstanding work (K5 visual retrieval needs a GPU): [BACKLOG.md](BACKLOG.md).

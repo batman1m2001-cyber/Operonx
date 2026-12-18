@@ -1,0 +1,169 @@
+# A command-line program that scores recorded cases: a store of examples, gates, five model
+# stages, a batch and a report. Every node points (req:) at the requirement it answers.
+project: casescore
+program: cases.py
+requirements: {file: REQUIREMENTS.md, ignore: [0, 3.3, 13, 14]}
+retry: {max_attempts: "${CASE_MAX_ATTEMPTS:3}", initial: "${CASE_RETRY_BASE_SECONDS:1}", backoff: 2, jitter: false}
+
+resources:
+  store:main: {api_type: sqlite, path: data/store.db, option: --store, req: [4]}
+  embed:bge:
+    api_type: vllm
+    base_url: "${CASE_EMBED_URL:${CASE_MODEL_URL:http://127.0.0.1:8765}}/v1/embeddings"
+    api_key: "${CASE_API_KEY:}"
+    model: bge-m3
+    timeout: "${CASE_EMBED_TIMEOUT_SECONDS:30}"
+    dimensions: "${CASE_EMBED_DIMENSIONS:1024}"
+    embed_batch_size: 8
+    req: [3.2, 9.1]
+  llm:fast: &model
+    api_type: vllm
+    base_url: "${CASE_MODEL_URL:http://127.0.0.1:8765}/v1"
+    api_key: "${CASE_API_KEY:}"
+    model: fast
+    timeout: "${CASE_MODEL_TIMEOUT_SECONDS:60}"
+    req: [3.1, 2.1, 9.1]
+  llm:careful: {<<: *model, model: careful}
+  llm:strong: {<<: *model, model: strong}
+
+stores:
+  examples:
+    resource: store:main
+    says: The examples, one vector each, and the version they were built from.
+    req: [4.1, 1]
+    schema: false
+    tables:
+      entries: {id: text key, side: text, content: text, severity: text, description: text, vector: json}
+      meta: {key: text key, value: text}
+    writes:
+      rebuild: {fill: [entries, meta], replace: true, req: [4.2]}
+    reads:
+      side_entries: {from: entries, where: [side], order: id, req: [4.4]}
+      version: {custom: true, returns: str, says: "The version held; empty when this is no store of ours", req: [4.3]}
+
+graphs:
+  ingest:
+    req: [4.2]
+    stage: M1
+    in: {entries: list, texts: list, meta: list}
+    steps:
+      - embed: {embed: bge, in: {texts: texts}}
+      - rows: {transform: with_vectors, in: {entries: entries, vectors: embed.embeddings}, out: {entries: list}, req: [4.2]}
+      - write: {store: examples.rebuild, in: {entries: rows.entries, meta: meta}}
+
+  store_version:
+    req: [4.3]
+    stage: M1
+    steps:
+      - held: {store: examples.version}
+
+  search:
+    req: [4.4]
+    stage: M1
+    in: {text: str, side: str, top_k: int}
+    steps:
+      - query: {embed: bge, in: {text: text}}
+      - side_rows: {store: examples.side_entries, in: {side: side}}
+      - ranked: {transform: rank, in: {vector: query.embedding, entries: side_rows.value, top_k: top_k}, out: {hits: list}, req: [4.4]}
+
+  retrieve:
+    req: [6.1]
+    stage: M3
+    in: {query: str}
+    out: {positives: list, carveouts: list}
+    steps:
+      - embed: {embed: bge, in: {text: query}}
+      - pos: {store: examples.side_entries, in: {side: =positives}}
+      - car: {store: examples.side_entries, in: {side: =carveouts}}
+      - pools: {transform: pools, in: {vector: embed.embedding, positives: pos.value, carveouts: car.value}, out: {positives: list, carveouts: list}, req: [6.1, 4.4]}
+
+  score_case:
+    req: [5]
+    stage: M2
+    in: {stem: str, doc: dict, fixes: str, patterns: str, screen_prompt: prompt, scan_prompt: prompt,
+         filter_prompt: prompt, judge_prompt: prompt, soften_prompt: prompt}
+    out: {result: dict}
+    steps:
+      - prep: {transform: prepare, in: {stem: stem, doc: doc, fixes: fixes},
+               out: {case_id: str, code: str, turns: list, transcript: str, small: bool}, req: [5.1, 5.2, 5.3]}
+      - gates: {check: gates, in: {code: prep.code, turns: prep.turns, patterns: patterns}, req: [5.4]}
+      - screen: {llm: fast, prompt: screen_prompt, in: {transcript: prep.transcript}, if: prep.small,
+                 fields: ["result.skip as skip: str"], parser: xml, reask: 1, req: [8.2, 9.2]}
+      - screened: {check: screened, in: {skip: screen.skip}, out: {stage: dict}, req: [5.5]}
+      - scan: {llm: fast, prompt: scan_prompt, in: {transcript: prep.transcript},
+               fields: ["result: dict", "result.violation as violation: any"], parser: json, reask: 1, req: [8.1, 9.2]}
+      - flagged: {check: flagged, in: {result: scan.result, turns: prep.turns, screen: screened.stage},
+                  out: {state: dict}, req: [5.6, 8.3, 8.4]}
+      - f_in: {transform: filter_input, in: {state: flagged.state, turns: prep.turns},
+               out: {query: str, evidence: str, context: str}, req: [5.7, 6.3]}
+      - f_pool: {graph: retrieve, in: {query: f_in.query}}
+      - f_shown: {transform: render_pools, in: {positives: f_pool.positives, carveouts: f_pool.carveouts},
+                  out: {positives: str, carveouts: str}, req: [6.2]}
+      - filter: {llm: careful, prompt: filter_prompt, fields: ["result: dict", "result.violation as violation: any"],
+                 parser: json, reask: 1, req: [9.2],
+                 in: {evidence: f_in.evidence, context: f_in.context, positives: f_shown.positives, carveouts: f_shown.carveouts}}
+      - filtered: {check: filtered, in: {state: flagged.state, answer: filter.result, positives: f_pool.positives,
+                   carveouts: f_pool.carveouts}, out: {state: dict}, req: [5.7, 8.5]}
+      - j_in: {transform: judge_input, in: {state: filtered.state, turns: prep.turns},
+               out: {query: str, evidence: str, context: str, ai_reason: str}, req: [5.8, 6.3], stage: M4}
+      - j_pool: {graph: retrieve, in: {query: j_in.query}}
+      - j_shown: {transform: render_pools, in: {positives: j_pool.positives, carveouts: j_pool.carveouts},
+                  out: {positives: str, carveouts: str}, req: [6.2]}
+      - judge: {llm: strong, fallback: [careful], prompt: judge_prompt, fields: ["result: dict"], parser: json, reask: 1,
+                req: [9.3], in: {positives: j_shown.positives, carveouts: j_shown.carveouts, ai_reason: j_in.ai_reason,
+                                 evidence: j_in.evidence, context: j_in.context}}
+      - judged: {check: judged, in: {state: filtered.state, answer: judge.result, model: judge.model_used,
+                 positives: j_pool.positives, carveouts: j_pool.carveouts}, out: {state: dict, soften: bool}, req: [5.8]}
+      - s_in: {transform: soften_input, in: {state: judged.state}, out: {category: str, evidence: str, original_reason: str}, req: [5.9]}
+      - soften: {llm: fast, prompt: soften_prompt, if: judged.soften, fields: ["result: dict"], parser: json, reask: 1,
+                 in: {category: s_in.category, evidence: s_in.evidence, original_reason: s_in.original_reason}, req: [5.9]}
+      - soften_failed: {transform: soften_failed, handles: soften, out: {error: str}, req: [9.4]}
+      - finish: {transform: finish, in: {state: judged.state, answer: soften.result, error: soften_failed.error},
+                 out: {result: dict}, req: [5.9, 10]}
+
+jobs:
+  score:
+    graph: score_case
+    items: {hook: score_items, req: [11.1, 9.6]}
+    key: stem
+    concurrency: --concurrency
+    inputs: {hook: score_shared, req: [7, 9.5]}
+    shared: [fixes, patterns, screen_prompt, scan_prompt, filter_prompt, judge_prompt, soften_prompt]
+    req: [11.1, 11.2, 9.6, 7]
+    stage: M5
+
+commands:
+  ingest:
+    req: [2, 4.1, 4.2]
+    stage: M1
+    args: {--store: path!, --corpus: path=assets/knowledge/corpus.yaml, --check: flag}
+    graph: ingest
+    inputs: {hook: ingest_inputs, req: [4.1, 4.2]}
+    after: {hook: ingest_done, req: [4.2]}
+    exit: {failed: 2}
+    modes:
+      --check: {graph: store_version, inputs: {hook: check_inputs, req: [4.3]},
+                after: {hook: ingest_current, req: [4.3]}, exit: {failed: 1}}
+  search:
+    req: [2, 4.4]
+    stage: M1
+    args: {--store: path!, --text: str!, --side: "choice(positives,carveouts)=positives", --top-k: int=10}
+    before: store_version
+    graph: search
+    inputs: {hook: search_inputs, req: [4.4]}
+    after: {hook: print_hits, req: [4.4]}
+    exit: {failed: 2}
+  score:
+    req: [2, 9.5, 11.3, 10]
+    stage: M5
+    args: {--input: path!, --output: path!, --store: path!, --corpus: path=assets/knowledge/corpus.yaml,
+           --concurrency: int=4, --resume: flag}
+    before: store_version
+    job: score
+    after: {hook: score_record, req: [11.3]}
+    exit: {failed: 2}
+  report:
+    req: [2, 12]
+    stage: M6
+    args: {--run: path!}
+    do: {hook: report, req: [12]}

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 ORDER: list = []
 
@@ -72,7 +72,7 @@ def one_hard_three_soft():
 
 async def test_waits_for_the_hard_edge_with_two_soft_edges():
     ORDER.clear()
-    out = await Operon(one_hard_two_soft).run(inputs={})
+    out = await ExecOp(one_hard_two_soft).run(inputs={})
     assert out["got_hard"] == "H"
     assert ORDER.index("hard") < ORDER.index("merge")
     assert ORDER.count("merge") == 1
@@ -80,7 +80,7 @@ async def test_waits_for_the_hard_edge_with_two_soft_edges():
 
 async def test_waits_for_the_hard_edge_with_three_soft_edges():
     ORDER.clear()
-    out = await Operon(one_hard_three_soft).run(inputs={})
+    out = await ExecOp(one_hard_three_soft).run(inputs={})
     assert out["got_hard"] == "H"
     assert ORDER.index("hard") < ORDER.index("merge")
     assert ORDER.count("merge") == 1
@@ -121,6 +121,6 @@ def race():
 
 async def test_all_soft_still_fires_once_on_the_first_arrival():
     RACE.clear()
-    out = await Operon(race).run(inputs={})
+    out = await ExecOp(race).run(inputs={})
     assert out["winner"] == "fast"
     assert RACE == ["first", "slow finished"]

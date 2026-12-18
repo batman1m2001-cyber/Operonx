@@ -1,28 +1,39 @@
 """``decision:`` resources: a typed classifier spoken over the System One API.
 
-    decision:jev:
+    decide:jev:
       api_type: openrouter          # typesafe | openrouter | run | fake
       api_key: ${OPENROUTER_API_KEY}
       model: typesafe/jev-1.14      # required: answers differ between versions
 
 A Jev model served on your own network takes the same questions:
 
-    decision:glide:
+    decide:glide:
       api_type: run                 # the self-hosted endpoint's envelope
       base_url: https://jev.internal/api/run
       model: glide-2b
 
-    decision:sl:
+    decide:sl:
       api_type: typesafe            # the System One body, at another URL
       base_url: http://10.0.0.7/v1
       path: /decisions
       model: sl-4b
 
 See docs/JEV_PLAN.md for the wire format these fields describe.
+
+A classifier in an ONNX file is the other kind of decision (verb ``classify``)::
+
+    decide:prefilter:
+      api_type: onnx
+      model_path: models/prefilter.onnx   # from resources.yaml's folder
+      meta: models/prefilter.json         # numbers handed out as `meta`
+      outputs: [main, doc]                # which outputs to run; default all
+      activation: none                    # or sigmoid
+      threshold: null                     # when set: label = score >= threshold
+      threads: 1
 """
 
 from enum import Enum
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List, Literal, Optional, Tuple
 
 from pydantic import model_validator
 
@@ -38,6 +49,7 @@ class DecisionType(Enum):
     OPENROUTER = "openrouter"
     RUN = "run"  # a self-hosted Jev endpoint: the request wrapped in an envelope
     FAKE = "fake"  # scripted answers, no network
+    ONNX = "onnx"  # a classifier in an ONNX file, run here (verb classify)
 
 
 #: The ``base_url`` of each api_type, the part before ``/systemone``.
@@ -62,7 +74,8 @@ class DecisionConfig(YamlModel):
     """A ``decision:`` resource.
 
     Attributes:
-        api_type: ``typesafe``, ``openrouter``, ``run`` or ``fake``.
+        api_type: ``typesafe``, ``openrouter``, ``run`` or ``fake`` (verb ``decide``), or
+            ``onnx`` (verb ``classify``).
             ``run`` is a self-hosted Jev endpoint: POST ``base_url`` with
             ``{model, request: {state, questions}}``, answered in an
             envelope ``{status, problem, response: {answers, usage,
@@ -96,9 +109,19 @@ class DecisionConfig(YamlModel):
         script: ``fake`` only — the answers, one entry per call, the last
             repeating. An entry maps a question name to its answer, or is
             ``{status: 429}``.
+        model_path: ``onnx`` only, required — the ``.onnx`` file. Relative to the
+            resources file's folder.
+        meta: ``onnx`` only — a JSON file of the model's own numbers (thresholds),
+            handed out as the ``meta`` output. Relative to the resources file's folder.
+        outputs: ``onnx`` only — the model outputs to run, in this order; all by default.
+        activation: ``onnx`` only — ``none`` (the outputs as the model gives them) or
+            ``sigmoid``.
+        threshold: ``onnx`` only — when set, ``label`` is ``score >= threshold``.
+        threads: ``onnx`` only — onnxruntime's intra-op threads.
     """
 
-    _category: ClassVar[str] = "decision"
+    _category: ClassVar[str] = "decide"
+    _file_fields: ClassVar[Tuple[str, ...]] = ("model_path", "meta")
 
     api_type: DecisionType = DecisionType.OPENROUTER
     api_key: Optional[str] = None
@@ -112,12 +135,27 @@ class DecisionConfig(YamlModel):
     headers: Optional[Dict[str, str]] = None
     split_on_overflow: bool = True
     script: Optional[List[Any]] = None
+    model_path: Optional[str] = None
+    meta: Optional[str] = None
+    outputs: Optional[List[str]] = None
+    activation: Literal["none", "sigmoid"] = "none"
+    threshold: Optional[float] = None
+    threads: int = 1
 
     @model_validator(mode="after")
     def _complete(self) -> "DecisionConfig":
         from operonx.core.policy import check_resource_retry
 
         check_resource_retry(self, **RETRY_DEFAULTS)
+        if self.api_type == DecisionType.ONNX:
+            if not self.model_path:
+                raise ValueError(
+                    "a decision: resource with api_type: onnx needs model_path: (the .onnx "
+                    "file, read from the resources file's folder)"
+                )
+            if self.threads < 1:
+                raise ValueError(f"threads: is 1 or more, got {self.threads}")
+            return self
         if self.api_type != DecisionType.FAKE and not self.model:
             raise ValueError(
                 "a decision: resource needs model: (jev-1.14.0 on typesafe, typesafe/jev-1.14 "

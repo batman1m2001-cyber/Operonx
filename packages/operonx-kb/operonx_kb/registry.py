@@ -11,7 +11,7 @@
     kb_lexical:main:
       api_type: sqlite              # or: postgres, with dsn: ${KB_PG_DSN}
       path: .operonx/kb/lexical.db
-    vector_store:kb:            # operonx's own category: the derived dense index
+    vector:kb:            # operonx's own category: the derived dense index
       api_type: faiss
       dim: 1024
 

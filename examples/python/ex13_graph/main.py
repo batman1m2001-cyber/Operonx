@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 
 
 @op
@@ -98,7 +98,7 @@ async def main() -> None:
         ("nested", nested(val=PARENT["val"]), {"val": 5}),
     ]
     for label, g, inputs in runs:
-        result = await Operon(g).run(inputs=inputs)
+        result = await ExecOp(g).run(inputs=inputs)
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[{label}] {content}")
 
@@ -135,3 +135,19 @@ def main_flow():
     deep = nested(val=fields["val"])
     out = egress(item=deep["result"])
     START >> request >> fields >> one >> three >> named >> two_in >> deep >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex13_graph"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex13-graph")
+def ex13_graph():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

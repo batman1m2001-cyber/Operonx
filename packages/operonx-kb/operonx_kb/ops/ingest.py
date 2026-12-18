@@ -79,7 +79,7 @@ def plan_ingest(item: dict, collection: str, catalog: str, blobs: str) -> dict:
 
     Item keys: ``path`` or ``data``; optional ``key`` (default: the path),
     ``name``, ``mime``, ``title``, ``tags``, ``acl``, ``metadata``. A bare path
-    (``str`` or ``Path``, as ``Job(items=lambda: folder.glob("*.pdf"))``
+    (``str`` or ``Path``, as ``JobOp(items=lambda: folder.glob("*.pdf"))``
     yields) is ``{"path": ...}``.
 
     It also builds the document's index payload (PLAN R3), so a metadata value
@@ -273,7 +273,7 @@ def stage_index_writes(
         return {"ids": [], "vectors": [], "metadata": [], "staged": 0}
     entries = [(c["id"], make_vector_id(c["id"]), c["document_id"]) for c in todo]
     catalog_of(catalog).record_index_entries(
-        full_key(store, "vector_store"), vcollection, collection, entries
+        full_key(store, "vector"), vcollection, collection, entries
     )
     return {
         "ids": [vid for _, vid, _ in entries],
@@ -397,7 +397,7 @@ def forget_index_writes(
     if not store:
         return {"forgotten": 0}
     forgotten = catalog_of(catalog).forget_index_entries(
-        full_key(store, "vector_store"), collection, removed
+        full_key(store, "vector"), collection, removed
     )
     return {"forgotten": forgotten}
 

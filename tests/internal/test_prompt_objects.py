@@ -7,7 +7,7 @@ import pickle
 
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.prompts import (
     CompositePrompt,
     PromptFormatError,
@@ -192,7 +192,7 @@ async def test_an_llm_op_given_a_composite_sends_its_roles_and_its_row_has_the_t
         START >> s >> END
 
     with fake_model("fine") as model:
-        handle = Operon(flow, params={k: None for k in DATA}).start(DATA)
+        handle = ExecOp(flow, params={k: None for k in DATA}).start(DATA)
         out = await handle.result()
     assert out.get("content") == "fine"
     sent = model.calls[0]
@@ -237,7 +237,7 @@ async def test_cache_system_sends_the_system_message_as_a_cached_prefix(project)
         START >> s >> END
 
     with fake_model("fine") as model:
-        await Operon(flow, params={k: None for k in DATA}).start(DATA).result()
+        await ExecOp(flow, params={k: None for k in DATA}).start(DATA).result()
     sent = model.calls[0]
     sent = sent.get("messages", sent) if isinstance(sent, dict) else sent
     assert sent[0]["content"][0]["cache_control"] == {"type": "ephemeral"}

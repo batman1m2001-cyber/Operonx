@@ -19,7 +19,7 @@ of it changes what runs: control flow stays in the graph.
 import asyncio
 from dataclasses import dataclass
 
-from operonx import END, START, Operon, Retry, graph, op, run_context
+from operonx import END, START, ExecOp, Retry, graph, op, run_context
 
 CHARGED = {}
 
@@ -47,7 +47,7 @@ def checkout(order):
 
 
 async def main():
-    engine = Operon(checkout, params={"order": None})
+    engine = ExecOp(checkout, params={"order": None})
     out = await engine.run(
         {"order": 7}, trace_id="order-7", session_id="cust-1", context=Tenant("acme")
     )
@@ -81,7 +81,7 @@ its inputs, outputs, status and timing.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, child, graph, op
+from operonx import END, START, ExecOp, child, graph, op
 
 
 async def call_model(question: str) -> dict:
@@ -106,7 +106,7 @@ def ask(question):
 
 
 async def main():
-    handle = Operon(ask, params={"question": None}).start({"question": "why?"})
+    handle = ExecOp(ask, params={"question": None}).start({"question": "why?"})
     await handle.collect()
     records = {n.op_name: n for n in handle.trace.nodes}
     turn, model = records["turn"], records["model"]
@@ -152,7 +152,7 @@ run, in arrival order. The modes are `updates`, `values`, `frames`, `custom`,
 ```python
 import asyncio
 
-from operonx import END, START, Operon, TaskFailed, TaskFinished, TaskStarted, graph, op
+from operonx import END, START, ExecOp, TaskFailed, TaskFinished, TaskStarted, graph, op
 
 
 @op
@@ -175,7 +175,7 @@ def watched(n):
 
 
 async def main():
-    engine = Operon(watched, params={"n": None})
+    engine = ExecOp(watched, params={"n": None})
     seen = []
     async for mode, chunk in engine.stream({"n": 2}, mode=["updates", "tasks"]):
         seen.append((mode, type(chunk).__name__))
@@ -207,7 +207,7 @@ run listed as `running`, with what it finished.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.telemetry.runs import RunFilter
 from operonx.telemetry.runs.sqlite import SqliteRunStore
 
@@ -234,7 +234,7 @@ def job(x):
 
 async def main():
     store = SqliteRunStore("runs.sqlite")
-    handle = Operon(job, params={"x": None}, trace=store).start({"x": 1}, trace_id="job-1")
+    handle = ExecOp(job, params={"x": None}, trace=store).start({"x": 1}, trace_id="job-1")
     while not store.list_runs(RunFilter(status="running")).items:
         await asyncio.sleep(0.05)
     record = store.get_run("job-1")
@@ -287,7 +287,7 @@ which, in its metadata:
 import asyncio
 import time
 
-from operonx import END, START, Operon, graph, measure, op
+from operonx import END, START, ExecOp, graph, measure, op
 from operonx.telemetry.consumer import Consumer
 
 
@@ -322,7 +322,7 @@ def audio(n):
 
 async def main():
     keep = Keep()
-    await Operon(audio, params={"n": None}, trace=[keep]).start({"n": 20}).collect()
+    await ExecOp(audio, params={"n": None}, trace=[keep]).start({"n": 20}).collect()
     while not keep.traces:  # consumers run once the run has ended
         await asyncio.sleep(0.01)
     metadata = keep.traces[0].metadata
@@ -345,7 +345,7 @@ not run again; what had not, runs.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.durable import SqliteJournal
 
 CHARGED = []
@@ -373,7 +373,7 @@ def order(order):
 
 
 async def main():
-    engine = Operon(order, params={"order": None}, journal=SqliteJournal("runs.db"))
+    engine = ExecOp(order, params={"order": None}, journal=SqliteJournal("runs.db"))
     try:
         await engine.run({"order": 42}, run_id="order-42")
     except SystemExit:
@@ -434,7 +434,7 @@ durability = "async"                     # optional
 ```
 
 - **A job item** is journalled as `<job run id>-<key hash>`. A failed item
-  retried by `Job(retry=)` continues from its failed op, and `operonx run
+  retried by `JobOp(retry=)` continues from its failed op, and `operonx run
   NAME --resume` finishes the items the last run left mid-way or failed, from
   where they stopped: a charge is not charged twice.
 - **A service run that asks a person** (an `InterruptOp`) replies
@@ -457,7 +457,7 @@ any process, with `resume(..., answers=)`.
 ```python
 import asyncio
 
-from operonx import END, START, InterruptOp, Operon, graph, op
+from operonx import END, START, InterruptOp, ExecOp, graph, op
 from operonx.durable import SqliteJournal
 
 
@@ -480,7 +480,7 @@ def refunds(amount):
 
 
 async def main():
-    engine = Operon(refunds, params={"amount": None}, journal=SqliteJournal("refunds.db"))
+    engine = ExecOp(refunds, params={"amount": None}, journal=SqliteJournal("refunds.db"))
     out = await engine.run({"amount": 30}, run_id="refund-7")
     [question] = out["$interrupted"]  # {interrupt_id, op, ctx, payload}
     assert question["payload"] == 30
@@ -525,7 +525,7 @@ running the whole run again, and the original run is not changed.
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.durable import MemoryJournal
 
 CALLS = []
@@ -550,7 +550,7 @@ def shop(item):
 
 
 async def main():
-    engine = Operon(shop, params={"item": None}, journal=MemoryJournal())
+    engine = ExecOp(shop, params={"item": None}, journal=MemoryJournal())
     out = await engine.run({"item": "lamp"}, run_id="lamp-1")
     assert out["verdict"] == "wait"
     handle = await engine.fork("lamp-1", at="q", outputs={"price": 90})
@@ -584,7 +584,7 @@ when it ends. Threads live in the journal, so any process sees them.
 import asyncio
 import operator
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.durable import SqliteJournal
 
 
@@ -602,7 +602,7 @@ def chat(text):
 
 
 async def main():
-    engine = Operon(
+    engine = ExecOp(
         chat, params={"text": None}, journal=SqliteJournal("chat.db"), carry=["history"]
     )
     await engine.run({"text": "hello"}, thread_id="cust-7")

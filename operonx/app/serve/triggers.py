@@ -11,7 +11,7 @@ those, and the work they start can take minutes. Two built-ins:
 - ``schedule`` — a clock: ``every=`` seconds or daily ``at="08:00"``.
 
 Both are ordinary transports (the same protocol as http and websocket), so
-the runner, tracing, ``on_session`` and the drain on shutdown are the ones
+the runner, tracing, the gate and the drain on shutdown are the ones
 every service already has.
 
 Three rules, each a way a trigger fails silently:
@@ -61,7 +61,7 @@ from operonx.core.loggings import LOGGER
 
 from ..manifest import ManifestError
 from ..queue import LeaseLost, RunQueue, open_queue
-from .asgi import AsgiTransport, HttpSession
+from .asgi import AsgiTransport, HttpConnection
 
 __all__ = ["MULTITASK", "Refused", "ScheduleTransport", "WebhookTransport", "parse_every"]
 
@@ -92,7 +92,7 @@ def _queue_of(spec: Any) -> Optional[RunQueue]:
     return open_queue(setting) if setting is not None else None
 
 
-class QueuedSession(HttpSession):
+class QueuedConnection(HttpConnection):
     """A session made from a queue row; remembers whether its run failed,
     and the run's handle (to stop it)."""
 
@@ -121,7 +121,7 @@ class _Claims:
         self.wake = asyncio.Event()
         self._pokes: Dict[str, asyncio.Event] = {}
 
-    async def next(self, stopped: asyncio.Event) -> Optional[QueuedSession]:
+    async def next(self, stopped: asyncio.Event) -> Optional[QueuedConnection]:
         """The next row this worker claims, as a session — None once
         *stopped*. Waits while the replica holds ``max_inflight`` runs."""
         while not stopped.is_set():
@@ -133,7 +133,7 @@ class _Claims:
                     meta = dict(item.meta)
                     meta["trace_id"] = item.id
                     meta["attempt"] = item.attempts
-                    session = QueuedSession(item.payload, meta=meta)
+                    session = QueuedConnection(item.payload, meta=meta)
                     self._pokes[item.id] = asyncio.Event()
                     task = asyncio.ensure_future(self._hold(item.id, session))
                     self.held.add(task)
@@ -153,7 +153,7 @@ class _Claims:
         if event is not None:
             event.set()
 
-    async def _hold(self, item_id: str, session: QueuedSession) -> None:
+    async def _hold(self, item_id: str, session: QueuedConnection) -> None:
         """Renew the row's lease until its run ends, then mark it ended.
         A renew that brings a stop request stops the run."""
         every = max(self.lease_s / 3, 0.05)
@@ -197,7 +197,7 @@ class _Claims:
             self._pokes.pop(item_id, None)
             self.wake.set()  # a slot is free
 
-    async def _stop(self, item_id: str, session: QueuedSession, how: str) -> str:
+    async def _stop(self, item_id: str, session: QueuedConnection, how: str) -> str:
         """Stop the run for a newer message on its thread: ``interrupt``
         keeps what it did (drained when it has a journal), ``rollback``
         discards it."""
@@ -210,7 +210,7 @@ class _Claims:
                 handle.cancel()
         return "stopped" if how == "interrupt" else "discarded"
 
-    async def _call_back(self, item_id: str, session: QueuedSession, status: str) -> None:
+    async def _call_back(self, item_id: str, session: QueuedConnection, status: str) -> None:
         """POST the run's end to the URL its request named, if any."""
         url = (session.meta or {}).get("callback")
         if not url:
@@ -248,12 +248,12 @@ class _Claims:
 
 
 class WebhookTransport(AsgiTransport):
-    """``session = "per_request"``, answered before the run, not after it.
+    """One request, one run, answered before the run, not after it.
     With ``queue=``, the event is durable before the answer."""
 
     def __init__(self, spec: Any = None):
         super().__init__(spec)
-        self._pending: Set[HttpSession] = set()
+        self._pending: Set[HttpConnection] = set()
         self.accepted = 0
         self.refused = 0
         self.queue = _queue_of(spec)
@@ -372,7 +372,7 @@ class WebhookTransport(AsgiTransport):
             (meta.get("query") or {}).get("trace_id") or meta.get("trace_id") or uuid.uuid4().hex
         )
         meta["trace_id"] = run_id
-        session = HttpSession(payload, meta=meta)
+        session = HttpConnection(payload, meta=meta)
         self._pending.add(session)
         self.offer(session)
         self.accepted += 1
@@ -416,7 +416,7 @@ class ScheduleTransport:
         self._every = parse_every(every) if every is not None else None
         self._at = _parse_at(at) if at is not None else None
         self._stop = asyncio.Event()
-        self._current: Optional[HttpSession] = None
+        self._current: Optional[HttpConnection] = None
         self.ticks = 0
         self.skipped = 0
         # with a queue every replica ticks on the same slots, and a slot's
@@ -466,7 +466,7 @@ class ScheduleTransport:
             self.ticks += 1
             tick = {"tick": self.ticks, "at": now.isoformat(timespec="seconds")}
             meta = {"query": {}, "trigger": "schedule", "slot": slot, **tick}
-            self._current = HttpSession(tick, meta=meta)
+            self._current = HttpConnection(tick, meta=meta)
             yield self._current
 
     async def close(self) -> None:
@@ -474,7 +474,7 @@ class ScheduleTransport:
 
 
 class JobClock:
-    """A scheduled job's clock (``Job(schedule=schedule(...))``): each tick
+    """A scheduled job's clock (``JobOp(schedule=schedule(...))``): each tick
     runs the job once, with what triggered it in the run's record.
 
     The clock is the schedule door's own: a tick that lands while the last
@@ -496,7 +496,7 @@ class JobClock:
     def skipped(self) -> int:
         return self.transport.skipped
 
-    async def _fire(self, session: HttpSession) -> None:
+    async def _fire(self, session: HttpConnection) -> None:
         meta = session.meta or {}
         trigger = {"by": "schedule", "slot": meta.get("slot"), "at": meta.get("at")}
         try:

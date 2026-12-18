@@ -375,7 +375,7 @@ def chunk(kb: KnowledgeBase, chunk_id: str, version_id: Optional[str] = None) ->
     indexes = []
     if spec.dense is not None:
         # what the embedder read: the template applied as EmbedChunksOp applies it
-        store = full_key(spec.dense.store, "vector_store")
+        store = full_key(spec.dense.store, "vector")
         held = kb.catalog.index_entries(store, spec.dense.collection or "", document_id=doc.id)
         indexes.append({"kind": "dense", "store": store, "collection": spec.dense.collection,
                         "key": held.get(chunk_id), "embedder": spec.dense.embedder,

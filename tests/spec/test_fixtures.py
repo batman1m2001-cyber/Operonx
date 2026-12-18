@@ -8,7 +8,7 @@ Each fixture folder under `tests/spec/<area>/<name>/` contains:
 - ``scratch.json`` — optional; values seeded into ``engine.run(scratch=...)``
 
 The driver discovers every fixture by globbing for ``builder.py``, imports
-it via ``importlib``, builds the ``GraphOp``, runs it through ``Operon``,
+it via ``importlib``, builds the ``GraphOp``, runs it through ``ExecOp``,
 and compares outputs.
 """
 
@@ -21,7 +21,7 @@ from typing import Any, Dict
 
 import pytest
 
-from operonx.core import Operon
+from operonx.core import ExecOp
 
 SPEC_ROOT = Path(__file__).parent
 
@@ -78,7 +78,7 @@ async def test_fixture(fx: Path):
     )
 
     graph = builder.build_graph()
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs=inputs, scratch=scratch)
 
     # A golden that matches a run in which an op raised describes the

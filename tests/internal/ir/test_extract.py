@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from operonx.core import END, PARENT, SCRATCH, START, GraphOp, Operon, graph, op
+from operonx.core import END, PARENT, SCRATCH, START, ExecOp, GraphOp, graph, op
 from operonx.ir.extract import (
     IR_VERSION,
     ExtractError,
@@ -260,6 +260,23 @@ class TestResources:
         assert env["required"] == ["STT_API_KEY"]
         assert env["optional"] == {"STT_VERSION": ""}
 
+    def test_a_default_holding_a_reference_names_both(self, tmp_path):
+        """``${MF_STATE:${MF_DATA:data}/state.db}``: both variables are read, each with its
+        own default (the outer's whole, not cut at the inner ``}``)."""
+        (tmp_path / "resources.yaml").write_text(
+            "store:main:\n  path: ${MF_STATE:${MF_DATA:data}/state.db}\n",
+            encoding="utf-8",
+        )
+        m = project(
+            tmp_path,
+            LINEAR,
+            '[project]\nname="d"\n[resources]\noverlay="resources.yaml"\n'
+            '[[graph]]\nname="flow"\nentry="wf:flow"\n',
+        )
+        env = extract_project(m)["resources"]["env"]
+        assert env["required"] == []
+        assert env["optional"] == {"MF_DATA": "data", "MF_STATE": "${MF_DATA:data}/state.db"}
+
     def test_secret_values_never_enter_the_ir(self, tmp_path):
         (tmp_path / "resources.yaml").write_text(
             "llm:main:\n  api_key: sk-do-not-leak\n", encoding="utf-8"
@@ -271,6 +288,23 @@ class TestResources:
             '[[graph]]\nname="flow"\nentry="wf:flow"\n',
         )
         assert "sk-do-not-leak" not in json.dumps(extract_project(m))
+
+    def test_a_resource_built_on_another_shows_what_it_is_on(self, tmp_path):
+        """A bare ``on:`` key is YAML 1.1's ``true``; the IR still says
+        ``on``, so the viewer shows notify:ops on http:slack."""
+        (tmp_path / "resources.yaml").write_text(
+            "http:slack:\n  base_url: https://hooks.example.invalid\nnotify:ops:\n  on: http:slack\n",
+            encoding="utf-8",
+        )
+        m = project(
+            tmp_path,
+            LINEAR,
+            '[project]\nname="d"\n[resources]\noverlay="resources.yaml"\n'
+            '[[graph]]\nname="flow"\nentry="wf:flow"\n',
+        )
+        details = extract_project(m)["resources"]["details"]
+        assert details["notify:ops"]["on"] == "http:slack"
+        assert True not in details["notify:ops"]
 
 
 class TestBinding:
@@ -334,7 +368,7 @@ def test_extracted_graph_still_runs(tmp_path):
     built = build_entry(m.graphs[0], m.root)
 
     async def go():
-        return await Operon(built).run(inputs={"x": 4})
+        return await ExecOp(built).run(inputs={"x": 4})
 
     import asyncio
 
@@ -399,8 +433,7 @@ class TestShowKeys:
 
 def test_the_ir_carries_services_and_jobs_from_the_application_layer(tmp_path):
     src = """
-from operonx.app import Application, Service, http
-from operonx.app.jobs import Job
+from operonx.app import JobOp, ServiceOp, http, operon
 from operonx.app.serve import egress, ingress
 from operonx.core import graph, op, START, END
 
@@ -415,11 +448,10 @@ def door():
     out = egress(item=e["out"])
     START >> src >> e >> out >> END
 
-APP = Application(
-    "app-demo",
-    services=[Service("echo", http("POST", "/echo"), graph=door)],
-    jobs=[Job("echo_all", graph=door, items="in.jsonl", record_dir="records")],
-)
+@operon("app-demo")
+def app_demo():
+    ServiceOp("echo", http("POST", "/echo"), graph=door)
+    JobOp("echo_all", graph=door, items="in.jsonl", record_dir="records")
 """
     manifest = project(
         tmp_path,
@@ -427,7 +459,7 @@ APP = Application(
         """
 [project]
 name = "app-demo"
-app  = "wf:APP"
+app  = "wf:app_demo"
 
 [[graph]]
 name  = "door"
@@ -443,10 +475,9 @@ entry = "wf:door"
 
 
 def test_a_job_handed_a_built_graph_is_drawn_not_run(tmp_path):
-    # Job(graph=score(item=PARENT, …)) is allowed: calling that instance again would run it
+    # JobOp(graph=score(item=PARENT, …)) is allowed: calling that instance again would run it
     src = '''
-from operonx.app import Application
-from operonx.app.jobs import Job
+from operonx.app import JobOp, operon
 from operonx.core import END, PARENT, START, graph, op
 
 @op
@@ -458,7 +489,9 @@ def score(item: dict):
     """Score one call."""
     START >> load(item=item) >> END
 
-APP = Application("built-demo", jobs=[Job("score_all", graph=score(item=PARENT, name="score"), items="in.jsonl")])
+@operon("built-demo")
+def built_demo():
+    JobOp("score_all", graph=score(item=PARENT, name="score"), items="in.jsonl")
 '''
     manifest = project(
         tmp_path,
@@ -466,7 +499,7 @@ APP = Application("built-demo", jobs=[Job("score_all", graph=score(item=PARENT, 
         """
 [project]
 name = "built-demo"
-app  = "wf:APP"
+app  = "wf:built_demo"
 """,
     )
     ir = extract_project(manifest)
@@ -689,6 +722,15 @@ class TestAgentOp:
         assert "def order_status" in parts["order_status"]["code"]
         assert parts["refund_op"]["tool"]["policy"] == "ask"
         assert all(p["id"].startswith(node["id"] + ".") for p in node["parts"])
+        # each part's kind of block: the model an llm, a tool the kind of what backs it
+        assert node["block_kind"] == "agent"
+        assert [p["block_kind"] for p in node["parts"]] == [
+            "llm",
+            "transform",
+            "transform",
+            "graph",
+            "transform",
+        ]
         json.dumps(ir)
 
     def test_an_agent_tool_brings_its_parts_and_a_session_its_memory(self, tmp_path):
@@ -713,6 +755,8 @@ class TestAgentOp:
             ("model", "assistant"),
             ("tool", "refund"),
         ]
+        assert [p["block_kind"] for p in node["parts"]] == ["llm", "memory", "agent"]
+        assert [p["block_kind"] for p in billing["parts"]] == ["llm", "transform"]
         json.dumps(ir)
 
     def test_an_op_without_an_agent_has_no_agent_entry(self, tmp_path):
@@ -751,16 +795,28 @@ def test_the_op_after_end_is_carried_apart_from_the_exits(tmp_path):
 
 
 STORES = """
+from operonx import Store
 from operonx.core import END, PARENT, START, graph, op
 
-@op(writes="inbox")
-def keep(rows: list):
-    \"\"\"Keep the new rows.\"\"\"
-    return {"kept": len(rows)}
+INBOX = Store("inbox", resource="store:main")
+EVENTS = Store("events", resource="store:main")
 
-@op(reads=["inbox", "events"])
+@INBOX.writes
+def keep(db, rows: list) -> int:
+    \"\"\"Keep the new rows.\"\"\"
+    return len(rows)
+
+@INBOX.reads
+def waiting(db) -> list:
+    return []
+
+@EVENTS.reads
+def happened(db) -> list:
+    return []
+
+@op
 def feed(tick: int):
-    return {"items": tick}
+    return {"items": waiting() + happened()}
 
 @graph
 def ingest(rows):
@@ -783,8 +839,9 @@ STORES_MANIFEST = (
 
 
 def test_a_flow_says_what_it_is_for_and_ops_say_their_stores(tmp_path):
-    """PROJECT_DECLARATIONS_PLAN D2: a graph's docstring is its description; `@op(reads=, writes=)` reach
-    the node; `stores` lists every store with who reads and writes it, described from `[stores.*]`."""
+    """PROJECT_DECLARATIONS_PLAN D2: a graph's docstring is its description; the stores an op's
+    operations touch reach the node; `stores` lists every store with who reads and writes it,
+    described from `[stores.*]`."""
     ir = extract_project(project(tmp_path, STORES, STORES_MANIFEST))
     by = {g["name"]: g for g in ir["graphs"]}
     assert by["ingest"]["description"] == "Fetch the news and keep it."
@@ -792,7 +849,7 @@ def test_a_flow_says_what_it_is_for_and_ops_say_their_stores(tmp_path):
     assert (
         by["ingest"]["nodes"][0]["writes"] == ["inbox"] and "reads" not in by["ingest"]["nodes"][0]
     )
-    assert by["pages"]["nodes"][0]["reads"] == ["inbox", "events"]
+    assert by["pages"]["nodes"][0]["reads"] == ["events", "inbox"]
     stores = {s["name"]: s for s in ir["stores"]}
     assert list(stores) == ["audit", "events", "inbox"]
     assert stores["inbox"]["description"] == "News waiting for the CIO."
@@ -803,6 +860,8 @@ def test_a_flow_says_what_it_is_for_and_ops_say_their_stores(tmp_path):
         "description": "",
         "readers": [{"graph": "pages", "op": "pages.f"}],
         "writers": [],
+        "resource": "store:main",
+        "tables": [],
     }
     assert (
         stores["audit"]["readers"] == [] and stores["audit"]["writers"] == []

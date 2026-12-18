@@ -51,7 +51,8 @@ ClickHouse uses the same column names with its own types (`LowCardinality`,
 `Nullable`, `CODEC(ZSTD(3))`), `ReplacingMergeTree(written_at)` and a TTL on
 `expires_at`. Its migrations, in order: 1 runs, nodes and op_rollups; 2 media;
 3 experiments, experiment_items, scores, judge_cache; 4 nodes: attempt, attrs,
-inputs_from; 5 runs: input, output; 6 runs: environment.
+inputs_from; 5 runs: input, output; 6 runs: environment; 7 nodes: failed (the
+failure's type, `''` on a node that did not fail and on a row an older writer inserts).
 
 ## A run directory (the files store)
 
@@ -61,7 +62,8 @@ inputs_from; 5 runs: input, output; 6 runs: environment.
                  wall_started_at, duration_ms, node_count, errors, input, output, metadata
   nodes.jsonl    one op execution per line: op_id, op_name, op_full_name, op_type, ctx,
                  start_time, end_time, wall_start, duration_ms, status, error,
-                 inputs, outputs, upstreams, is_yield
+                 inputs, outputs, upstreams, is_yield; when not their default:
+                 attempt, attrs, inputs_from, failed (the failure's type)
   view.txt       the run as text, for a person
   media/         values too large for a line, referenced from it
 ```

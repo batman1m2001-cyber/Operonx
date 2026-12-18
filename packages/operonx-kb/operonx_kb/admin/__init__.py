@@ -6,11 +6,14 @@ below. The contract is versioned (:data:`API`) so the two repos release
 independently.
 
     import operonx
-    from operonx.app import Service, asgi
+    from operonx.app import ServiceOp, asgi, operon
     from operonx_kb.admin import kb_admin_app
 
     operonx.bootstrap()  # the project's resources.yaml: operonx serve loads none for an asgi service
-    Service("kb_admin", asgi("/kb", port=8021), app=kb_admin_app(llm="gpt-4o-mini"))
+
+    @operon
+    def project():  # in the project's @operon, as any other service
+        ServiceOp("kb_admin", asgi("/kb", port=8021), app=kb_admin_app(llm="gpt-4o-mini"))
 
 :mod:`operonx_kb.admin.views` holds what each route answers (pure reads of the
 catalog and blob store, and the query runs); :mod:`operonx_kb.admin.asgi` only

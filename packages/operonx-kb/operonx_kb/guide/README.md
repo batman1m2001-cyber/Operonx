@@ -7,7 +7,7 @@ they quote. Read the core guide first (`../core/README.md`); every example
 here is tested against the installed operonx-kb.
 
 1. [Knowledge base](01-kb.md): resources, a collection, add and search;
-   ingest a folder as a `Job`; search as a step of your own graph; tools
+   ingest a folder as a `JobOp`; search as a step of your own graph; tools
    for an agent; MCP; the command line.
 
 kb is for facts in documents. When the agent works on structured data

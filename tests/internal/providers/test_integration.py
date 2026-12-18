@@ -43,22 +43,14 @@ class TestNodeIntegration:
 class TestPluginAutoRegistration:
     """Tests for plugin auto-registration."""
 
-    def test_plugins_are_registered(self):
-        """Test that plugins auto-register on import."""
-        from operonx.providers.registry import embedding_plugin, llm_plugin, rerank_plugin
-
-        assert llm_plugin.is_registered()
-        assert embedding_plugin.is_registered()
-        assert rerank_plugin.is_registered()
-
     def test_config_classes_registered(self):
         """Test that config classes are registered in REGISTRY."""
         from operonx.core.registry import REGISTRY
 
         # Check configs are registered by category
         assert REGISTRY.get_class("llm") is not None
-        assert REGISTRY.get_class("embedding") is not None
-        assert REGISTRY.get_class("reranking") is not None
+        assert REGISTRY.get_class("embed") is not None
+        assert REGISTRY.get_class("rerank") is not None
 
 
 class TestResourceHubIntegration:
@@ -78,15 +70,15 @@ class TestResourceHubIntegration:
 
     def test_hub_has_embedding_config(self, hub):
         """Test hub has embedding configurations."""
-        if hub.has("embedding:bge-m3"):
-            config = hub.get_config("embedding:bge-m3")
+        if hub.has("embed:bge-m3"):
+            config = hub.get_config("embed:bge-m3")
             assert config is not None
             print(f"Embedding config: {config}")
 
     def test_hub_has_reranking_config(self, hub):
         """Test hub has reranking configurations."""
-        if hub.has("reranking:bge-m3-onnx"):
-            config = hub.get_config("reranking:bge-m3-onnx")
+        if hub.has("rerank:bge-m3-onnx"):
+            config = hub.get_config("rerank:bge-m3-onnx")
             assert config is not None
             print(f"Reranking config: {config}")
 

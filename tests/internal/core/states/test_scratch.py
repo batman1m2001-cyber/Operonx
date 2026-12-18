@@ -12,8 +12,8 @@ from operonx.core import (
     PARENT,
     SCRATCH,
     START,
+    ExecOp,
     GraphOp,
-    Operon,
     ScratchRef,
     op,
 )
@@ -116,7 +116,7 @@ class TestA2Imperative:
             r = read_imperative(_signal=w["signal"])
             START >> w >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "abc"})
         out = await h.collect(unwrap=True)
         assert out["result"] == "wrote-abc"
@@ -135,7 +135,7 @@ class TestA3Missing:
             r = read_missing(_signal=w["signal"])
             START >> w >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         out = await h.collect(unwrap=True)
         assert out["result"] is None
@@ -176,7 +176,7 @@ class TestA5Declarative:
             r = read_declarative(state=SCRATCH["k"])
             START >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
 
         h1 = engine.start(inputs={}, scratch={"k": "v1"})
         out1 = await h1.collect(unwrap=True)
@@ -264,7 +264,7 @@ class TestA6Seed:
             r = entry_reader(seed=PARENT["seed"])
             START >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "ignored"}, scratch={"k": "from-seed"})
         out = await h.collect(unwrap=True)
         assert out["result"] == "from-seed"
@@ -286,7 +286,7 @@ class TestA7HandleScratch:
             r = entry_reader(seed=PARENT["seed"])
             START >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         # Synchronous write between start() and first await — race-free.
         h.scratch["k"] = "sync-write"
@@ -300,7 +300,7 @@ class TestA7HandleScratch:
             r = read_imperative(_signal=w["signal"])
             START >> w >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "abc"})
         await h.collect(unwrap=True)
         assert h.scratch["k"] == "wrote-abc"
@@ -320,7 +320,7 @@ class TestA8StreamContexts:
             c = consume_item(item=gen["item"], scratch_k=gen["scratch_k"])
             START >> w >> gen >> c >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "abc"})
         out = await h.collect()
         # All three child contexts saw the same SCRATCH['k'] value.
@@ -340,7 +340,7 @@ class TestA9Isolation:
             r = read_imperative(_signal=w["signal"])
             START >> w >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         N = 25
 
         async def one(i):
@@ -365,7 +365,7 @@ class TestA10CreateTask:
             r = spawn_via_create_task(_signal=w["signal"])
             START >> w >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "abc"})
         out = await h.collect(unwrap=True)
         assert out["result"] == "wrote-abc"
@@ -384,7 +384,7 @@ class TestA11ToThread:
             r = spawn_via_to_thread(_signal=w["signal"])
             START >> w >> r >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "abc"})
         out = await h.collect(unwrap=True)
         assert out["result"] == "wrote-abc"

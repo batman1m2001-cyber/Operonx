@@ -131,12 +131,12 @@ class MemoryState:
         # trace's metadata["backlog"].
         "_edge_backlog",
         # The run's `RunPolicy` (errors="raise", the shared concurrency
-        # limiter) from `Operon.start`, or None: record and carry on, no
+        # limiter) from `ExecOp.start`, or None: record and carry on, no
         # shared limit — an op called directly, or an engine left at the
         # defaults. See operonx/core/policy.py.
         "_run_policy",
         # The run's ids and the caller's `context` (`runtime._RunInfo`), set
-        # by `Operon.start`; what `run_context()` reports. None for an op
+        # by `ExecOp.start`; what `run_context()` reports. None for an op
         # driven outside an engine run.
         "_run_info",
         # The run's journal recorder (`operonx.durable.RunRecorder`) when the
@@ -393,6 +393,7 @@ class MemoryState:
         ctx: Optional[tuple] = None,
         *,
         handled: bool = False,
+        failed: Optional[str] = None,
     ) -> None:
         """Note that *op* (its full name) failed with *error*, at *ctx*.
 
@@ -404,9 +405,13 @@ class MemoryState:
         released when it ends; the record has to outlive the item that
         failed.
 
-        One record per op, ``{type, message, count, first_ctx}``:
+        One record per op, ``{type, message, count, first_ctx, failed}``:
 
         * ``type`` — the exception's class name (``"ValueError"``).
+        * ``failed`` — the first failure's type, one of the nine of
+          :data:`~operonx.core.policy.FAILURE_TYPES` (``"timeout"``,
+          ``"limit"``, ``"internal"``…): what an error edge's handler gets
+          as ``failed["type"]``.
         * ``message`` — the first failure, a traceback trimmed to the
           user's frames (:func:`~operonx.core.utils.tracebacks.user_traceback`).
           The whole traceback stays in the trace node and the ``error``
@@ -418,8 +423,7 @@ class MemoryState:
           trace's ctx: the failed execution's trace ``op_id`` is
           ``f"{op}#{first_ctx}"``. ``None`` when the caller had no ctx.
         * ``handled`` — present (``True``) when the graph declared what
-          the failure does: an ``LLMOp(on_failure="error")`` hard failure,
-          or a failure an error edge (``op.on_error``) takes. It is still
+          the failure does: a failure an error edge (``op.on_error``) takes. It is still
           recorded, so it is seen; it does not fail the run
           (:func:`unhandled`). One unhandled failure of the op clears it.
         * ``http_status`` — present when the exception carries an
@@ -436,6 +440,9 @@ class MemoryState:
                 ``LLMOp`` step's ``error``) — its text, ``"<Type>: <what>"``.
             ctx: The context the failure ran in.
             handled: The graph handles this failure (see ``handled`` above).
+            failed: The failure's type when the caller already knows it;
+                else read from *error* (:func:`~operonx.core.policy.failure_type`),
+                and ``"internal"`` for a text.
         """
         record = self._op_errors.get(op)
         if record is not None:
@@ -448,6 +455,10 @@ class MemoryState:
             return
         if isinstance(error, BaseException):
             kind, message = type(error).__name__, user_traceback(error)
+            if failed is None:
+                from operonx.core.policy import failure_type
+
+                failed = failure_type(error)
         else:
             message = str(error)
             head = message.split(":", 1)[0]
@@ -463,6 +474,7 @@ class MemoryState:
             "message": message,
             "count": 1,
             "first_ctx": format_ctx(ctx) if ctx is not None else None,
+            "failed": failed or "internal",
             **({"handled": True} if handled else {}),
             **said,
         }

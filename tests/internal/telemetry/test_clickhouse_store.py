@@ -37,7 +37,7 @@ from pathlib import Path
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.media import Media
 from operonx.core.registry import ResourceHub
 from operonx.core.workflow_trace import OpExecution, UpstreamRef, WorkflowTrace
@@ -238,6 +238,19 @@ def test_build_maps_every_column_and_offloads_media(tmp_path):
     assert by_op["reply"]["origin"] == "service" and by_op["reply"]["exact"] is True
 
 
+def test_a_node_s_failure_type_is_a_column_and_reads_back(tmp_path):
+    from operonx.telemetry.runs.clickhouse import _NODE_READ, node_of
+
+    store = _store(tmp_path, ttl_days=None)
+    t = _trace()
+    t.nodes[1].status, t.nodes[1].error, t.nodes[1].failed = "error", "slow", "timeout"
+    _, _, nodes, _ = store.build(t)
+    speak, reply = (dict(zip(NODE_COLUMNS, n)) for n in nodes)
+    assert (speak["failed"], reply["failed"]) == ("", "timeout")
+    back = [node_of([row[c] for c in _NODE_READ]) for row in (speak, reply)]
+    assert "failed" not in back[0] and back[1]["failed"] == "timeout"
+
+
 def test_put_trace_inserts_nodes_then_rollups_then_runs_with_async_insert(tmp_path):
     client = FakeClient()
     store = _store(tmp_path, client=client)
@@ -267,6 +280,7 @@ def test_schema_is_created_once_and_versioned(tmp_path):
         "input",
         "output",
         "environment",
+        "failed",
     ]
     # a second process finding version 1 creates nothing new
     again = _store(tmp_path, client=client)
@@ -330,9 +344,9 @@ def _timed_run(engine, n, trace_id):
 def test_a_hung_clickhouse_does_not_slow_a_run_and_drops_past_the_bound(tmp_path):
     gate = threading.Event()
     store = _store(tmp_path, client=FakeClient(hang=gate), queue_size=3)
-    engine = Operon(stream_flow, params={"n": None}, trace=[store])
+    engine = ExecOp(stream_flow, params={"n": None}, trace=[store])
     try:
-        base = Operon(stream_flow, params={"n": None})
+        base = ExecOp(stream_flow, params={"n": None})
         _timed_run(base, 200, "warm")
         plain = min(_timed_run(base, 200, f"p{i}") for i in range(3))
         traced = [_timed_run(engine, 200, f"h{i}") for i in range(8)]
@@ -350,7 +364,7 @@ def test_a_hung_clickhouse_does_not_slow_a_run_and_drops_past_the_bound(tmp_path
 def test_a_failing_clickhouse_never_fails_a_run(tmp_path):
     store = _store(tmp_path, client=FakeClient(fail=True))
     store.writer.retry_backoff = (0.001, 0.001)
-    engine = Operon(stream_flow, params={"n": None}, trace=[store])
+    engine = ExecOp(stream_flow, params={"n": None}, trace=[store])
     _timed_run(engine, 20, "f-1")
     assert store.flush(timeout=5)
     assert store.writer.stats["dropped_failed"] == 1
@@ -362,7 +376,7 @@ def test_an_unreachable_server_costs_the_run_nothing(tmp_path):
     store = ClickHouseRunStore(
         host="127.0.0.1", port=1, media_dir=tmp_path, timeout=0.5, flush_interval=0.01
     )
-    engine = Operon(stream_flow, params={"n": None}, trace=[store])
+    engine = ExecOp(stream_flow, params={"n": None}, trace=[store])
     t = time.perf_counter()
     _timed_run(engine, 50, "u-1")
     assert time.perf_counter() - t < 1.0
@@ -749,7 +763,7 @@ def test_a_run_reads_back_as_the_same_tree(live):
         def consume(self, trace):
             seen.append(trace)
 
-    engine = Operon(nested, params={"n": None}, trace=[live, Keep()])
+    engine = ExecOp(nested, params={"n": None}, trace=[live, Keep()])
     _timed_run(engine, 3, "tree-1")
     rec = live.get_run("tree-1")
     assert rec is not None and len(rec.nodes) == len(seen[0].nodes) == 3 + 6 + 6
@@ -780,7 +794,7 @@ def voice(text):
 
 
 def test_media_audio_lands_once_typed_and_timed(live, tmp_path):
-    engine = Operon(voice, params={"text": None}, trace=[live])
+    engine = ExecOp(voice, params={"text": None}, trace=[live])
 
     async def go(tid):
         await engine.start(inputs={"text": "xin chào"}, trace_id=tid).collect()
@@ -808,7 +822,7 @@ def test_langfuse_and_clickhouse_on_one_engine(live):
     from tests.internal.telemetry.test_langfuse_consumer import FakeLangfuseClient
 
     client = FakeLangfuseClient()
-    engine = Operon(
+    engine = ExecOp(
         nested, params={"n": None}, trace=[LangfuseConsumer(config={"client": client}), live]
     )
     _timed_run(engine, 2, "both-1")
@@ -872,7 +886,7 @@ def test_values_json_cannot_hold_never_sink_a_run(tmp_path):
 
 def test_live_media_lands_once_in_the_media_table_and_reads_back(request, tmp_path):
     store = open_store(request, tmp_path, media="clickhouse")
-    engine = Operon(voice, params={"text": None}, trace=[store])
+    engine = ExecOp(voice, params={"text": None}, trace=[store])
 
     async def go(tid):
         await engine.start(inputs={"text": "xin chào"}, trace_id=tid).collect()

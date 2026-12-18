@@ -20,6 +20,7 @@ from operonx.core.configs.op_config import OpType
 from operonx.core.loggings import LOGGER
 from operonx.core.ops._events import ERROR_EDGE_VARS, Failure
 from operonx.core.ops.base import END, PARENT, START, BaseOp
+from operonx.core.ops.flow.branch_op import wire_joins
 from operonx.core.ops.graph.task_scheduler import (
     LoopConfig,
     Scheduler,
@@ -34,7 +35,8 @@ from operonx.core.ops.graph.validation import (  # noqa: E402, F401
     ValidationResult,
     validate_graph,
 )
-from operonx.core.policy import _Deadline, fail_fast
+from operonx.core.ops.transform.check import ended_result, wire_ends
+from operonx.core.policy import Failed, _Deadline, fail_fast, failed_of
 from operonx.core.states import MemoryState, Ref
 from operonx.core.states.cell import DEFAULT_CONTEXT
 from operonx.core.utils.common import Param
@@ -112,6 +114,7 @@ class GraphOp(BaseOp):
         "_race_vars",
         "_adj",
         "_err_adj",
+        "_err_pairs",
         "_initial_ready",
         "_stream_initial_ready",
         "_scheduler",
@@ -128,9 +131,16 @@ class GraphOp(BaseOp):
         "_rewritten_from",
         # `END >> op`: the op the runtime calls once after the run (root only)
         "_finals",
+        # The `@graph` function that built it (`@graph`'s factory sets it);
+        # unset for a graph written `with GraphOp(...)` or made by the library
+        "_built_by",
+        # True when a check of this graph can end it (`@check ... -> Verdict`):
+        # the graph then gives `decided` (operonx 2, step 4)
+        "_ends",
     ]
 
     type: OpType = "graph"
+    kind_default = "graph"
 
     # ═══════════════════════════════════════════════════════════════════
     # 1. DEFINE — build the graph structure
@@ -171,6 +181,7 @@ class GraphOp(BaseOp):
         # followed only when op fails; `vars` are the handler's unwired
         # `error` / `op` / `inputs` parameters the failure is written into.
         self._err_adj: Dict[str, tuple] = {}
+        self._err_pairs: Dict[Tuple[str, str], bool] = {}
         self._initial_ready = {}  # {op_name: ready_count}
         self._stream_initial_ready = {}  # {gen_name: {op_name: ready_count_for_stream_ctx}}
         self._scheduler = None  # set by build()
@@ -194,6 +205,7 @@ class GraphOp(BaseOp):
         # exits — and only if u took that edge in the final iteration.
         self._exit_edges: list = []
         self._rewritten_from = None  # audit dict populated by rewrite_cycles_to_loops
+        self._ends = False
 
     def _check_graph_policy(self, retry, timeout) -> None:
         """A graph used as an op takes ``timeout=Timeout(run=...)``, and nothing else.
@@ -345,7 +357,16 @@ class GraphOp(BaseOp):
         new_edge = EdgeConfig(
             from_node=source, to_node=target, type=type, soft=soft, pinned_hard=hard
         )
-        if (source, target) not in self._edges:
+        had = self._edges.get((source, target))
+        if had is not None and (had.type == "error") != (type == "error"):
+            # The op after `source` and its on_error handler at once: one edge, the normal
+            # one, marked as the error edge too. `target` runs once when `source` ends.
+            if had.type == "error":
+                self._edges[source, target] = new_edge
+                had = new_edge
+            had.also_error = True
+            return
+        if had is None:
             self._edges[source, target] = new_edge
             self.nexts[source].append(target)
             self.prevs[target].append(source)
@@ -380,10 +401,20 @@ class GraphOp(BaseOp):
                 )
         self._check_finals()
 
+        # The hidden nodes of the v2 graph mechanics: a branch's join and the
+        # exit of a check that ends the graph. A graph with neither is built
+        # as in 1.57.
+        wire_joins(self)
+        self._ends = wire_ends(self)
+
         self._setup_schema()
         self._setup_endpoints()
 
         result = self.validate()
+        if result.has_errors:
+            from operonx.core.ops.graph.validation import locate
+
+            locate(result, self)  # file:line of each error, where the @graph wires it
         result.raise_if_errors()
 
         self._auto_soften_edges()
@@ -428,7 +459,7 @@ class GraphOp(BaseOp):
             if op.type == "branch":
                 is_branch[name] = True
             elif any(
-                self._edges[(name, dst)].type == "error"
+                self._edges[(name, dst)].type == "error" or self._edges[(name, dst)].also_error
                 for dst in self.nexts.get(name, [])
                 if (name, dst) in self._edges
             ):
@@ -436,11 +467,15 @@ class GraphOp(BaseOp):
         if not is_branch:
             return None
 
-        def arm(decider: str, succ: str):
+        def arm(decider: str, succ: str) -> tuple:
+            """The arms of *decider* its edge into *succ* is on: both, for an op that is
+            the decider's successor and its handler at once."""
             edge = self._edges.get((decider, succ))
             if edge is not None and edge.type == "error":
-                return _ERROR_ARM
-            return succ if is_branch[decider] else _OK_ARM
+                return (_ERROR_ARM,)
+            if edge is not None and edge.also_error:
+                return (_OK_ARM, _ERROR_ARM)
+            return (succ if is_branch[decider] else _OK_ARM,)
 
         # successor_reachable[decider][successor] = set of ops reachable from successor
         successor_reachable: Dict[str, Dict[str, set]] = {}
@@ -481,7 +516,12 @@ class GraphOp(BaseOp):
             """
             sig: Dict[str, set] = {}
             for b, succ_reach in successor_reachable.items():
-                arms = {arm(b, succ) for succ, reach in succ_reach.items() if target_op in reach}
+                arms = {
+                    a
+                    for succ, reach in succ_reach.items()
+                    if target_op in reach
+                    for a in arm(b, succ)
+                }
                 if arms:
                     sig[b] = arms
             if (
@@ -489,7 +529,7 @@ class GraphOp(BaseOp):
                 and target_op in successor_reachable
                 and merge_name in self.nexts.get(target_op, [])
             ):
-                sig.setdefault(target_op, set()).add(arm(target_op, merge_name))
+                sig.setdefault(target_op, set()).update(arm(target_op, merge_name))
             return sig
 
         return branch_sig
@@ -601,6 +641,8 @@ class GraphOp(BaseOp):
         ready = {name: 0 for name in self._ops}
         has_soft: Dict[str, bool] = {}
         err_adj: Dict[str, list] = {}
+        err_pairs: Dict[Tuple[str, str], bool] = {}
+        handlers: set = set()
 
         for (src, dst), edge in self._edges.items():
             if edge.type == "error":
@@ -613,8 +655,23 @@ class GraphOp(BaseOp):
                     if var in handler.inputs and handler.inputs[var].value is None
                 )
                 err_adj.setdefault(src, []).append((dst, fed))
-                ready[dst] += 1
+                if dst not in handlers:
+                    # The error edges into one handler are one arrival: it runs when any
+                    # of the ops it handles fails (the scheduler's `_on_failure`).
+                    handlers.add(dst)
+                    ready[dst] += 1
                 continue
+            if edge.also_error:
+                # The op after `src` and its handler: the failure arrives on this edge's
+                # own slot (the scheduler's `_on_failure`), so no arrival is added for it.
+                handler = self._ops[dst]
+                fed = tuple(
+                    var
+                    for var in ERROR_EDGE_VARS
+                    if var in handler.inputs and handler.inputs[var].value is None
+                )
+                err_adj.setdefault(src, []).append((dst, fed))
+                err_pairs[src, dst] = edge.soft
             adj[src].append(Link(dst=dst, soft=edge.soft))
             if edge.soft:
                 if not has_soft.get(dst, False):  # first soft pred: count once
@@ -626,6 +683,8 @@ class GraphOp(BaseOp):
         self._adj = adj
         self._initial_ready = ready
         self._err_adj = {src: tuple(routes) for src, routes in err_adj.items()}
+        #: (src, dst) -> soft, for an op that is both src's successor and its handler
+        self._err_pairs = err_pairs
         for name, child in self._ops.items():
             child._error_routes = name in err_adj
 
@@ -680,7 +739,7 @@ class GraphOp(BaseOp):
         PARENT refs still point at *this* outer graph, so we descend into
         synthetic-loop children when collecting refs (BUG 8 fix — otherwise
         outer.inputs silently loses the moved ops' PARENT contributions
-        and Operon.input_schema() returns an incomplete surface).
+        and ExecOp.input_schema() returns an incomplete surface).
         """
         LOGGER.debug("Graph [highlight]%s[/highlight]: building schema...", self.name)
         graph_inputs = {}
@@ -885,7 +944,7 @@ class GraphOp(BaseOp):
                 continue
             record = state._op_errors.get(child.full_name)
             if record is not None and record.get("handled"):
-                continue  # on_failure="error", an error edge: the graph carried on
+                continue  # an error edge took it: the graph carried on
             for ctx, err in cells[idx].items():
                 if err is not None and ctx[:n] == context_id:
                     failed.append(child.full_name)
@@ -994,6 +1053,8 @@ class GraphOp(BaseOp):
         _upstreams: list = []
         _yielded: list = []
         _cancelled = False
+        # This run's failure typed (`operonx.Failed`), when it failed.
+        failure = None
 
         try:
             _inputs = self.get_inputs(state, context_id=context_id)
@@ -1056,15 +1117,35 @@ class GraphOp(BaseOp):
                         # A synthetic loop is not an op its author wrote;
                         # the graph around it reports the failure.
                         error_msg = self._subgraph_error(failed)
+                        # A graph's own failure is `internal`; its child's
+                        # typed failure is under the child's name.
+                        failure = Failed(
+                            type="internal",
+                            message=error_msg,
+                            attempts=1,
+                            block=self.name,
+                            kind=self.kind,
+                        )
                         state.record_op_error(
-                            self.full_name, error_msg, context_id, handled=bool(self._error_routes)
+                            self.full_name,
+                            error_msg,
+                            context_id,
+                            handled=bool(self._error_routes),
+                            failed="internal",
                         )
                         if self._error_routes:
                             yield (
                                 context_id,
-                                Failure(self.name, context_id, error_msg, dict(_inputs)),
+                                Failure(self.name, context_id, error_msg, dict(_inputs), failure),
                             )
                 else:
+                    if self._ends:
+                        if _outputs.get("decided") is None:
+                            # No check ended this graph: it went on to its end.
+                            _outputs["decided"] = False
+                        elif _outputs["decided"]:
+                            # a check ended it: its result, whatever the normal path wrote
+                            _outputs["result"] = ended_result(self, state, context_id)
                     self.store_result(state, _outputs, context_id)
                     yield context_id, _outputs
             else:
@@ -1085,26 +1166,44 @@ class GraphOp(BaseOp):
         except Exception:
             import sys
 
+            from operonx.core.policy import handled_how, one_line
+
+            how = handled_how(self)
+            if how is not None:  # one line: the trace node keeps the traceback
+                LOGGER.warning(
+                    "[title]\\[%s][/title] Op [highlight]%s[/highlight] failed, and %s: %s",
+                    request_id,
+                    self.name,
+                    how,
+                    one_line(sys.exc_info()[1]),
+                )
             error_msg = (
                 traceback.format_exc()
                 if LOGGER.isEnabledFor(40)
                 else f"{type(sys.exc_info()[1]).__name__}: {sys.exc_info()[1]}"
             )
-            LOGGER.error(
-                "[title]\\[%s][/title] Error in op [highlight]%s[/highlight]:\n%s",
-                request_id,
-                self.name,
-                error_msg.rstrip(),
-            )
+            if how is None:
+                LOGGER.error(
+                    "[title]\\[%s][/title] Error in op [highlight]%s[/highlight]:\n%s",
+                    request_id,
+                    self.name,
+                    error_msg.rstrip(),
+                )
             # A child's failure is caught in the child's own `BaseOp.run`;
             # this is the subgraph failing around its children. Same record.
-            state.record_op_error(self.full_name, sys.exc_info()[1], context_id)
+            # A graph is never retried: one attempt.
+            caught = sys.exc_info()[1]
+            failure = failed_of(caught, attempts=1, block=self.name, kind=self.kind)
+            state.record_op_error(self.full_name, caught, context_id, failed=failure["type"])
             if self._error_routes:
-                failed = sys.exc_info()[1]
                 yield (
                     context_id,
                     Failure(
-                        self.name, context_id, f"{type(failed).__name__}: {failed}", dict(_inputs)
+                        self.name,
+                        context_id,
+                        f"{type(caught).__name__}: {caught}",
+                        dict(_inputs),
+                        failure,
                     ),
                 )
             else:
@@ -1137,6 +1236,7 @@ class GraphOp(BaseOp):
                     _yielded,
                     error_msg,
                     _cancelled,
+                    failure["type"] if failure is not None else None,
                 )
 
     def _record_step(
@@ -1151,6 +1251,7 @@ class GraphOp(BaseOp):
         yielded,
         error_msg,
         cancelled,
+        failed_type=None,
     ) -> None:
         """This run of a nested graph as one ``SUBGRAPH`` record — one per
         item when it streamed, like a generator op's yields."""
@@ -1192,6 +1293,7 @@ class GraphOp(BaseOp):
                 upstreams=upstreams,
                 status=status,
                 error=error_msg,
+                failed=failed_type,
                 op_type=SUBGRAPH,
             )
         )
@@ -1251,6 +1353,12 @@ class GraphOp(BaseOp):
                     {"from": src, "to": dst, "soft": edge.soft}
                     | ({"kind": "error"} if edge.type == "error" else {})
                     for (src, dst), edge in self._edges.items()
+                ]
+                # An op that is also its predecessor's handler: its error edge as well.
+                + [
+                    {"from": src, "to": dst, "soft": False, "kind": "error"}
+                    for (src, dst), edge in self._edges.items()
+                    if edge.also_error
                 ],
                 "entries": list(self.entries),
                 "exits": list(self.exits),

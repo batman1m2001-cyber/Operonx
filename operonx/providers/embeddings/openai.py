@@ -14,23 +14,28 @@ Before 1.11.2 ``openai`` and ``azure`` were routed to that client too, so
 the documented ``base_url: https://api.openai.com/v1`` posted to ``/v1``
 and got a 404, ``dimensions`` was never sent, and Azure authenticated with
 a bearer token and no ``api-version``.
+
+The resource's ``timeout:``, ``retry:`` and ``embed_batch_size`` apply to each
+request (:class:`~operonx.providers.embeddings.base.RemoteEmbedder`); the SDK's
+own retries are off (``max_retries=0``), so the declared ``retry:`` is the only one.
 """
 
 from __future__ import annotations
 
 import warnings
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from openai import AsyncAzureOpenAI, AsyncOpenAI
 
+from operonx.core.exceptions import ParserError
 from operonx.providers._utils.http import create_http_client
-from operonx.providers.embeddings.base import BaseEmbedder
+from operonx.providers.embeddings.base import RemoteEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
 
 _ENDPOINT = "/embeddings"
 
 
-class OpenAIEmbedding(BaseEmbedder):
+class OpenAIEmbedding(RemoteEmbedder):
     """``api_type: openai`` — any server that speaks OpenAI's embeddings API.
 
     ``dimensions``, when set, is both sent (models that can shorten their
@@ -49,43 +54,49 @@ class OpenAIEmbedding(BaseEmbedder):
         if not config.model:
             raise ValueError(f"model is required for api_type: {config.api_type.value}")
         self.config = config
+        self._transport(config)
         self.client = self._client(self._root(config.base_url))
 
     def _root(self, base_url: str) -> str:
-        """``base_url`` as an API root. A URL naming the endpoint itself
-        (``…/v1/embeddings`` — the only form 1.11.1 accepted) still works,
-        with a warning."""
+        """``base_url`` as an API root; a URL naming the endpoint itself
+        (``…/v1/embeddings``) is refused."""
         url = base_url.rstrip("/")
         if url.endswith(_ENDPOINT):
-            root = url[: -len(_ENDPOINT)]
-            warnings.warn(
+            raise ValueError(
                 f"embedding base_url {base_url!r} names the endpoint; give the API root "
-                f"{root!r} — the client adds {_ENDPOINT}",
-                DeprecationWarning,
-                stacklevel=4,
+                f"{url[: -len(_ENDPOINT)]!r} — the client adds {_ENDPOINT}"
             )
-            return root
         return url
 
     def _client(self, root: str) -> AsyncOpenAI:
         return AsyncOpenAI(
-            base_url=root, api_key=self.config.api_key, http_client=create_http_client()
+            base_url=root,
+            api_key=self.config.api_key,
+            http_client=create_http_client(timeout=self._timeout),
+            max_retries=0,  # the resource's `retry:` is the only retry
         )
 
     async def run(self, texts: Union[str, List[str]], **kwargs: Any) -> Dict[str, Any]:
-        """Embed ``texts``; returns ``{"embeddings": [[float, ...], ...]}`` in input order."""
+        """Embed ``texts``; returns ``{"embeddings": [[float, ...], ...], "usage": {...}}``:
+        the vectors in input order, the usage the API reported summed, with ``requests``."""
         if isinstance(texts, str):
             texts = [texts]
         if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
             raise ValueError("Input must be a string or list of strings")
         if self.config.dimensions:
             kwargs.setdefault("dimensions", self.config.dimensions)
-        response = await self.client.embeddings.create(
-            model=self.config.model, input=texts, **kwargs
-        )
-        vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
-        _check(vectors, len(texts), self.config.dimensions, self.config.model)
-        return {"embeddings": vectors}
+        kwargs.setdefault("timeout", self._timeout)
+
+        async def send(batch: List[str]) -> Tuple[List[List[float]], Dict[str, Any]]:
+            response = await self.client.embeddings.create(
+                model=self.config.model, input=batch, **kwargs
+            )
+            vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
+            _check(vectors, len(batch), self.config.dimensions, self.config.model)
+            usage = getattr(response, "usage", None)
+            return vectors, (usage.model_dump() if usage is not None else {})
+
+        return await self._batches(texts, send)
 
     def get_output_dim(self) -> int:
         """The configured ``dimensions`` — the width every reply is checked against."""
@@ -122,20 +133,24 @@ class AzureOpenAIEmbedding(OpenAIEmbedding):
             azure_endpoint=root,
             api_key=self.config.api_key,
             api_version=self.config.api_version,
-            http_client=create_http_client(),
+            http_client=create_http_client(timeout=self._timeout),
+            max_retries=0,  # the resource's `retry:` is the only retry
         )
 
 
 def _check(
     vectors: List[List[float]], expected: int, dimensions: Optional[int], model: Optional[str]
 ) -> None:
-    """A reply that does not fit the request is an error, never a result."""
+    """A reply that does not fit the request is an error, never a result: a ``ValueError``
+    raised from a ``ParserError``, so its failure type is ``invalid``."""
     if len(vectors) != expected:
-        raise ValueError(f"{model}: asked for {expected} embeddings, got {len(vectors)}")
+        why = f"{model}: asked for {expected} embeddings, got {len(vectors)}"
+        raise ValueError(why) from ParserError(why, f"{len(vectors)} vectors", "embeddings")
     if dimensions:
         widths = {len(v) for v in vectors}
         if widths != {dimensions}:
-            raise ValueError(
+            why = (
                 f"{model}: vectors of width {sorted(widths)}, but dimensions is {dimensions} — "
                 "an index built for one cannot be searched with the other"
             )
+            raise ValueError(why) from ParserError(why, f"widths {sorted(widths)}", "embeddings")

@@ -2,7 +2,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Literal, Optional, Sequence, Union
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from operonx.core.utils import YamlModel
 
@@ -66,15 +66,36 @@ class LLMConfig(YamlModel):
         proxy (str | None, optional): Proxy URL for requests. Defaults to None.
         cost_per_input_token: Cost in USD per input token (for manual cost tracking)
         cost_per_output_token: Cost in USD per output token (for manual cost tracking)
+        cost_per_cached_token: Cost in USD per prompt token read from the cache
+            (``usage.cached_tokens``); unset, the input rate
+        cost_per_cache_write_token: Cost in USD per prompt token written to the
+            cache (``usage.cache_write_tokens``); unset, the input rate
+        retry: The transport retry of each request, in ``Retry``'s words
+            (``{max_attempts: 3, initial: 1, max_interval: 30}``); unset, none.
+        max_retries: The old form of ``retry:``: extra attempts (0 = none).
+        retry_base_delay: The old form of ``retry:``'s ``initial``, in seconds.
+        retry_min_delay: The old form of ``retry:``'s ``min_interval``.
+        retry_max_delay: The old form of ``retry:``'s ``max_interval``.
+        retry_on_empty: Retry a 200 whose message content is empty.
+        generation_extras: Merged into every request (``reasoning_effort: low``); a null
+            value removes the key.
+        timeout: Seconds any one network wait of a request may take; unset, a 120 s read.
+        structured_output: How a schema-bound answer is asked for: ``native``
+            (``response_format``), ``tool`` or ``prompted``.
+        tool_calling: How tools are offered: ``api``, ``schema`` (in the prompt) or ``none``.
     """
 
     _category: ClassVar[str] = "llm"
 
     api_type: LLMType
     proxy: str | None = None
-    # Cost per token in USD (for gateways/models without automatic pricing)
+    # Cost per token in USD (for gateways/models without automatic pricing).
+    # The last two are named after the usage keys they price; how they enter
+    # a call's cost is `operonx.providers.ops.llm.price`.
     cost_per_input_token: float | None = None
     cost_per_output_token: float | None = None
+    cost_per_cached_token: float | None = None
+    cost_per_cache_write_token: float | None = None
 
     # ---- Transport retry ---------------------------------------------------
     #
@@ -153,6 +174,18 @@ class LLMConfig(YamlModel):
     # `operonx-agents probe <resource>` measures it and prints what to
     # declare.
     tool_calling: ToolCalling = "api"
+
+    @field_validator(
+        "cost_per_input_token",
+        "cost_per_output_token",
+        "cost_per_cached_token",
+        "cost_per_cache_write_token",
+    )
+    @classmethod
+    def _price_not_negative(cls, value: Optional[float], info: Any) -> Optional[float]:
+        if value is not None and value < 0:
+            raise ValueError(f"{info.field_name} is a price and cannot be negative, got {value}")
+        return value
 
     @model_validator(mode="after")
     def _retry_builds(self) -> "LLMConfig":

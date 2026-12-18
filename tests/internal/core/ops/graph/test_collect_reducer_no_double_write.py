@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import operator
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.reducers import dict_merge
 
 
@@ -56,7 +56,7 @@ def without_collect(n):
 
 
 async def _cell(g, var: str):
-    engine = Operon(g, params={"n": None})
+    engine = ExecOp(g, params={"n": None})
     out = await engine.run(inputs={"n": 3})
     return out, out["$state"].get(engine.name, var)
 

@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 
 CCU = 5  # Small enough to stay fast in CI, large enough to catch race conditions
@@ -90,7 +90,7 @@ class TestCcuLinearGraph:
             b = add_ten(x=a["result"])
             START >> a >> b >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         results = await asyncio.gather(*[engine.run(inputs={"x": i}) for i in range(CCU)])
 
         for i, r in enumerate(results):
@@ -115,7 +115,7 @@ class TestCcuParallelForkJoin:
             START >> a >> [b, c]
             [b, c] >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         results = await asyncio.gather(*[engine.run(inputs={"x": i}) for i in range(CCU)])
 
         for i, r in enumerate(results):
@@ -142,7 +142,7 @@ class TestCcuBranch:
             router >> ~pos >> END
             router >> ~neg >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         inputs = [-2, -1, 0, 1, 2]
         results = await asyncio.gather(*[engine.run(inputs={"x": x}) for x in inputs])
 
@@ -174,7 +174,7 @@ class TestCcuNestedGraph:
             d2 = double_flow(val=d1["result"])
             START >> d1 >> d2 >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         results = await asyncio.gather(*[engine.run(inputs={"x": i}) for i in range(CCU)])
 
         for i, r in enumerate(results):
@@ -215,7 +215,7 @@ class TestCcuLoop:
 
         # target=None → _build_fn_args maps it to PARENT["target"] Ref, which
         # the schema turns into a graph input resolvable at engine.run().
-        engine = Operon(counter(target=None))
+        engine = ExecOp(counter(target=None))
         targets = [1, 2, 3, 4, 5]
         results = await asyncio.gather(*[engine.run(inputs={"target": t}) for t in targets])
 
@@ -240,7 +240,7 @@ class TestCcuStreaming:
             proc = process_item(item=gen["item"])
             START >> gen >> proc >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         counts = [1, 2, 3, 4, 5]
 
         async def collect_results(n):
@@ -271,7 +271,7 @@ class TestCcuAsyncOps:
             step = async_double(x=PARENT["x"])
             START >> step >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         results = await asyncio.gather(*[engine.run(inputs={"x": i}) for i in range(CCU)])
 
         for i, r in enumerate(results):

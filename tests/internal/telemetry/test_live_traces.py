@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.workflow_trace import OpExecution, WorkflowTrace
 from operonx.telemetry.consumer import Consumer
 from operonx.telemetry.runs import RunFilter
@@ -87,7 +87,7 @@ def test_consumer_hooks_default_to_nothing_and_mark_a_live_consumer():
 async def test_live_consumer_is_called_as_the_run_goes():
     GATE["open"] = asyncio.Event()
     rec = Recorder()
-    handle = Operon(slow, params={"x": None}, trace=rec).start({"x": 1}, trace_id="live-1")
+    handle = ExecOp(slow, params={"x": None}, trace=rec).start({"x": 1}, trace_id="live-1")
     for _ in range(200):
         if any(c[0] == "execution" for c in rec.calls):
             break
@@ -112,7 +112,7 @@ async def test_a_failing_live_consumer_never_touches_the_run():
 
     GATE["open"] = asyncio.Event()
     GATE["open"].set()
-    out = await Operon(slow, params={"x": None}, trace=Broken()).run({"x": 1})
+    out = await ExecOp(slow, params={"x": None}, trace=Broken()).run({"x": 1})
     assert out["z"] == 4 and "$errors" not in out
 
 
@@ -132,7 +132,7 @@ async def _poll(fn, timeout=10.0):
 async def test_trace_visible_while_running(kind, request, tmp_path):
     store = open_backend(kind, request, tmp_path)
     GATE["open"] = asyncio.Event()
-    handle = Operon(slow, params={"x": None}, trace=store).start({"x": 1}, trace_id=f"vis-{kind}")
+    handle = ExecOp(slow, params={"x": None}, trace=store).start({"x": 1}, trace_id=f"vis-{kind}")
 
     def running():
         page = store.list_runs(RunFilter(status="running"))
@@ -162,7 +162,7 @@ _CHILD = textwrap.dedent(
     """
     import asyncio, sys
     sys.path.insert(0, {root!r})
-    from operonx import END, START, Operon, graph, op
+    from operonx import END, START, ExecOp, graph, op
     from tests.internal.telemetry.test_live_traces import _store_from
 
     @op
@@ -183,7 +183,7 @@ _CHILD = textwrap.dedent(
 
     async def main():
         store = _store_from({spec!r})
-        await Operon(doomed, params={{"x": None}}, trace=store).run({{"x": 1}}, trace_id="killed")
+        await ExecOp(doomed, params={{"x": None}}, trace=store).run({{"x": 1}}, trace_id="killed")
 
     asyncio.run(main())
     """
@@ -261,7 +261,7 @@ async def test_live_can_be_turned_off(tmp_path):
     off = open_run_store({"backend": "sqlite", "path": str(tmp_path / "y.sqlite"), "live": False})
     assert off.live is False
     GATE["open"] = asyncio.Event()
-    handle = Operon(slow, params={"x": None}, trace=store).start({"x": 1}, trace_id="off")
+    handle = ExecOp(slow, params={"x": None}, trace=store).start({"x": 1}, trace_id="off")
     await asyncio.sleep(0.4)
     assert store.list_runs().items == [], "written once the run ends, not before"
     GATE["open"].set()
@@ -274,7 +274,7 @@ async def test_live_can_be_turned_off(tmp_path):
 async def test_a_running_run_counts_the_executions_landed_so_far(kind, request, tmp_path):
     store = open_backend(kind, request, tmp_path)
     GATE["open"] = asyncio.Event()
-    handle = Operon(slow, params={"x": None}, trace=store).start({"x": 1}, trace_id=f"cnt-{kind}")
+    handle = ExecOp(slow, params={"x": None}, trace=store).start({"x": 1}, trace_id=f"cnt-{kind}")
 
     def counted():
         page = store.list_runs(RunFilter(status="running"))

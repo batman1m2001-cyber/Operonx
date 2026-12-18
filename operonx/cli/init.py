@@ -1,29 +1,24 @@
-"""`operonx init` — a new project laid out the way the guide says.
+"""`operonx init` — a new project: a starter ``gen.yaml``, then ``operonx gen``.
 
-The templates are package data under ``operonx/cli/templates/``:
-``_common/`` holds what every project gets, ``<template>/`` what one
-template adds or replaces. A file there is ``<path>.tmpl``; a leading
-``dot-`` in a path part becomes ``.`` (``dot-gitignore.tmpl`` →
-``.gitignore``), so no dotfile has to survive packaging. ``{{key}}`` is
-filled from :func:`plan`'s values; nothing else is, so Python braces need
-no escaping. ``{{#x}}…{{/x}}`` is kept when *x* is on (the template's name,
-a part in :data:`PARTS`, ``llm``), ``{{^x}}…{{/x}}`` when it is off; a tag
-alone on its line takes the line with it. A file that is one section and
-renders empty is not written (a ``{{#web}}`` file without ``--web``).
+``gen.yaml`` is the project's map (:mod:`operonx.gen`): init writes a tiny one (a
+command-line program by default, a service with ``--app``), the files around it that
+are not generated (``pyproject.toml``, ``.gitignore``, ``README.md``, ``AGENTS.md``
+and ``CLAUDE.md`` pointing at it), then runs the generator, so ``operonx check``
+passes on the new project at once. From there the project grows by its spec:
+``AGENTS.md`` says how (read the requirement once, write ``gen.yaml``, then work
+node by node from ``operonx gen --packet``).
 
-The parts a project has are ``parts`` in its ``operonx.toml``.
-``operonx init . --web`` in a project adds the part: it writes the files
-that are missing, rewrites a file still as init wrote it, and for a file
-the owner edited reports the lines to add by hand.
+A file that already exists is kept (``--force`` overwrites it), so a second ``init``
+writes nothing; ``gen`` itself never rewrites the project's own code.
 
-A project is set up and run with uv or with plain pip (``--uv`` /
-``--pip``; by default uv when it is on PATH). Only the commands the
-project's docs name differ: ``pyproject.toml`` works with both, its test
-tools being the ``test`` extra that uv's ``dev`` group points at.
-
-The project also gets ``.operonx/guide/``, the guides of every installed
-operonx package, so an assistant reads them beside the code (what
-``operonx guide`` writes).
+A project is set up and run with uv or with plain pip (``--uv`` / ``--pip``; by
+default uv when it is on PATH). Only the commands the project's docs name differ:
+``pyproject.toml`` works with both, its test tools being the ``test`` extra that
+uv's ``dev`` group points at. The project also gets ``.operonx/guide/``, the
+guides of every installed operonx package (what ``operonx guide`` writes), and
+``.claude/settings.json``'s hooks: ``operonx check --hook`` after each edit and
+``--read-hook`` before a read
+(:func:`operonx.guide.refresh_claude_settings`; ``gen`` keeps it too).
 """
 
 from __future__ import annotations
@@ -33,89 +28,20 @@ import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set
+from typing import Dict, List, Optional
 
 __all__ = [
-    "PARTS",
-    "TEMPLATES",
+    "AGENTS_MD",
     "TOOLCHAINS",
-    "Template",
     "InitError",
+    "InitResult",
     "default_toolchain",
-    "plan",
     "init_project",
+    "next_steps",
+    "plan",
 ]
 
-TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
-COMMON = "_common"
-
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
-
-
-#: What a flag adds; any of them, in this order. ``web`` turns on ``http``.
-PARTS = ("http", "web", "deploy")
-
-
-@dataclass(frozen=True)
-class Template:
-    name: str
-    summary: str
-    #: The one feature: ``src/<feature>.py`` (logic) and ``app/<feature>.py`` (its job, its route).
-    feature: str
-    #: Its job, and what the job does (README's comment).
-    job: str
-    job_says: str
-    #: The route ``--http`` serves: its path, the body field the page sends,
-    #: the reply field it shows, what else the body carries (a JS object)
-    #: and a curl body.
-    route: tuple
-    #: Packages the template's code needs besides operonx (requirement
-    #: strings), added to the generated pyproject's dependencies.
-    requires: tuple = ()
-    #: It calls a model: ``llm:assistant`` in resources.yaml, LLM_API_KEY.
-    llm: bool = False
-
-
-TEMPLATES: Dict[str, Template] = {
-    t.name: t
-    for t in (
-        Template(
-            "hello",
-            "Pure compute: ops and a graph, run as a job. Offline, no key.",
-            "greeting",
-            "greet_people",
-            "data/people.jsonl → out/greetings.jsonl",
-            (
-                "/api/greet",
-                "full_name",
-                "greeting",
-                '{ id: "web" }',
-                '{"id": "1", "full_name": "ada"}',
-            ),
-        ),
-        Template(
-            "chat",
-            "One model call (LLMOp) on llm:assistant, with its prompt.",
-            "chat",
-            "answer_questions",
-            "data/questions.jsonl → out/answers.jsonl",
-            ("/api/chat", "question", "answer", "{}", '{"question": "What is a graph?"}'),
-            llm=True,
-        ),
-        Template(
-            "agent",
-            "An agent with one tool (operonx-agents).",
-            "assistant",
-            "ask_assistant",
-            "data/questions.jsonl → out/answers.jsonl",
-            ("/api/ask", "input", "output", "{}", '{"input": "How many words in: one two three?"}'),
-            # operonx cannot depend on operonx-agents; the project does
-            requires=("operonx-agents>=0.1.4",),
-            llm=True,
-        ),
-    )
-}
-
 
 #: The commands a project's docs name, per toolchain. With pip, the
 #: project's ``.venv`` is made and activated by hand, so a command needs
@@ -144,32 +70,148 @@ TOOLCHAINS: Dict[str, Dict[str, str]] = {
     },
 }
 
+GEN_YAML = """\
+# The project's map: `operonx gen --explain` lists every field, `operonx gen` writes
+# the project from it. Point each node at the requirement it answers with `req:`
+# (`requirements: <file>` here, then `operonx gen --outline <file>` lists the items).
+project: {{name}}
+{{kind}}
+
+graphs:
+  greet:
+    in: {who: str}
+    out: {text: str}
+    steps:
+      - greeting: {transform: greeting, in: {who: who}, out: {text: str}}
+{{entry}}"""
+
+_PROGRAM = (
+    "program: {{pkg}}.py",
+    "\ncommands:\n  hello:\n    says: Say hello.\n    args: {--who: str=world}\n    graph: greet\n",
+)
+_APP = ("app: main", "\nservices:\n  hello:\n    http: POST /greet\n    graph: greet\n")
+
+#: AGENTS.md: how to work in the project. Its commands block is :func:`commands`'s,
+#: which ``operonx guide`` keeps current; the guide block is filled by it too.
+AGENTS_MD = """\
+# AGENTS.md — {{name}}
+
+This is an **operonx** project (made with operonx {{version}}). `gen.yaml` is its map: the
+requirement's items, the graphs and their steps, the {{entries}}. `operonx gen` writes
+the project from it. A generated file says so in its first line: change `gen.yaml`,
+not that file. The project's own code is `src/{{pkg}}/steps.py`, `hooks.py` and
+`queries.py`: `gen` appends a typed stub for each new node there and never changes
+what is written.
+
+## Start from the requirement
+
+1. Read the requirement once: `operonx gen --outline <file>` lists its items; `operonx gen --explain` is the spec's vocabulary.
+2. Write `gen.yaml`, each node with `req:` pointing at the items it answers; run `operonx gen` until it prints no problem and no uncovered item.
+3. Then work only from packets: `operonx gen --status` names the next node; `operonx gen --packet NAME` holds all you need to fill it.
+4. After each node: `operonx gen --test NAME`, then `operonx check` and the command it serves.
+
+The sheet under "## operonx" below is enough for ordinary work; look up only what it does
+not show, with `{{run}}operonx know <name>`. Never write an operonx API from memory.
+
+## Commands
+
+{{commands}}
+"""
+
+COMMANDS = """\
+<!-- operonx:commands -->
+{{shell}}```bash
+{{run}}operonx gen            # write what gen.yaml says; --status, --packet NAME, --test NAME
+{{run}}operonx check          # gen, lint, tests, graphs, routes: one verdict
+{{run}}operonx know           # the map of blocks and recipes; `operonx know llm`
+{{run}}pytest                 # the tests: keep them green
+{{run}}operonx lint           # the conventions, checked (operonx lint --rules)
+{{run}}operonx serve --list   # a service's routes, and where it listens
+```
+<!-- /operonx:commands -->"""
+
+README_MD = """\
+# {{name}}
+
+An [operonx](https://pypi.org/project/operonx/) project. `gen.yaml` is its map and
+`AGENTS.md` says how to work here.
+
+## Run
+
+```bash
+{{setup}}
+{{run}}operonx check   # gen, lint, the tests, every graph built: one verdict
+{{try}}
+```
+"""
+
+PYPROJECT = """\
+[project]
+name = "{{dist}}"
+version = "0.1.0"
+description = ""
+requires-python = ">=3.10"
+dependencies = [
+    "{{operonx}}>={{version}}",
+    "python-dotenv>=1.0",  # operonx.bootstrap() reads .env with it
+]
+
+[project.optional-dependencies]
+test = [  # pip: pip install -e ".[test]"
+    "pytest>=8",
+]
+
+[dependency-groups]
+dev = ["{{dist}}[test]"]  # uv: `uv sync` installs the test extra too
+
+[tool.pytest.ini_options]
+pythonpath = ["."]  # the generated code imports src.<project>
+testpaths = ["tests"]
+
+[tool.ruff]
+src = ["."]
+extend-exclude = [".operonx"]  # generated: the guides `operonx guide` copies in
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]  # ruff format keeps lines short; a long string stays whole
+{{sources}}"""
+
+GITIGNORE = """\
+# secrets
+.env
+
+# recorded runs, job output, an agent's saved runs
+.operonx/runs/
+.operonx/agent_runs.db*
+# generated from the code by `operonx guide`
+.operonx/catalog.md
+out/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+"""
+
 
 def default_toolchain() -> str:
     """uv when it is installed, else pip."""
     return "uv" if shutil.which("uv") else "pip"
 
 
-def next_steps(template: str, toolchain: str, parts: Sequence[str] = ()) -> List[str]:
-    """What to run after ``cd``: set up, test, then run what the parts add."""
-    t, run = TEMPLATES[template], TOOLCHAINS[toolchain]["run"]
-    return [
-        *TOOLCHAINS[toolchain]["setup"].split("\n"),
-        f"{run}pytest",
-        *(["cp .env.example .env   # then set LLM_API_KEY"] if t.llm else []),
-        f"{run}operonx run {t.job}",
-        *([f"{run}operonx serve"] if "http" in parts else []),
-        *(["docker compose -f deploy/compose.yml up --build"] if "deploy" in parts else []),
-    ]
+def _pkg(name: str) -> str:
+    """The project's Python package, as :mod:`operonx.gen` names it."""
+    return re.sub(r"[^a-z0-9_]", "_", name.lower())
 
 
-def parts_of(flags: Sequence[str]) -> List[str]:
-    """*flags* in :data:`PARTS` order, ``web`` bringing ``http``."""
-    on = set(flags) | ({"http"} if "web" in flags else set())
-    unknown = on - set(PARTS)
-    if unknown:
-        raise InitError(f"no part {', '.join(sorted(unknown))} (have: {', '.join(PARTS)})")
-    return [p for p in PARTS if p in on]
+def next_steps(toolchain: str, *, app: bool = False, name: str = "app") -> List[str]:
+    """What to run after ``cd``: set up, check, then try it."""
+    run = TOOLCHAINS[toolchain]["run"]
+    try_it = f"{run}operonx serve" if app else f"{run}python {_pkg(name)}.py hello --who ada"
+    return [*TOOLCHAINS[toolchain]["setup"].split("\n"), f"{run}operonx check", try_it]
 
 
 class InitError(Exception):
@@ -180,44 +222,19 @@ class InitError(Exception):
 class InitResult:
     root: Path
     name: str
-    template: str
+    app: bool = False
     toolchain: str = "uv"
-    parts: List[str] = field(default_factory=list)
     created: List[str] = field(default_factory=list)
     overwritten: List[str] = field(default_factory=list)
     kept: List[str] = field(default_factory=list)
-    #: Files still as init wrote them, rewritten for the new parts.
-    updated: List[str] = field(default_factory=list)
-    #: Files the owner edited that the new parts change: path → the lines
-    #: to add by hand.
-    edited: Dict[str, List[str]] = field(default_factory=dict)
-
-
-def _target(rel: Path) -> str:
-    parts = ["." + p[len("dot-") :] if p.startswith("dot-") else p for p in rel.parts]
-    parts[-1] = parts[-1][: -len(".tmpl")]
-    return "/".join(parts)
+    #: ``operonx gen``'s exit status (0: the project agrees with its gen.yaml).
+    gen: int = 0
 
 
 def _render(text: str, values: Dict[str, str]) -> str:
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", value)
     return text
-
-
-_STANDALONE = re.compile(r"^[ \t]*(\{\{[#^/]\w+\}\})[ \t]*\n", re.M)
-_SECTION = re.compile(r"\{\{([#^])(\w+)\}\}(.*?)\{\{/\2\}\}", re.S)
-
-
-def _sections(text: str, on: Set[str]) -> str:
-    """Keep ``{{#x}}`` sections whose *x* is on and ``{{^x}}`` ones whose
-    *x* is off; drop the rest. Different names nest."""
-    text = _STANDALONE.sub(r"\1", text)
-    while True:
-        new = _SECTION.sub(lambda m: m[3] if (m[2] in on) == (m[1] == "#") else "", text)
-        if new == text:
-            return text
-        text = new
 
 
 _COMMENT = re.compile(r"^(\S.*?\S|\S)\s{2,}(# .*)$")
@@ -246,6 +263,11 @@ def _align(markdown: str) -> str:
         else:
             block.append(line)
     return "\n".join(out + (block or []))
+
+
+def commands(toolchain: str = "uv") -> str:
+    """The marked commands block of AGENTS.md, naming *toolchain*'s commands."""
+    return _align(_render(COMMANDS, TOOLCHAINS[toolchain]))
 
 
 def operonx_checkout(start: Path) -> Optional[Path]:
@@ -289,21 +311,18 @@ def _sources(root: Path, editable: Optional[Path]) -> str:
 
 
 def plan(
-    template: str,
     name: str,
     *,
-    parts: Sequence[str] = (),
+    app: bool = False,
     root: Optional[Path] = None,
     editable: Optional[Path] = None,
     toolchain: str = "uv",
 ) -> Dict[str, bytes]:
-    """Every file *template* with *parts* writes for a project called
-    *name*, by path, its docs naming *toolchain*'s commands. With
-    *editable*, the project's operonx is that checkout."""
+    """Every file init writes for a project called *name* (``operonx gen`` writes the
+    rest), by path, its docs naming *toolchain*'s commands. With *editable*, the
+    project's operonx is that checkout."""
     from operonx import __version__
 
-    if template not in TEMPLATES:
-        raise InitError(f"no template {template!r} (have: {', '.join(TEMPLATES)})")
     if not _NAME.match(name):
         raise InitError(
             f"project name {name!r} must start with a letter and hold only letters, "
@@ -311,95 +330,55 @@ def plan(
         )
     if toolchain not in TOOLCHAINS:
         raise InitError(f"no toolchain {toolchain!r} (have: {', '.join(TOOLCHAINS)})")
-    t = TEMPLATES[template]
-    parts = parts_of(parts)
-    on = {template, *parts, *(["llm"] if t.llm else [])}
-    extras = [x for x, yes in (("serve", "http" in on), ("openai", t.llm)) if yes]
-    path, field_, answer, body, example = t.route
+    pkg = _pkg(name)
+    kind, entry = _APP if app else _PROGRAM
+    run = TOOLCHAINS[toolchain]["run"]
     values = {
         **TOOLCHAINS[toolchain],
         "name": name,
+        "pkg": pkg,
         "dist": name.replace("_", "-").lower(),
         "version": __version__,
-        "operonx": f"operonx[{','.join(extras)}]" if extras else "operonx",
-        "summary": t.summary,
-        "feature": t.feature,
-        "job": t.job,
-        "job_says": t.job_says,
-        "route_path": path,
-        "route_field": field_,
-        "route_answer": answer,
-        "route_body": body,
-        "route_example": example,
-        "parts": "[" + ", ".join(f'"{x}"' for x in [template, *parts]) + "]",
-        "requires": "".join(f'\n    "{r}",' for r in t.requires),
+        "operonx": "operonx[serve]" if app else "operonx",
+        "entries": "services" if app else "commands",
+        "try": (
+            f"{run}operonx serve   # POST /greet on :8000"
+            if app
+            else f"{run}python {pkg}.py hello --who ada"
+        ),
         "sources": _sources(Path(root or "."), editable),
     }
-    files: Dict[str, bytes] = {}
-    for layer in (COMMON, template):
-        base = TEMPLATE_DIR / layer
-        for src in sorted(base.rglob("*.tmpl")):
-            target = _target(src.relative_to(base))
-            raw = src.read_text(encoding="utf-8")
-            text = _render(_sections(raw, on), values)
-            if raw.startswith(("{{#", "{{^")) and not text.strip():
-                continue  # a part that is off
-            if target.endswith(".md"):
-                text = _align(text)
-            files[target] = text.encode("utf-8")
-    return files
-
-
-def _manifest(root: Path) -> dict:
-    """The ``[project]`` table of *root*'s operonx.toml, or ``{}``."""
-    try:
-        import tomllib
-    except ImportError:  # pragma: no cover - 3.10
-        import tomli as tomllib
-
-    try:
-        return tomllib.loads((root / "operonx.toml").read_text(encoding="utf-8")).get("project", {})
-    except (OSError, ValueError):
-        return {}
-
-
-def _as_written(text: str) -> str:
-    """*text* without the blocks ``operonx guide`` rewrites."""
-    from operonx import guide as g
-
-    for begin, end in (
-        (g.AGENTS_BEGIN, g.AGENTS_END),
-        (g.COMMANDS_BEGIN, g.COMMANDS_END),
-    ):
-        text = re.sub(re.escape(begin) + ".*?" + re.escape(end), "", text, flags=re.S)
-    return text
-
-
-def _missing(new: str, old: str) -> List[str]:
-    """The lines of *new* that *old* has not."""
-    have = {line.strip() for line in old.splitlines()}
-    return [line for line in new.splitlines() if line.strip() and line.strip() not in have]
+    values["kind"] = _render(kind, values)
+    values["entry"] = entry
+    values["commands"] = commands(toolchain)
+    texts = {
+        "gen.yaml": GEN_YAML,
+        "pyproject.toml": PYPROJECT,
+        ".gitignore": GITIGNORE,
+        "README.md": README_MD,
+        "AGENTS.md": AGENTS_MD,
+        "CLAUDE.md": "@AGENTS.md\n",
+    }
+    out = {}
+    for rel, text in texts.items():
+        text = _render(text, values)
+        out[rel] = (_align(text) if rel.endswith(".md") else text).encode("utf-8")
+    return out
 
 
 def init_project(
     root: Path,
     *,
-    template: Optional[str] = None,
-    parts: Sequence[str] = (),
-    name: str = None,
+    name: Optional[str] = None,
+    app: bool = False,
     force: bool = False,
     editable: Optional[Path] = None,
     toolchain: Optional[str] = None,
+    generate: bool = True,
 ) -> InitResult:
-    """Write *template* (``hello`` by default) with *parts* into *root*.
-    Its docs name *toolchain*'s commands (``"uv"`` or ``"pip"``; by default
-    uv when it is installed).
-
-    In a project init made (``parts`` in its operonx.toml), the template is
-    the project's and *parts* are added to its own: a missing file is
-    written, a file still as init wrote it is rewritten, and an edited one
-    is kept, with the lines it lacks in :attr:`InitResult.edited`. Any other
-    existing file is kept unless *force*.
+    """Write the starter files into *root* (a file there is kept unless *force*), then
+    run ``operonx gen`` on it (unless not *generate*). Its docs name *toolchain*'s commands (``"uv"`` or
+    ``"pip"``; by default uv when it is installed).
 
     *editable* pins operonx to that checkout (``[tool.uv.sources]``); a
     project made inside an operonx checkout pins it without being asked —
@@ -407,52 +386,32 @@ def init_project(
     root = Path(root)
     if root.exists() and not root.is_dir():
         raise InitError(f"{root} exists and is not a directory")
-    project = _manifest(root)
-    had, old = project.get("parts"), []
-    if had:
-        if template and template != had[0]:
-            raise InitError(
-                f"{root} is a {had[0]} project; a template is chosen once (parts = {had})"
-            )
-        template, old = had[0], parts_of(had[1:])
-        name = name or project.get("name")
-        if toolchain is None and (root / "AGENTS.md").is_file():
-            agents = (root / "AGENTS.md").read_text(encoding="utf-8")
-            toolchain = "uv" if "uv run " in agents else "pip"
-    template = template or "hello"
     name = name or root.resolve().name
     if editable is None:
         editable = operonx_checkout(root.resolve())
     toolchain = toolchain or default_toolchain()
-    parts = parts_of([*old, *parts])
-    kw = dict(root=root, editable=editable, toolchain=toolchain)
-    files = plan(template, name, parts=parts, **kw)
-    before = plan(template, name, parts=old, **kw) if had else {}
-    result = InitResult(root=root, name=name, template=template, toolchain=toolchain, parts=parts)
+    files = plan(name, app=app, root=root, editable=editable, toolchain=toolchain)
+    result = InitResult(root=root, name=name, app=app, toolchain=toolchain)
     for rel, content in files.items():
         path = root / rel
         if path.exists():
-            disk = path.read_bytes()
-            if force:
-                result.overwritten.append(rel)
-            elif disk == content or before.get(rel, content) == content:
+            if not force:
                 result.kept.append(rel)
                 continue
-            elif rel == "operonx.toml":
-                [line] = [x for x in content.decode().splitlines() if x.startswith("parts")]
-                text = re.sub(r"^parts\s*=.*$", line, disk.decode(), count=1, flags=re.M)
-                content = text.encode()
-                result.updated.append(rel)
-            elif _as_written(disk.decode()) == _as_written(before[rel].decode()):
-                result.updated.append(rel)
-            else:
-                result.edited[rel] = _missing(content.decode(), disk.decode())
-                continue
+            result.overwritten.append(rel)
         else:
             result.created.append(rel)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
+    if generate:
+        from operonx.cli.gen import main as gen_main
+
+        result.gen = gen_main([str(root)])
     from operonx import guide
 
     guide.sync(root, toolchain=toolchain)  # generated, so always current — never "kept"
+    settings = guide.CLAUDE_SETTINGS.as_posix()
+    new = not (root / settings).exists()
+    if guide.refresh_claude_settings(root, toolchain) and new:  # operonx check after each edit
+        result.created.append(settings)
     return result

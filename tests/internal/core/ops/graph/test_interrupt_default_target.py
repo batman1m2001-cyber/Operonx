@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Interrupt, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, Interrupt, op
 from operonx.core.ops._events import SELF_CTX
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.ops.graph.graph_op import graph
@@ -52,7 +52,7 @@ def _fanout_graph(name: str, interrupt_factory):
 
 
 async def _run(g):
-    handle = Operon(g).start(inputs={"n": 8})
+    handle = ExecOp(g).start(inputs={"n": 8})
     out = await asyncio.wait_for(handle.collect(), timeout=30)
     return out, handle
 
@@ -116,7 +116,7 @@ class TestGeneratorEmitter:
             u = use(i=s["i"].parallel())
             START >> s >> u >> END
 
-        handle = Operon(g).start(inputs={"n": 1})
+        handle = ExecOp(g).start(inputs={"n": 1})
         out = await asyncio.wait_for(handle.collect(), timeout=30)
         assert len(out.get("j", [])) == 5, "only the interrupting yield should be lost"
 
@@ -131,7 +131,7 @@ class TestGeneratorEmitter:
             s = gen(n=PARENT["n"])
             START >> s >> END
 
-        handle = Operon(g).start(inputs={"n": 1})
+        handle = ExecOp(g).start(inputs={"n": 1})
         await asyncio.wait_for(handle.collect(), timeout=30)
         event = handle.interrupts[0]
         assert event.ctx_to_cancel != event.ctx, "the yield ctx is finer than the op ctx"
@@ -215,7 +215,7 @@ class TestNestedGraph:
     @pytest.mark.asyncio
     async def test_no_phantom_none_result_for_the_cancelled_branch(self):
         seen = GUARDED
-        handle = Operon(self._graph()).start(inputs={"n": 1})
+        handle = ExecOp(self._graph()).start(inputs={"n": 1})
         out = await asyncio.wait_for(handle.collect(), timeout=30)
         assert sorted(seen) == [0, 1, 2, 3, 4, 5], "every branch should reach the guard"
         # Sorted, because the claim is about *membership* — branch 2 cancelled
@@ -229,14 +229,14 @@ class TestNestedGraph:
 
     @pytest.mark.asyncio
     async def test_the_interrupt_reaches_the_handle(self):
-        handle = Operon(self._graph()).start(inputs={"n": 1})
+        handle = ExecOp(self._graph()).start(inputs={"n": 1})
         await asyncio.wait_for(handle.collect(), timeout=30)
         assert len(handle.interrupts) == 1
         assert handle.interrupts[0].reason == "nested"
 
     @pytest.mark.asyncio
     async def test_siblings_of_the_cancelled_branch_survive(self):
-        handle = Operon(self._graph()).start(inputs={"n": 1})
+        handle = ExecOp(self._graph()).start(inputs={"n": 1})
         out = await asyncio.wait_for(handle.collect(), timeout=30)
         assert len(out["k"]) == 5
 
@@ -249,7 +249,7 @@ class TestInsideALoop:
     @pytest.mark.asyncio
     async def test_an_iteration_can_stop_itself(self):
         built = stop_loop()
-        handle = Operon(built).start(inputs={})
+        handle = ExecOp(built).start(inputs={})
         await asyncio.wait_for(handle.collect(), timeout=30)
 
         assert STEPS == [0, 1, 2], "the loop must run up to the interrupt, then stop"

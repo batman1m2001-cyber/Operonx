@@ -56,6 +56,13 @@
         "ALTER TABLE {db}.runs ADD COLUMN IF NOT EXISTS environment LowCardinality(Nullable(String)) AFTER version_dirty"
       ],
       "version": 6
+    },
+    {
+      "note": "nodes: failed",
+      "statements": [
+        "ALTER TABLE {db}.nodes ADD COLUMN IF NOT EXISTS failed LowCardinality(String) DEFAULT ''"
+      ],
+      "version": 7
     }
   ],
   "files_index": [

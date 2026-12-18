@@ -19,13 +19,13 @@ Example — wire a Local consumer via ResourceHub::
         root: /tmp/operonx_traces
 
     # your code
-    from operonx import Operon, bootstrap
+    from operonx import ExecOp, bootstrap
     bootstrap(resources="resources.yaml")
-    engine = Operon(graph, trace="trace_local:default")
+    engine = ExecOp(graph, trace="trace_local:default")
 
 Example — mix ResourceHub keys + direct instances::
 
-    engine = Operon(graph, trace=[
+    engine = ExecOp(graph, trace=[
         "trace_langfuse:default",
         MyDebugConsumer(),
     ])

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from operonx import Operon
+from operonx import ExecOp
 from operonx.durable import MemoryJournal, SqliteJournal
 from operonx.telemetry.consumer import Consumer
 
@@ -45,7 +45,7 @@ def _ids(trace):
 async def test_a_parked_run_says_so_and_its_answer_keeps_the_whole_run(journal, tmp_path):
     journal = SqliteJournal(tmp_path / "j.db") if journal == "sqlite" else journal()
     capture = _Capture()
-    engine = Operon(approval, params={"x": None}, journal=journal, trace=[capture])
+    engine = ExecOp(approval, params={"x": None}, journal=journal, trace=[capture])
     out = await engine.run({"x": 7}, run_id="r1")
     asked = out["$interrupted"][0]
     parked = await _traced(capture, 1)
@@ -75,7 +75,7 @@ async def test_a_parked_run_says_so_and_its_answer_keeps_the_whole_run(journal, 
 async def test_a_retry_from_the_failure_keeps_the_failed_attempt():
     BROKEN["on"] = True
     capture = _Capture()
-    engine = Operon(order, params={"order": None}, journal=MemoryJournal(), trace=[capture])
+    engine = ExecOp(order, params={"order": None}, journal=MemoryJournal(), trace=[capture])
     await engine.run({"order": 7}, run_id="o-1")
     assert (await _traced(capture, 1)).status == "error"
     BROKEN["on"] = False
@@ -90,6 +90,6 @@ async def test_a_retry_from_the_failure_keeps_the_failed_attempt():
 async def test_a_run_that_ends_keeps_no_trace():
     journal = MemoryJournal()
     BROKEN["on"] = False
-    await Operon(order, params={"order": None}, journal=journal).run({"order": 1}, run_id="o")
+    await ExecOp(order, params={"order": None}, journal=journal).run({"order": 1}, run_id="o")
     await asyncio.sleep(0.05)
     assert journal.load_trace("o") is None

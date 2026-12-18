@@ -116,7 +116,7 @@ def test_delete_tombstones_then_readd_hits_the_embedding_cache(kb):
     path = DOCS / "engineering_guide.md"
     run(kb.add("docs", str(path)))
     doc = document_id("docs", str(path))
-    vids = set(kb.catalog.index_entries("vector_store:kb", "", document_id=doc).values())
+    vids = set(kb.catalog.index_entries("vector:kb", "", document_id=doc).values())
     report = run(kb.delete("docs", str(path)))
     assert report["index_deleted"] == len(vids) and report["purged"] is False
     assert kb.documents("docs") == [] and kb.document("docs", str(path)).deleted_at is not None
@@ -135,7 +135,7 @@ def test_purge_leaves_nothing_behind(kb):
     target = DOCS / "handbook.docx"
     doc = document_id("docs", str(target))
     version = kb.catalog.get_version(kb.document("docs", str(target)).active_version_id)
-    vids = set(kb.catalog.index_entries("vector_store:kb", "", document_id=doc).values())
+    vids = set(kb.catalog.index_entries("vector:kb", "", document_id=doc).values())
     before = run(ids_in(kb.store))
     report = run(kb.delete("docs", str(target), purge=True))
     assert (
@@ -144,7 +144,7 @@ def test_purge_leaves_nothing_behind(kb):
     assert run(ids_in(kb.store)) == before - vids
     assert (
         kb.catalog.get_document(doc) is None
-        and kb.catalog.index_entries("vector_store:kb", "", document_id=doc) == {}
+        and kb.catalog.index_entries("vector:kb", "", document_id=doc) == {}
     )
     assert not kb.blobs.exists(version.raw_sha) and not kb.blobs.exists(version.text_sha)
     assert kb.verify("docs").ok
@@ -191,17 +191,17 @@ def test_unknown_collection_fails_loudly(kb):
 
 
 def test_ingest_flow_runs_as_a_job_over_a_directory(kb, tmp_path):
-    from operonx.app.jobs import Job
+    from operonx.app import JobOp
 
     from operonx_kb.graphs import ingest_flow
 
     (tmp_path / "in").mkdir()
     for name in ("meeting_notes.txt", "quy_trinh_vi.html"):
         (tmp_path / "in" / name).write_bytes((DOCS / name).read_bytes())
-    job = Job("ingest_docs", graph=ingest_flow, items=lambda: sorted((tmp_path / "in").iterdir()),
-              key=lambda path: path.name, record_dir=str(tmp_path / "jobs"),
-              inputs={"collection": "docs", "catalog": "kb_catalog:main",
-                      "blobs": "kb_blob:main"})  # fmt: skip
+    job = JobOp("ingest_docs", graph=ingest_flow, items=lambda: sorted((tmp_path / "in").iterdir()),
+                key=lambda path: path.name, record_dir=str(tmp_path / "jobs"),
+                inputs={"collection": "docs", "catalog": "kb_catalog:main",
+                        "blobs": "kb_blob:main"})  # fmt: skip
     record = run(job.run())
     assert record.status == "ok", record
     assert sorted(r["action"] for r in record.results.values()) == ["new", "new"]
@@ -237,14 +237,14 @@ def test_rebuild_into_a_new_generation_matches_ids_and_top10(kb, hub):
     before_ids = run(ids_in(kb.store))
     before_top = run(_top10(kb.store, kb.embedder, queries))
     parses, calls = kb.recorder.runs("parsed"), kb.embedder.calls
-    report = run(kb.rebuild("docs", store="vector_store:kb2", drop_previous=True))
-    new = hub.get("vector_store:kb2")
+    report = run(kb.rebuild("docs", store="vector:kb2", drop_previous=True))
+    new = hub.get("vector:kb2")
     assert report["switched"] and report["upserted"] == len(before_ids) == report["chunks"]
     assert kb.recorder.runs("parsed") == parses and kb.embedder.calls == calls
     assert run(ids_in(new)) == before_ids
     assert run(_top10(new, kb.embedder, queries)) == before_top
     assert report["previous_deleted"] == len(before_ids) and run(ids_in(kb.store)) == set()
-    assert kb.collection("docs").spec.dense.store == "vector_store:kb2"
+    assert kb.collection("docs").spec.dense.store == "vector:kb2"
     assert kb.verify("docs").ok
     # The rebuilt index serves ingest, delete and GC as before.
     run(kb.delete("docs", str(DOCS / "meeting_notes.txt"), purge=True))
@@ -263,8 +263,8 @@ def test_rebuild_after_losing_the_index_restores_it_in_place(kb, hub, tmp_path):
     from operonx_kb import KnowledgeBase
 
     kb2 = KnowledgeBase()
-    assert run(ids_in(fresh.get("vector_store:kb"))) == set()
+    assert run(ids_in(fresh.get("vector:kb"))) == set()
     report = run(kb2.rebuild("docs"))
     assert report["upserted"] == len(expected) and fresh.get("fake_embedding:hash").calls == 0
-    assert run(ids_in(fresh.get("vector_store:kb"))) == expected
+    assert run(ids_in(fresh.get("vector:kb"))) == expected
     assert kb2.verify("docs").ok

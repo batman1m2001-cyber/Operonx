@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from operonx import Operon
+from operonx import ExecOp
 from operonx.durable import JournalError, MemoryJournal, SqliteJournal
 from operonx.telemetry.consumer import Consumer
 
@@ -49,7 +49,7 @@ def _working():
 async def test_a_fork_runs_what_follows_with_the_new_output(journal, tmp_path):
     journal = SqliteJournal(tmp_path / "j.db") if journal == "sqlite" else MemoryJournal()
     capture = _Capture()
-    engine = Operon(order, params={"order": None}, journal=journal, trace=[capture])
+    engine = ExecOp(order, params={"order": None}, journal=journal, trace=[capture])
     out = await engine.run({"order": 7}, run_id="o")
     assert out["done"] == "R-7:shipped" and CALLS == ["charge", "ship"]
     before = journal.read("o")[1]
@@ -75,7 +75,7 @@ async def test_a_fork_runs_what_follows_with_the_new_output(journal, tmp_path):
 
 async def test_a_fork_at_the_last_op_changes_the_runs_answer():
     # the op's output also went to the graph's own cell: the copy changes too
-    engine = Operon(order, params={"order": None}, journal=MemoryJournal())
+    engine = ExecOp(order, params={"order": None}, journal=MemoryJournal())
     await engine.run({"order": 7}, run_id="o")
     handle = await engine.fork("o", at="s", outputs={"done": "lost in transit"})
     assert (await handle.result())["done"] == "lost in transit"
@@ -83,7 +83,7 @@ async def test_a_fork_at_the_last_op_changes_the_runs_answer():
 
 
 async def test_a_fork_is_refused_what_it_cannot_mean():
-    engine = Operon(order, params={"order": None}, journal=MemoryJournal())
+    engine = ExecOp(order, params={"order": None}, journal=MemoryJournal())
     await engine.run({"order": 7}, run_id="o")
     with pytest.raises(JournalError, match="no op 'nope'"):
         await engine.fork("o", at="nope", outputs={})
@@ -96,7 +96,7 @@ async def test_a_fork_is_refused_what_it_cannot_mean():
 
 
 async def test_a_fork_of_a_parked_run_asks_again_after_the_changed_step():
-    engine = Operon(approval, params={"x": None}, journal=MemoryJournal())
+    engine = ExecOp(approval, params={"x": None}, journal=MemoryJournal())
     out = await engine.run({"x": 7}, run_id="r")
     assert out["$interrupted"][0]["payload"] == "plan-7"
     handle = await engine.fork("r", at="p", outputs={"plan": "plan-8"})
@@ -107,7 +107,7 @@ async def test_a_fork_of_a_parked_run_asks_again_after_the_changed_step():
 async def test_a_resume_with_no_trace_kept_records_what_it_replayed():
     # a process killed outright keeps no trace: its resume still shows the run
     journal, capture = MemoryJournal(), _Capture()
-    engine = Operon(order, params={"order": None}, journal=journal, trace=[capture])
+    engine = ExecOp(order, params={"order": None}, journal=journal, trace=[capture])
     BROKEN["on"] = True
     await engine.run({"order": 7}, run_id="o")
     journal._traces.clear()  # as if it had never stopped cleanly

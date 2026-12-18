@@ -1,9 +1,10 @@
 """``operonx lint``: check a project against the operonx conventions.
 
-    operonx lint [PATH]             the static rules (C3, C5–C24) and the manifest (C1)
+    operonx lint [PATH]             the static rules (C3, C5–C23) and the manifest (C1)
     operonx lint --build [PATH]     also load the application and build every graph offline (C1, C2)
     operonx lint --baseline [PATH]  record today's count per rule in operonx.toml
     operonx lint --all [PATH]       every finding, the baseline ignored
+    operonx lint --strict [PATH]    warnings fail too (the B rules are warnings in 2.0)
     operonx lint --rules            what each rule checks
 
 It exits 1 when any error is found (warnings alone exit 0), so it drops into
@@ -40,19 +41,28 @@ RULES = {
     "C8": "no print() outside tests and terminal tools (scripts/, bench/): LOGGER",
     "C9": "no retry loop in an op: [retry] or @op(retry=...)",
     "C10": "a graph body only wires: no Python if, try, with, await or I/O; no helpers in graph.py",
-    "C11": "a graph that builds ops writes START >> ... >> END",
+    "C11": "a graph that builds ops writes START >> ... to where it ends: END, a check -> Verdict, or an op giving the graph's output",
     "C12": "every ${NAME} in resources.yaml and every credential read is listed in .env.example",
     "C13": "another feature only through its top-level names or its graph",
-    "C14": "every endpoint is a Service: no hand-written route",
+    "C14": "every endpoint is a ServiceOp: no hand-written route",
     "C15": "the environment is read only in src/_shared/config.py",
     "C16": "the root holds only the allow-list; what runs write goes in data/ or out/",
     "C17": "in web/static/, only web/static/lib/ calls fetch(): pages reach the server through web/static/lib/api.js",
     "C19": "prompts are objects in prompts/ that load; linked, never a variable's value or prose in code (warnings)",
-    "C20": "src/ declares no Service or Job: what a feature exposes is app/<feature>.py",
-    "C21": "SQL lives in a store's own code: a store.py, or a function marked @<store>.reads / .writes",
-    "C22": "in a store.py, a function other code can call that holds SQL is marked",
+    "C20": "src/ declares no ServiceOp or JobOp: what a feature exposes is app/<feature>.py",
+    "C21": "SQL lives in a store's own code: a store.py, or a function marked @<store>.reads / .writes; the project opens no database connection (sqlite3.connect, psycopg.connect, a pool, a redis client)",
+    "C22": "in a store.py, a function other code can call that holds SQL is marked; an operation opens no connection of its own; its SQL names only its stores' tables= (stacked marks: their union; a warning)",
     "C23": "a flow and a store do not share a name",
-    "C24": "@op(reads=, writes=) is kept by hand: declare a Store instead (warnings)",
+    "B1": "every op has a kind from the closed set (`operonx blocks`) (warnings; a node's kind with --build)",
+    "B2": "a transform or a check does no I/O: no database, network, file, subprocess, clock, unseeded randomness, hub or session read (warnings; with --build)",
+    "B3": "an I/O block names a declared resource of its kind's category; a store resource names a built backend (sqlite, postgres, redis); a store's tables= are what its schema= makes; a store's one open read takes a typed query, never SQL text (warnings; a block's own resource with --build)",
+    "B4": "a flow is not an action router (an if_ fan on one input over unrelated arms): one graph for each route (warnings)",
+    "B5": "no node only forwards a constant or a None (warnings)",
+    "B6": "a graph's shape does not depend on config or environment read in its body; build parameters its ExecOp passes are fine (warnings)",
+    "B7": "a primitive used for a role that has a composite kind (a warning, by name: http for a notify, cache for a session, store for a memory)",
+    "B8": "an agent's tool is a block of a known kind, a flow, or a tool; a composite names what it is built on (warnings)",
+    "B9": "a one-shot flow has no door node; a stream flow has a reply (warnings; with --build)",
+    "B10": "no node sits on an edge between two hot blocks (transient=True; the library's ingress) (warnings; with --build)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)
@@ -108,7 +118,9 @@ def _write_baseline(root: Path, findings: Sequence[Finding]) -> int:
     return 0
 
 
-def _report(findings: Sequence[Finding], root: Path, notes: Sequence[str] = ()) -> int:
+def _report(
+    findings: Sequence[Finding], root: Path, notes: Sequence[str] = (), strict: bool = False
+) -> int:
     for note in notes:
         print(note)
     if not findings:
@@ -124,7 +136,7 @@ def _report(findings: Sequence[Finding], root: Path, notes: Sequence[str] = ()) 
         print(f"{shown}:{f.line}: [{f.rule}]{level} {f.message}")
     errors = [f for f in findings if f.severity == "error"]
     print(f"\n{len(errors)} error(s), {len(findings) - len(errors)} warning(s)")
-    return 1 if errors else 0
+    return 1 if errors or (strict and findings) else 0
 
 
 def _manifest(root: Path) -> List[str]:
@@ -158,6 +170,10 @@ def _report_build(root: Path) -> int:
             for attempt in r.network:
                 print(f"      {attempt}")
             print("      Building must be cheap: defer this to the first run.")
+        elif r.issues:
+            print(f"  {r.graph:32} [C1] does not build:")
+            for issue in r.issues:
+                print(f"      {issue}")
         else:
             print(f"  {r.graph:32} [C1] {r.error}")
     built = [r for r in reports if r.ok]
@@ -176,7 +192,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--build",
         action="store_true",
-        help="load the application and build every graph with the network blocked (C1, C2); "
+        help="load the application and build every graph with the network blocked (C1, C2), "
+        "and check the built graphs (B1, B2, B3's blocks, B9, B10); "
         "runs the project's code, so use the project's environment",
     )
     parser.add_argument(
@@ -188,6 +205,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="record today's error count per rule in operonx.toml ([lint] baseline)",
     )
     parser.add_argument("--all", action="store_true", help="every finding: ignore the baseline")
+    parser.add_argument(
+        "--strict", action="store_true", help="warnings fail too (the B rules are warnings in 2.0)"
+    )
     parser.add_argument("--rules", action="store_true", help="list the rules and exit")
     args = parser.parse_args(argv)
 
@@ -203,12 +223,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for p in problems:
         print(f"{root}: {p}")
     findings = lint_path(root)
+    if args.build and not problems and root.is_dir():
+        from operonx.lint.build import lint_built
+
+        findings += lint_built(root)  # the B rules about nodes, from the built graph
     if args.baseline:
         return _write_baseline(root, findings) if root.is_dir() else 2
     notes: List[str] = []
     if root.is_dir() and not args.all:
         findings, notes = _hold(findings, _baseline(root))
-    rc = _report(findings, root, notes)
+    rc = _report(findings, root, notes, strict=args.strict)
     if args.build and not problems and root.is_dir():
         rc = _report_build(root) or rc
     return 1 if problems else rc

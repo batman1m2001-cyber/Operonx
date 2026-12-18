@@ -1,13 +1,15 @@
 """``END >> op`` — the op the runtime calls once after the run.
 
-It replaces a Service's ``on_close`` hook: work that must happen however a
+It replaces the ``on_close`` hook a 1.x ``Service`` had: work that must happen however a
 run ended (a call's record, a counter given back) as an op of the graph,
 traced like any other. The contract (callbot plan, O4):
 
 1. once, at the top level, after every other op has finished or been
    cancelled — on success, a recorded failure, fail-fast, cancellation;
-2. it reads graph parameters, declared cells and SCRATCH, never another
-   op's output — except the ops before it in a chain (``END >> a >> b``);
+2. it reads graph parameters, declared cells, SCRATCH and any op's output by a
+   normal reference: the value as the run ended it, None (the reader's default) when
+   that op never ran or failed; the ops before it in a chain (``END >> a >> b``) too.
+   Not an op that runs per item: its values are the items';
 3. nothing flows out of it: no edges, no cell writes, not a reply key;
 4. shielded from cancellation, bounded by its own timeout (or 10 s);
 5. its failure is its own: recorded as handled, the run's status stands;
@@ -17,14 +19,17 @@ traced like any other. The contract (callbot plan, O4):
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 
 import pytest
 
-from operonx.core import END, PARENT, SCRATCH, START, Operon, graph, op
+from operonx import Verdict, check
+from operonx.core import END, PARENT, SCRATCH, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.policy import OpFailed, Timeout
 from operonx.core.workflow_trace import unhandled
+from operonx.providers.ops.blob import BlobOp
 
 pytestmark = pytest.mark.unit
 
@@ -168,7 +173,7 @@ def _fresh():
 
 
 async def _run(g, **inputs):
-    return await asyncio.wait_for(Operon(g).run(inputs=inputs), timeout=20)
+    return await asyncio.wait_for(ExecOp(g).run(inputs=inputs), timeout=20)
 
 
 class TestWhenItRuns:
@@ -188,7 +193,7 @@ class TestWhenItRuns:
     @pytest.mark.asyncio
     async def test_under_fail_fast(self):
         with pytest.raises(OpFailed):
-            await asyncio.wait_for(Operon(failing(n=1), errors="raise").run(inputs={}), timeout=20)
+            await asyncio.wait_for(ExecOp(failing(n=1), errors="raise").run(inputs={}), timeout=20)
         assert len(SEEN) == 1
 
     @pytest.mark.asyncio
@@ -199,7 +204,7 @@ class TestWhenItRuns:
 
     @pytest.mark.asyncio
     async def test_on_cancel_and_through_repeated_cancels(self):
-        handle = Operon(endless(n=1)).start(inputs={})
+        handle = ExecOp(endless(n=1)).start(inputs={})
         await asyncio.sleep(0.1)
         task = handle._scheduler_task
         for _ in range(3):
@@ -297,6 +302,35 @@ def reads_an_output(n):
     END >> b
 
 
+@op
+def fails(n: int) -> dict:
+    raise ValueError("fails")
+    return {"m": n}
+
+
+@op
+def twice(n: int) -> dict:
+    return {"doubled": 2 * n}
+
+
+@graph
+def reads_what_never_came(n):
+    f = fails(n=n)
+    b = twice(n=n)  # never runs: the op before it failed
+    c = closing(total=f["m"], note=b["doubled"])
+    START >> f >> b >> END
+    END >> c
+
+
+@graph
+def reads_an_item(n):
+    s = stream(n=n)
+    m = mark(i=s["i"])
+    c = closing(total=m["marked"])
+    START >> s >> m >> END
+    END >> c
+
+
 @graph
 def writes_a_cell(n):
     PARENT.declare(total=0)
@@ -338,9 +372,11 @@ class TestWhatIsRefused:
         with pytest.raises(TypeError, match="has no edges"):
             also_wired(n=1).build()
 
-    def test_reading_another_ops_output(self):
-        with pytest.raises(Exception, match="runs after END"):
-            reads_an_output(n=1).build()
+    def test_reading_an_op_that_runs_per_item(self):
+        """The one read of the run kept refused: an item's ops run in the item's context,
+        gone when the chain runs."""
+        with pytest.raises(Exception, match="runs once per item"):
+            reads_an_item(n=2).build()
 
     def test_writing_a_cell(self):
         with pytest.raises(TypeError, match="writes PARENT"):
@@ -466,7 +502,50 @@ def soft_in_the_chain(n):
     END >> r > t
 
 
+@check
+def worth_keeping(total: int = 0) -> bool:
+    SEEN.append(("worth_keeping", total))
+    return total > 1
+
+
+@check
+def has_block(total: int = 0) -> Verdict:
+    SEEN.append(("has_block", total))
+    if total > 1:
+        return Verdict(True)
+    return Verdict(False, "no block", result={"skipped": True})
+
+
+def _checked(gate):
+    @graph
+    def checked(n):
+        PARENT.declare(total=0)
+        a = add_one(n=n)
+        a["n"] >> PARENT["total"]
+        c = gate(total=PARENT["total"])
+        r = record(total=PARENT["total"])
+        START >> a >> END
+        END >> c >> r
+
+    return checked
+
+
 class TestTheChain:
+    @pytest.mark.parametrize("gate", [worth_keeping, has_block])
+    async def test_a_check_that_says_yes_goes_on(self, gate):
+        out = await _run(_checked(gate)(n=1))
+        assert SEEN == [(gate.__name__, 2), ("record", 2)]
+        assert not out.get("$errors") and "decided" not in out
+
+    @pytest.mark.parametrize("gate", [worth_keeping, has_block])
+    async def test_a_check_that_says_no_stops_the_chain_quietly(self, gate, caplog):
+        with caplog.at_level(logging.DEBUG, logger="operonx"):
+            out = await _run(_checked(gate)(n=0))
+        assert SEEN == [(gate.__name__, 1)]  # record does not run
+        assert out["total"] == 1 and not out.get("$errors")  # not a failure
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert "decided" not in out  # a check after END ends nothing: the run is over
+
     async def test_in_order_and_a_later_op_reads_an_earlier_one(self):
         await _run(chained(n=1))
         assert SEEN == [("record", 2), ("notify", "rec-2")]
@@ -477,7 +556,7 @@ class TestTheChain:
         assert any(k.endswith(".a") for k in out["$errors"])
 
     async def test_on_cancel(self):
-        handle = Operon(chained_endless(n=1)).start(inputs={})
+        handle = ExecOp(chained_endless(n=1)).start(inputs={})
         await asyncio.sleep(0.1)
         task = handle._scheduler_task
         handle.cancel()
@@ -516,3 +595,115 @@ class TestTheChain:
     def test_a_soft_edge_in_the_chain_is_refused(self):
         with pytest.raises(TypeError, match="write `>>`"):
             soft_in_the_chain(n=1)
+
+
+# -- the chain reads the run (V2_SYSTEM_PLAN.md 14.2, Q1) --------------------------------
+
+
+class TestTheChainReadsTheRun:
+    async def test_an_op_of_the_run_by_a_normal_reference(self):
+        out = await _run(reads_an_output(n=1))
+        assert SEEN == [{"total": 2, "note": "", "scratch": None}]
+        assert set(out) - {"$state", "$errors"} == {"n"}  # the reply holds none of it
+
+    async def test_an_op_that_failed_or_never_ran_gives_none(self):
+        """None, which the engine passes as nothing: the reader's defaults."""
+        out = await _run(reads_what_never_came(n=1))
+        assert SEEN == [{"total": 0, "note": "", "scratch": None}]
+        assert any(k.endswith(".f") for k in out["$errors"])
+
+
+@op
+def call(n: int) -> dict:
+    return {"trace_id": "../escape" if n == 99 else f"t{n}"}
+
+
+@op
+def scored(n: int) -> dict:
+    return {"call_scoring": {"blocks": n}}
+
+
+@op
+def finalize_row(call_scoring: dict) -> dict:
+    return {"row": {"blocks": call_scoring["blocks"]}}
+
+
+@check
+def stage_file(call_scoring: dict = None, trace_id: str = "", session_id: str = "") -> Verdict:
+    """The stage file of a call that has blocks."""
+    if not (call_scoring or {}).get("blocks"):
+        return Verdict(False, "no block")
+    text = json.dumps({"request_id": trace_id, "session_id": session_id, "traces": call_scoring})
+    return Verdict(True, result={"key": f"{trace_id}.json", "data": text.encode("utf-8")})
+
+
+@graph
+def score_call(n, session_id):
+    c = call(n=n)
+    q = scored(n=n)
+    row = finalize_row(call_scoring=q["call_scoring"])
+    START >> c >> q >> row >> END
+    stages = stage_file(call_scoring=q["call_scoring"], trace_id=c["trace_id"],
+                        session_id=session_id)  # fmt: skip
+    kept = BlobOp.of(resource="blob:stages", verb="put", key=stages["key"], data=stages["data"])
+    END >> stages >> kept
+
+
+@pytest.fixture
+def stages_folder(tmp_path):
+    from operonx.core.registry import ResourceHub
+
+    folder = tmp_path / "traces"
+    (tmp_path / "resources.yaml").write_text(
+        f"blob:stages:\n  api_type: local\n  root: {folder.as_posix()}\n", encoding="utf-8"
+    )
+    before = ResourceHub._instance
+    ResourceHub.set_instance(ResourceHub.from_yaml(str(tmp_path / "resources.yaml")))
+    try:
+        yield folder
+    finally:
+        ResourceHub.set_instance(before)
+
+
+class TestTheStageFile:
+    """The design's shape end to end: `END >> stage_file >> kept`, a check reading two ops of
+    the run and its yes result feeding a blob put."""
+
+    async def test_the_check_says_yes_and_its_result_is_kept(self, stages_folder):
+        out = await _run(score_call(n=3, session_id="s1"))
+        assert set(out) - {"$state", "$errors"} == {"row"}  # the reply holds none of it
+        assert out["row"] == {"blocks": 3} and not out.get("$errors")
+        kept = json.loads((stages_folder / "t3.json").read_text(encoding="utf-8"))
+        assert kept == {"request_id": "t3", "session_id": "s1", "traces": {"blocks": 3}}
+
+    async def test_the_check_says_no_and_the_chain_stops_quietly(self, stages_folder, caplog):
+        with caplog.at_level(logging.DEBUG, logger="operonx"):
+            out = await _run(score_call(n=0, session_id="s1"))
+        assert out["row"] == {"blocks": 0} and not out.get("$errors")
+        assert not stages_folder.exists()  # nothing put
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    async def test_a_failure_in_the_chain_is_logged_and_leaves_the_reply(
+        self, stages_folder, caplog
+    ):
+        with caplog.at_level(logging.ERROR, logger="operonx"):
+            out = await _run(score_call(n=99, session_id="s1"))  # a key outside the folder
+        assert set(out) - {"$state", "$errors"} == {"row"} and out["row"] == {"blocks": 99}
+        assert unhandled(out.get("$errors") or {}) == {}  # the run's status stands
+        assert any("after END failed" in r.getMessage() for r in caplog.records)
+        assert not (stages_folder.parent / "escape.json").exists()
+
+    def test_in_the_normal_flow_a_yes_result_is_read_the_same_way(self):
+        @graph
+        def flow(n, session_id):
+            c = call(n=n)
+            q = scored(n=n)
+            s = stage_file(call_scoring=q["call_scoring"], trace_id=c["trace_id"],
+                           session_id=session_id)  # fmt: skip
+            r = finalize_row(call_scoring=q["call_scoring"])
+            s["key"] >> PARENT["key"]
+            START >> c >> q >> s >> r >> END
+
+        out = asyncio.run(ExecOp(flow, params={"n": None, "session_id": None}).run(
+            inputs={"n": 2, "session_id": "s"}))  # fmt: skip
+        assert out["key"] == "t2.json"

@@ -14,7 +14,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Interrupt, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, Interrupt, op
 from operonx.core.ops.flow.emit_op import EmitOp
 from operonx.core.ops.graph.graph_op import graph
 
@@ -51,7 +51,7 @@ class TestEmitOp:
             START >> w >> e
             w >> f >> END
 
-        got = [evt async for evt in Operon(g).stream({"n": 1}, mode="custom")]
+        got = [evt async for evt in ExecOp(g).stream({"n": 1}, mode="custom")]
         assert [e.payload for e in got] == [0, 1, 2]
         assert {e.channel for e in got} == {"progress"}
 
@@ -67,7 +67,7 @@ class TestEmitOp:
             w >> f >> END
 
         got = [
-            evt async for evt in Operon(g).stream({"n": 1}, mode="custom", channels=["progress"])
+            evt async for evt in ExecOp(g).stream({"n": 1}, mode="custom", channels=["progress"])
         ]
         assert got, "the filter must not silence everything"
         assert {e.channel for e in got} == {"progress"}
@@ -82,7 +82,7 @@ class TestEmitOp:
             sub = inner(n=PARENT["n"])
             START >> sub >> END
 
-        got = [evt async for evt in Operon(g).stream({"n": 1}, mode="custom")]
+        got = [evt async for evt in ExecOp(g).stream({"n": 1}, mode="custom")]
         assert len(got) == 3
 
 
@@ -123,7 +123,7 @@ class TestNestedGraphIsolation:
 
     @pytest.mark.asyncio
     async def test_the_nested_graph_computes(self):
-        out = await asyncio.wait_for(Operon(self._built()).run(inputs={"n": 4}), timeout=20)
+        out = await asyncio.wait_for(ExecOp(self._built()).run(inputs={"n": 4}), timeout=20)
         assert out["y"] == 10
 
     @pytest.mark.asyncio
@@ -131,7 +131,7 @@ class TestNestedGraphIsolation:
         """The claim under test was "child ops live at a deeper ctx tuple".
         They do not. `ctx` carries *iteration* — generator items, loop
         turns — and the graph tree is carried by the dotted op name."""
-        handle = Operon(self._built()).start(inputs={"n": 4})
+        handle = ExecOp(self._built()).start(inputs={"n": 4})
         await asyncio.wait_for(handle.collect(), timeout=20)
 
         by_name = {n.op_full_name: n.ctx for n in handle.trace.nodes}
@@ -187,7 +187,7 @@ class TestNestedGraphIsolation:
             sd >> sub
             sd >> slow >> END
 
-        handle = Operon(g).start(inputs={"n": 1})
+        handle = ExecOp(g).start(inputs={"n": 1})
         out = await asyncio.wait_for(handle.collect(), timeout=20)
         assert "slow" in out, "a sibling still in flight must survive"
         assert len(handle.interrupts) == 1

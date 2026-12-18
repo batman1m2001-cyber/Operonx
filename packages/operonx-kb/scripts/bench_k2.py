@@ -68,10 +68,10 @@ def resources(work: Path, pg_dsn: str | None, llm_block: str) -> Path:
         f"kb_catalog:main:\n  path: {work}/kb/catalog.db",
         f"kb_blob:main:\n  root: {work}/kb/blobs",
         f"kb_lexical:main:\n  path: {work}/kb/lexical.db",
-        f"embedding:e5:\n  api_type: hf\n  model: {EMBEDDER}",
-        f"reranking:ce:\n  api_type: hf\n  model: {RERANKER}",
+        f"embed:e5:\n  api_type: hf\n  model: {EMBEDDER}",
+        f"rerank:ce:\n  api_type: hf\n  model: {RERANKER}",
     ]
-    lines += [f"vector_store:{s}:\n  api_type: faiss\n  metric: cosine\n  dim: 384" for s in SETS]
+    lines += [f"vector:{s}:\n  api_type: faiss\n  metric: cosine\n  dim: 384" for s in SETS]
     if pg_dsn:
         lines.append(f"kb_lexical:pg:\n  api_type: postgres\n  dsn: {pg_dsn}\n  db_schema: kbbench")
     path = work / "resources.yaml"
@@ -98,7 +98,7 @@ async def ingest(kb, name: str, corpus: Path, lexical) -> Dict[str, Any]:
         name,
         CollectionSpec(
             chunker=ChunkerSpec(),
-            dense=DenseIndexSpec(embedder="e5", store=f"vector_store:{name}", batch_size=32,
+            dense=DenseIndexSpec(embedder="e5", store=f"vector:{name}", batch_size=32,
                                  passage_template="passage: {text}", query_template="query: {text}"),
             lexical=lexical,
             language=LANGS[name],

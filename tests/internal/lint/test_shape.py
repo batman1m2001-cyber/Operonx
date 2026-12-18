@@ -107,15 +107,15 @@ def test_src_declares_no_service_or_job(project):
         project,
         {
             "src/billing/routes.py": (
-                "from operonx.app import Service, http\n"
-                "from operonx.app.jobs import Job, last_run\n"
-                'S = [Service("bill", http("POST", "/bill"), graph=g)]\n'
+                "from operonx.app import ServiceOp, http\n"
+                "from operonx.app import JobOp, env\n"
+                'S = ServiceOp("bill", http("POST", "/bill"), graph=g)\n'
             ),
             "src/report/__init__.py": (
                 "import operonx.app as oa\n"
                 "from operonx import agents\n"
                 "from operonx.agents import agent_service\n"
-                'S = oa.Service("r", oa.http("GET", "/r"), graph=g)\n'
+                'S = oa.ServiceOp("r", oa.http("GET", "/r"), graph=g)\n'
                 "A = agents.agent_service(X)\n"
             ),
         },
@@ -123,11 +123,11 @@ def test_src_declares_no_service_or_job(project):
     found = sorted((Path(f.file).name, f.line) for f in lint_path(project) if f.rule == "C20")
     assert found == [
         ("__init__.py", 3),  # from operonx.agents import agent_service
-        ("__init__.py", 4),  # oa.Service(
+        ("__init__.py", 4),  # oa.ServiceOp(
         ("__init__.py", 4),  # oa.http(
         ("__init__.py", 5),  # agents.agent_service(
-        ("routes.py", 1),  # Service, http
-        ("routes.py", 2),  # Job (last_run alone would be fine)
+        ("routes.py", 1),  # ServiceOp, http
+        ("routes.py", 2),  # JobOp (env alone would be fine)
     ]
 
 
@@ -138,10 +138,11 @@ def test_c20_allows_helpers_in_src_and_anything_in_app(project):
             "src/billing/ops.py": (
                 "from operonx.app.jobs import last_run\nfrom operonx.app import env\n"
             ),
-            "src/billing/models.py": "class Job: ...\nJ = Job()\n",  # its own Job, not operonx's
+            "src/billing/models.py": "class JobOp: ...\nJ = JobOp()\n",  # its own, not operonx's
             "app/billing.py": (
-                "from operonx.app import Service, http\nfrom operonx.app.jobs import Job\n"
-                'SERVICES = [Service("bill", http("POST", "/bill"), graph=g)]\n'
+                "from operonx.app import JobOp, ServiceOp, http\n"
+                'ServiceOp("bill", http("POST", "/bill"), graph=g)\n'
+                'JobOp("bill_all", graph=g, items=[])\n'
             ),
         },
     )
@@ -231,3 +232,43 @@ def test_root_notes_scripts_and_deploy_files_are_not_c16(project):
     assert _rules(project) == []
     _write(project, {"scratch.py": ""})
     assert _rules(project) == ["C16"]
+
+
+# -- a command-line program (round r2 of the rebuild) --------------------------------------
+
+CLI = (
+    "import argparse\nimport sys\n\n\ndef main(argv=None) -> int:\n"
+    "    print('done')\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+)
+
+
+def test_a_command_line_programs_root_file_is_allowed_and_may_print(tmp_path):
+    """``python qc.py ingest``: the requirements fix the file's name and place. It ends in
+    ``if __name__ == "__main__":``, so the root may hold it (C16) and print its result (C8)."""
+    root = _write(
+        tmp_path / "qc",
+        {"operonx.toml": '[project]\nname = "qc"\n', "qc.py": CLI, "helper.py": "X = 1\n"},
+    )
+    found = {(f.rule, f.file.name) for f in lint_path(root)}
+    assert ("C16", "qc.py") not in found and ("C8", "qc.py") not in found
+    assert ("C16", "helper.py") in found  # a module with no __main__ is code: src/
+
+
+def test_a_main_guard_inside_src_is_no_entry_script(tmp_path):
+    root = _write(tmp_path / "qc", {"operonx.toml": "", "src/tool.py": CLI})
+    assert ("C8", "tool.py") in {(f.rule, f.file.name) for f in lint_path(root)}
+
+
+def test_c25_a_file_over_250_lines_is_split(tmp_path):
+    from operonx.lint.shape import FILE_LINES, lint_shape
+
+    src = tmp_path / "src"
+    src.mkdir()
+    long = src / "scoring.py"
+    long.write_text("x = 1\n" * (FILE_LINES + 5), encoding="utf-8")
+    short = src / "ingest.py"
+    short.write_text("x = 1\n" * 40, encoding="utf-8")
+    found = [f for f in lint_shape(tmp_path, [long, short]) if f.rule == "C25"]
+    assert [f.file.name for f in found] == ["scoring.py"]
+    assert "split it" in found[0].message and "src/<feature>/" in found[0].message
+    assert found[0].severity == "warning"  # advice: a project that has long files still passes

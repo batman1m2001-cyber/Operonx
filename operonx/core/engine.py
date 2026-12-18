@@ -1,11 +1,11 @@
-"""Operon - Workflow execution engine.
+"""ExecOp - the workflow execution engine.
 
-This module provides the Operon class, an execution engine that runs
+This module provides the ExecOp class, an execution engine that runs
 GraphOp workflows with state management and observability.
 
 Example:
     ```python
-    from operonx.core import Operon, GraphOp, START, END, PARENT
+    from operonx.core import ExecOp, GraphOp, START, END, PARENT
     from operonx.core.ops import FuncOp
 
     # Define graph
@@ -14,7 +14,7 @@ Example:
         START >> node >> END
 
     # Create engine and run
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"query": "hello"})
     print(result["answer"])  # workflow output
     print(result["$state"])  # access state for debugging/tracing
@@ -43,6 +43,7 @@ from typing import (
 )
 
 from operonx.core import loop_lag
+from operonx.core.kinds import door_of
 from operonx.core.loggings import LOGGER, format_event
 from operonx.core.ops.graph.graph_op import GraphOp
 from operonx.core.policy import ERRORS_MODES, Retry, RunPolicy, _FailFast
@@ -62,7 +63,7 @@ _MISSING = object()
 #: declares, holding an object `json.dumps` rejects.
 _INTERRUPT_TAG = "__interrupt__"
 
-#: What ``Operon.stream(mode=...)`` takes, alone or as a list.
+#: What ``ExecOp.stream(mode=...)`` takes, alone or as a list.
 STREAM_MODES = ("updates", "values", "frames", "custom", "interrupts", "tasks")
 
 
@@ -98,9 +99,9 @@ def _go_live(consumer: "Consumer", trace: Any) -> None:
 
 
 def _ingress_of(graph: Any) -> Optional[str]:
-    """The full name of an ingress door anywhere in *graph*, or None."""
+    """The full name of a ``trigger`` door anywhere in *graph*, or None."""
     for node in (getattr(graph, "_ops", None) or {}).values():
-        if getattr(node, "door", None) == "ingress":
+        if door_of(node) == "trigger":
             return node.full_name
         found = _ingress_of(node)
         if found is not None:
@@ -175,8 +176,7 @@ class ExecutionHandle:
         # The graph's name, which is the first half of every declared cell
         # key. Reading `handle.state[name, "agent"]` from outside the run
         # is the point of declaring a cell, and without this the caller has
-        # to already hold the engine to know the name — which a serve-layer
-        # `on_close(session, handle)` does not.
+        # to already hold the engine to know the name.
         self.graph_name = graph_name
         # V3 tracing: WorkflowTrace populated live by BaseOp.run wrappers.
         # `None` when V3 tracing is disabled at import time (rare — kept
@@ -270,7 +270,7 @@ class ExecutionHandle:
         downstream consumer yields nothing to this iterator no matter how
         much it produces — ``result()``/``collect()`` are built from these
         frames, so widening it would put every intermediate var into the
-        result. ``Operon.stream(mode="updates")`` watches those ops.
+        result. ``ExecOp.stream(mode="updates")`` watches those ops.
         """
         async with self._cond:
             while self._idx >= len(self._frames):
@@ -354,7 +354,7 @@ class ExecutionHandle:
         is how a long-lived run (a call) sees a failure before it ends.
 
         ``collect()`` and ``result()`` carry the same dict under
-        ``"$errors"``, and ``Operon.run()`` does too — only when it is
+        ``"$errors"``, and ``ExecOp.run()`` does too — only when it is
         not empty.
         """
         if self.state is None:
@@ -490,7 +490,7 @@ class ExecutionHandle:
         the ops in flight finish and are journalled, and the run stops with
         status ``drained``. Returns once it has; ``result()`` then has
         ``"$drained": True``. ``await engine.resume(run_id)`` — on any worker
-        — continues it. Needs ``Operon(journal=…)``.
+        — continues it. Needs ``ExecOp(journal=…)``.
         """
         recorder = getattr(self.state, "_durable", None)
         if recorder is None:
@@ -563,10 +563,12 @@ def _summary(samples: List[float]) -> Dict[str, float]:
     }
 
 
-class Operon:
-    """Workflow execution engine.
+class ExecOp:
+    """Workflow execution engine: the unit of execution of operonx 2
+    (``docs/V2_SYSTEM_PLAN.md`` §2). One graph and how it runs; one start
+    is one run.
 
-    Operon takes a GraphOp and provides execution capabilities:
+    ExecOp takes a GraphOp and provides execution capabilities:
     - Builds and validates the graph structure
     - Creates state schema for data flow
     - Executes workflows with fresh state per run
@@ -585,7 +587,7 @@ class Operon:
             START >> llm >> END
 
         # Create engine (builds automatically)
-        engine = Operon(graph)
+        engine = ExecOp(graph)
 
         # Run multiple times with fresh state
         result = await engine.run(inputs={"query": "Hello!"})
@@ -614,6 +616,8 @@ class Operon:
         "_on_resume",
         "_fingerprint",
         "_carry",
+        "_params",
+        "_run_values",
     ]
 
     def __init__(
@@ -630,7 +634,7 @@ class Operon:
         on_resume: str = "restart",
         carry: Sequence[str] = (),
     ):
-        """Initialize Operon engine with a GraphOp or a graph factory.
+        """Initialize the engine with a GraphOp or a graph factory.
 
         Pure orchestrator — does **not** load ``.env`` or ``resources.yaml``.
         Call :func:`operonx.bootstrap` (or :meth:`ResourceHub.from_yaml` directly)
@@ -685,7 +689,7 @@ class Operon:
                    ``def`` op runs inline and a subgraph holds no slot of
                    its own. ``None`` (the default): no shared cap.
             retry: The default ``Retry`` of every op that sets none of its own:
-                   ``Operon(g, retry=Retry(max_attempts=3))`` runs any op
+                   ``ExecOp(g, retry=Retry(max_attempts=3))`` runs any op
                    again on an error worth another try (a timeout, a
                    connection error, HTTP 429 or 5xx — not a ``ValueError``
                    or a 400). An op's own ``retry=`` wins, and
@@ -735,7 +739,8 @@ class Operon:
             raise TypeError(
                 f"retry= takes a Retry, as in retry=Retry(max_attempts=3); got {retry!r}"
             )
-        if callable(graph) and not isinstance(graph, GraphOp):
+        given_graph = isinstance(graph, GraphOp)
+        if callable(graph) and not given_graph:
             graph = graph(**(params or {}))
 
         self._errors = errors
@@ -760,6 +765,12 @@ class Operon:
         self._fingerprint: Optional[str] = None
         self.graph = graph
         self.name = graph.name
+        # The build parameters the graph was made with (`params=`, given a
+        # graph function; a None there is a run input, not a build value):
+        # the IR shows them on the entry that runs it.
+        self._params = (
+            {k: v for k, v in params.items() if v is not None} if params and not given_graph else {}
+        )
         self._carry = tuple(carry)
         if self._carry:
             if journal is None:
@@ -789,9 +800,14 @@ class Operon:
 
         # Eagerly init backends if a hub is already configured
         self._warmup_ops()
+        # `now` / `seed` the blocks ask the run for: decided once, here, so a run whose
+        # graph asks for none pays one empty-tuple test at its start (run_values)
+        from operonx.core.run_values import asked
+
+        self._run_values = asked(self._iter_all_ops(self.graph))
 
         LOGGER.debug(
-            "Operon engine initialized for workflow [highlight]%s[/highlight]",
+            "ExecOp initialized for workflow [highlight]%s[/highlight]",
             self.name,
         )
 
@@ -842,7 +858,7 @@ class Operon:
             if item == "project":
                 from operonx.app.tracing import project_sinks
 
-                resolved.extend(Operon._resolve_trace_consumers(project_sinks()))
+                resolved.extend(ExecOp._resolve_trace_consumers(project_sinks()))
             elif item == "local":
                 # The built-in local consumer, by the name `[tracing]` gives
                 # it: what a job records to when nothing is configured. Not a
@@ -876,7 +892,7 @@ class Operon:
         for op in graph._ops.values():
             yield op
             if isinstance(op, GraphOp):
-                yield from Operon._iter_all_ops(op)
+                yield from ExecOp._iter_all_ops(op)
 
     @property
     def schema(self) -> StateSchema:
@@ -923,7 +939,7 @@ class Operon:
         Does not block — the graph runs in the background. Use the handle to
         stream frames, await specific outputs, or collect the final result.
 
-        V3 trace consumers (declared via ``Operon(..., trace=...)``) fire
+        V3 trace consumers (declared via ``ExecOp(..., trace=...)``) fire
         automatically once the scheduler completes — no explicit finalize
         needed.
 
@@ -979,6 +995,16 @@ class Operon:
             saved = self._journal.load_thread(thread_id)
             carried = {name: saved[name] for name in self._carry if name in saved}
             self._seed(state, carried)
+        given: Dict[str, Any] = {}
+        if self._run_values:
+            from operonx.core.run_values import given_values
+            from operonx.core.workflow_trace import _current_trace
+
+            parent = _current_trace.get()
+            given = given_values(
+                self._run_values, scratch, parent.metadata if parent is not None else None
+            )
+            scratch = {**(scratch or {}), **given}
         if self._journal is not None:
             from operonx.durable import RunHeader
 
@@ -990,6 +1016,7 @@ class Operon:
                     inputs=dict(inputs),
                     thread_id=thread_id,
                     carried=carried,
+                    given=given,
                 )
             )
         return self._launch(
@@ -1032,9 +1059,9 @@ class Operon:
         carried are the run's input and output (at most ``_DOOR_ITEMS``; one
         item is itself)."""
         doors = {
-            f"{self.graph.name}.{name}": op.door
+            f"{self.graph.name}.{name}": door_of(op)
             for name, op in self.graph._ops.items()
-            if getattr(op, "door", None)
+            if door_of(op)
         }
         if not doors:
             return
@@ -1042,7 +1069,7 @@ class Operon:
         # first ones on the trace itself (operonx.app.serve.ops.ingress)
         got: Dict[str, List[Any]] = {"ingress": list(trace.ingress_items), "egress": []}
         for node in trace.nodes:
-            if doors.get(node.op_full_name) == "egress" and isinstance(node.inputs, dict):
+            if doors.get(node.op_full_name) == "reply" and isinstance(node.inputs, dict):
                 if "item" in node.inputs:
                     got["egress"].append(node.inputs["item"])
 
@@ -1076,6 +1103,29 @@ class Operon:
             idx = state.schema.get_index(state.schema.name, name)
             if idx >= 0:
                 state._cells[idx][DEFAULT_CONTEXT] = value
+
+    def _take_project_settings(
+        self, trace: Any, retry: Any, journal: Any, durability: str = "async"
+    ) -> None:
+        """An entry's project settings (trace consumers, op retry, journal), for each this
+        engine was not given itself: ``JobOp(graph=ExecOp(g, params={...}))`` passes build
+        parameters and keeps the project's settings. A graph with a door takes no journal."""
+        if not self._trace_consumers and trace:
+            self._trace_consumers = self._resolve_trace_consumers(trace)
+        if self._retry is None:
+            self._retry = retry
+        if self._journal is None and journal is not None and _ingress_of(self.graph) is None:
+            self._journal = journal
+            self._durability = durability
+
+    def _given_again(self, header: Any) -> Optional[Dict[str, Any]]:
+        """A resumed run's ``now`` / ``seed``: the ones its header kept, else made now (a
+        run journalled before its graph asked for them)."""
+        if not self._run_values:
+            return None
+        from operonx.core.run_values import given_values
+
+        return given_values(self._run_values, header.given)
 
     def _recorder(self, run_id: str, state: Any) -> Any:
         from operonx.durable import RunRecorder
@@ -1211,7 +1261,7 @@ class Operon:
             session_id=session_id,
             trace_id=run_id,
             thread_id=header.thread_id,
-            scratch=None,
+            scratch=self._given_again(header),
             checkpointer=checkpointer,
             context=context,
             inputs=header.inputs,
@@ -1295,6 +1345,7 @@ class Operon:
                 fingerprint=header.fingerprint,
                 inputs=dict(header.inputs),
                 carried=dict(header.carried or {}),
+                given=dict(header.given or {}),
             ),
         )
         await asyncio.to_thread(self._journal.append, new_id, kept)
@@ -1448,6 +1499,13 @@ class Operon:
             # what the run was asked, as the root graph records its values
             inputs=self.graph._filter_for_trace(dict(inputs or {})),
         )
+
+        if self._run_values:  # the run's `now` / `seed`, for a replay to give back
+            from operonx.core.run_values import shown
+
+            _wf_trace.metadata.update(
+                shown({r.key: state._scratch[r.key] for r in self._run_values})
+            )
 
         if nest is not None:
             _wf_trace.parent = nested_in
@@ -1618,7 +1676,7 @@ class Operon:
             handle = engine.start(inputs, ...)
             result = await handle.collect(unwrap=True)
 
-        V3 trace consumers (declared via ``Operon(..., trace=...)``)
+        V3 trace consumers (declared via ``ExecOp(..., trace=...)``)
         fire automatically inside ``start()`` when the scheduler
         completes.
 
@@ -1666,6 +1724,17 @@ class Operon:
             # still ran. The run belongs to this call, so it ends with it.
             handle.cancel()
             raise
+        if getattr(self.graph, "_ends", False):
+            if "decided" not in result:
+                # No check ended the root graph: it went on to its end (`GraphOp.run`
+                # says the same of a nested graph).
+                result["decided"] = False
+            elif result["decided"] is True or result["decided"] == [True]:
+                # a check ended it: its result, whatever the normal path wrote
+                from operonx.core.ops.transform.check import ended_result
+
+                result["decided"] = True
+                result["result"] = ended_result(self.graph, handle.state, ("main",))
         result["$state"] = handle.state
 
         return result
@@ -1938,58 +2007,6 @@ class Operon:
         """
         return await self.run(inputs, **kwargs)
 
-    def serve(
-        self,
-        *,
-        path: str = "/",
-        host: str = "0.0.0.0",
-        port: int = 8000,
-        websocket: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        """Serve this workflow over HTTP or a WebSocket.
-
-        The one-endpoint convenience form. It builds the same ``ServeSpec``
-        an ``operonx.toml`` would and serves that, so a project outgrowing
-        it moves to the manifest without changing how anything runs.
-
-        Args:
-            path: URL path for the endpoint (default: "/").
-            host: Bind address.
-            port: Bind port.
-            websocket: Serve a WebSocket endpoint instead of HTTP.
-            **kwargs: Extra arguments forwarded to ``uvicorn.run()``.
-        """
-        # This used to delegate to `operonx.serve.OperonApp` — a package
-        # that is not installed, not a dependency and not in this
-        # repository, so every call raised ImportError. Meanwhile
-        # `operonx.toml` had been declaring the same endpoint by hand for
-        # the studio's benefit. The two halves are joined now: this is the
-        # one-endpoint convenience form, and it builds the same ServeSpec
-        # the manifest would have produced.
-        from operonx.app.manifest import ServeSpec
-        from operonx.app.serve.app import build_app
-
-        try:
-            import uvicorn
-        except ImportError:
-            raise ImportError(
-                'engine.serve() needs the serve extra: pip install "operonx[serve]"'
-            ) from None
-
-        spec = ServeSpec(
-            name=self.name or "serve",
-            kind="websocket" if websocket else "http",
-            graph="",  # the engine is passed directly
-            path=path,
-            host=host,
-            port=port,
-            session="per_connection" if websocket else "per_request",
-            max_inflight=kwargs.pop("max_inflight", 4096) if websocket else None,
-        )
-        app = build_app((spec,), engines={spec.name: self})
-        uvicorn.run(app, host=host, port=port, **kwargs)
-
     async def batch(
         self,
         inputs_list: List[Dict[str, Any]],
@@ -2075,13 +2092,13 @@ class Operon:
 
     def show(self) -> None:
         """Display workflow structure for debugging."""
-        print(f"\n=== Operon Engine: {self.name} ===")
+        print(f"\n=== ExecOp: {self.name} ===")
         self.graph.show()
         print()
         self._schema.show()
 
     def __repr__(self) -> str:
-        return f"<Operon engine='{self.name}' ops={len(self.graph._ops)}>"
+        return f"<ExecOp '{self.name}' ops={len(self.graph._ops)}>"
 
 
 def _with_outputs(step: Any, rel: str, outputs: Dict[str, Any]) -> Any:

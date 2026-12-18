@@ -7,8 +7,559 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0rc1] - 2026-12-18
+
+The first release candidate of operonx 2 (`docs/V2_SYSTEM_PLAN.md`, `MIGRATION.md`). With it:
+`operonx-agents` 0.5.0rc1 and `operonx-kb` 0.3.0rc1, which need it.
+
+### Added
+
+- **`@operon(uses=[...])`** (operonx 2, wave L): what the project's middleware and hooks
+  reach outside any graph, as a service's `uses=`; an address is looked up in the tree.
+  The IR gains `system.uses`; no other key changes. An operation `uses=` names (on the
+  `@operon` or an entry) is a reader or writer of the stores it touches, read as a node's
+  function is: the store's `readers` / `writers` gain `{entry, op}` or `{operon, op}`.
+- **Kinds of block** (operonx 2, step 1). `operonx.core.kinds` is the one table of
+  the 28 kinds: tier, verbs, the 1.x and the v2 resource category, what each is
+  built on, and its op classes. Every op class says its kind (`kind_default`; a
+  `FuncOp` door is a `trigger` or a `reply`, other `FuncOp`s `transform`), and each
+  op has `kind`. The provider ops give the ports every instance has as
+  `static_ports()`. `operonx blocks --json` prints the table. The IR's nodes, and an
+  agent's parts, gain `block_kind`; nothing else in the IR changes. Nothing runs
+  differently: `type`, the `OpType` literal and the resource categories stay.
+- **A typed failure on the error edge** (operonx 2, step 2). When an op raises,
+  `BaseOp.run` types the exception as one of nine (`operonx.FAILURE_TYPES`:
+  `timeout`, `transport`, `refused`, `denied`, `limit`, `not_found`, `conflict`,
+  `invalid`, `internal`), by the HTTP status, the gRPC status and the connection
+  errors `TRANSIENT` already reads, then through its `__cause__` chain
+  (`operonx.core.policy.failure_type`). A handler wired with `op.on_error(handler)`
+  may take a parameter `failed` (`operonx.Failed`: `type`, `message`, `attempts`,
+  `block`, `kind`); `error`, `op` and `inputs` stay. **A handler that already has a
+  parameter named `failed` starts to receive this value.** The `"$errors"` entry and
+  the op's trace node gain one key, `failed`, with the type; no other key changes.
+  With no handler wired a run behaves as before.
+- **`LLMOp`** raises its parse failure (`ParserError`) or validator failure
+  (`ValidatorError`) after `max_retries`: a handler wired with `op.on_error` gets
+  `invalid`; with none, the run's `errors=` setting takes it, as any op's failure
+  (see Removed: `on_failure=` and the `error` output).
+- **The project as one tree: `@operon`, `ServiceOp`, `JobOp`** (operonx 2, step 3;
+  `operonx.app`). An `@operon` function holds the project's entries: `ServiceOp(...)`
+  takes what `Service()` takes (and `uses=[...]`, kept for the picture, never run),
+  `JobOp(...)` what `Job` takes; each registers itself where it is made, and the call
+  still gives the entry, so `steps=[preflight, score]` works. An `@operon` called inside
+  another is a zone; an entry of another zone is named by its address,
+  `steps=["eval/qc_eval"]`. `[project] app = "main:my_project"` names the root as it
+  names an `Application`; the tree is built when the project is loaded, once, into an
+  `Application`, so `operonx run` (`--resume`, `--set`, `--list`) and `operonx serve`
+  read it as they read one declared by hand, and also take an address
+  (`operonx run reports/weekly`). The build refuses, with the file and line: `>>`,
+  `START` or `END` in an `@operon`; a block or a `@graph` called directly in one; an
+  entry made inside a graph; two entries with one name, in any zone; an entry with no
+  graph, steps or asgi app; an address that names no entry. `@operon(...)` takes what
+  `Application` takes except `services=` and `jobs=`; a zone takes its name and
+  description only. `Service`, `Job`, `Eval` and `OnlineEval` made in an `@operon`
+  register too; made outside one, nothing changes.
+- **IR version 2** (`operonx extract`). A new top-level key, `system`: the system
+  zoom, the project's zones and entries, each entry with its address, graph, steps,
+  clock, startup hooks and `uses`; and `source` (`module:qualname` of the `@graph` that
+  built it) on a held graph. Every key of version 1 keeps its value
+  (`docs/contracts/ir.md`).
+- **`ExecOp`**: the engine class, `Operon` until now (`operonx.ExecOp`,
+  `operonx.core.ExecOp`). The library builds `ExecOp`s.
+- **Graph mechanics** (operonx 2, step 4).
+  - **The branch join**: `routed.join("name", default=None)` gives the output `name` of
+    the arm that ran, from the last block of that arm; an arm that does nothing gives
+    `default` (a value or a ref). The node that joins (`<branch>__join`) is added when the
+    graph is built, with its edges; a block that reads the join needs no `>>`. Branches
+    nest. The build refuses an arm with no block, or two, giving `name`, and an arm to
+    `END`. A branch with no join is built as before.
+  - **Ending a graph early**: `@check` makes a check, kind `check`. It answers `ok` and
+    `reason` from a `bool` or a `Verdict(ok, reason, result=...)`. A check declared
+    `-> Verdict` that says no with a `result` ends the graph it is in, not the run:
+    nothing after it starts there, and the graph gives `result` and `decided` (`True`;
+    `False` when no check ended it). The graph that holds it goes on and may branch on
+    `decided`. A `bool` check ends nothing. The exit node (`<check>__end`) is added when
+    the graph is built. A graph that can end this way may not write `result` or
+    `decided` itself; a check in a loop may not end its graph.
+  - **Any exception a check raises is `invalid`** on its error edge.
+  - **`map_(flow, over=items, parallel=8, on_item_failed="skip")`**, kind `map`
+    (`MapOp`): one block or `@graph` per item, at most `parallel` at a time. It gives
+    `results` (each item's outputs, in order) and `failures` (`index`, `item`, `failed`);
+    with `"fail"` the map fails once every item has run.
+  - **Build parameters in the IR**: a graph record built with `ExecOp(graph, params=)`
+    has `params`; an entry of `system` has `params` and `variants`; a node whose resource
+    is a `Literal[...]` build parameter has `resource_candidates`; the nodes added when
+    a graph is built have `hidden` (`docs/contracts/ir.md`).
+- **Blocks, first group** (operonx 2, step 5a; `V2_BLOCK_CONTRACTS.md`).
+  - **`store`**: `Store(name, description, resource="store:<name>", tables=[...])` makes
+    each function it marks an operation. Its first parameter is the backend's handle;
+    `@LEDGER.writes(idempotent=True)` declares a write that may be retried. In a `@graph`
+    an operation is a `StoreOp` (kind `store`, verb `read` or `write`, one output
+    `value`); called anywhere else with keywords it runs on a handle of its own; called
+    with the handle first, on that one. A write runs in one database transaction and is
+    never retried, not even by the run's default retry, unless it is idempotent; it is
+    never memoised. The `store:` category has the `sqlite` backend (`path`, `timeout`;
+    a read's connection is `query_only`); `postgres` came at step 9a (below).
+  - **`http`**: `HttpOp` (kind `http`, `op_type` `http`) on an `http:` resource
+    (`base_url`, `headers`, `timeout`, and the hub's `rate_limit`). Config `method`,
+    `path` (with `{name}` places), `parse` (`json`, `text`, `bytes`), `ok`; in `params`,
+    `query`, `json`, `body`, `headers`; out `status`, `body`, `headers`. A `GET` or
+    `HEAD` is retried by default (`Retry()`); another method only if
+    `idempotent=True`, and otherwise never. `Outside(..., resource="http:<name>")`
+    makes the node with `.call(method=..., path=...)`. Needs `httpx`.
+  - **`@transform`**, the name of a pure function block (kind `transform`); **`@trigger`**
+    and **`@reply`**, the names of `@op(door="ingress")` and `@op(door="egress")`. Each
+    takes what `@op` takes but `door=`. `@op` is unchanged.
+  - **`operonx.core.kinds.door_of(op)`**: the door an op is (`trigger`, `reply` or
+    `None`), the one place a door is found; `has_doors`, `sends` and the engine read it.
+  - **The failure map types sqlite's errors**: a constraint is `conflict`, a lock not
+    given in time `timeout`, a write on a read-only connection `denied`, a file that
+    cannot be opened `transport`.
+  - **The IR**: a store node's `operation`; an `http` node's `calls`; `resource` and
+    `tables` on a store, `resource` on an outside thing (`docs/contracts/ir.md`).
+  - `operonx blocks --json` lists `store` and `http` as built; lint C21 reads
+    `@X.writes(idempotent=True)` as a mark.
+- **Blocks, second group** (operonx 2, step 5b; `V2_BLOCK_CONTRACTS.md`).
+  - **`cache`**: `CacheOp.of(resource="cache:<name>", verb=..., ...)`, verbs `get`
+    (in `key`; out `value`, `hit`: a miss is not a failure), `set` (`key`, `value`,
+    `ttl`; out `done`) and `drop` (`key`; out `done`). The `cache:` category has the
+    `memory` backend (`ttl`, the default time to live); `redis` is named and raises
+    `NotImplementedError`. A `set` or `drop` refuses `cache=`. `@op(cache=)` is unchanged.
+  - **`blob`**: `BlobOp.of(resource="blob:<name>", verb=..., ...)`, verbs `put` (`key`,
+    `data` or `path`, `content_type`; out `ref`), `get` (`key`; out `data`, the bytes),
+    `list` (`prefix`; out `refs`) and `drop` (`key`; out `done`). The `blob:` category
+    has the `local` backend (`root`): a key is a relative path inside it, written whole
+    or not at all. `s3` is named and raises `NotImplementedError`.
+  - **`queue`**: `Queue(name, description, resource="queue:<name>")`; `ORDERS.publish(
+    message=, key=)` and `ORDERS.consume(max=, wait=)` are its nodes (`QueueOp`, kind
+    `queue`). A key published twice fails with `conflict`; a publish is not retried
+    unless asked. `JobOp(..., items=ORDERS)` drains what is waiting when the run starts,
+    one item per message. Backends `memory` and `sqlite` (`path`, `timeout`; one file
+    shared by processes); `postgres` and `redis` are named and raise
+    `NotImplementedError`. `RunQueue` is unchanged.
+  - **`session`**: `operonx.Session(name, description, fields={...})` is state shared by
+    the blocks of one run and gone when it ends; each field's type is called with no
+    arguments the first time the run reads it. `@CALL.reads` / `@CALL.writes` make
+    operations (`SessionOp`, kind `session`, verb `get` / `set`, one output `value`; the
+    live object is the first parameter). `@op(session=CALL)`, or `session=CALL` where the
+    block is called, hands a block with a parameter `session` the live object by
+    reference: no node and no dispatch are added. A write is not retried unless
+    idempotent; no operation is memoised. `operonx.app.serve.Session` stays the
+    deprecated name of `Connection`.
+  - **`runs:<job>`**, the read side: `RunsOp.of(resource="runs:<job>", run_id=)`
+    (`operonx.app.jobs`, kind `store`, verb `read`) gives the job's run (`JobRun`): the
+    one named, else the last, else `None`. A run named and not there is `not_found`.
+    `runs:` is a resource category (step 8b, `V2_SYSTEM_PLAN.md` §10.6;
+    `operonx.providers.runs`): a project, when it is loaded, gives each of its jobs
+    `runs:<name>`, its record folder (`[jobs] dir`, or the job's `record_dir=`); outside
+    one it is declared in `resources.yaml` (`dir:`). The input `record_dir` is an
+    optional override. A job whose folder is not known fails with `not_found`.
+  - **The failure map** types a `blob` or `store` block's `FileNotFoundError` as
+    `not_found`, `PermissionError` as `denied`, any other `OSError` as `transport`.
+  - **The IR**: `verb` on a node of a kind with verbs; `session` on a node that holds
+    one, and the binding `{"kind": "session"}`; `operation` on a session operation; in
+    the system zoom, each entry's `items` (a queue), `queues` and `runs`, and the
+    system's `queues` and `runs` (`docs/contracts/ir.md`).
+  - `operonx blocks --json` lists `cache`, `blob`, `queue` and `session` as built, and
+    `RunsOp` under `store`.
+- **Blocks, third group** (operonx 2, step 5c; `V2_BLOCK_CONTRACTS.md`).
+  - **`speech`**: `SpeechOp.of(resource="speech:<name>", verb=..., ...)`, verbs `stt`
+    (`audio`, `language` → `text`, `segments`, `embedding`), `tts` (`text`, `voice` →
+    `audio`) and `vad` (`frame` → `utterance`, `start`, `end`: one item when an utterance
+    ends). Audio is 16-bit PCM, mono. `vad` keeps the stream's state in a session:
+    `session=CALL`, a `Session` with a `VadState` field; on a live stream it is one hot
+    block (`transient=True`). Backends: `kserve` (stt: a KServe v2 model, the audio as one
+    binary FP32 tensor, the text and the embedding read back, as the call bot's `STTOp`),
+    `openai` (stt, tts), `onnx` (vad: a Silero model, `model_path`, onnxruntime) and
+    `fake`. Only `stt` may be memoised.
+  - **`ocr`**: `OcrOp.of(resource="ocr:<name>", image=..., language=...)` → `text`,
+    `blocks` (text and box). The `fake` backend; `http` is named and raises
+    `NotImplementedError`.
+  - **`notify`**: `NotifyOp.of(resource="notify:<name>", to=..., data=...)` → `sent`, `id`.
+    The resource stands on `on: http:<name>` (one `POST` to `path`) or `on:
+    queue:<name>` (one publish on `topic`), with a `template` filled from `data` and `to`,
+    and an optional `key`: with a key the block is idempotent (`Idempotency-Key`, or the
+    queue's key) and retried three times; with none it is never retried. It fails as the
+    kind it stands on. Never memoised.
+  - **`decide`**: `DecisionOp`'s ports are described; its failures are typed
+    (`timeout`, `transport`, `invalid`, a status).
+  - **The ClickHouse run store** keeps a node's `failed` type: migration 7 adds the
+    column (`ADD COLUMN IF NOT EXISTS`, default `''`), so a store made by 1.57 reads
+    on (`docs/contracts/stores.md`).
+  - `operonx blocks --json` lists `speech`, `ocr` and `notify` as built.
+- **Blocks, last group** (operonx 2, step 5d; `V2_BLOCK_CONTRACTS.md`).
+  - **`guardrail`**: `GuardrailOp.of(resource="guard:<name>", text=...)` → `ok`,
+    `reason`, `text`. The rules are the resource guards of today, added on the
+    resource's key (`ResourceHub.guard("guard:<name>", fn)`); a guard that raises
+    `PermissionError` is a no (`ok` false, its message in `reason`), any other exception
+    fails the block as what the guard stands on. A `guard:` resource may name `on:
+    llm:<name>` or `decide:<name>` (shown, not run). Nothing redacts: `text` goes out
+    as it came in.
+  - **`memory`** (operonx-agents): `MemoryOp.of(resource="memory:<name>", verb=...)`,
+    verbs `recall` (`owner`, `query` or `key`, `limit` → `items`), `keep` (`owner`,
+    `item`, `key` → `done`) and `forget` (`owner`, `key` → `done`). The resource stands
+    on a sqlite store (`on: store:<name>`) and keeps the items the memory tools keep
+    (`SQLiteMemoryStore`). `embed:` and `vector:` on it are refused (not built). It
+    fails as a `store` block; a `keep` is not retried unless asked. The package
+    registers the `memory` category (entry point `operonx.resources`).
+  - **`agent`**: `AgentOp` and `AgentDoorOp` carry the verb `run`. operonx-agents'
+    `OutputInvalid` is `invalid` and `ModelRefused` `refused`; a model call that gives
+    up after its retries keeps the last error as its cause (`timeout`, `transport`).
+  - **`auth`**: `api_type` (`keycloak`, `oauth2`) on one `auth:` category; an `http:`
+    resource takes `auth: auth:<name>`, and every call carries `Authorization: Bearer`
+    with that resource's token. `api_key: auth:<name>` on a model's resource names it
+    too.
+  - `operonx blocks --json` lists `guardrail`, `memory` and `agent` as built; `tool`
+    and `auth` stay planned (no node: a tool is a part of an agent, an auth resource is
+    named by another).
+  - The IR shows a resource's bare `on:` key as `on` (YAML 1.1 reads it as `true`), so
+    `notify:ops` shows `on: http:slack`.
+
+- **What a model needs, short** (operonx 2, step 8; `operonx.know`). One card per kind
+  (`operonx/know/cards/<kind>.md`, 28): what it is, use it when, not when (the neighbour
+  to use), ports, config, one example, pitfalls, neighbours. Its tier, verbs, resource
+  category, built-on and ports are written in from the kind registry when it is shown,
+  never typed. 14 recipes (`operonx/know/recipes/`), each a numbered list of steps
+  marked `[easy]` or `[hard]`. The map (`operonx/know/map.md`): every kind in one line
+  from the registry, the three rules, the tree, how a block fails, how to look up.
+  `operonx know` prints the map, `operonx know KIND` a card, `operonx know RECIPE` a
+  recipe, `--list` what there is; an unknown name gets the nearest and exit 1. Every
+  example runs in the tests (`tests/guide/test_know_snippets.py`, by the guide's
+  harness), a card is at most 400 tokens and the map 1,500 (characters / 4).
+
+- **Routes without a router graph** (operonx 2, step 7). Each route of a REST
+  controller is its own `ServiceOp` with its own graph; six http routes on one port,
+  each with its graph, are served together and answer as the one-graph router did
+  (`tests/internal/app/serve/test_routes_without_a_router.py`, in the shape of
+  mr-finance's ledger). The library needed no change for it.
+
+- **Stores, after the first two projects moved** (operonx 2, step 9a;
+  `V2_SYSTEM_PLAN.md` §11). The resource says where, the `Store` says what, the library
+  opens.
+  - **Where**: a store's location is only in the resources file; a relative `path:` is
+    read from its folder (a config's `_file_fields`). The backend is looked up when a
+    handle first opens, not at load (`StoreOp` no longer warms it up), and again when
+    `ResourceHub.revision` moves: a test points a store elsewhere by registering its
+    resource again.
+  - **`schema=` on `Store`**: DDL safe to run twice. At the first handle a backend
+    opens, under a lock and on a write connection, the library runs the `schema` of
+    every `Store` declared on that resource, once per backend; a read on a new file
+    finds its tables, empty. A store with no `schema` is not touched.
+  - **Handles per resource, sync and async**: a backend gives `handle(write)`,
+    `ahandle(write)` and `prepare(schemas)`. The open handle is kept per resource, so
+    stores on one file share one transaction; a write inside a read, and a plain
+    operation inside an `async def` one or the reverse, are refused. An `async def`
+    operation gets the async handle; a plain `def` store node runs in a worker thread
+    (`bound="cpu"`). sqlite: a read opens `mode=ro`, a write starts `BEGIN IMMEDIATE`.
+  - **The postgres backend** (`api_type: postgres`, `dsn:`, psycopg 3): a sync pool per
+    DSN and an async pool per DSN and loop (`_pg.get_pool(loop=)`, `_pg.get_sync_pool`);
+    a read in a `READ ONLY` transaction, a write in `conn.transaction()`.
+  - **Failures**: sqlite's missing table is `not_found`; postgres's by SQLSTATE (a
+    missing table `not_found`, a unique key or a lost race `conflict`, a lock wait past
+    the timeout `timeout`, a privilege or a read that writes `denied`, no connection
+    `transport`).
+  - **Lint**: C21 also flags a database connection or pool the project opens, C22 one an
+    operation opens itself; B3 refuses a `store:` resource whose `api_type` is not built
+    and checks `tables=` against what `schema=` makes. **`operonx migrate`** rewrites a
+    positional call of a store operation into keywords and lists every function that
+    opens a connection.
+  - **Marks stack** (`V2_SYSTEM_PLAN.md` §11.5): `@LEDGER.reads` over `@PRICES.reads`
+    is one operation of both stores, on one handle. They share one resource, one verb
+    and one `idempotent=`, or the definition is refused with its file and line. The
+    IR's `operation` gives `stores` (a list; it was `store`) and the union of their
+    `tables`; `StoreOp.stores` replaces `StoreOp.store`. Lint C22 warns of a table an
+    operation's SQL names outside its stores' `tables=`.
+  - **`Store.where`**: where a store is, for a message, with no secret (sqlite: the
+    file's path; postgres: `host:port/database`, read by libpq's parser, so a URL with a
+    query and a `key=value` DSN give the same). Nothing connects.
+  - **The redis backend** (`api_type: redis`, the `redis` extra; `V2_SYSTEM_PLAN.md`
+    §12.1): `dsn: redis[s]://[:password@]host:port[,host:port...][/db]`, `timeout`, and
+    `cluster: true` for a cluster. The handle is redis-py's client, an asyncio one per DSN
+    and loop (closed when the loop ends) or a sync one per process; replies are text, the
+    client's retries are off. No transaction: a write is retried only when
+    `idempotent=True`; `schema=` is refused. Failures typed (`transport`, `timeout`,
+    `denied`); lint C21 flags a redis client the project makes, B3 knows the backend.
+  - **`verify_ssl` on `http:` and `speech:`** (§12.1 point 3; the spelling `auth:` has):
+    `false` for a host whose TLS certificate the image cannot check. Default `true`, as
+    before.
+  - **A postgres host that refuses fails at once**: a pool's first connection is made
+    directly (`connect_timeout` from the resource's `timeout`), so a refusal or a name
+    that does not resolve is `transport` at once, not after the pool's whole timeout.
+
+- **`operonx migrate`** (operonx 2, step 6). `operonx migrate [PATH]` lists what a
+  1.57 project must change, each with file:line; `--write` makes the mechanical
+  renames only, each found with a parser and edited at its exact span (comments,
+  formatting and line endings survive): `Operon(...)` to `ExecOp(...)` and its
+  import, `@op(door="ingress" | "egress")` to `@trigger` / `@reply`, the resource
+  categories of `RENAMED_CATEGORIES` in `resources.yaml` (an old `keycloak:` /
+  `oauth2:` entry gains its `api_type:`) and in resource strings in code, the
+  transport's session names to connection names, `[[queue]]` to `[[review]]` and the
+  review list's names, `Codec` to `PlayCodec`. It reports, never rewrites,
+  `[[serve]]`, `Application(services=, jobs=)`, `LLMOp(on_failure=)` and reads of an
+  llm's `error`, `.reads` / `.writes` on a `Store` with no `resource=`, ops with
+  `reads=` / `writes=` (a door with one among them), and the B lint findings. It reads
+  files only; a second run changes nothing.
+
+- **The B lint rules** (operonx 2, step 6; `operonx.lint.blocks`): a project's blocks
+  against the three rules of `V2_BLOCKS_PLAN.md` §2, decided from source as the other
+  rules are. Warnings in 2.0, so a 1.57 project still loads; `operonx lint --strict`
+  makes every warning fail. `operonx lint --rules` lists them.
+  - **B1** an op class with no kind (no `kind_default` on a `BaseOp` subclass, or one
+    that is not a kind).
+  - **B2** a transform or a check that does I/O, itself or through the project's plain
+    functions it calls: a database, network or subprocess module, open() and file reads,
+    the clock, unseeded randomness, the hub, the session.
+  - **B3** an I/O block whose literal resource= is of another category than its kind's,
+    or that no resources file declares; a Store with operations and no resource=; a
+    store read that runs a str parameter as SQL, and a second open query read
+    (V2_SYSTEM_PLAN.md §9.3).
+  - **B4** a graph whose if_ fan compares one of its inputs with constants over three or
+    more arms that never meet again: an action router. Each route is its own ServiceOp
+    with its own graph (rule 3).
+  - **B5** a transform used in a graph whose body only returns a constant or a None (or
+    is empty).
+  - **B6** a Python if, conditional expression or loop in a graph's body whose test
+    reads config (a name imported from a config or settings module, or derived from one)
+    or the environment. A parameter of the graph, which its ExecOp passes as a build
+    parameter, is not flagged (V2_SYSTEM_PLAN.md §9.2).
+  - **B7** a primitive whose resource or binding is named for the role of a composite
+    kind: an http: or queue: one for a notify, a cache: one for a session, a store: one
+    for a memory. Decided by name only.
+  - **B8** an agent's tool that is a plain function or a lambda; a memory:, notify: or
+    guard: resource with no on:, or on: a category its kind is not built on.
+  - **B9** a flow (a graph no other graph calls) with a trigger and no reply; a flow
+    with reply doors, no trigger and nothing that streams (no stream=True, generator,
+    transient block or EmitOp), which is one-shot: its outputs are the answer
+    (V2_BLOCK_CONTRACTS.md §2.0).
+  - **B10** a node wired between two hot blocks (transient=True, and the library's
+    ingress), directly or through other nodes that are not hot (V2_BLOCK_CONTRACTS.md
+    §1.8).
+- **`JobOp(preflight=fn)`**: besides a list of resource keys, a function of the run's
+  `inputs` (as `--set` left them) giving the keys to check, for a run that does not reach
+  them all: a dry run that writes nothing needs no store. `describe()` gives its name.
+- **Token and cost totals** (step 9e, W1, `V2_SYSTEM_PLAN.md` §15.2). The llm block
+  counts every answer it gets back — a semantic re-ask, a refused primary before its
+  fallback, an empty answer retried, a stream's last frame, a batch answer — each at the
+  price of the resource that gave it. Its `usage` is their sum with one key more,
+  `requests`; `cost_usd` their price. A block that fails after spending keeps
+  `{usage, cost_usd}` as its trace row's outputs. `_normalize_usage` reads the gateways'
+  flat `cache_read_input_tokens`, `cache_creation_input_tokens` and `reasoning_tokens`
+  too. Two `llm:` resource fields, `cost_per_cached_token` and
+  `cost_per_cache_write_token` (unset: the input rate); a negative price is refused at
+  load. Two `BaseLLM` class attributes say what a client's numbers count:
+  `prompt_has_cache_writes` (`True` for `AnthropicModel`) and `completion_has_reasoning`
+  (`False` for `DatabricksGemini`). A job's record totals them: `ItemResult.usage` /
+  `cost_usd` in `items.jsonl` (every attempt of the item), the run's totals in
+  `run.json` at `finish`, `JobRun.usage` / `cost_usd` recounted from `items.jsonl`, over every
+  row that spends (a decide block's too) and by kind of block in `by_kind` (`llm`, `decide`);
+  `RunsOp` read gives them. `run_cost(trace)` moves to `operonx.app.jobs.record`.
+
+### Changed
+
+- **The memory composite is a store the library writes** (operonx-agents, operonx 2,
+  `V2_SYSTEM_PLAN.md` §17). `Memory(name, resource="store:<name>", kinds=KINDS,
+  id_length=32, refresh_expires=False, codec=None)` is a `Store` whose three operations the
+  library writes: `MEMORY.recall(owner=None, query=None, key=None, limit=10)` → `items`,
+  `MEMORY.keep(item, owner=None, key=None)` → `item` (with its id; with `key` the item
+  changed, its owner too), `MEMORY.forget(key, owner=None)` → `done`. `owner=None` is every
+  owner. They run on the store's per-resource handle (sqlite or postgres), in one
+  transaction with any other store on it, and its marks stack (`@MEMORY.reads @LEDGER.reads`);
+  in a `@graph` each is a `MemoryOp` node of kind `memory` on the store's resource. The table
+  (`operonx_agents_memory`) and its rows are as before. `memory_tools(memory, ...)` takes the
+  `Memory`; `kinds=None` is the memory's. What the model sees of the tools is unchanged.
+  `Store._operation` takes `node=`; `Store.block_kind`; the IR's store list gives a memory
+  `kind: "memory"`; `touched_by` follows an operation read off a store
+  (`MEMORY.recall(...)`). Kind `memory`'s resource category is `store`; lint B8 asks no `on:`
+  of it, B7 tells a memory-named `Store` to be a `Memory`.
+  **Removed**: the `memory:` resource category (`MemoryConfig`, `create_memory`, its
+  `operonx.resources` entry point), `MemoryStore`, `SQLiteMemoryStore`,
+  `InMemoryMemoryStore`, `search`, `MemoryOp.of`, `keep`'s output `done`.
+- **Ports from one method** (step 8b, `V2_SYSTEM_PLAN.md` §10.3): `BaseOp.static_ports(verb=None)`.
+  A class whose ports are its verb's (`BlobOp`, `CacheOp`, `QueueOp`, `SpeechOp`,
+  `MemoryOp`) answers for the verb given; the module-level `_ports(verb)` are gone into
+  it. `InterruptOp`, `AgentOp`, `AgentDoorOp` and `LLMStepOp` give their fixed ports.
+  `operonx blocks --json` gives `ports: {verb: {in, out}}` for the first five, and
+  `null` now means only "set per instance" (a function, a graph, a store or session
+  operation, whose inputs are its own parameters). `operonx know` reads the same method.
+- **An `@operon` is built into an `Application`, not a subclass** (step 8b, §10.2, the
+  library half). The tree is the public `Application.tree` (`None` for an application
+  declared without one); an entry named by its address (`reports/weekly`) is looked up
+  by `Application.job`, `.serve(only=)` and `.asgi(only=)`; `operonx extract` reads the
+  system zoom from `app.tree`. The project's options are listed once
+  (`operonx.app.declare._OPTIONS`): `@operon(...)` and `Application(...)` take them as
+  keywords and refuse any other with a `TypeError` that lists them. A zone that sets any
+  option but `description` is refused, even one set to its default.
+- **The hidden parts of a block** (step 8b, §10.1): a branch's join (`_BranchJoin`) and a
+  check's end (`_GraphEnd`) are `KindClass(..., hidden=True)` in the registry; they keep
+  their kind, and `operonx blocks` and `operonx know` leave them out.
+- **`AGENTS.md` sends a model to `operonx know`** (operonx 2, step 8). The template
+  `operonx init` writes loses its recipes and its order to read the guide; its marked
+  block (`<!-- operonx:guide -->`, kept by `operonx guide`) now holds the map, under
+  `## operonx`. The guide stays, for people. `operonx check`'s mount hint names
+  `operonx know open an http endpoint`.
+
+- **The evals review queue is a review list** (operonx 2, `V2_SYSTEM_PLAN.md` §6 row
+  10: the word queue is the queue kind's and `RunQueue`'s). `operonx.app.evals.queues`
+  is `operonx.app.evals.reviews`; `QueueSpec` is `ReviewSpec`, its `QueueItem` is
+  `ReviewItem` (so `operonx.app.queue.QueueItem` is the only one), `queue_items` is
+  `review_items`, `queue_agreement` is `review_agreement`. In `operonx.toml`,
+  `[[queue]]` is `[[review]]` (same keys; a `[[queue]]` block is refused, naming the
+  new key) and `Manifest.queues` is `Manifest.reviews`. The command `operonx eval queue
+  add|list` is `operonx eval review add|list`. No old name is kept. What is stored does
+  not change: items stay in `.operonx/queues/`, a review score keeps its `queue` field,
+  and `review(..., queue=)` and `OnlineEval(queue={"to": ...})` keep their names.
+- **The playground's codecs say so**: `operonx.app.play.Codec`, `JsonCodec`,
+  `TextCodec` and `PcmCodec` are `PlayCodec`, `JsonPlayCodec`, `TextPlayCodec` and
+  `PcmPlayCodec` (a door's `codec=` is the other codec). No old name is kept.
+- **A resource category is the name of its kind** (operonx 2, `V2_SYSTEM_PLAN.md`
+  §6): `embed:` (was `embedding:`), `rerank:` (`reranking:`), `decide:` (`decision:`),
+  `vector:` (`vector_store:`), `doc:` (`doc_store:`). Every 1.57 name still works
+  through 2.x in `resources.yaml`, in `resource="old:name"` and in code, and warns once
+  per name (`DeprecationWarning` and a log line); a key declared by one name is found
+  by the other, as one instance. A bare `resource=` on `VectorSearchOp`,
+  `VectorUpsertOp`, `VectorDeleteOp` and `DocFetchOp` is now looked up as `vector:` /
+  `doc:` (and found under the 1.57 name). `keycloak:` and `oauth2:` are one
+  category, `auth:`, with `api_type: keycloak` or `oauth2` (step 5d); each old
+  name is read the same way.
+  The provider plugin files register through one table, one entry per category
+  (`operonx.providers.registry.CATEGORIES`).
+- **Failure types behind the providers** (`V2_SYSTEM_PLAN.md` §8.2): tei and vllm
+  embeddings, and the tei, vllm and pinecone rerankers, raise a server's error status
+  as `aiohttp.ClientResponseError` (a 401 is `denied`, a 429 `limit`, a 5xx
+  `transport`), where they raised a bare `ConnectionError`; a timeout keeps its cause.
+  A malformed reply (embeddings, rerankings, decisions) is raised from a `ParserError`
+  (`invalid`); its exception class is unchanged. claude_code's timeouts keep their
+  cause (`timeout`, not `internal`).
+- **The transport's "session" is a "connection"** (operonx 2, `V2_SYSTEM_PLAN.md`
+  §9.9): `Connection` (the Protocol), `BoundedConnection`, `HttpConnection`,
+  `WebSocketConnection`, `MemoryConnection`, `QueuedConnection`, `JobConnection`,
+  `PlayConnection`, `current_connection()`, `serve_connection()`, `CONNECTION_KEY`.
+  Only names changed: feed, recv, backpressure and the scratch key's value are as
+  they were, and a transport still yields from `sessions()`. Every old name still
+  resolves through 2.x and warns once (`DeprecationWarning`).
+- **`>>` that no graph receives raises `TypeError`.** Between two ops made outside any
+  graph, or `START >> op` outside one, it added nothing and said nothing. Not one test
+  of the library or of operonx-agents relied on it.
+  Its message names `START`, `END` and `PARENT` as they are written, not `__START__`.
+
+- **`LLMOp`'s fallback chain** ends in `LLMRefusalError` when every model refused,
+  where it raised `RuntimeError`; otherwise in the same `RuntimeError`, now raised
+  from the last model's error (the primary's included), so its type reads through.
+  The streaming chain too.
+
+### Fixed
+
+- **Small defects found while writing the cards** (step 8b, `V2_SYSTEM_PLAN.md`
+  §10.9). A job's (or a service's, or the IR's) graph with a parameter called `name`
+  is built with `configure(name=...)` and no longer fails with "multiple values for
+  name". `memory` is built on `store` only (recall by meaning, `embed` and `search`, is
+  refused today, so the registry no longer says so). `DecisionOp`'s docstring names
+  `decide:`. `operonx add`, the log templates and lint C1's example read and write
+  their files as UTF-8 (22 `read_text()` and 8 `write_text()` had no encoding).
+  `ServiceOp(name, schedule(...))` is refused: a clock is on a `JobOp`.
+- **A pooled listener stopped on Windows took its workers with it.** `operonx serve`
+  stopped a `workers=N` listener's process with `terminate()`, which on Windows ends
+  that process alone: uvicorn's workers under it kept serving with no parent. The
+  whole tree is ended now (`taskkill /T`); POSIX is unchanged (SIGTERM).
+- **`resources.yaml` and `resources.json`** are read and written as UTF-8, whatever
+  the machine's locale (a Windows code page read a non-ASCII value wrong).
+- **Two `check` blocks that end the graph side by side**: the first to end gives the
+  result, once; the other ends nothing. An item already queued behind a block when the
+  graph ends still starts (a known limit, tested as expected to fail).
+
 ### Removed
 
+- **`operonx add` and `operonx init`'s 1.x templates** (hello, chat, agent; `--template`, `--http`,
+  `--web`, `--deploy`). `operonx init [--app]` now writes a starter `gen.yaml` and runs `operonx gen`;
+  a project grows by its spec.
+- **`base.cache_metrics`** (used by nothing; the llm block's `usage` has both cache
+  counts), and **`tokens_in` / `tokens_out` in an eval's verdict line**: it carries
+  `usage` and `cost_usd`, as a job item does (step 9e, W1). The score store's columns
+  are unchanged.
+- **`@X.reads` / `@X.writes` on a `Store` with no `resource=`**, the 1.x mark (step
+  8b, `V2_SYSTEM_PLAN.md` §10.5). It raises a `TypeError` that names `resource=` and
+  `operonx migrate`; the decorators have one meaning, the operation. **A store
+  operation takes keywords only**: a positional argument (a handle passed by hand)
+  raises. An operation called inside another on the same resource, outside a graph or
+  inside a store node, runs on that one's handle (one context variable, by resource,
+  since step 9a), in its transaction; a write inside a read is refused, its handle
+  reading only.
+- **`@op(reads=, writes=)`** and lint **C24** (step 9a, `V2_SYSTEM_PLAN.md` §5, §11.2):
+  `op.reads` / `op.writes`, the call-site settings and the IR's declared names are gone.
+  A store is read and written by its own operations; the IR's `reads` / `writes` on a
+  node are what its function reaches. `operonx migrate` still reports the old keyword.
+- **The `clickhouse` store type** (`StoreType.CLICKHOUSE`): no project keeps rows
+  there; ClickHouse stays a trace sink (`trace_clickhouse`).
+- **`LLMOp(on_failure=...)` and the llm's `error` output.** A hard failure, a reply
+  that does not parse and a validator rejection are failures of the op like any
+  other (typed `invalid`, `timeout`, ... by `operonx.core.policy`): the handler wired
+  with `llm.on_error(handler)` gets it (read `failed`), or with none the run's
+  `errors=` setting does, and the steps after the llm do not run. Passing
+  `on_failure=` raises a `TypeError` that says this. `llm["error"]` now reads the
+  op's own error cell, as on any op. The judges (`judge`, `llm_judge`, `pairwise`)
+  report such a failure from the run's `"$errors"` (`"grade: ValidatorError: ..."`);
+  their version changes, so cached verdicts are judged again.
+- **`[[serve]]` in `operonx.toml`** (deprecated since 1.19). A service is declared in
+  Python: `Service(...)` in the `Application` that `[project] app` names, or `ServiceOp`
+  in an `@operon`. A file that still has a `[[serve]]` block is refused at load with a
+  `ManifestError` that says what to write instead (`operonx.app.manifest.SERVE_REMOVED`).
+  The examples ex01–ex16 now declare their service in `main.py` (`APP`). `[project]
+  middleware` and `on_startup` in the file now reach the application's services when the
+  application declares none. Error labels say `service 'name'` where they said
+  `[[serve]] 'name'`; `operonx serve --only` names a service.
+- **`Operon.serve()`**, the one-endpoint form. A service is declared: `ServiceOp` in
+  an `@operon`, or `Service` in an `Application`.
+- **`Service(session=...)`**: it was only printed. A websocket is one run per
+  connection, an http door one per request; passing it raises.
+- **`Service()`, `Job()` and `Application(name, services=, jobs=)`, the 1.x
+  declaration** (step 8c, `V2_SYSTEM_PLAN.md` §10.2). A project is an `@operon`
+  whose `ServiceOp(...)` and `JobOp(...)` are its entries, named in `operonx.toml`
+  `[project] app`; an `Application` comes only from that (`Application.find`,
+  `load`), and `Application("name")` raises a `TypeError` that says so. `Service`
+  leaves `operonx.app`; `Job` leaves `operonx.app` and `operonx.app.jobs` (the base of
+  `JobOp` and `Eval` stays at `operonx.app.jobs.job.Job`). The services' deprecated
+  `on_session=` and `on_close=` hooks go with `Service`: `ServiceOp` refuses them,
+  naming what to write instead, and the serve layer no longer has them
+  (`ServeSpec.on_session` / `on_close`, their keys in `describe()`). `operonx init`
+  writes the root `@operon` in `app/main.py` and a zone per feature in
+  `app/<feature>.py`; `operonx add route|job` writes a `ServiceOp` / `JobOp` into
+  that zone. `operonx migrate` renames `Service(` to `ServiceOp(` and `Job(` to
+  `JobOp(` where that is all that changes, and reports, with file and line, a
+  `Service`'s `session=` / `on_session=` / `on_close=`, `Job` used as a class and
+  `Application(services=, jobs=)`.
+- **Every 1.x name kept beside its 2.0 one** (debt 8, `V2_SYSTEM_PLAN.md` §10.8):
+  - `Operon`, the engine's 1.x name: `ExecOp` is the engine, and `operonx`,
+    `operonx.core` and `operonx.core.engine` no longer have `Operon`. An `ExecOp`'s
+    repr and `show()` say `ExecOp`.
+  - The transport's session names (`Session`, `BoundedSession`, `HttpSession`,
+    `WebSocketSession`, `MemorySession`, `QueuedSession`, `JobSession`, `PlaySession`,
+    `current_session`, `serve_session`, `SESSION_KEY`): only the connection names
+    remain.
+  - The 1.57 resource categories `embedding:`, `reranking:`, `decision:`,
+    `vector_store:`, `doc_store:`, `keycloak:`, `oauth2:` are not read: an entry is
+    `embed:`, `rerank:`, `decide:`, `vector:`, `doc:`, or `auth:` with `api_type:
+    keycloak | oauth2`, and an `api_key` names `auth:<name>`. Gone with them:
+    `config_registry.RENAMED_CATEGORIES`, `current_category`, `other_names`, the hub's
+    and the guards' lookup under the other name, `hub.keycloak()` / `hub.oauth2()`
+    (use `hub.get("auth:<name>")`), the `_keycloak_provider` attribute
+    (`_token_provider`), `_resolve_keycloak` / `_refresh_keycloak`, and the
+    `operonx.providers.registry.*_plugin` modules (importing `operonx.providers`
+    registers every category). The map lives in `operonx.cli.migrate` only.
+  - The 1.7.1 import paths `operonx.core.manifest` and `operonx.core.serve`.
+  - The `operonx-run`, `operonx-serve` and `operonx-play` scripts: `operonx run`,
+    `serve`, `play`.
+  - An OpenAI embedding `base_url` that names the endpoint (`.../v1/embeddings`)
+    raises a `ValueError` naming the API root; it warned.
+  - `parent_strategy` of a `trace_langfuse:` resource (it was ignored).
+  - The serve layer's binding of a schedule's tick to a graph's inputs (a schedule
+    runs a `JobOp` only), and `ServeSpec.session` (the 1.x run-mode label, only
+    printed) with `SESSION_MODES`.
+
+  `operonx migrate` rewrites the engine name, the session names, the categories, the
+  two import paths and the scripts (in a Dockerfile, compose file, shell script,
+  Procfile or Makefile), and lists a service on a `schedule(...)`, `hub.keycloak()` /
+  `hub.oauth2()`, `_keycloak_provider`, a `*_plugin` import, `parent_strategy` and an
+  embedding endpoint URL, with file and line.
 - **`operonx.telemetry.runs.alerts`** (`Alert`, `AlertState`, `evaluate`,
   `step`, `message`, `deliver`). Nothing in the library called it: it was
   the engine of the studio's Alerts page, which the desktop studio has

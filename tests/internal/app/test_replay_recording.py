@@ -3,7 +3,7 @@
 The gates:
 
 * off by default: a service's run carries no script;
-* ``Service(replay=True)`` (or ``[[serve]] replay = true``): the run carries
+* ``ServiceOp(replay=True)``: the run carries
   every inbound item as a toy message, in order, stamped, and the
   connection's query — the same shape a playground session keeps;
 * text and JSON are kept; bytes, audio (as a codec says) and anything too
@@ -17,12 +17,12 @@ import asyncio
 
 import pytest
 
-from operonx.app import Service, websocket
+from operonx.app import ServiceOp, websocket
 from operonx.app.declare import describe_service
 from operonx.app.manifest import Manifest, ServeSpec
-from operonx.app.play import SCRIPT_LIMIT, SCRIPT_MESSAGE_LIMIT, Codec
+from operonx.app.play import SCRIPT_LIMIT, SCRIPT_MESSAGE_LIMIT, PlayCodec
 from operonx.app.serve import MemoryTransport, ServeRunner, egress, ingress
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.telemetry.consumer import Consumer
 
 
@@ -54,7 +54,7 @@ async def _serve(items, *, replay=True, query=None, bound=64, **options):
     opts.update(options)
     spec = ServeSpec(name="chat", kind="memory", graph="x:y", max_inflight=bound, options=opts)
     transport = MemoryTransport(max_inflight=bound)
-    runner = ServeRunner(Operon(echo_flow, trace=[cap]), spec, transport=transport)
+    runner = ServeRunner(ExecOp(echo_flow, trace=[cap]), spec, transport=transport)
     session = transport.open(meta={"query": query or {}})
     for item in items:
         session.feed_nowait(item)
@@ -100,7 +100,7 @@ async def test_a_script_stops_at_its_limit():
     assert len(md["replay_script"]) == SCRIPT_LIMIT
 
 
-class AudioInJson(Codec):
+class AudioInJson(PlayCodec):
     """A door whose JSON frames carry audio: the codec says which are audio."""
 
     def to_toy(self, item):
@@ -121,32 +121,18 @@ async def test_a_codec_decides_what_is_audio_and_audio_is_never_kept():
     assert "payload" not in str(md["replay_script"])
 
 
-def test_declared_in_python_and_in_the_manifest():
-    spec = Service("chat", websocket("/ws/chat"), graph=echo_flow, max_inflight=8, replay=True)
+def test_declared_in_python():
+    spec = ServiceOp("chat", websocket("/ws/chat"), graph=echo_flow, max_inflight=8, replay=True)
     assert spec.options["replay"] is True and describe_service(spec)["replay"] is True
-    quiet = Service("quiet", websocket("/ws/q"), graph=echo_flow, max_inflight=8)
+    quiet = ServiceOp("quiet", websocket("/ws/q"), graph=echo_flow, max_inflight=8)
     assert "replay" not in quiet.options and describe_service(quiet)["replay"] is False
-    m = Manifest.from_dict(
-        {
-            "serve": [
-                {
-                    "kind": "websocket",
-                    "path": "/ws/chat",
-                    "graph": "x:y",
-                    "max_inflight": 8,
-                    "replay": True,
-                }
-            ]
-        }
-    )
-    assert m.serves[0].options["replay"] is True
 
 
 @pytest.mark.parametrize(
     "item,kind", [("hi", "text"), ({"k": [1, 2]}, "json"), (7, "json"), (b"ab", "bytes")]
 )
 def test_to_toy_is_the_inverse_of_to_door(item, kind):
-    message = Codec().to_toy(item)
+    message = PlayCodec().to_toy(item)
     assert message["kind"] == kind
     if kind != "bytes":
-        assert Codec().to_door(message) == item
+        assert PlayCodec().to_door(message) == item

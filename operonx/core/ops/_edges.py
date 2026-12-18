@@ -7,7 +7,7 @@ Provides the edge-connectivity classes and sentinel ops used by the
 from typing import TYPE_CHECKING, Any  # noqa: F401 — Any used in string annotations
 
 from operonx.core.ops._utils import _set_wildcard_outputs
-from operonx.core.ops.base import BaseOp
+from operonx.core.ops.base import BaseOp, _no_graph_for
 from operonx.core.states._scratch_var import _current_state_var
 from operonx.core.states.scratch_ref import ScratchRef
 from operonx.core.utils.context import get_current
@@ -300,6 +300,8 @@ class DummyOp(BaseOp):
                     return _IntoEnd(other.name)
                 return self
 
+        elif self in (START, END) and (isinstance(other, list) or hasattr(other, "name")):
+            _no_graph_for(f"{getattr(other, 'name', '[...]')} >> {self.name}")
         return self
 
     def __rlshift__(self, other):
@@ -352,9 +354,11 @@ class DummyOp(BaseOp):
         return self
 
 
-# Global sentinel ops
+#: Where a graph begins: ``START >> first_block``.
 START = DummyOp("__START__")
+#: Where a graph ends: ``last_block >> END``.
 END = DummyOp("__END__")
+#: The graph's own inputs and outputs: ``PARENT["query"]`` reads one, ``outputs={"*": PARENT}`` writes.
 PARENT = DummyOp("__PARENT__")
 
 
@@ -442,4 +446,5 @@ class ScratchAccessor:
         return tuple(state._scratch.items())
 
 
+#: Per-call scratch space, a dict-like shared by the ops of one run: ``SCRATCH["k"]``.
 SCRATCH = ScratchAccessor()

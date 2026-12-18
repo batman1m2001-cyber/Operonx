@@ -20,6 +20,7 @@ from typing import (
 )
 
 from operonx.core.configs.op_config import OpType
+from operonx.core.kinds import door_of
 from operonx.core.loggings import LOGGER
 from operonx.core.ops._cache import code_digest
 from operonx.core.ops._shortcuts import configurer
@@ -29,6 +30,7 @@ from operonx.core.ops.base import (
     split_shorthand_kwargs,
 )
 from operonx.core.policy import Retry, Timeout, op_policy
+from operonx.core.run_values import NAMES as _RUN_NAMES
 from operonx.core.utils.auto_name import register_skip
 from operonx.core.utils.common import Param
 
@@ -47,8 +49,8 @@ def op(
     door: Optional[str] = None,
     retry: Optional[Retry] = None,
     timeout: Optional[Timeout] = None,
-    reads: Optional[Any] = None,
-    writes: Optional[Any] = None,
+    session: Optional[Any] = None,
+    verb: Optional[str] = None,
 ) -> Any:
     """Decorator that turns a plain function into a FuncOp factory.
 
@@ -103,17 +105,14 @@ def op(
             at the call site overrides. Unset, the viewer picks from the
             dataflow.
         door: ``"ingress"`` or ``"egress"`` — this op is where a served graph
-            meets its caller: it reads the session (``current_session()``)
+            meets its caller: it reads the session (``current_connection()``)
             or writes to it. ``@op(door="egress")`` on a project's own door
             op is all a service and the studio need to find it; the built-in
             ``ingress()`` / ``egress()`` declare it the same way.
-        reads: the project's stores this op reads, by name (a table, a
-            queue, a folder): ``@op(reads=["inbox", "events"])``. A
-            declaration, not a check: the engine does nothing with it, and a
-            project picture draws ``flow → store → flow`` from it — how two
-            flows that never call each other work together.
-        writes: the stores this op writes, the same way:
-            ``@op(writes="inbox")``.
+        verb: A door's verb, one of its kind's (``trigger``: ``http``, ``websocket``,
+            ``webhook``, ``schedule``, ``queue``; ``reply``: ``whole``, ``stream``):
+            ``@trigger(verb="schedule")`` is a door with its timer inside. It names what the
+            block does for the picture and the lint; the block runs as any door.
         retry: ``Retry(...)`` — run the op again when it fails with an error
             worth another try (by default a timeout, a connection error, an
             HTTP 429 or 5xx), after a growing pause. A generator is retried
@@ -122,9 +121,15 @@ def op(
             op past it fails with ``TimeoutError``. A plain ``def`` op needs
             ``bound="cpu"`` for it. ``my_op(x=..., retry=..., timeout=...)``
             overrides either for one use of the op.
+        session: ``Session(...)`` (operonx 2) — the op gets the run's live
+            object of that session as its parameter ``session``, by
+            reference: no node and no dispatch are added. ``my_op(...,
+            session=CALL)`` gives it for one use of the op.
     """
     if door not in (None, "ingress", "egress"):
         raise ValueError(f"@op(door=...) must be 'ingress' or 'egress', got {door!r}")
+    if verb is not None:
+        _check_verb(door, verb)
     # Checked here so a bad value fails where the op is declared.
     op_policy(retry, timeout)
     # Validate observability config at decoration time so the raise
@@ -134,6 +139,8 @@ def op(
     _decl_exclude, _decl_include = _normalise_observability(exclude, include)
 
     def decorator(fn):
+        if session is not None:
+            _check_session(fn, session)
         _snapshot_source(fn)
         module = fn.__module__ or ""
         if module in ("__main__", "") or "." not in module:
@@ -151,6 +158,8 @@ def op(
             for name, p in sig.parameters.items()
             if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
         )
+        # `now` / `seed`: given by the run when not wired (operonx.core.run_values)
+        asks = tuple((name, sig.parameters[name].annotation) for name in _RUN_NAMES if name in own)
 
         @wraps(fn)
         def wrapper(**kwargs):
@@ -160,6 +169,8 @@ def op(
             _refuse_inside_op_body(fn)
             mappings, init_kwargs = split_shorthand_kwargs(kwargs, {"return_keys"}, own=own)
             init_kwargs.update(settings)
+            if session is not None or "session" in mappings:
+                _bind_session(fn, mappings, session)
             op_bound = init_kwargs.pop("bound", bound)
             op_delay = init_kwargs.pop("delay", delay)
             # Per-call kwargs override the @op-decoration filter, if provided.
@@ -169,8 +180,8 @@ def op(
             op_transient = init_kwargs.pop("transient", transient)
             op_show_keys = init_kwargs.pop("show_keys", show_keys)
             op_door = init_kwargs.pop("door", door)
-            op_reads = init_kwargs.pop("reads", reads)
-            op_writes = init_kwargs.pop("writes", writes)
+            if asks and op_door is None:
+                _bind_run_values(fn, asks, mappings)
             op_retry = init_kwargs.pop("retry", retry)
             op_timeout = init_kwargs.pop("timeout", timeout)
             eff_exclude = call_exclude if call_exclude is not None else exclude
@@ -185,11 +196,10 @@ def op(
                 transient=op_transient,
                 show_keys=op_show_keys,
                 door=op_door,
-                reads=op_reads,
-                writes=op_writes,
                 retry=op_retry,
                 timeout=op_timeout,
                 _mappings=mappings or None,
+                **({"verb": verb} if verb is not None else {}),
                 **init_kwargs,
             )
 
@@ -204,6 +214,109 @@ def op(
         return decorator(func)
     # @op(bound="cpu") with parentheses
     return decorator
+
+
+def _check_verb(door: Optional[str], verb: str) -> None:
+    """``verb=`` is a door's, and one of its kind's verbs."""
+    from operonx.core.kinds import get_kind
+
+    if door is None:
+        raise TypeError("verb= is a door's: @trigger(verb=...) or @reply(verb=...)")
+    kind = get_kind("trigger" if door == "ingress" else "reply")
+    if verb not in kind.verbs:
+        raise ValueError(f"@{kind.name}(verb=...) is one of {', '.join(kind.verbs)}; got {verb!r}")
+
+
+def _session_type() -> type:
+    from operonx.sessions import Session
+
+    return Session
+
+
+def _check_session(fn: Callable, session: Any) -> None:
+    """``session=`` names a ``Session``, and the function takes its live object."""
+    if not isinstance(session, _session_type()):
+        raise TypeError(f"{fn.__name__}: session= is a Session(...), got {session!r}")
+    if "session" not in inspect.signature(fn).parameters:
+        raise TypeError(
+            f"{fn.__name__} declares session={session.name!r}: it takes the live object as its "
+            f"parameter `session`: def {fn.__name__}(..., session)"
+        )
+
+
+def _bind_session(fn: Callable, mappings: dict, declared: Any) -> None:
+    """The input ``session`` bound to the run's live object: the one given where the op is
+    called (``my_op(..., session=CALL)``), else the decorator's."""
+    given = mappings.get("session")
+    if isinstance(given, _session_type()):
+        _check_session(fn, given)
+        mappings["session"] = given._ref
+    elif given is None and declared is not None:
+        mappings["session"] = declared._ref
+
+
+def _bind_run_values(fn: Callable, asks: tuple, mappings: dict) -> None:
+    """A pure block's ``now`` / ``seed`` not wired where it is used: the run's value."""
+    from operonx.core.run_values import run_value_for
+
+    for name, ann in asks:
+        if name not in mappings:
+            empty = ann is inspect.Parameter.empty
+            mappings[name] = run_value_for(name, None if empty else ann, fn.__name__)
+
+
+def _block(what: str, door: Optional[str]) -> Callable:
+    """``@transform``, ``@trigger`` or ``@reply``: ``@op`` with the kind given by the name."""
+
+    def decorator(func: Optional[Callable] = None, **options: Any) -> Any:
+        refused = ("door",) + (("session", "verb") if door is None else ())
+        taken = [key for key in refused if key in options]
+        if taken == ["session"]:
+            raise TypeError(
+                f"@{what} takes no session=: a transform reads no session; a block that "
+                f"changes one is a session operation (@<session>.writes)"
+            )
+        if taken:
+            raise TypeError(f"@{what} takes no {taken[0]}=: the name says what the block is")
+        if door is not None:
+            options["door"] = door
+        return op(func, **options)
+
+    decorator.__name__ = decorator.__qualname__ = what
+    return decorator
+
+
+transform = _block("transform", None)
+transform.__doc__ = """A pure function block: kind ``transform`` (``V2_BLOCK_CONTRACTS.md``, ``transform``).
+
+    ::
+
+        @transform
+        def format(conversation: Conversation) -> dict:
+            return {"content": conversation.format()}
+
+    Takes what ``@op`` takes, but ``door=``. A transform does no I/O: no database, network,
+    file, subprocess, clock or randomness without a seed; a block that reads or writes a
+    store is a store operation (``@<store>.reads`` / ``.writes``). ``@op``
+    stays through 2.x as the 1.x name, and behaves as it always did.
+    """
+
+trigger = _block("trigger", "ingress")
+trigger.__doc__ = """A door that takes the caller's items into a running graph: kind ``trigger``.
+
+    The 2.0 name for ``@op(door="ingress")``. A project writes one only for a hot block on
+    the caller's connection (``transient=True``, ``V2_BLOCK_CONTRACTS.md`` §1.8); any other
+    door is the library's (``operonx.app.serve.ingress``). Takes what ``@op`` takes, but
+    ``door=``.
+    """
+
+reply = _block("reply", "egress")
+reply.__doc__ = """A door that answers whoever started the run: kind ``reply``.
+
+    The 2.0 name for ``@op(door="egress")``. A project writes one only for a hot block on the
+    caller's connection (§1.8); any other door is the library's (``operonx.app.serve.egress``).
+    Takes what ``@op`` takes, but ``door=``.
+    """
 
 
 def _snapshot_source(fn: Callable) -> None:
@@ -624,8 +737,9 @@ class FuncOp(BaseOp):
     """
 
     type: OpType = "code"
+    kind_default = "transform"
 
-    __slots__ = ["code_fn", "source"]
+    __slots__ = ["code_fn", "source", "verb"]
 
     def __init__(
         self,
@@ -666,9 +780,14 @@ class FuncOp(BaseOp):
             fn_cache = getattr(code_fn, "_op_cache", None)
             if fn_cache is not None:
                 kwargs["cache"] = fn_cache
+        verb = kwargs.pop("verb", None)
+        if verb is not None:  # a door's verb (`@trigger(verb="schedule")`); else unset
+            self.verb = verb
 
         # Gọi super().__init__ không truyền inputs/outputs
         super().__init__(**kwargs)
+        # A door is the kind a served graph meets its caller with; no door: "transform".
+        self.kind = door_of(self) or self.kind
 
         # Merge parsed schema with user-provided (handles {"*": PARENT} wildcard)
         self._init_io(parsed_inputs, parsed_outputs, inputs, outputs)

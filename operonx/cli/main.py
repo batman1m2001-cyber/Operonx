@@ -1,6 +1,6 @@
 """`operonx` — the command line: one command, a subcommand each.
 
-    operonx init [DIR] [--template hello|chat|agent] [--http] [--web] [--deploy] [--uv | --pip] ...
+    operonx init [DIR] [--app] [--name NAME] [--uv | --pip]  # a starter gen.yaml, then operonx gen
     operonx guide [DIR]             # sync the installed guides into DIR/.operonx/guide/
     operonx guide --check [DIR]     # exit 1 when that copy is stale (CI)
     operonx guide --path            # where the installed core guide is
@@ -9,22 +9,24 @@
     operonx play ...                # drive a served door    (operonx.app.play)
     operonx eval ...                # experiments: run, compare, report (operonx.cli.eval)
     operonx lint [DIR] [--build]    # check the project's conventions  (operonx.cli.lint)
-    operonx add route|job|llm|page  # a feature's wired code, then what to fill in (operonx.cli.add)
+    operonx gen [DIR] [--check]     # the project from gen.yaml; --status, --packet  (operonx.cli.gen)
     operonx check [DIR] [--call]    # lint, tests, graphs, routes: one verdict (operonx.cli.check)
     operonx claude status|login|logout  # Claude Code sign-ins for a claude-code llm (operonx.cli.claude)
     operonx extract [DIR]           # the project's description (the IR) as JSON (operonx.cli.extract)
     operonx edit [DIR] [--apply]    # a typed source edit, JSON on stdin, as a diff (operonx.cli.edit)
     operonx doctor [DIR] [--json]   # what this machine lacks to run the project (operonx.cli.doctor)
+    operonx blocks [--json]         # the kinds of block, their classes and ports (operonx.cli.blocks)
+    operonx map [DIR] [--json]      # each file's definitions and their lines, read not run (operonx.cli.map)
+    operonx split [DIR] [--dry-run] # a one-file program laid out by flow into src/ (operonx.cli.split)
 
-``run``, ``serve``, ``play``, ``eval``, ``lint``, ``add``, ``check``, ``prompt``, ``claude``,
-``extract``, ``edit`` and ``doctor`` are handed the rest of the
-command line untouched: each is its module's own ``main(argv)`` (for the
-first three, the one the deprecated ``operonx-<name>`` alias calls too),
-so there is one parser per command and two spellings cannot differ.
+``run``, ``serve``, ``play``, ``eval``, ``lint``, ``gen``, ``check``, ``prompt``, ``claude``,
+``extract``, ``edit``, ``doctor``, ``blocks`` and ``map`` are handed the rest of the
+command line untouched: each is its module's own ``main(argv)``, so there
+is one parser per command.
 
-No command but ``init`` and ``guide`` writes ``.operonx/guide/`` or the
-marked AGENTS.md blocks; ``operonx check`` says in one line when that copy
-is stale.
+No command but ``init`` and ``guide`` writes ``.operonx/guide/``, and none but
+they and ``gen`` the marked AGENTS.md blocks (the sheet, ``operonx know --sheet``);
+``operonx check`` says in one line when that copy is stale.
 """
 
 from __future__ import annotations
@@ -35,9 +37,9 @@ import sys
 from pathlib import Path
 from typing import Optional, Sequence
 
-from operonx.cli.init import TEMPLATES, InitError, init_project, next_steps
+from operonx.cli.init import InitError, init_project, next_steps
 
-__all__ = ["main", "TEMPLATES", "DELEGATED"]
+__all__ = ["main", "DELEGATED"]
 
 #: Subcommands that are another module's ``main(argv)``: name → (module, help).
 DELEGATED = {
@@ -48,10 +50,6 @@ DELEGATED = {
     "lint": (
         "operonx.cli.lint",
         "check the project against the operonx conventions (its AGENTS.md rules)",
-    ),
-    "add": (
-        "operonx.cli.add",
-        "add a route, a job, a model call or a page: the wired code, then what to fill in",
     ),
     "check": (
         "operonx.cli.check",
@@ -74,6 +72,30 @@ DELEGATED = {
         "a typed edit of the project's Python source (JSON on stdin), as a diff",
     ),
     "doctor": ("operonx.cli.doctor", "what this machine lacks to run the project"),
+    "blocks": (
+        "operonx.cli.blocks",
+        "the kinds of block: verbs, resource categories, classes and their ports",
+    ),
+    "gen": (
+        "operonx.cli.gen",
+        "write the project gen.yaml maps, then serve its work node by node",
+    ),
+    "know": (
+        "operonx.cli.know",
+        "what a model needs here: the sheet (--sheet), the map, a kind's card (know llm), a recipe",
+    ),
+    "migrate": (
+        "operonx.cli.migrate",
+        "what a 1.57 project must change for operonx 2; --write makes the mechanical renames",
+    ),
+    "map": (
+        "operonx.cli.map",
+        "where everything is: each file's definitions and their lines, from the source",
+    ),
+    "split": (
+        "operonx.cli.split",
+        "lay a one-file command-line program out by flow: src/<graph>.py and src/_shared/",
+    ),
 }
 
 
@@ -89,25 +111,15 @@ def _parser() -> argparse.ArgumentParser:
 
     init = sub.add_parser(
         "init",
-        help="create a project: layout, app, a feature, tests, AGENTS.md and the guide",
-        description="Create an operonx project in DIR: one template, any of the parts. In a "
-        "project init made, add parts: `operonx init . --web`.",
+        help="create a project: a starter gen.yaml, then operonx gen writes the rest",
+        description="Create an operonx project in DIR: a starter gen.yaml (a command-line "
+        "program, or a service with --app), AGENTS.md, pyproject.toml and the guide, then "
+        "`operonx gen`. A file already there is kept (--force overwrites).",
     )
     init.add_argument("dir", nargs="?", default=".", help="where (default: here)")
     init.add_argument(
-        "--template",
-        "-t",
-        default=None,
-        choices=list(TEMPLATES),
-        help="what the first feature is (default hello): "
-        + "; ".join(f"{t.name}: {t.summary}" for t in TEMPLATES.values()),
+        "--app", action="store_true", help="a service (app: main) instead of a program"
     )
-    for part, says in (
-        ("http", "serve the feature: SERVICES in app/<feature>.py, `operonx serve`"),
-        ("web", "pages in web/static/, served at / (turns on --http)"),
-        ("deploy", "deploy/Dockerfile and compose.yml"),
-    ):
-        init.add_argument(f"--{part}", dest="parts", action="append_const", const=part, help=says)
     init.add_argument("--name", default=None, help="project name (default: DIR's name)")
     init.add_argument("--force", action="store_true", help="overwrite files that already exist")
     init.add_argument(
@@ -160,42 +172,45 @@ def _init(args: argparse.Namespace) -> int:
     try:
         result = init_project(
             root,
-            template=args.template,
-            parts=args.parts or (),
             name=args.name,
+            app=args.app,
             force=args.force,
             editable=Path(args.editable) if args.editable else None,
             toolchain=args.toolchain,
+            generate=False,
         )
     except InitError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
     where = args.dir if args.dir != "." else "here"
-    shape = " + ".join([result.template, *result.parts])
-    if result.created or result.overwritten or result.updated:
-        print(f"{result.name}: {shape} project in {where}")
+    shape = "service" if result.app else "command-line program"
+    if result.created or result.overwritten:
+        print(f"{result.name}: a {shape} in {where}")
         for rel in result.created:
             print(f"  + {rel}")
-        for rel in result.updated:
-            print(f"  ~ {rel}")
         for rel in result.overwritten:
             print(f"  ~ {rel} (overwritten)")
-        if result.kept and not result.updated:
+        if result.kept:
             print(f"  kept {len(result.kept)} existing file(s) (--force overwrites)")
     else:
-        print(f"nothing to create: every file of {shape} is already in {where}")
-    for rel, lines in result.edited.items():
-        print(f"  ! {rel} is yours, so it was not changed; add:")
-        for line in lines:
-            print(f"      {line}")
+        print(f"nothing to create: every starter file is already in {where}")
+    from operonx.cli.gen import main as gen
+
+    print("operonx gen:")
+    code = gen([str(root)])
+    if code:
+        return code
+    from operonx import guide
+
+    guide.sync(root, toolchain=result.toolchain)  # the catalog names the graphs gen wrote
     print("\nNext:")
     if root.resolve() != Path.cwd().resolve():
         print(f"  cd {args.dir}")
-    for step in next_steps(result.template, result.toolchain, result.parts):
+    for step in next_steps(result.toolchain, app=result.app, name=result.name):
         print(f"  {step}")
-    print("\nSee it: open it in operonx studio, the desktop app (.operonx/guide/core/09-studio.md)")
-    print("Coding assistants: start at AGENTS.md.")
+    print("\nThen write the project's gen.yaml from its requirement: AGENTS.md says how.")
+    print("See it: open it in operonx studio, the desktop app (.operonx/guide/core/09-studio.md)")
     return 0
 
 

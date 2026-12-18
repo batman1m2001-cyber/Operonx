@@ -2,17 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from functools import lru_cache
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Tuple, Union
 
 import aiohttp
-from aiohttp.client_exceptions import ClientError
+from aiohttp.client_exceptions import ClientError, ClientResponseError
 
-from operonx.providers.embeddings.base import BaseEmbedder
+from operonx.core.exceptions import ParserError
+from operonx.providers.embeddings.base import RemoteEmbedder
 from operonx.providers.embeddings.config import EmbeddingConfig
 
 
-class TEIEmbedding(BaseEmbedder):
+class TEIEmbedding(RemoteEmbedder):
     r"""Text Embedding Inference (TEI) client for generating embeddings via Hugging Face's serving framework.
 
     This class provides an interface to generate text embeddings using TEI servers, which can serve various
@@ -24,6 +24,7 @@ class TEIEmbedding(BaseEmbedder):
             - api_key: Authentication token for the TEI service
             - api_type: Type of embedding model being served
             - dimensions: Output dimension of the embedding vectors
+            - timeout, retry, embed_batch_size: applied to each request
     """
 
     __slots__ = ["config", "default_headers"]
@@ -36,6 +37,7 @@ class TEIEmbedding(BaseEmbedder):
             raise ValueError("dimensions must be a positive integer")
 
         self.config = config
+        self._transport(config)
 
         # Set up default headers
         self.default_headers = {"Content-Type": "application/json"}
@@ -47,7 +49,7 @@ class TEIEmbedding(BaseEmbedder):
 
         Args:
             texts: Single text string or list of text strings to embed
-            **kwargs: Additional parameters to pass to the embedding API
+            **kwargs: ``timeout`` (seconds) overrides the resource's for this call.
 
         Returns:
             Dict of List of embedding vectors, where each vector is a list of floats
@@ -63,7 +65,13 @@ class TEIEmbedding(BaseEmbedder):
 
         if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
             raise ValueError("Input must be a string or list of strings")
+        timeout = kwargs.get("timeout", self._timeout)
+        return await self._batches(texts, lambda b: self._post(b, timeout))
 
+    async def _post(
+        self, texts: List[str], timeout: float
+    ) -> Tuple[List[List[float]], Dict[str, Any]]:
+        """One request: the vectors of *texts*, in order (TEI reports no usage)."""
         try:
             payload = json.dumps({"inputs": texts})
 
@@ -72,15 +80,18 @@ class TEIEmbedding(BaseEmbedder):
                     self.config.base_url,
                     headers=self.default_headers,
                     data=payload,
-                    timeout=aiohttp.ClientTimeout(total=30),  # Add reasonable timeout
-                    **kwargs,
+                    timeout=aiohttp.ClientTimeout(total=timeout),
                 ) as response:
                     response.raise_for_status()
                     result = await response.json()
-        except ClientError as e:
-            raise ConnectionError(f"Failed to connect to TEI server: {str(e)}") from e
         except asyncio.TimeoutError as e:
-            raise ConnectionError("Request timed out") from e
+            raise TimeoutError("Request timed out") from e
+        except ClientError as e:
+            if isinstance(e, ClientResponseError) and e.status >= 400:
+                # the server answered: its status is the failure's type (401 denied,
+                # 429 limit, 5xx transport...), and the retry reads it too
+                raise
+            raise ConnectionError(f"Failed to connect to TEI server: {str(e)}") from e
 
         try:
             if not isinstance(result, list):
@@ -93,21 +104,17 @@ class TEIEmbedding(BaseEmbedder):
                     raise ValueError("Invalid embedding format in response")
                 # embeddings.append([float(x) for x in embedding])
                 embeddings.append(embedding)
-            return {"embeddings": embeddings}
+            return embeddings, {}
         except (json.JSONDecodeError, ValueError) as e:
-            raise ValueError(f"Invalid response format: {str(e)}") from e
+            # a reply that is not embeddings: its failure type is `invalid`
+            bad = ParserError("not a list of embeddings", str(result)[:500], "json", e)
+            raise ValueError(f"Invalid response format: {str(e)}") from bad
 
-    @lru_cache(maxsize=1)
     def get_output_dim(self) -> int:
-        r"""Get the output dimension of the embeddings.
+        r"""The configured ``dimensions`` (validated positive in ``__init__``); it
+        read ``self.output_dim``, which nothing set."""
+        return self.config.dimensions
 
-        Returns:
-            The dimensionality of the embedding vectors for the current model.
-        """
-        return self.output_dim
-
-
-from typing import Tuple
 
 import numpy as np
 

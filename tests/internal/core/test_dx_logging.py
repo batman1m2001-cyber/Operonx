@@ -12,7 +12,7 @@ import textwrap
 import pytest
 
 import operonx.core.ops.base as base
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.loggings.config import LogConfig
 
 pytestmark = pytest.mark.unit
@@ -36,7 +36,7 @@ def test_logs_go_to_stderr_and_stdout_stays_the_programs(tmp_path):
             f"""
             import asyncio, sys
             sys.path.insert(0, {root!r})
-            from operonx import END, START, Operon, graph, op
+            from operonx import END, START, ExecOp, graph, op
 
             @op
             def one(x: int) -> dict:
@@ -47,7 +47,7 @@ def test_logs_go_to_stderr_and_stdout_stays_the_programs(tmp_path):
                 o = one(x=x)
                 START >> o >> END
 
-            print("OUT", asyncio.run(Operon(g, params={{"x": None}}).run({{"x": 1}}))["y"])
+            print("OUT", asyncio.run(ExecOp(g, params={{"x": None}}).run({{"x": 1}}))["y"])
             """
         )
     )
@@ -82,7 +82,7 @@ def flow(x):
 
 def test_the_slow_op_threshold_is_set_and_streams_are_not_timed(monkeypatch, caplog):
     monkeypatch.setattr(base, "_SLOW_OP_MS", 10.0)
-    asyncio.run(Operon(flow, params={"x": None}).run({"x": 1}))
+    asyncio.run(ExecOp(flow, params={"x": None}).run({"x": 1}))
     slow = [r.getMessage() for r in caplog.records if "Slow op" in r.getMessage()]
     assert any(".p:" in m for m in slow)  # 20 ms > 10 ms
     assert not any(".g:" in m for m in slow)  # a generator's time is its stream's
@@ -90,5 +90,5 @@ def test_the_slow_op_threshold_is_set_and_streams_are_not_timed(monkeypatch, cap
 
     caplog.clear()
     monkeypatch.setattr(base, "_SLOW_OP_MS", 10_000.0)
-    asyncio.run(Operon(flow, params={"x": None}).run({"x": 1}))
+    asyncio.run(ExecOp(flow, params={"x": None}).run({"x": 1}))
     assert not [r for r in caplog.records if "Slow op" in r.getMessage()]

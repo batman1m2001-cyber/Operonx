@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 
 
 @op
@@ -91,7 +91,7 @@ def callbot(samples):
 
 async def main() -> None:
     g = callbot(samples=5)
-    result = await Operon(g).run(inputs={})
+    result = await ExecOp(g).run(inputs={})
     content = {k: v for k, v in result.items() if k != "$state"}
     print(f"[callbot] {content}")
 
@@ -101,9 +101,8 @@ if __name__ == "__main__":
 
 
 # ── the served front door ───────────────────────────────────────────────
-# The same pipeline behind a real socket. `[[serve]]` in operonx.toml
-# boots it with `session = "per_connection"`: one websocket, one
-# long-lived run, and the run always finishes — the peer disconnecting
+# The same pipeline behind a real socket. The @operon at the end of this file
+# serves it on a websocket: one connection, one long-lived run, and the run always finishes — the peer disconnecting
 # ends `ingress`, the graph drains, and whatever must happen after the
 # caller is gone still happens.
 #
@@ -134,3 +133,20 @@ def served_callbot():
     speak = tts(response=router["response"])
     out = egress(item=speak["audio_out"])
     START >> frames >> unpack >> v >> transcribe >> router >> speak >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex15_callbot_streaming"`.
+from operonx.app import ServiceOp, operon, websocket  # noqa: E402
+
+
+@operon("ex15-callbot-streaming")
+def ex15_callbot_streaming():
+    ServiceOp(
+        "ws_call",
+        websocket("/ws/call"),
+        graph=served_callbot,
+        max_inflight=256,
+        description="Audio frames in ('payload@timestamp_ms'), TTS chunks out, per connection.",
+    )

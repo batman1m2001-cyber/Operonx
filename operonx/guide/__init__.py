@@ -18,8 +18,10 @@ folder per package, plus a generated ``README.md`` index::
 ``operonx`` command run inside a project whose copy is stale. The copy is
 generated: a package that is no longer installed loses its folder. It also
 keeps two marked blocks in the project's ``AGENTS.md`` current — the
-guides, and the commands under "## Commands" (``operonx init``'s, with the
-project's toolchain) — and the rest of that file is the user's. A project
+sheet (``operonx know --sheet``) with the installed guides, and the commands
+under "## Commands" (``operonx init``'s, with the project's toolchain) — and
+the rest of that file is the user's; ``operonx gen`` refreshes those two
+blocks too (:func:`refresh_agents_md`). A project
 made before the commands were marked gets the marked block when its
 "## Commands" section holds nothing the block does not (an older copy of
 it); a section someone edited is left alone. Last, it writes
@@ -32,24 +34,30 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 __all__ = [
     "AGENTS_BEGIN",
     "AGENTS_END",
+    "CLAUDE_SETTINGS",
     "COMMANDS_BEGIN",
     "COMMANDS_END",
     "COPY_DIR",
     "Guide",
+    "HOOK_COMMAND",
     "agents_block",
     "commands_block",
     "toolchain_of",
     "changes",
     "files",
     "find_project",
+    "hook_entry",
+    "read_hook_entry",
     "installed",
     "pages",
     "path",
+    "refresh_agents_md",
+    "refresh_claude_settings",
     "sync",
 ]
 
@@ -63,6 +71,14 @@ AGENTS_END = "<!-- /operonx:guide -->"
 #: The marked block under AGENTS.md's "## Commands" that :func:`sync` rewrites.
 COMMANDS_BEGIN = "<!-- operonx:commands -->"
 COMMANDS_END = "<!-- /operonx:commands -->"
+#: Claude Code's project settings, where :func:`refresh_claude_settings` puts the hook.
+CLAUDE_SETTINGS = Path(".claude") / "settings.json"
+#: The hook's command, per toolchain: run from the project folder.
+HOOK_COMMAND = {"uv": "uv run --no-sync operonx check --hook", "pip": "operonx check --hook"}
+#: What marks a hook as operonx's own, whatever runs it.
+HOOK_MARK = "operonx check --hook"
+#: The same for the hook before a read.
+READ_HOOK_MARK = "operonx check --read-hook"
 _COMMANDS = re.compile(r"^## Commands\n(.*?)(?=^## |\Z)", re.M | re.S)
 _HEADER = re.compile(r"<!--\s*operonx-guide\s*(.*?)\s*-->")
 
@@ -211,19 +227,23 @@ def toolchain_of(project: Union[str, Path]) -> str:
 
 
 def agents_block(guides: Optional[List[Guide]] = None, toolchain: str = "uv") -> str:
-    """The marked block :func:`sync` keeps in AGENTS.md, naming *toolchain*'s
-    commands."""
+    """The marked block :func:`sync` (and ``operonx gen``) keeps in AGENTS.md: the sheet of
+    :mod:`operonx.know.sheet`, the installed packages, and *toolchain*'s upgrade commands."""
     from operonx.cli.init import TOOLCHAINS
 
     guides = installed() if guides is None else guides
     names = ", ".join(f"{g.dist} {g.version}" for g in guides)
     t = TOOLCHAINS[toolchain]
     refresh = f"`{t['run']}operonx guide`"
+    from operonx.know.sheet import render
+
+    # the sheet (operonx know --sheet), its headings one level down, under "## operonx"
+    body = render().split("\n", 1)[1].strip("\n")
+    body = re.sub(r"^## ", "### ", body, flags=re.M)
     return (
         f"{AGENTS_BEGIN}\n"
-        f"Installed: {names}. `.operonx/guide/README.md` indexes every page of every\n"
-        "installed operonx package, each tested against that version; search them with\n"
-        '`grep -n "WORD" .operonx/guide/*/*.md`.\n'
+        f"{body}\n\n"
+        f"Installed: {names}. The long guide, for people: `.operonx/guide/README.md`.\n"
         f"Upgrade: `{t['upgrade']}`, then {refresh}\n"
         f"(after `{t['add']} operonx-agents` or `operonx-kb`, just {refresh}).\n"
         f"{AGENTS_END}"
@@ -233,11 +253,9 @@ def agents_block(guides: Optional[List[Guide]] = None, toolchain: str = "uv") ->
 def commands_block(toolchain: str = "uv") -> str:
     """The marked block :func:`sync` keeps under AGENTS.md's "## Commands":
     ``operonx init``'s, naming *toolchain*'s commands."""
-    from operonx.cli.init import COMMON, TEMPLATE_DIR, TOOLCHAINS, _align, _render
+    from operonx.cli.init import commands
 
-    text = (TEMPLATE_DIR / COMMON / "AGENTS.md.tmpl").read_text(encoding="utf-8")
-    begin, end = text.index(COMMANDS_BEGIN), text.index(COMMANDS_END) + len(COMMANDS_END)
-    return _align(_render(text[begin:end], TOOLCHAINS[toolchain]))
+    return commands(toolchain)
 
 
 def _words(text: str) -> set:
@@ -264,12 +282,113 @@ def _sync_agents_md(project: Path, block: str, commands: Optional[str] = None) -
     if begin != -1 and end > begin:
         new = text[:begin] + block + text[end + len(AGENTS_END) :]
     else:
-        new = text.rstrip("\n") + "\n\n## operonx guides\n\n" + block + "\n"
+        new = text.rstrip("\n") + "\n\n## operonx\n\n" + block + "\n"
     if commands is not None:
         new = _sync_commands(new, commands)
     if new == text:
         return False
     agents.write_text(new, encoding="utf-8")
+    return True
+
+
+def refresh_agents_md(project: Union[str, Path], toolchain: Optional[str] = None) -> bool:
+    """Only AGENTS.md's two marked blocks made current (``operonx gen`` calls it, so the
+    sheet follows the installed operonx); the guide copy is :func:`sync`'s. False when
+    nothing changed or the project has no AGENTS.md. Without *toolchain*, the one its
+    commands block already names (a new uv project has no ``uv.lock`` yet)."""
+    project = Path(project)
+    if not (project / "AGENTS.md").is_file():
+        return False
+    toolchain = toolchain or _named_toolchain(project)
+    return _sync_agents_md(project, agents_block(toolchain=toolchain), commands_block(toolchain))
+
+
+def _named_toolchain(project: Path) -> str:
+    """The toolchain AGENTS.md's commands block names, else :func:`toolchain_of`."""
+    try:
+        text = (project / "AGENTS.md").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    begin, end = text.find(COMMANDS_BEGIN), text.find(COMMANDS_END)
+    if begin != -1 and "uv run " in text[begin:end]:
+        return "uv"
+    return toolchain_of(project)
+
+
+def hook_entry(toolchain: str = "uv") -> Dict[str, Any]:
+    """The ``PostToolUse`` entry of ``.claude/settings.json``: after Claude Code edits a
+    file, ``operonx check --hook`` (:mod:`operonx.cli.check`). uv's ``--no-sync`` runs the
+    project's environment as it is, with no sync on each edit."""
+    return {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [{"type": "command", "command": HOOK_COMMAND[toolchain], "timeout": 30}],
+    }
+
+
+def read_hook_entry(toolchain: str = "uv") -> Dict[str, Any]:
+    """The ``PreToolUse`` entry: before Claude Code reads a file, ``operonx check
+    --read-hook``, which refuses a large file asked for whole and names ``operonx map``."""
+    command = HOOK_COMMAND[toolchain].replace(HOOK_MARK, READ_HOOK_MARK)
+    return {"matcher": "Read", "hooks": [{"type": "command", "command": command, "timeout": 15}]}
+
+
+def _placed(entries: List[Any], want: Dict[str, Any], mark: str) -> List[Any]:
+    """*entries* with *want* in the place of the entry whose command holds *mark* (at the
+    end when there is none); other entries, and other hooks of that entry, are kept."""
+
+    def ours(hook: Any) -> bool:
+        return isinstance(hook, dict) and mark in str(hook.get("command", ""))
+
+    out: List[Any] = []
+    placed = False
+    for entry in entries:
+        inner = entry.get("hooks") if isinstance(entry, dict) else None
+        if not isinstance(inner, list) or not any(ours(h) for h in inner):
+            out.append(entry)
+            continue
+        others = [h for h in inner if not ours(h)]
+        if others:
+            out.append({**entry, "hooks": others})
+        if not placed:
+            out.append(want)
+            placed = True
+    if not placed:
+        out.append(want)
+    return out
+
+
+def refresh_claude_settings(project: Union[str, Path], toolchain: Optional[str] = None) -> bool:
+    """Put :func:`hook_entry` and :func:`read_hook_entry` in *project*'s
+    ``.claude/settings.json`` (``operonx init`` and ``operonx gen`` call it): the file's
+    other keys and hooks are kept, and only an entry whose command runs ``operonx check
+    --hook`` or ``--read-hook`` is replaced. A file that is not a JSON object is left
+    alone. True when the file changed."""
+    import json
+
+    project = Path(project)
+    path = project / CLAUDE_SETTINGS
+    toolchain = toolchain or _named_toolchain(project)
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        return False
+    hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
+    if not isinstance(hooks, dict):
+        return False
+    wanted = (
+        ("PostToolUse", hook_entry(toolchain), HOOK_MARK),
+        ("PreToolUse", read_hook_entry(toolchain), READ_HOOK_MARK),
+    )
+    if not all(isinstance(hooks.get(event, []), list) for event, _, _ in wanted):
+        return False
+    new_hooks = dict(hooks)
+    for event, want, mark in wanted:
+        new_hooks[event] = _placed(hooks.get(event, []), want, mark)
+    new = {**settings, "hooks": new_hooks}
+    if path.is_file() and new == settings:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return True
 
 

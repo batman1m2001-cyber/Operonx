@@ -5,18 +5,18 @@ One example climbs every rung:
 | Rung | What it adds | Reach for it when |
 |---|---|---|
 | **op** | one step of logic | always: it is where the code lives |
-| **operon** — a `@graph` run by `Operon` | ops wired in order, run as one unit | a script, a test, or the thing the rungs above run |
-| **Job** | runs the graph once per item, keeps every result in a record; `reduce` and `steps` | batches, backfills, nightly work |
-| **Service** | puts the graph behind HTTP or a websocket | a client calls it |
-| **Application** | all services and jobs of a product, their resources and tracing | the product itself |
-| **`operonx.toml`** | tells the CLIs where the application is | serving and running it |
+| **operon** — a `@graph` run by `ExecOp` | ops wired in order, run as one unit | a script, a test, or the thing the rungs above run |
+| **JobOp** | runs the graph once per item, keeps every result in a record; `reduce` and `steps` | batches, backfills, nightly work |
+| **ServiceOp** | puts the graph behind HTTP or a websocket | a client calls it |
+| **`@operon`** | the project: a function in which every service and job of a product is made, with its resources and tracing | the product itself |
+| **`operonx.toml`** | names the project's `@operon` for the CLIs | serving and running it |
 
 ## op and operon
 
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 
 @op
@@ -38,7 +38,7 @@ def score_one(call):
 
 
 async def main():
-    engine = Operon(score_one, params={"call": None})
+    engine = ExecOp(score_one, params={"call": None})
     out = await engine.run(inputs={"call": {"id": "c1", "text": "yes I can talk now"}})
     assert out["result"] == {"id": "c1", "words": 5, "verdict": "engaged"}
 
@@ -55,7 +55,7 @@ graph per call), `await invoke(target, **inputs)`:
 ```python
 import asyncio
 
-from operonx import END, START, Operon, graph, invoke, op
+from operonx import END, START, ExecOp, graph, invoke, op
 
 
 @op
@@ -76,7 +76,7 @@ def support(order_id):
 
 
 async def main():
-    handle = Operon(support, params={"order_id": None}).start({"order_id": "A1"})
+    handle = ExecOp(support, params={"order_id": None}).start({"order_id": "A1"})
     assert (await handle.result())["text"] == "Order A1: shipped"
     names = [n.op_full_name for n in handle.trace.nodes]
     # the run invoke started is a step of this one, recorded under the op that started it
@@ -88,7 +88,7 @@ asyncio.run(main())
 
 - The target runs as a run of its own graph (a bare `@op` gets a graph of one node), built once and
   reused. Its records join the caller's trace under the calling op, or under the `child()` step it
-  ran in, so the studio opens that step onto the graph. A plain `Operon(g).run()` inside an op body
+  ran in, so the studio opens that step onto the graph. A plain `ExecOp(g).run()` inside an op body
   nests the same way.
 - A failure inside it raises `OpFailed` in the caller. It fails the caller's run only if the
   caller lets it through.
@@ -128,7 +128,7 @@ def report_flow(results):  # a job's `reduce`, run once over every result
     START >> t >> END
 ```
 
-The result of a run is what `Operon(g).run(...)` returns, without the `$`
+The result of a run is what `ExecOp(g).run(...)` returns, without the `$`
 keys. A graph that should answer with a flat object has its last op return
 those fields at the top level, as `score` does.
 
@@ -165,14 +165,17 @@ A graph with no `ingress` may still send with `egress`: its parameters are
 filled as usual (the body, the path), and it answers with what it sent,
 never also its outputs. That is how a route streams a model's text:
 `s = LLMOp.of(..., stream=True)`, `egress(item=s["content"])`, served on
-`http("GET", "/summaries/{date}/stream", sse=True)` (§ Service).
+`http("GET", "/summaries/{date}/stream", sse=True)` (§ ServiceOp).
 
-## Job — one run per item
+## JobOp — one run per item
+
+A job made outside any `@operon` belongs to no project and runs directly,
+from a script or a test:
 
 ```python
 import asyncio
 
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 
 from scorer import report_flow, score_flow
 
@@ -180,7 +183,7 @@ CALLS = [{"id": "c1", "text": "yes I can talk now"}, {"id": "c2", "text": "busy"
 
 
 async def main():
-    job = Job("score_calls", graph=score_flow, items=CALLS, key="id", reduce=report_flow)
+    job = JobOp("score_calls", graph=score_flow, items=CALLS, key="id", reduce=report_flow)
     run = await job.run()  # run.status, run.counts, run.items — and a record on disk
     assert run.status == "ok" and run.counts["ok"] == 2
     assert [run.results[k]["verdict"] for k in ("c1", "c2")] == ["engaged", "brief"]
@@ -219,7 +222,7 @@ asyncio.run(main())
 ```python
 import asyncio
 
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 
 from scorer import score_flow
 
@@ -228,9 +231,9 @@ LATER = [{"id": "c2", "text": "busy"}]
 
 
 async def main():
-    today = Job("today", graph=score_flow, items=CALLS, key="id")
-    backlog = Job("backlog", graph=score_flow, items=LATER, key="id")
-    nightly = Job("nightly", steps=[today, backlog])
+    today = JobOp("today", graph=score_flow, items=CALLS, key="id")
+    backlog = JobOp("backlog", graph=score_flow, items=LATER, key="id")
+    nightly = JobOp("nightly", steps=[today, backlog])
     run = await nightly.run()  # the first step that is not ok stops the rest
     assert run.status == "ok" and [s["name"] for s in run.meta["steps"]] == ["today", "backlog"]
 
@@ -241,7 +244,8 @@ asyncio.run(main())
 Each step keeps its own record; `--resume` reaches every step. Anything
 more (a condition, a loop over days) is a Python function calling
 `job.run()`. From cron or CI, `operonx run nightly` exits non-zero when a
-step failed.
+step failed. In an `@operon`, a step may also be named by its address,
+`steps=["today", "reports/weekly"]`, looked up when the project is built.
 
 ## A job on a clock
 
@@ -249,43 +253,57 @@ step failed.
 on the schedule's port, beside that port's services:
 
 ```python
-from operonx.app import Application, schedule
-from operonx.app.jobs import Job
+from operonx.app import JobOp, schedule
 
 from scorer import score_flow
 
 CALLS = [{"id": "c1", "text": "yes I can talk now"}]
 
-APP = Application(
-    "scorer",
-    jobs=[Job("morning", graph=score_flow, items=CALLS, key="id", schedule=schedule(at="07:00"))],
-)
-job = next(j for j in APP.describe()["jobs"] if j["name"] == "morning")
-assert job["schedule"] == {"at": "07:00", "port": 8000}
-assert APP.run_sync("morning").status == "ok"  # on demand too: `operonx run morning`
+morning = JobOp("morning", graph=score_flow, items=CALLS, key="id", schedule=schedule(at="07:00"))
+assert morning.describe()["schedule"] == {"at": "07:00", "port": 8000}
+assert morning.run_sync().status == "ok"  # on demand too: `operonx run morning`
 ```
+
+The clock runs only for a job of the project, made in its `@operon`.
 
 Each tick is a fresh run with per-item records, and its `run.json` says
 `"trigger": {"by": "schedule", "slot", "at"}`. A tick that lands while the
 last run is still going is skipped and counted; a failed run does not stop
 the clock. With `queue=` on the listener, each tick fires on one replica.
-A graph that should run per tick with no items is a `Service` on
-`schedule(...)` instead.
+A graph that should run once per tick, with no items of its own, is a
+`JobOp` of one item: `items=[{}]`.
 
-## Service — behind HTTP or a websocket
+## ServiceOp — behind HTTP or a websocket
 
-```python
-from starlette.testclient import TestClient
+A service is an entry of the project: it is made in the project's
+`@operon` function, and the project is loaded from `operonx.toml`
+(§ The project).
 
-from operonx.app import Application, Service, http, websocket
+```python file=demo.py
+from operonx.app import ServiceOp, http, operon, websocket
 
 from echo import echo_flow
 from scorer import score_flow
 
-score_service = Service("score", http("POST", "/score", port=8017), graph=score_flow)
-echo_service = Service("echo", websocket("/echo", port=8017), graph=echo_flow, max_inflight=8)
 
-with TestClient(Application("demo", services=[score_service, echo_service]).asgi()) as client:
+@operon
+def demo():
+    ServiceOp("score", http("POST", "/score", port=8017), graph=score_flow)
+    ServiceOp("echo", websocket("/echo", port=8017), graph=echo_flow, max_inflight=8)
+```
+
+```toml file=operonx.toml
+[project]
+name = "demo"
+app  = "demo:demo"
+```
+
+```python
+from starlette.testclient import TestClient
+
+from operonx.app import Application
+
+with TestClient(Application.find(".").asgi()) as client:
     reply = client.post("/score", json={"id": "c1", "text": "busy"})
     assert reply.json() == {"id": "c1", "words": 1, "verdict": "brief"}
     assert client.post("/score", json={"id": "c1"}).status_code == 400  # `text` is missing
@@ -320,7 +338,7 @@ with TestClient(Application("demo", services=[score_service, echo_service]).asgi
   of that name; `"$headers"` adds headers (a redirect:
   `{"$status": 303, "$headers": {"location": "/runs"}}`).
 - `http(..., codec="bytes")` hands the body over undecoded, for an upload:
-  `Service(..., input="data")` gives it to `data`, the query fills the rest
+  `ServiceOp(..., input="data")` gives it to `data`, the query fills the rest
   (`POST /upload?name=a.png`).
 - `input="payload"` hands the whole body to that one parameter instead: for a
   payload someone else shapes (a mail server's webhook), whose fields the
@@ -347,10 +365,16 @@ with TestClient(Application("demo", services=[score_service, echo_service]).asgi
 - `END >> op`, on its own line in the graph, runs `op` once after the
   whole run, however it ended (success, an op's failure, a cancel): for
   what a run opened and must close, such as a call's record or a counter.
-  It reads graph parameters, declared cells and `SCRATCH`, never another
-  op's output (that op may not have run); it can still talk to the client
-  (`current_session()`). `END >> a >> b` is a chain: `a`, then `b`, once
-  each; `b` may read `a`'s output, and a failing `a` stops `b`. One chain
+  It reads graph parameters, declared cells, `SCRATCH` and any op's output
+  by a normal reference (`stage_file(trace_id=call["trace_id"])`): the value
+  as the run ended it, `None` when that op never ran or failed, which the op
+  gets as its parameter's default (give one). An op that runs per item
+  (after a generator) is refused: its values are the items'. It can still
+  talk to the client (`current_connection()`). `END >> a >> b` is a chain:
+  `a`, then `b`, once each; `b` may read `a`'s output, and a failing `a`
+  stops `b`; a `check` `a` that says no stops `b` quietly (not a failure),
+  and one that says yes with a `result` dict gives its keys to `b`
+  (`a["key"]`), as in the normal flow. One chain
   per root graph, no edges, no fan-out (`END >> [a, b]`: make it a
   subgraph call), its outputs are not the reply; each op is bounded by its
   `timeout=` or 10 s.
@@ -360,13 +384,10 @@ with TestClient(Application("demo", services=[score_service, echo_service]).asgi
   Slack message). The POST is answered `202 {"accepted": true, "run_id": ...}`
   at once and the run goes on in the background, traced. `max_inflight=N`
   answers `429` beyond N pending runs.
-- `schedule(every="5m")` or `schedule(at="08:00", port=...)`: a clock that
-  starts a run per tick, inside the server on that port. A graph with
-  parameters named `tick` or `at` gets them (`n`, the ISO time); with doors,
-  the ingress item is `{"tick": n, "at": ...}`. A tick that lands while the last run is still
-  going is skipped and counted; a failing run does not stop the clock.
+- `schedule(...)` is not a service's door: a clock is a job's,
+  `JobOp(..., schedule=schedule(every="5m"))` (§ A job on a clock).
 - `queue="runs.db"` (or `queue={url="postgresql://…"}` in `operonx.toml`)
-  on a webhook or schedule makes it durable: a webhook writes the event to
+  on a webhook or a job's schedule makes it durable: a webhook writes the event to
   the queue **before** its `202`, and every replica claims events from it.
   A replica that dies mid-run stops renewing its lease (`lease=30` seconds);
   another replica runs the event again with the same `run_id` (at least
@@ -405,48 +426,46 @@ with TestClient(Application("demo", services=[score_service, echo_service]).asgi
   one left out; the graph's parameters `fn` leaves out take their
   defaults. `fn` is never called (a route's old handler serves). This is
   how routes share one feature graph and keep their contracts:
-  `Service("tilt", http("POST", "/tilt"), graph=allocation_flow,
+  `ServiceOp("tilt", http("POST", "/tilt"), graph=allocation_flow,
   variants={"tilt": {"action": "tilt"}}, body=tilt_body)`. Checked at
   build: every field of `fn` is a parameter the variant leaves free, and
   every required parameter is in `fn`. One-shot doors of graphs without
   doors only; not with `input=`.
 - Also: `replay=True` (keep requests for replay), `key_ops=[...]` (ops the
   dashboard pins first; a name the graph has no op for is refused).
-- `on_session`, `on_close` and `session` are deprecated (removed in 2.0):
-  the graph's parameters are the connection's data, its first op opens
-  what a run needs, and `END >> op` closes it.
+- A connection's data is the graph's parameters (the handshake's query,
+  bound and refused at the door); its first op opens what a run needs, and
+  `END >> op` closes what a run opened. There are no session hooks.
 
-## Application and `operonx.toml`
+## The project: `@operon` and `operonx.toml`
 
-The application lists everything the product runs; `operonx.toml` points
-the CLIs at it.
+The project is one function decorated `@operon`: every service and job the
+product runs is made in it, and registers itself there. It takes the
+project's options (`trace=`, `on_startup=`, `middleware=`, `resources=`,
+`description=` …). `operonx.toml` names the function for the CLIs.
 
 ```python file=app.py
-from operonx.app import Application, Service, env, http
-from operonx.app.jobs import Job
+from operonx.app import JobOp, ServiceOp, env, http, operon
 
 from scorer import score_flow
 
-APP = Application(
-    "scorer",
-    services=[Service("score", http("POST", "/score", port=env("PORT", 8017)), graph=score_flow)],
-    jobs=[
-        Job(
-            "score_calls",
-            graph=score_flow,
-            items="calls.jsonl",
-            output="out/scored.jsonl",
-            key="id",
-        )
-    ],
-    trace=["trace_local:default"],  # every run recorded under .operonx/runs
-)
+
+@operon("scorer", trace=["trace_local:default"])  # every run recorded under .operonx/runs
+def scorer():
+    ServiceOp("score", http("POST", "/score", port=env("PORT", 8017)), graph=score_flow)
+    JobOp(
+        "score_calls",
+        graph=score_flow,
+        items="calls.jsonl",
+        output="out/scored.jsonl",
+        key="id",
+    )
 ```
 
 ```toml file=operonx.toml
 [project]
 name = "scorer"
-app  = "app:APP"      # module:attribute of the Application
+app  = "app:scorer"   # module:function of the @operon
 
 [resources]
 overlay = "resources.yaml"
@@ -471,6 +490,15 @@ operonx run score_calls     # run one; exits non-zero if it failed
 `operonx serve` serves every service (`--only score` for one);
 `operonx run NAME --resume` continues a job.
 
+- Decorating records the function; the project is built when it is loaded
+  (`operonx serve`, `operonx run`, `Application.find(".")`).
+- In an `@operon`: no `>>`, `START` or `END` (wiring is for a `@graph`), and
+  a block or a `@graph` is given to an entry (`graph=`), never called
+  directly. Two entries with one name are refused. A step may be named by its
+  address: `JobOp("nightly", steps=[today, "reports/weekly"])`.
+- An `@operon` called inside another is a zone of the project, with its own
+  name and description; its entries are addressed `zone/name`.
+
 Test a service in-process, without a port:
 
 ```python
@@ -478,7 +506,7 @@ from starlette.testclient import TestClient
 
 from operonx.app import Application
 
-APP = Application.find(".")  # loads operonx.toml, then the app it names
+APP = Application.find(".")  # loads operonx.toml, then builds the @operon it names
 with TestClient(APP.asgi()) as client:
     reply = client.post("/score", json={"id": "c9", "text": "call me back later please"}).json()
     assert reply == {"id": "c9", "words": 5, "verdict": "engaged"}
@@ -495,13 +523,13 @@ key from `resources.yaml`. `sinks = []` turns tracing off at that level.
 ```toml file=operonx.toml
 [project]
 name = "scorer"
-app  = "app:APP"
+app  = "app:scorer"
 
 [resources]
 overlay = "resources.yaml"
 
 [tracing]
-sinks = ["local", "trace_local:default"]   # beats Application(trace=...)
+sinks = ["local", "trace_local:default"]   # beats @operon(trace=...)
 
 [tracing.jobs.score_calls]
 sinks = []                                  # this job is not traced
@@ -511,7 +539,7 @@ sinks = []                                  # this job is not traced
 from operonx.app import Application
 
 APP = Application.find(".")
-d = APP.describe()  # what `operonx-serve --list` / `operonx-run --list` print
+d = APP.describe()  # what `operonx serve --list` / `operonx run --list` print
 score = next(s for s in d["services"] if s["name"] == "score")
 assert (score["sinks"], score["sinks_from"]) == (["local", "trace_local:default"], "[tracing]")
 job = next(j for j in d["jobs"] if j["name"] == "score_calls")
@@ -519,19 +547,19 @@ assert (job["sinks"], job["sinks_from"]) == ([], "[tracing.jobs.score_calls]")
 ```
 
 ```bash run
-operonx-serve --list        # each service with "sinks: ...  (<where they came from>)"
-operonx-run --list          # each job, the same
+operonx serve --list        # each service with "sinks: ...  (<where they came from>)"
+operonx run --list          # each job, the same
 ```
 
 Most specific wins: `[tracing.<services|jobs>.<name>]`, then the service's or
 job's own `trace=`, then `OPERONX_TRACE` (`.env`: `local`, a resource key,
-a comma list or `none`), then `[tracing] sinks`, then `Application(trace=...)`,
+a comma list or `none`), then `[tracing] sinks`, then `@operon(trace=...)`,
 then the default (a job records locally; a service is not traced). A
-script's `Operon(flow, trace="project")` uses the same `[tracing]` sinks
-(local when none are set); `Operon()` without `trace=` records nothing. Every
+script's `ExecOp(flow, trace="project")` uses the same `[tracing]` sinks
+(local when none are set); `ExecOp()` without `trace=` records nothing. Every
 sink of one run gets the same trace id, including a caller's `?trace_id=`.
-An `Application` declared in Python reads its file's `[tracing]` when built,
-so importing it traces where `operonx serve` does. A typo in `[tracing]` fails at load; a sink missing from `resources.yaml`
+A project loaded with `Application.find` reads its file's `[tracing]` when built,
+so it traces where `operonx serve` does. A typo in `[tracing]` fails at load; a sink missing from `resources.yaml`
 fails when the service or job starts.
 
 **Which deployment made a run.** Several deployments of one project can share a store. Each

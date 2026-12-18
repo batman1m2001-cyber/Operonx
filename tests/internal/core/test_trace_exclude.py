@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 pytestmark = pytest.mark.unit
 
@@ -29,7 +29,7 @@ async def _trace_of(node_factory, name):
     with GraphOp(name=name) as g:
         node = node_factory(api_key=PARENT["api_key"])
         START >> node >> END
-    handle = Operon(g).start(inputs={"api_key": SECRET_IN})
+    handle = ExecOp(g).start(inputs={"api_key": SECRET_IN})
     await asyncio.wait_for(handle.collect(), timeout=30)
     return handle.trace
 

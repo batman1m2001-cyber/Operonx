@@ -2,7 +2,7 @@
 
 Provides a centralized resource management system. Access the singleton
 via ``ResourceHub.instance()``; it is installed automatically when you
-construct an ``Operon`` engine.
+construct an ``ExecOp`` engine.
 
 Basic usage:
     from operonx.core.registry import ResourceHub
@@ -25,6 +25,10 @@ Extension from other packages:
 Config class requirements:
     class MyConfig(YamlModel):
         _category: ClassVar[str] = "custom"    # Category (matches key prefix)
+        _static: ClassVar[bool] = True         # optional: built once from files, never
+                                               # changed while the process runs (an
+                                               # agent's definition): a transform may
+                                               # read it (lint B2)
         ...
 """
 
@@ -37,6 +41,7 @@ from .errors import (
     BOOTSTRAP_ENV_PATHS,
     EnvVarUnsetError,
     ResourceCategoryError,
+    ResourceConfigError,
     ResourceHubWarning,
     ResourceUnreachable,
 )
@@ -64,6 +69,7 @@ __all__ = [
     "HealthCheckResult",
     "ResourceUnreachable",
     "ResourceCategoryError",
+    "ResourceConfigError",
     # Errors and warnings
     "ResourceHubWarning",
     "EnvVarUnsetError",

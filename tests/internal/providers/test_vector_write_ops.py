@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops import VectorDeleteOp, VectorSearchOp, VectorUpsertOp
 from operonx.providers.vector_stores import (
@@ -41,11 +41,11 @@ def _hub_for(backend):
 
 @pytest.fixture
 def faiss_hub(tmp_path, monkeypatch):
-    """A real hub with ``vector_store:docs`` (an empty FAISS index), for graphs."""
+    """A real hub with ``vector:docs`` (an empty FAISS index), for graphs."""
     path = tmp_path / "resources.yaml"
     path.write_text(
         textwrap.dedent("""\
-            vector_store:docs:
+            vector:docs:
               api_type: faiss
               metric: ip
               dim: 4
@@ -88,7 +88,7 @@ def test_resolution_and_bound_follow_the_search_op(cls, store):
     patcher, hub = _hub_for(store)
     with patcher:
         op._ensure_initialized()
-    hub.get.assert_called_once_with("vector_store:docs")
+    hub.get.assert_called_once_with("vector:docs")
     assert op.bound == "cpu"  # FAISS is an in-process index
 
 
@@ -157,7 +157,7 @@ async def test_a_graph_keeps_the_index_in_step_with_deletes(faiss_hub):
     """Write, delete, search — the GC step of an ingest pipeline."""
 
     params = {"ids": None, "vectors": None, "gone": None, "query": None}
-    out = await Operon(sync, params=params).run(
+    out = await ExecOp(sync, params=params).run(
         inputs={
             "ids": [1, 2, 3],
             "vectors": [[1, 0, 0, 0], [0.9, 0.1, 0, 0], [0, 1, 0, 0]],
@@ -182,7 +182,7 @@ async def test_an_unfiltered_search_of_an_empty_index_warns_and_flags(store, cap
     assert out["ids"] == [] and out["empty_index"] is True
     [record] = [r for r in caplog.records if "holds no vectors" in r.getMessage()]
     assert record.levelno == logging.WARNING
-    assert "vector_store:docs" in record.getMessage()
+    assert "vector:docs" in record.getMessage()
 
 
 async def test_hits_are_not_flagged(store, caplog):
@@ -219,6 +219,6 @@ def ask(query):
 
 
 async def test_an_empty_index_is_flagged_in_a_graph_run(faiss_hub):
-    out = await Operon(ask, params={"query": None}).run(inputs={"query": [1, 0, 0, 0]})
+    out = await ExecOp(ask, params={"query": None}).run(inputs={"query": [1, 0, 0, 0]})
     assert "$errors" not in out
     assert out["ids"] == [] and out["empty_index"] is True

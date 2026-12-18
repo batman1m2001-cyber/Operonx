@@ -6,7 +6,7 @@ write and inspect state per-step post-run::
     from operonx.checkpoint import InMemoryCheckpointer
 
     cp = InMemoryCheckpointer()
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs, checkpointer=cp)
 
     for step in cp.list_steps():

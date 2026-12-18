@@ -6,7 +6,7 @@ counts invocations. ``OpFailed.error`` is the message that record holds.
 
 import pytest
 
-from operonx import END, START, Operon, OpFailed, Retry, graph, op
+from operonx import END, START, ExecOp, OpFailed, Retry, graph, op
 
 FAST = dict(initial=0.01, jitter=False)
 CALLS = []
@@ -26,7 +26,7 @@ def one(x):
 
 async def test_a_retried_failure_is_recorded_once():
     CALLS.clear()
-    engine = Operon(one, params={"x": None})
+    engine = ExecOp(one, params={"x": None})
     handle = engine.start({"x": 1})
     out = await handle.result()
     assert len(CALLS) == 3
@@ -55,14 +55,14 @@ def g(n):
 async def test_per_item_retried_failures_count_items_not_attempts():
     CALLS.clear()
 
-    engine = Operon(g, params={"n": None})
+    engine = ExecOp(g, params={"n": None})
     out = await engine.run({"n": 2})
     assert len(CALLS) == 6  # 2 items x 3 attempts
     assert out["$errors"][f"{engine.name}.d"]["count"] == 2
 
 
 async def test_op_failed_carries_the_recorded_message():
-    engine = Operon(one, params={"x": None}, errors="raise")
+    engine = ExecOp(one, params={"x": None}, errors="raise")
     handle = engine.start({"x": 5})
     with pytest.raises(OpFailed) as caught:
         await handle.result()

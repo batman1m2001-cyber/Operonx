@@ -10,7 +10,7 @@ clear, consistent conventions for building scalable async workflows.
 
 Example::
 
-    from operonx import Operon, GraphOp, START, END, PARENT, op
+    from operonx import ExecOp, GraphOp, START, END, PARENT, op
 
     @op
     def double(x: int):
@@ -20,7 +20,7 @@ Example::
         step = double(x=PARENT["input"])
         START >> step >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"input": 5})
 
 Sub-namespaces:
@@ -39,6 +39,7 @@ _aliases.install()  # operonx.agents / operonx.kb: the separately installed pack
 
 from operonx.core import (
     END,
+    FAILURE_TYPES,
     LOGGER,
     PARENT,
     PENDING,
@@ -47,11 +48,12 @@ from operonx.core import (
     TRANSIENT,
     BranchOp,
     EmitOp,
+    ExecOp,
+    Failed,
     FuncOp,
     GraphOp,
     Interrupt,
     InterruptOp,
-    Operon,
     OpFailed,
     Retry,
     RunContext,
@@ -59,19 +61,26 @@ from operonx.core import (
     TaskFinished,
     TaskStarted,
     Timeout,
+    Verdict,
+    check,
     child,
     graph,
     invoke,
+    map_,
     measure,
     op,
+    reply,
     retry_call,
     run_context,
+    transform,
+    trigger,
 )
 from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
     ResourceHub,
 )
-from operonx.stores import Outside, Store
+from operonx.sessions import Session
+from operonx.stores import Outside, Queue, Store
 
 try:
     __version__ = version("operonx")
@@ -134,7 +143,7 @@ def _load_env_into_bootstrap() -> None:
 
 __all__ = [
     # Engine
-    "Operon",
+    "ExecOp",
     # Core op types
     "GraphOp",
     "BranchOp",
@@ -144,6 +153,12 @@ __all__ = [
     # Decorators
     "op",
     "graph",
+    "check",
+    "Verdict",
+    "map_",
+    "transform",
+    "trigger",
+    "reply",
     # Markers
     "START",
     "END",
@@ -157,6 +172,8 @@ __all__ = [
     "Timeout",
     "TRANSIENT",
     "OpFailed",
+    "Failed",
+    "FAILURE_TYPES",
     "retry_call",
     # What an op body can know about its run
     "RunContext",
@@ -171,6 +188,8 @@ __all__ = [
     # What a project keeps, and what it reaches outside itself
     "Store",
     "Outside",
+    "Queue",
+    "Session",
     # Logging
     "LOGGER",
     # Setup

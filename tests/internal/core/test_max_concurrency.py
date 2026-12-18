@@ -1,4 +1,4 @@
-"""``Operon(g, max_concurrency=N)``: one cap for the whole run, nested graphs included.
+"""``ExecOp(g, max_concurrency=N)``: one cap for the whole run, nested graphs included.
 
 R1 in docs/roadmap/ROADMAP.md, row 19 of track2_langgraph_gap.md. Each graph
 has its own ``concurrency`` semaphore, so nested graphs multiply: probe P10
@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 LIVE = {"now": 0, "max": 0}
 
@@ -55,13 +55,13 @@ def outer_fan(m):
 
 async def test_nested_graphs_multiply_without_a_shared_cap():
     _reset()
-    await Operon(outer_fan(m=None, concurrency=2)).run({"m": 4})
+    await ExecOp(outer_fan(m=None, concurrency=2)).run({"m": 4})
     assert LIVE["max"] == 4  # P10: 2 subgraphs x 2 leaf ops
 
 
 async def test_nested_concurrency_shared_cap():
     _reset()
-    out = await Operon(outer_fan(m=None, concurrency=2), max_concurrency=2).run({"m": 4})
+    out = await ExecOp(outer_fan(m=None, concurrency=2), max_concurrency=2).run({"m": 4})
     assert LIVE["max"] <= 2
     assert sorted(out["r"]) == sorted([0, 1, 2, 3] * 4)
 
@@ -70,7 +70,7 @@ async def test_one_slot_does_not_deadlock_on_nested_graphs():
     """A subgraph holds no slot of its own: it would hold it while its ops wait for one."""
     _reset()
     out = await asyncio.wait_for(
-        Operon(outer_fan(m=None, concurrency=4), max_concurrency=1).run({"m": 3}), 5
+        ExecOp(outer_fan(m=None, concurrency=4), max_concurrency=1).run({"m": 3}), 5
     )
     assert LIVE["max"] == 1
     assert len(out["r"]) == 12
@@ -98,7 +98,7 @@ def bounded(n):
 async def test_one_slot_with_a_bounded_edge_does_not_deadlock():
     """A producer parked on a full edge gives its shared slot back, as it does its graph slot."""
     out = await asyncio.wait_for(
-        Operon(bounded, params={"n": None}, max_concurrency=1).run({"n": 20}), 5
+        ExecOp(bounded, params={"n": None}, max_concurrency=1).run({"n": 20}), 5
     )
     assert out["o"] == list(range(20))
 
@@ -106,4 +106,4 @@ async def test_one_slot_with_a_bounded_edge_does_not_deadlock():
 @pytest.mark.parametrize("bad", [0, -1, 1.5, "4", True])
 def test_max_concurrency_is_checked(bad):
     with pytest.raises(ValueError, match="max_concurrency"):
-        Operon(bounded, params={"n": None}, max_concurrency=bad)
+        ExecOp(bounded, params={"n": None}, max_concurrency=bad)

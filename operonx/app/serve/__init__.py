@@ -7,15 +7,15 @@ The transport is an extension point, not a wrapper around one web
 framework. See :mod:`operonx.app.serve.protocol`.
 """
 
-from .memory import MemorySession, MemoryTransport
+from .memory import MemoryConnection, MemoryTransport
 from .ops import egress, ingress
 from .protocol import (
-    SESSION_KEY,
-    BoundedSession,
+    CONNECTION_KEY,
+    BoundedConnection,
+    Connection,
     RunRequest,
-    Session,
     Transport,
-    current_session,
+    current_connection,
     json_object,
 )
 from .registry import (
@@ -24,28 +24,28 @@ from .registry import (
     resolve_transport,
     transport_names,
 )
-from .runner import RunTimeout, ServeRunner, serve_session
+from .runner import RunTimeout, ServeRunner, serve_connection
 
 __all__ = [
-    "BoundedSession",
+    "BoundedConnection",
     "build_app",
     "serve_manifest",
-    "MemorySession",
+    "MemoryConnection",
     "MemoryTransport",
     "RunRequest",
     "RunTimeout",
-    "SESSION_KEY",
+    "CONNECTION_KEY",
     "ServeRunner",
-    "Session",
+    "Connection",
     "Transport",
-    "current_session",
+    "current_connection",
     "egress",
     "ingress",
     "json_object",
     "load_object",
     "register_transport",
     "resolve_transport",
-    "serve_session",
+    "serve_connection",
     "transport_names",
 ]
 
@@ -82,15 +82,9 @@ def _register_builtins() -> None:
 
         return WebhookTransport(spec)
 
-    def _schedule(spec):
-        from .triggers import ScheduleTransport
-
-        return ScheduleTransport(spec)
-
     register_transport("http", _http)
     register_transport("websocket", _websocket)
     register_transport("webhook", _webhook)
-    register_transport("schedule", _schedule)
 
 
 _register_builtins()

@@ -26,8 +26,14 @@ from operonx.core.loggings import LOGGER, format_event, format_log_data
 from operonx.core.media import Media
 from operonx.core.ops import _cache
 from operonx.core.ops._events import Failure, HandOff, Interrupt
-from operonx.core.ops._params import merge_params, normalize_params, resolve_value
-from operonx.core.policy import _Deadline, _handed_off, backoff, fail_fast, op_policy
+from operonx.core.ops._params import (
+    Packed,
+    merge_params,
+    normalize_params,
+    parts_of,
+    resolve_value,
+)
+from operonx.core.policy import _Deadline, _FailFast, _handed_off, backoff, fail_fast, failed_of, op_policy
 from operonx.core.runtime import (
     TaskFailed,
     TaskFinished,
@@ -37,6 +43,14 @@ from operonx.core.runtime import (
     _with_retries,
 )
 from operonx.core.states.cell import DEFAULT_CONTEXT
+
+
+def spent_outputs(error: BaseException) -> Dict[str, Any]:
+    """What an op that failed had spent, kept as its trace row's outputs: the
+    ``op_outputs`` its error carries (an llm block's ``usage`` and
+    ``cost_usd`` after its re-asks ran out). Empty for any other error."""
+    spent = getattr(error, "op_outputs", None)
+    return dict(spent) if isinstance(spent, dict) else {}
 
 
 def _attrs_of(op: Any, frame: Any) -> Dict[str, Any]:
@@ -66,7 +80,7 @@ from operonx.core.states.ref import Ref
 from operonx.core.states.scratch_ref import ScratchRef
 from operonx.core.utils.auto_name import auto_name, register_skip, unique_name
 from operonx.core.utils.common import Param
-from operonx.core.utils.context import get_current
+from operonx.core.utils.context import _current_operon, get_current
 from operonx.core.workflow_trace import (
     STATUS_CANCELLED,
     STATUS_ERROR,
@@ -98,17 +112,6 @@ _OBS_KEY_WILDCARD = "*"
 # "Not set yet" for a local that may legitimately hold None.
 _MISSING = object()
 _OBS_VALID_CHANNELS = frozenset({"trace", "checkpoint", _OBS_KEY_WILDCARD})
-
-
-def _normalise_names(what: str, value) -> Tuple[str, ...]:
-    """``reads=`` / ``writes=`` accept one store name or a sequence; stored as a tuple, in order, once each."""
-    if value is None:
-        return ()
-    names = (value,) if isinstance(value, str) else tuple(value)
-    for n in names:
-        if not isinstance(n, str) or not n.strip():
-            raise TypeError(f"{what} takes a store name or a sequence of names, got {n!r}")
-    return tuple(dict.fromkeys(n.strip() for n in names))
 
 
 def _normalise_show(value) -> Tuple[str, ...]:
@@ -242,6 +245,20 @@ def _is_valid_op_name(name: str) -> bool:
     return bool(name) and name.replace("_", "").replace("-", "").isalnum()
 
 
+def _no_graph_for(edge: str) -> None:
+    """``>>`` that no graph receives. Until 2.0 it added nothing and said
+    nothing; it raises now (``V2_SYSTEM_PLAN.md`` §2.2), in an ``@operon``
+    as anywhere: wiring is for a ``@graph``."""
+    where = " in an @operon" if _current_operon.get() is not None else ""
+    # the markers by the names they are written with, not their op names
+    for marker in ("START", "END", "PARENT"):
+        edge = edge.replace(f"__{marker}__", marker)
+    raise TypeError(
+        f"`{edge}` is written outside any graph{where}: `>>`, START and END wire blocks "
+        "inside a @graph (or a `with GraphOp(...)` block); an entry names its graph with graph="
+    )
+
+
 @register_skip
 def _safe_auto_name(name_hint: Optional[str] = None) -> Optional[str]:
     """``auto_name()``, minus the false positives that silently clobber an op.
@@ -300,6 +317,17 @@ _SLOW_EXEMPT = frozenset(
     }
 )
 _SLOW_OP_MS: Optional[float] = None
+
+
+def _waits_on_a_resource(kind: Optional[str]) -> bool:
+    """True for a block of a kind with a resource (a store's read or write, a fetch, an
+    http call): its time is the resource's, like the op types in ``_SLOW_EXEMPT``."""
+    from operonx.core.kinds import get_kind
+
+    try:
+        return bool(kind) and get_kind(kind).resource_category is not None
+    except KeyError:
+        return False
 
 
 def slow_op_ms() -> float:
@@ -389,6 +417,7 @@ class BaseOp(ABC):
         "_input_cache",
         "_metrics_idx",
         "_error_idx",
+        "_raises_when_called",
         # Phase 2: observability filter (Checkpointer + Tracer both respect these)
         "_obs_exclude",  # dict {"trace":[...], "checkpoint":[...]} or {"*":[...]}; empty = no exclude
         "_obs_include",  # dict {"trace":[...], "checkpoint":[...]} or {"*":[...]}; None = no allowlist
@@ -405,11 +434,9 @@ class BaseOp(ABC):
         # "ingress" | "egress" | None — this op is where a served graph meets
         # its caller. See door_default.
         "door",
-        # Tuples of names: the project's stores this op reads and writes (a
-        # table, a queue, a folder). Declared, never checked by the engine —
-        # a project picture draws flow → store → flow from them.
-        "reads",
-        "writes",
+        # The kind of block this op is (operonx.core.kinds): "llm", "graph",
+        # "transform", ...; None for a marker. See kind_default.
+        "kind",
         # frozenset of the output keys this op can produce, when that is
         # known before it runs (a function returning dict literals), else
         # None. Graph validation checks every Ref to the op against it.
@@ -436,6 +463,13 @@ class BaseOp(ABC):
     # a door and a service needs no list of door names.
     door_default: Optional[str] = None
     _VALID_DOORS = (None, "ingress", "egress")
+
+    # The class's kind of block, one of operonx.core.kinds.KINDS, which lists
+    # the class under it. An instance's `kind` is this, except where the
+    # class says otherwise (a FuncOp door is a "trigger" or a "reply").
+    # None only for a marker (START, END, PARENT). Read by viewers; the
+    # engine never looks at it.
+    kind_default: Optional[str] = None
 
     # Op-level cache stores shared across instances and engines, keyed by the
     # file path for ``cache="path"`` and by the op's scope digest otherwise.
@@ -471,8 +505,6 @@ class BaseOp(ABC):
         door: Optional[str] = None,
         retry=None,
         timeout=None,
-        reads: Union[str, Sequence[str], None] = None,
-        writes: Union[str, Sequence[str], None] = None,
     ):
         if bound not in self._VALID_BOUNDS:
             raise ValueError(
@@ -482,6 +514,7 @@ class BaseOp(ABC):
         self._input_cache = None  # built on first get_inputs() call
         self._metrics_idx = None  # (schema, st_idx, et_idx, dur_idx)
         self._error_idx = None  # (schema, err_idx)
+        self._raises_when_called = False  # set by Outside.call: calling the op raises its failure
         self.cache = cache
         self._cache_scope = None  # (full_name, scope, store id), on the first cached call
         self._static_outputs = None  # unknown unless a subclass knows better
@@ -503,8 +536,7 @@ class BaseOp(ABC):
         if door not in self._VALID_DOORS:
             raise ValueError(f"door must be 'ingress', 'egress' or None, got {door!r}")
         self.door = door
-        self.reads = _normalise_names("reads", reads)
-        self.writes = _normalise_names("writes", writes)
+        self.kind = type(self).kind_default
 
         # Phase 2: observability filter. Normalised to dict form:
         #   {"*": [vars]}                  — apply to both observers
@@ -541,6 +573,12 @@ class BaseOp(ABC):
         add_op = getattr(self.parent, "add_op", None)
         if add_op is not None:
             add_op(self)
+        elif self.parent is None:
+            # made outside any graph while an `@operon` is built: it says
+            # whether the project wrote it there (operonx.app.tree)
+            building = _current_operon.get()
+            if building is not None:
+                building.made(self)
 
         # Validate op name
         if self.name and not _is_valid_op_name(self.name):
@@ -564,6 +602,17 @@ class BaseOp(ABC):
     def _resolve_value(self, key: str, value: Any) -> Any:
         """Convert value to a Ref or keep as a literal."""
         return resolve_value(key, value, self.parent)
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Optional[Dict[str, Dict[str, Param]]]:
+        """The ports every instance of the class has, ``{"in": {...}, "out": {...}}``,
+        built fresh on each call. A class whose ports are its verb's (``BlobOp``,
+        ``CacheOp`` ...) answers for *verb*, and ``None`` when none is given; a class
+        whose ports do not depend on the verb ignores it. ``None`` otherwise means the
+        ports are set per instance (a function's parameters, a graph's inputs). Neither
+        holds the ``resource`` port, which exists only when the resource is a graph
+        input. ``operonx blocks --json`` and ``operonx know`` list them."""
+        return None
 
     def _normalize_params(self, params: Any) -> Dict[str, Param]:
         """Normalize inputs/outputs to Dict[str, Param]."""
@@ -646,6 +695,10 @@ class BaseOp(ABC):
         """``op >> other``: connect this op to *other* with a hard edge."""
         edge_type = "condition" if self.type == "branch" else "normal"
         add_edge = getattr(self.parent, "add_edge", None)
+        if add_edge is None and (
+            isinstance(other, (list, SoftEdge)) or getattr(other, "name", None) is not None
+        ):
+            _no_graph_for(f"{self.name} >> {getattr(other, 'name', '[...]')}")
 
         # Handle SoftEdge marker: a >> ~b
         if isinstance(other, SoftEdge):
@@ -724,6 +777,8 @@ class BaseOp(ABC):
         """``[op1, op2] >> self``: connect a list of ops to this op."""
         edge_type = "condition" if self.type == "branch" else "normal"
         add_edge = getattr(self.parent, "add_edge", None)
+        if add_edge is None and isinstance(other, list):
+            _no_graph_for(f"[...] >> {self.name}")
 
         if isinstance(other, list):
             if add_edge is not None:
@@ -807,8 +862,13 @@ class BaseOp(ABC):
         as ``"TypeName: message"``), ``op`` (this op's full name) and
         ``inputs`` (what this op was called with) receive the failure,
         unless they are wired to something else. The failure is still
-        recorded in ``"$errors"``; ``Operon(g, errors="raise")`` does not
+        recorded in ``"$errors"``; ``ExecOp(g, errors="raise")`` does not
         end the run for it.
+
+        Several ops may share one handler: it runs once, for the first of them
+        to fail. The handler cannot also be the next op after this one (one edge
+        joins two ops, refused at build): merge a handler with the op instead,
+        as ``[look, sorry] >> reply`` above.
 
         Returns *handler*, so ``look.on_error(sorry) >> reply`` reads on.
         """
@@ -850,22 +910,30 @@ class BaseOp(ABC):
             self.build()
 
         state = MemoryState(StateSchema(op=self), inputs=kwargs)
+        if self._raises_when_called:
+            # `Outside.call(...)` called from plain code: the failure is raised, as the
+            # exception itself (not only recorded), so `failure_type(e)` and its status read
+            from operonx.core.policy import RunPolicy
+
+            state._run_policy = RunPolicy(errors="raise")
 
         async def _collect():
             result = {}
-            async for _, result in self.run(state):
-                pass
+            try:
+                async for _, result in self.run(state):
+                    pass
+            except _FailFast as carried:
+                raise (carried.failure.__cause__ or carried.failure) from None
             return result
 
         try:
             asyncio.get_running_loop()
-            import concurrent.futures
-
-            with concurrent.futures.ThreadPoolExecutor() as pool:
-                result = pool.submit(asyncio.run, _collect()).result()
         except RuntimeError:
-            result = asyncio.run(_collect())
-        return result
+            return asyncio.run(_collect())
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            return pool.submit(asyncio.run, _collect()).result()
 
     def warmup(self) -> None:
         """Called by Operon engine after graph.build() when a ResourceHub is available.
@@ -943,7 +1011,16 @@ class BaseOp(ABC):
                     continue
                 value = fallback
             if isinstance(value, ScratchRef):
-                value = state._scratch.get(value.key)
+                ref = value
+                if ref.key is None:  # a literal holding references (`_params.Packed`)
+                    value = ref.fill(state, self.full_name, ctx)
+                    if idx >= 0:  # kept: the blocks inside a graph read it from its cell
+                        cells[idx].contexts[ctx] = value
+                else:
+                    value = state._scratch.get(ref.key)
+                    if value is None and ref.make is not None:
+                        # a session (`session=CALL`): made the first time the run reads it
+                        value = state._scratch[ref.key] = ref.make()
             if isinstance(value, Media):
                 # Only the op body gets the raw value; the wrapper is kept
                 # beside it for the trace. Nested Media (inside a dict or
@@ -962,7 +1039,10 @@ class BaseOp(ABC):
         """Resolve each input's cell index and literal fallback for *schema*."""
         full_name = self.full_name
         entries = []
+        parts = parts_of(self.inputs)  # read into their literal, never handed over alone
         for var_name, param in self.inputs.items():
+            if var_name in parts:
+                continue
             fallback = None
             if param.value is not None and not isinstance(param.value, Ref):
                 fallback = param.value
@@ -1273,19 +1353,42 @@ class BaseOp(ABC):
         """
         core_fn = self.core
         _wrap = self._as_result_dict
-        if self.bound == "sync":
-            if self.is_gen:
-                for result in core_fn(**inputs):
+        try:
+            if self.bound == "sync":
+                if self.is_gen:
+                    for result in core_fn(**inputs):
+                        yield _wrap(result)
+                else:
+                    yield _wrap(core_fn(**inputs))
+            elif self.bound == "cpu" and not self.is_gen and not inspect.iscoroutinefunction(core_fn):
+                yield _wrap(await asyncio.to_thread(core_fn, **inputs))
+            elif self.is_gen:
+                async for result in core_fn(**inputs):
                     yield _wrap(result)
             else:
-                yield _wrap(core_fn(**inputs))
-        elif self.bound == "cpu" and not self.is_gen and not inspect.iscoroutinefunction(core_fn):
-            yield _wrap(await asyncio.to_thread(core_fn, **inputs))
-        elif self.is_gen:
-            async for result in core_fn(**inputs):
-                yield _wrap(result)
-        else:
-            yield _wrap(await core_fn(**inputs))
+                yield _wrap(await core_fn(**inputs))
+        except TypeError:
+            missing = self._missing_inputs(inputs)
+            if not missing:
+                raise
+            raise TypeError(
+                f"{self.name}: no value for {', '.join(repr(m) for m in missing)}: what feeds "
+                "it gave None or did not run, and a None is no value. Give the parameter a "
+                f"default ({missing[0]}=None) or send a value."
+            ) from None
+
+    def _missing_inputs(self, inputs: Dict[str, Any]) -> List[str]:
+        """The parameters without a default that the core needs and *inputs* lacks."""
+        try:
+            sig = inspect.signature(self.core)  # through @wraps to the user's function
+        except (TypeError, ValueError):
+            return []
+        named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        return [
+            p.name
+            for p in sig.parameters.values()
+            if p.kind in named and p.default is p.empty and p.name not in inputs
+        ]
 
     def _as_result_dict(self, result: Any) -> Any:
         """Wrap a bare return value in the op's single output.
@@ -1458,7 +1561,7 @@ class BaseOp(ABC):
                 start_time=started,
                 end_time=ended,
                 inputs=self._trace_inputs(inputs),
-                outputs={},
+                outputs=spent_outputs(error),
                 upstreams=upstreams,
                 status=STATUS_RETRIED,
                 error="".join(traceback.format_exception(type(error), error, error.__traceback__)),
@@ -1523,6 +1626,8 @@ class BaseOp(ABC):
         error_msg = None
         # "TypeName: message" of the op's own failure, for a TaskFailed.
         error_text = ""
+        # Its type (`operonx.Failed`), for the trace node; set only on failure.
+        failed_type = None
 
         # The frame `_current_frame` held before this op set its own;
         # _MISSING until it does. See the restore in `finally`.
@@ -1533,7 +1638,7 @@ class BaseOp(ABC):
         ctx_for_end = context_id if context_id is not None else DEFAULT_CONTEXT
 
         # V3 tracing: `_wf_trace` is None when no consumer is attached
-        # (i.e. Operon.start() didn't install a WorkflowTrace). All V3
+        # (i.e. ExecOp.start() didn't install a WorkflowTrace). All V3
         # code paths guard on `_wf_trace is not None` so the no-tracing
         # case pays only one ContextVar.get. `_v3_upstreams` is computed
         # once at entry and shared across every OpExecution this op emits
@@ -1601,7 +1706,7 @@ class BaseOp(ABC):
                     _inputs, frame, state, _wf_trace, _v3_upstreams, ctx_for_end
                 )
             prefix = self._item_prefix
-            # A run's default `retry=` (`Operon(retry=)`, `[retry]`) is looked
+            # A run's default `retry=` (`ExecOp(retry=)`, `[retry]`) is looked
             # at only here, when an attempt of an op without its own policy
             # failed: an op that does not fail runs the path it always did.
             while True:
@@ -1741,6 +1846,8 @@ class BaseOp(ABC):
 
             import sys
 
+            from operonx.core.policy import handled_how, one_line
+
             said = getattr(sys.exc_info()[1], "http_status", None)
             if isinstance(said, int) and not isinstance(said, bool) and 400 <= said < 500:
                 # The project refusing the caller (a 404, a 409), answered with that status: one
@@ -1755,34 +1862,59 @@ class BaseOp(ABC):
                     ),
                 )
             else:
+                # The error cell, the trace node and a durable run's journal say it
+                # failed, handled or not: only what the log shows differs.
                 error_msg = (
                     traceback.format_exc()
                     if LOGGER.isEnabledFor(ERROR)
                     else f"{type(sys.exc_info()[1]).__name__}: {sys.exc_info()[1]}"
                 )
-                LOGGER.error(
-                    format_event(
-                        "op_error",
-                        request_id=state.request_id or "unknown",
-                        name=self.name,
-                        error=error_msg.rstrip(),
-                    ),
-                )
+                how = handled_how(self)
+                if how is not None:
+                    # handled (an on_error handler), or an attempt the job tries again:
+                    # one line; an unhandled failure logs the traceback
+                    LOGGER.warning(
+                        format_event(
+                            "op_handled",
+                            request_id=state.request_id or "unknown",
+                            name=self.name,
+                            how=how,
+                            error=one_line(sys.exc_info()[1]),
+                        ),
+                    )
+                else:
+                    LOGGER.error(
+                        format_event(
+                            "op_error",
+                            request_id=state.request_id or "unknown",
+                            name=self.name,
+                            error=error_msg.rstrip(),
+                        ),
+                    )
+            # Typed here, while it is still an object (`operonx.Failed`): on
+            # the failure path only, the run's success path never asks.
+            caught = sys.exc_info()[1]
+            spent = spent_outputs(caught)
+            if spent:  # what the op spent before it failed (an llm block's usage)
+                _outputs = spent
+            failed = failed_of(caught, attempts=frame.attempt, block=self.name, kind=self.kind)
+            failed_type = failed["type"]
             # an error edge takes it: seen, but it does not fail the run
             state.record_op_error(
-                self.full_name, sys.exc_info()[1], ctx_for_end, handled=bool(self._error_routes)
+                self.full_name,
+                caught,
+                ctx_for_end,
+                handled=bool(self._error_routes),
+                failed=failed_type,
             )
-            error_text = f"{type(sys.exc_info()[1]).__name__}: {sys.exc_info()[1]}"
+            error_text = f"{type(caught).__name__}: {caught}"
             # Recorded first, so "$errors" and the trace show it either way.
             # Then an error edge handles it — `errors="raise"` leaves a
             # handled failure alone — or a fail-fast run ends here.
             if self._error_routes:
-                failed = sys.exc_info()[1]
                 yield (
                     ctx_for_end,
-                    Failure(
-                        self.name, ctx_for_end, f"{type(failed).__name__}: {failed}", dict(_inputs)
-                    ),
+                    Failure(self.name, ctx_for_end, error_text, dict(_inputs), failed),
                 )
             else:
                 run_policy = state._run_policy
@@ -1868,6 +2000,7 @@ class BaseOp(ABC):
                                 upstreams=_v3_upstreams,
                                 status=v3_status,
                                 error=error_msg,
+                                failed=failed_type,
                                 op_type=str(self.type),
                                 attempt=frame.attempt,
                                 attrs=_attrs_of(self, frame),
@@ -1901,6 +2034,7 @@ class BaseOp(ABC):
                                 upstreams=_v3_upstreams,
                                 status=v3_status,
                                 error=error_msg,
+                                failed=failed_type,
                                 op_type=str(self.type),
                                 attempt=frame.attempt,
                                 attrs=_attrs_of(self, frame),
@@ -1940,6 +2074,7 @@ class BaseOp(ABC):
                 duration_ms > slow_op_ms()
                 and LOGGER.isEnabledFor(WARNING)
                 and self.type not in _SLOW_EXEMPT
+                and not _waits_on_a_resource(self.kind)
                 and self.door is None
                 and not getattr(self, "is_gen", False)
             ):
@@ -1996,6 +2131,8 @@ class BaseOp(ABC):
             }
             if isinstance(param.value, Ref):
                 entry["ref"] = param.value.serialize()
+            elif isinstance(param.value, Packed):
+                entry["literal"] = repr(param.value)  # its references are inputs of their own
             elif isinstance(param.value, ScratchRef):
                 entry["scratch"] = {"key": param.value.key}
             elif param.value is not None:
@@ -2015,6 +2152,8 @@ class BaseOp(ABC):
         def get_connect_key(param: Param):
             if isinstance(param.value, Ref):
                 return {param.value.source: param.value.var}
+            if isinstance(param.value, Packed):
+                return repr(param.value)
             if isinstance(param.value, ScratchRef):
                 return {"$scratch": param.value.key}
             return param.value

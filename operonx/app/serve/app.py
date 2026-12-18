@@ -4,9 +4,9 @@ This is the hop `operonx.toml` described and nothing performed: uvicorn
 calls an ASGI route, the route mints a run. Written once here so that no
 project writes it again — the callbot's copy is 437 lines.
 
-Endpoints group onto listeners by ``(host, port)``, so two `[[serve]]`
-blocks naming the same port share one server without the manifest needing
-a second concept for it.
+Endpoints group onto listeners by ``(host, port)``, so two services
+naming the same port share one server without the manifest needing a
+second concept for it.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def compile_graph(
     durable: Any = None,
     where: str = "graph",
 ) -> Any:
-    """An ``Operon`` from a ``module:attr`` entry point, the way anything
+    """An ``ExecOp`` from a ``module:attr`` entry point, the way anything
     declared in the manifest is compiled.
 
     Every parameter of the graph factory becomes a runtime input port. A
@@ -73,10 +73,33 @@ def compile_graph(
     as-is. A plain function that builds and returns a graph is refused:
     graphs are defined at module level (guide 05).
     """
-    from operonx.core import Operon
+    from operonx.core import ExecOp
+    from operonx.core.ops.graph import GraphOp
 
     graph_fn = resolve_ref(entry, field=f"{where} graph")
     entry = ref_name(entry)
+    if isinstance(graph_fn, (ExecOp, GraphOp)):
+        # handed over built (`JobOp(graph=ExecOp(g, params={...}))`): compiled as it is, and
+        # given the project's settings it was not given itself, as a job does
+        if bind:
+            raise TypeError(
+                f"{where} graph {entry!r} is built already; variants bind a @graph's own "
+                f"parameters {sorted(bind)}: hand over the @graph itself"
+            )
+        from operonx.core.engine import _ingress_of
+
+        engine = graph_fn if isinstance(graph_fn, ExecOp) else ExecOp(graph_fn)
+        live = _ingress_of(engine.graph) is not None  # a door's graph is never resumed
+        journal = durable.open() if durable is not None and not live else None
+        engine._take_project_settings(
+            list(trace) if isinstance(trace, (list, tuple)) else ([str(trace)] if trace else None),
+            retry,
+            journal,
+            durable.durability if durable is not None else "async",
+        )
+        if concurrency:
+            engine.graph.concurrency = int(concurrency)
+        return engine
     bound: Dict[str, Any] = {}
     if bind:
         if not getattr(graph_fn, "_operonx_graph", False):
@@ -86,7 +109,7 @@ def compile_graph(
                 "parameters, not built inside a function (operonx guide 05)."
             )
         bound = _resolve_bind(bind, where)
-    # `Operon(...)` on something that is not a graph fails as
+    # `ExecOp(...)` on something that is not a graph fails as
     # `AttributeError: 'str' object has no attribute 'name'`, which names
     # neither the manifest entry nor what was actually wrong.
     if not hasattr(graph_fn, "name") and not callable(graph_fn):
@@ -120,7 +143,7 @@ def compile_graph(
         kwargs["retry"] = retry
 
     if getattr(graph_fn, "_operonx_graph", False):
-        # Named after the graph, explicitly: built inside `Operon(...)` it
+        # Named after the graph, explicitly: built inside `ExecOp(...)` it
         # took the name of the local below, and every service run was
         # called `engine`.
         # (`configure`, so a graph with an input called `name` still gets it)
@@ -134,11 +157,10 @@ def compile_graph(
         if hasattr(graph_fn, "_ops") and _ingress_of(graph_fn) is None:
             kwargs["journal"] = durable.open()
             kwargs["durability"] = durable.durability
-    engine = Operon(graph_fn, **kwargs)
+    engine = ExecOp(graph_fn, **kwargs)
     if concurrency:
         engine.graph.concurrency = int(concurrency)
-    # What a door's RunRequest must carry: the graph's signature is the
-    # contract, checked at the gate (`ServeRunner._inputs_fit`).
+    # What a door's run takes: the graph's signature is the door's contract.
     engine.inputs_expected = runtime
     # What a doorless door fills a parameter with when the caller leaves it
     # out: the @graph's own default (`operonx.app.doors.serve_inputs`).
@@ -174,7 +196,7 @@ def _resolve_bind(bind: Dict[str, Any], where: str) -> Dict[str, Any]:
 
 
 def engine_for(spec: ServeSpec, variant: Optional[str] = None) -> Any:
-    """Compile the graph a `[[serve]]` entry names — one of its variants,
+    """Compile the graph a service names — one of its variants,
     when it declares them.
 
     `trace`, `concurrency` and `retry` (the project's ``[retry]``, see
@@ -184,7 +206,7 @@ def engine_for(spec: ServeSpec, variant: Optional[str] = None) -> Any:
     trace consumers would take a project's observability away as the
     price of adopting the serve layer.
     """
-    where = f"[[serve]] {spec.name!r}"
+    where = f"service {spec.name!r}"
     bind = None
     if variant is not None:
         bind = spec.variants[variant]
@@ -312,24 +334,6 @@ def _meta_from_request(request: Any) -> Dict[str, Any]:
     }
 
 
-def _default_on_session(spec: ServeSpec):
-    """The query string as a run's inputs, unchecked. No longer used by the
-    serve layer — with no hook, `ServeRunner._bound_request` binds the
-    query to the graph's parameters — and kept for callers that built a
-    runner by hand. Removed in 2.0 with ``on_session``.
-    """
-
-    def build(session: Any) -> RunRequest:
-        meta = dict(getattr(session, "meta", {}) or {})
-        query = dict(meta.get("query") or {})
-        # a webhook mints the run id it answered with (`meta["trace_id"]`)
-        return RunRequest(
-            inputs=query, scratch={}, trace_id=query.get("trace_id") or meta.get("trace_id")
-        )
-
-    return build
-
-
 def build_app(
     specs: Tuple[ServeSpec, ...],
     engines: Optional[Dict[str, Any]] = None,
@@ -363,7 +367,7 @@ def build_app(
     # its own engine, runner and runs, filed under `<name>.resume`.
     specs = tuple(x for spec in specs for x in (spec, spec.resume_spec()) if x is not None)
     # before any engine is compiled: a missing sink named with the level
-    # that chose it, not a KeyError from inside the first `Operon(...)`
+    # that chose it, not a KeyError from inside the first `ExecOp(...)`
     check_sinks("serve", specs)
     check_transient()
     engines = dict(engines or {})
@@ -376,7 +380,7 @@ def build_app(
             # pretend it is one. The manifest still describes it, so the
             # whole product is in one file.
             routes.append(
-                Mount(spec.path, app=resolve_ref(spec.app, field=f"[[serve]] {spec.name!r} app"))
+                Mount(spec.path, app=resolve_ref(spec.app, field=f"service {spec.name!r} app"))
             )
             LOGGER.info(f"[serve:{spec.name}] mounted {ref_name(spec.app)} at {spec.path}")
             continue
@@ -838,7 +842,7 @@ def _webhook_endpoint(spec: ServeSpec, transport: Any, JSONResponse):
 
 
 def _ws_endpoint(spec: ServeSpec, transport: WebSocketTransport):
-    from .asgi import WebSocketSession
+    from .asgi import WebSocketConnection
 
     async def endpoint(websocket):
         meta = {
@@ -846,11 +850,12 @@ def _ws_endpoint(spec: ServeSpec, transport: WebSocketTransport):
             "headers": dict(websocket.headers),
             "path": str(websocket.url.path),
         }
-        session = WebSocketSession(
+        session = WebSocketConnection(
             websocket, meta=meta, max_inflight=spec.max_inflight, codec=door_codec(spec)
         )
 
-        # `on_session` decides before the handshake completes. Accepting and
+        # The gate (the query bound to the graph's parameters, or refused)
+        # decides before the handshake completes. Accepting and
         # then closing is not the same thing as refusing: the peer sees a
         # successful upgrade followed by silence, where a refusal is a 403
         # it can act on. Closing an un-accepted socket is how Starlette
@@ -898,7 +903,7 @@ def plan(
         if missing:
             raise ManifestError(f"no serve entry named: {', '.join(sorted(missing))}")
     if not specs:
-        raise ManifestError("nothing to serve — the manifest declares no [[serve]] entries")
+        raise ManifestError("nothing to serve — the application declares no services")
     grouped: Dict[Tuple[str, int], List[ServeSpec]] = {}
     for spec in specs:
         grouped.setdefault(spec.listener, []).append(spec)
@@ -1003,8 +1008,32 @@ def serve_manifest(
     finally:
         for proc in children:
             if proc.is_alive():
-                proc.terminate()
+                _stop_tree(proc)
                 proc.join(timeout=5)
+
+
+def _stop_tree(proc: Any) -> None:
+    """Stop a pooled listener's process and the worker processes under it.
+
+    On POSIX ``terminate()`` sends SIGTERM, which uvicorn's supervisor
+    handles by stopping its workers. On Windows it is ``TerminateProcess``
+    on that one process: the supervisor dies and its workers keep serving
+    with no parent, so the whole tree is ended (``taskkill /T``)."""
+    import sys
+
+    if sys.platform != "win32":
+        proc.terminate()
+        return
+    import subprocess
+
+    subprocess.run(
+        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if proc.is_alive():
+        proc.terminate()
 
 
 def _run_pooled(

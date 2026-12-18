@@ -76,9 +76,8 @@ def test_a_mistake_fails_at_load_naming_the_key(table, match):
 
 
 MODULE = """
-from operonx.app import Application, Service, http, websocket
-from operonx.app.jobs import Job
-from operonx.core import END, START, Operon, graph, op
+from operonx.app import JobOp, ServiceOp, http, operon, websocket
+from operonx.core import END, START, ExecOp, graph, op
 from operonx.core.policy import Retry
 
 
@@ -93,23 +92,17 @@ def flow():
     START >> o >> END
 
 
-member = Job("member", graph=flow)
-APP = Application(
-    "demo",
-    services=[
-        Service("ask", http("POST", "/ask", port=8473), graph=flow),
-        Service(
-            "call", websocket("/call", port=8474), graph=flow, max_inflight=8
-        ),
-    ],
-    jobs=[
-        Job("backfill", graph=flow),
-        Job("nightly", steps=[member]),
-        Job("own", graph=Operon(flow(name="flow"), retry=Retry(max_attempts=9))),
-    ],
-    resources=None,
-    src=["."],
-)
+member = JobOp("member", graph=flow)  # a step only: not an entry of the project
+own_engine = ExecOp(flow(name="flow"), retry=Retry(max_attempts=9))
+
+
+@operon("demo", resources=None, src=["."])
+def demo():
+    ServiceOp("ask", http("POST", "/ask", port=8473), graph=flow)
+    ServiceOp("call", websocket("/call", port=8474), graph=flow, max_inflight=8)
+    JobOp("backfill", graph=flow)
+    JobOp("nightly", steps=[member])
+    JobOp("own", graph=own_engine)
 """
 
 
@@ -118,7 +111,7 @@ def project(tmp_path, monkeypatch):
     name = f"rt_{uuid.uuid4().hex[:8]}"
     (tmp_path / f"{name}.py").write_text(MODULE, encoding="utf-8")
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:APP"\n\n[retry]\nmax_attempts = 4\n',
+        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:demo"\n\n[retry]\nmax_attempts = 4\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)

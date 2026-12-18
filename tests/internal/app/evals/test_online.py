@@ -13,9 +13,10 @@ import random
 import pytest
 
 from operonx import END, START, graph, op
+from operonx.app import JobOp
 from operonx.app.evals.online import Cursor, OnlineEval, RunStoreSource, sampled
-from operonx.app.evals.queues import queue_items
-from operonx.app.jobs import Job
+from operonx.app.evals.reviews import review_items
+from operonx.app.jobs.job import Job
 from operonx.app.serve import egress, ingress
 from operonx.telemetry.runs.model import RunFilter
 from operonx.telemetry.runs.sqlite import SqliteRunStore
@@ -51,7 +52,7 @@ def scores(tmp_path):
     return open_score_store({"backend": "sqlite", "path": str(tmp_path / "scores.sqlite")})
 
 
-def _serve(runs, tmp_path, texts, kind=Job, name="bot"):
+def _serve(runs, tmp_path, texts, kind=JobOp, name="bot"):
     """The traffic: a job's runs, traced into the run store."""
     items = [{"id": f"t{i}", "text": t} for i, t in enumerate(texts)]
     job = kind(
@@ -301,7 +302,7 @@ def test_failing_runs_go_to_the_queue(runs, scores, tmp_path):
     online = _online(runs, scores, tmp_path, queue={"to": "rude", "when": "any_failed"})
     run = asyncio.run(online.run())
 
-    items = queue_items(tmp_path / "queues", "rude")
+    items = review_items(tmp_path / "queues", "rude")
     assert len(items) == 2 and run.meta["online"]["queued"] == 2
     assert all(i.source == "online:quality" and "polite" in i.reason for i in items)
 
@@ -344,7 +345,7 @@ def test_a_served_request_runs_no_evaluator(runs, scores, tmp_path):
     pytest.importorskip("starlette")
     from starlette.testclient import TestClient
 
-    from operonx import Operon
+    from operonx import ExecOp
     from operonx.app.manifest import ServeSpec
     from operonx.app.serve.app import build_app
 
@@ -363,7 +364,7 @@ def test_a_served_request_runs_no_evaluator(runs, scores, tmp_path):
         record_dir=tmp_path / "online",
     )
     spec = ServeSpec(name="chat", kind="http", graph="x:y", path="/chat", method="POST")
-    app = build_app((spec,), engines={"chat": Operon(door, trace=[runs])})
+    app = build_app((spec,), engines={"chat": ExecOp(door, trace=[runs])})
     with TestClient(app) as client:
         assert client.post("/chat", json="hello").status_code == 200
 

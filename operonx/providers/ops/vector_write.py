@@ -6,7 +6,7 @@ Without a delete, a document removed upstream stays findable here. See
 ``OP_TAXONOMY_REFACTOR_PLAN.md`` §5.7 — these ship now that a knowledge
 base keeps an index in step with its catalog.
 
-Both resolve a ``vector_store:`` resource the way ``VectorSearchOp``
+Both resolve a ``vector:`` resource the way ``VectorSearchOp``
 does, and adopt the backend's ``bound``.
 """
 
@@ -55,17 +55,24 @@ class VectorUpsertOp(VectorStoreOpBase):
     __slots__ = []
 
     type: OpType = "vector-upsert"
+    kind_default = "search"
 
-    def _ports(self):
-        return (
-            {
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """The ports every VectorUpsertOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
                 "ids": Param(type=list, required=True),
                 "vectors": Param(type=list, required=True),
                 "metadata": Param(type=list, required=False, default=None),
                 "collection": Param(type=str, required=False, default=None),
             },
-            {"upserted": Param(type=int, required=True)},
-        )
+            "out": {"upserted": Param(type=int, required=True)},
+        }
+
+    def _ports(self):
+        ports = self.static_ports()
+        return ports["in"], ports["out"]
 
     async def _process(
         self,
@@ -116,16 +123,23 @@ class VectorDeleteOp(VectorStoreOpBase):
     __slots__ = []
 
     type: OpType = "vector-delete"
+    kind_default = "search"
 
-    def _ports(self):
-        return (
-            {
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """The ports every VectorDeleteOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
                 "ids": Param(type=list, required=False, default=None),
                 "filter": Param(type=(dict, str), required=False, default=None),
                 "collection": Param(type=str, required=False, default=None),
             },
-            {"deleted": Param(type=int, required=False)},
-        )
+            "out": {"deleted": Param(type=int, required=False)},
+        }
+
+    def _ports(self):
+        ports = self.static_ports()
+        return ports["in"], ports["out"]
 
     async def _process(
         self,

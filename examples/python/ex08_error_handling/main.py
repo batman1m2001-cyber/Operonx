@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 
 import operonx
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.providers import LLMOp
 
@@ -122,7 +122,7 @@ async def main() -> None:
     ]
     for label, g, inputs in pure_runs:
         try:
-            result = await Operon(g).run(inputs=inputs)
+            result = await ExecOp(g).run(inputs=inputs)
             content = {k: v for k, v in result.items() if k != "$state"}
             print(f"[{label}] {content}")
         except Exception as e:
@@ -131,7 +131,7 @@ async def main() -> None:
     # Scenario 4: needs OPENAI_API_KEY.
     try:
         g = llm_fallback(query=PARENT["query"])
-        result = await Operon(g).run(inputs={"query": "What is Python?"})
+        result = await ExecOp(g).run(inputs={"query": "What is Python?"})
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[llm_fallback] {content}")
     except Exception as e:
@@ -169,3 +169,19 @@ def main_flow():
     modeled = llm_fallback(query=fields["query"])
     out = egress(item=modeled["content"])
     START >> request >> fields >> captured >> routed >> retried >> modeled >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex08_error_handling"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex08-error-handling")
+def ex08_error_handling():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

@@ -31,4 +31,16 @@ def create_decision(config: DecisionConfig, name: str = "") -> BaseDecider:
         from operonx.providers.decisions.fake import FakeDecider
 
         return FakeDecider(config, name)
+    if config.api_type == DecisionType.ONNX:
+        try:
+            import onnxruntime  # noqa: F401
+
+            from operonx.providers.decisions.onnx import OnnxClassifier
+        except ImportError as e:
+            raise ImportError(
+                "a decision: resource with api_type: onnx needs onnxruntime.\n"
+                "  Install with: pip install operonx[onnx]\n"
+                f"  Original error: {e}"
+            ) from e
+        return OnnxClassifier(config, name)
     raise ValueError(f"Unsupported decision api_type: {config.api_type}")

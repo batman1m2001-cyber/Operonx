@@ -131,7 +131,7 @@ def test_the_passage_template_reaches_the_embedder_and_keys_the_cache(kbx, hub):
     path = str(DOCS / "meeting_notes.txt")
     kbx.create_collection(
         "e5",
-        CollectionSpec(dense=DenseIndexSpec(embedder="hash", store="vector_store:kb2",
+        CollectionSpec(dense=DenseIndexSpec(embedder="hash", store="vector:kb2",
                                             passage_template="passage: {text}")),
     )  # fmt: skip
     run(kbx.add("e5", path))

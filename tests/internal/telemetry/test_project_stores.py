@@ -317,19 +317,6 @@ def test_open_run_store_passes_the_clickhouse_timeout():
         store.writer.close(timeout=1)
 
 
-def test_a_blocks_own_trace_counts_unless_tracing_overrides_it(tmp_path):
-    root = _project(
-        tmp_path,
-        '[[serve]]\nname = "call"\ngraph = "main:flow"\ntrace = ["trace_local:mine"]\n\n'
-        '[[serve]]\nname = "chat"\ngraph = "main:flow"\ntrace = ["trace_local:ignored"]\n\n'
-        '[tracing]\nsinks = ["local"]\n\n[tracing.services.chat]\nsinks = []\n',
-        "trace_local:\n  mine:\n    root: mine\n",
-    )
-    stores = project_stores(root, env={})
-    assert [s.sink for s in stores] == ["local", "trace_local:mine"]
-    assert stores[1].levels == ("[[serve]] call",)
-
-
 def test_a_relative_root_gives_absolute_paths(tmp_path, monkeypatch):
     root = _project(tmp_path, '[tracing]\nsinks = ["local"]\n')
     monkeypatch.chdir(root.parent)

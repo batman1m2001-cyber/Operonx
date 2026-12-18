@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 from operonx.core.ops._events import Interrupt
 from operonx.core.ops.graph.task_scheduler import InterruptTargetError
@@ -47,7 +47,7 @@ def self_interrupt_after_loop():
 
 async def test_fatal_from_the_final_drain_is_raised():
     with pytest.raises(InterruptTargetError):
-        await asyncio.wait_for(Operon(self_interrupt_after_loop).run(inputs={}), timeout=10)
+        await asyncio.wait_for(ExecOp(self_interrupt_after_loop).run(inputs={}), timeout=10)
 
 
 # ── an exception escaping a sync op's run() ─────────────────────────────
@@ -88,4 +88,4 @@ async def test_exception_escaping_a_sync_ops_run_is_raised():
     g._ops["a"].__class__ = _BrokenRun
     assert g._ops["a"].bound == "sync"
     with pytest.raises(RunFailure):
-        await asyncio.wait_for(Operon(g).run(inputs={}), timeout=10)
+        await asyncio.wait_for(ExecOp(g).run(inputs={}), timeout=10)

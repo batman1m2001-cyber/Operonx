@@ -87,9 +87,9 @@ def test_200_document_corpus(kb, hub, tmp_path):
     ][:50]
     assert len(queries) == 50
     before = run(top10(kb.store, kb.embedder, queries))
-    rebuilt = run(kb.rebuild("docs", store="vector_store:kb2", drop_previous=True))
+    rebuilt = run(kb.rebuild("docs", store="vector:kb2", drop_previous=True))
     assert rebuilt["upserted"] == len(expected) and kb.embedder.calls == calls
-    new = hub.get("vector_store:kb2")
+    new = hub.get("vector:kb2")
     assert run(held(new)) == expected
     assert run(top10(new, kb.embedder, queries)) == before
 
@@ -97,11 +97,11 @@ def test_200_document_corpus(kb, hub, tmp_path):
     target = paths[17]
     doc = document_id("docs", str(target))
     version = kb.catalog.get_version(kb.document("docs", str(target)).active_version_id)
-    vids = set(kb.catalog.index_entries("vector_store:kb2", "", document_id=doc).values())
+    vids = set(kb.catalog.index_entries("vector:kb2", "", document_id=doc).values())
     assert vids
     run(kb.delete("docs", str(target), purge=True))
     assert run(held(new)) & vids == set()
-    assert kb.catalog.index_entries("vector_store:kb2", "", document_id=doc) == {}
+    assert kb.catalog.index_entries("vector:kb2", "", document_id=doc) == {}
     assert not kb.blobs.exists(version.raw_sha) and not kb.blobs.exists(version.text_sha)
     assert kb.verify("docs").ok
 

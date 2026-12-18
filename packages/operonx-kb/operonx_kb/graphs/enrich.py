@@ -77,9 +77,9 @@ def toc_stage(requests, enrichers, llm, catalog):
     call = LLMOp.of(resource=llm, messages=each["messages"].parallel(max=PARALLEL),
                     max_tokens=TOC_MAX_TOKENS, fields=["sections: list"], parser="json",
                     max_retries=1)  # fmt: skip
+    # a reply that does not parse fails `call` itself (ParserError)
     kept = keep_answer(key=each["key"], value=call["sections"], usage=call["usage"],
-                       cost_usd=call["cost_usd"], model=call["model_used"],
-                       error=call.get("error"))  # fmt: skip
+                       cost_usd=call["cost_usd"], model=call["model_used"])  # fmt: skip
     saved = store_answers(answers=kept["answer"].collect(), enrichers=enrichers, kind="toc",
                           catalog=catalog)  # fmt: skip
     done = stage_answers(kind="toc", found=look["found"], misses=look["misses"],

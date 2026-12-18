@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops import LLMOp
 
@@ -95,21 +95,22 @@ def gateway(tmp_path, request):
     gw = _Gateway()
     client_id = f"token-refresh-{request.node.name}"
     (tmp_path / "resources.yaml").write_text(
-        f"oauth2:srv:\n"
+        f"auth:srv:\n"
+        f"  api_type: oauth2\n"
         f"  token_url: http://127.0.0.1:{gw.port}/token\n"
         f"  client_id: {client_id}\n"
         f"  client_secret: s\n"
         f"  scope: all-apis\n"
         f"llm:gw:\n"
         f"  api_type: openai\n"
-        f"  api_key: oauth2:srv\n"
+        f"  api_key: auth:srv\n"
         f"  base_url: http://127.0.0.1:{gw.port}/v1\n"
         f"  model: m\n",
         encoding="utf-8",
     )
     hub = ResourceHub.from_yaml(tmp_path / "resources.yaml")
     ResourceHub.set_instance(hub)
-    gw.provider = hub.get("oauth2:srv")
+    gw.provider = hub.get("auth:srv")
     yield gw
     gw.provider.shutdown()
     gw.server.shutdown()
@@ -117,7 +118,7 @@ def gateway(tmp_path, request):
 
 
 def test_a_token_renewed_mid_run_reaches_the_request(gateway):
-    engine = Operon(ask(text="hi"))
+    engine = ExecOp(ask(text="hi"))
     assert asyncio.run(engine.run(inputs={})).get("content") == "ok"
 
     with gateway.provider._lock:  # what the provider's background thread does near expiry
@@ -128,7 +129,7 @@ def test_a_token_renewed_mid_run_reaches_the_request(gateway):
 
 
 def test_a_401_retries_once_with_a_token_fetched_now(gateway):
-    engine = Operon(ask(text="hi"))
+    engine = ExecOp(ask(text="hi"))
     assert asyncio.run(engine.run(inputs={})).get("content") == "ok"
 
     gateway.revoked = True  # the endpoint stops taking a token before its advertised expiry

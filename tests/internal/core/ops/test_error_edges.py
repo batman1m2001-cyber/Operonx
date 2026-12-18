@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, START, Operon, Retry, graph, op
+from operonx import END, START, ExecOp, Retry, graph, op
 from operonx.core.ops import if_
 
 HANDLED = []
@@ -39,7 +39,7 @@ def answer(order):
 
 async def test_error_edge_handler_runs_once_with_error_text():
     HANDLED.clear()
-    engine = Operon(answer, params={"order": None})
+    engine = ExecOp(answer, params={"order": None})
     out = await engine.run({"order": -1})
 
     assert out["status"] == "sorry, try later"
@@ -52,7 +52,7 @@ async def test_error_edge_handler_runs_once_with_error_text():
 
 async def test_error_edge_not_taken_on_success():
     HANDLED.clear()
-    out = await Operon(answer, params={"order": None}).run({"order": 7})
+    out = await ExecOp(answer, params={"order": None}).run({"order": 7})
     assert out["status"] == "order 7 shipped"
     assert HANDLED == [] and "$errors" not in out
 
@@ -74,7 +74,7 @@ def answer_then_reply(order):
 
 
 async def test_error_edge_merge_auto_softens():
-    engine = Operon(answer_then_reply, params={"order": None})
+    engine = ExecOp(answer_then_reply, params={"order": None})
     ok = await asyncio.wait_for(engine.run({"order": 2}), 2)
     failed = await asyncio.wait_for(engine.run({"order": -2}), 2)
     assert ok["text"] == "ORDER 2 SHIPPED"
@@ -101,7 +101,7 @@ def g(x):
 
 
 async def test_error_edge_from_an_inline_op():
-    out = await Operon(g, params={"x": None}).run({"x": 4})
+    out = await ExecOp(g, params={"x": None}).run({"x": 4})
     assert out["noted"] == "KeyError: 4"
 
 
@@ -129,13 +129,13 @@ def per_item_handler(n):
 
 
 async def test_error_edge_per_item():
-    out = await Operon(per_item_handler, params={"n": None}).run({"n": 4})
+    out = await ExecOp(per_item_handler, params={"n": None}).run({"n": 4})
     assert out["ok"] == [0, 2]
     assert out["noted"] == ["ValueError: odd 1", "ValueError: odd 3"]
 
 
 async def test_errors_raise_ignores_handled_error():
-    out = await Operon(answer, params={"order": None}, errors="raise").run({"order": -1})
+    out = await ExecOp(answer, params={"order": None}, errors="raise").run({"order": -1})
     assert out["status"] == "sorry, try later"
 
 
@@ -160,7 +160,7 @@ def subgraph_handler(x):
 
 
 async def test_error_edge_on_a_subgraph():
-    out = await Operon(subgraph_handler, params={"x": None}).run({"x": 1})
+    out = await ExecOp(subgraph_handler, params={"x": None}).run({"x": 1})
     assert out["noted"].startswith("SubgraphError")
 
 

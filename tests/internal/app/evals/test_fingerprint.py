@@ -32,7 +32,7 @@ from operonx.app.evals.fingerprint import (
     fingerprint,
     graph_spec,
 )
-from operonx.core import END, PARENT, START, GraphOp, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, graph, op
 
 # ── same code, two processes ──────────────────────────────────────────────
 
@@ -110,8 +110,8 @@ def g(x: int = 0):
 
 
 def test_the_engines_variable_name_is_not_identity():
-    first = Operon(g, params={"x": None})
-    another_name = Operon(g, params={"x": None})
+    first = ExecOp(g, params={"x": None})
+    another_name = ExecOp(g, params={"x": None})
     assert first.graph.name != another_name.graph.name  # precondition
     assert digest(graph_spec(first.graph.serialize())) == digest(
         graph_spec(another_name.graph.serialize())

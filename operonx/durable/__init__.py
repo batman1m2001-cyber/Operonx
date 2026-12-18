@@ -1,6 +1,6 @@
 """Durable execution: a run journal a crashed run resumes from.
 
-``Operon(g, journal=SqliteJournal("runs.db"))`` records each execution's
+``ExecOp(g, journal=SqliteJournal("runs.db"))`` records each execution's
 yields and end with the cell writes they made; ``await engine.resume(run_id)``
 — on any worker that opens the same journal — restores the cells, replays
 what ended and runs the rest. Off by default: without a journal the

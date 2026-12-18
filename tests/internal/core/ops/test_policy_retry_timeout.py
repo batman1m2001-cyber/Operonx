@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.policy import TRANSIENT, Retry, Timeout
 
 FAST = dict(initial=0.01, jitter=False)
@@ -47,7 +47,7 @@ def flaky_graph(x):
 
 async def test_retry_transient_then_success():
     CALLS["flaky"] = 0
-    handle = Operon(flaky_graph, params={"x": None}).start({"x": 2})
+    handle = ExecOp(flaky_graph, params={"x": None}).start({"x": 2})
     out = await handle.result()
 
     assert out["z"] == 21
@@ -77,7 +77,7 @@ def bad_graph(x):
 
 async def test_retry_not_on_valueerror():
     CALLS["bad"] = 0
-    out = await Operon(bad_graph, params={"x": None}).run({"x": 1})
+    out = await ExecOp(bad_graph, params={"x": None}).run({"x": 1})
     assert CALLS["bad"] == 1
     assert "not a number" in str(out["$errors"]) and "ValueError" in str(out["$errors"])
 
@@ -107,7 +107,7 @@ def always_down_graph(x):
 
 async def test_retry_gives_up_after_max_attempts():
     CALLS["after"] = 0
-    out = await Operon(always_down_graph, params={"x": None}).run({"x": 1})
+    out = await ExecOp(always_down_graph, params={"x": None}).run({"x": 1})
     assert len(SEEN["always_down"]) == 2
     assert CALLS["after"] == 0
     assert "upstream timed out" in str(out["$errors"])
@@ -127,7 +127,7 @@ def spaced_graph(x):
 
 async def test_retry_backoff_spacing():
     stamps = SEEN["spaced"]
-    await Operon(spaced_graph, params={"x": None}).run({"x": 1})
+    await ExecOp(spaced_graph, params={"x": None}).run({"x": 1})
     gaps = [b - a for a, b in zip(stamps, stamps[1:])]
     assert len(gaps) == 3
     for gap, want in zip(gaps, (0.05, 0.1, 0.2)):
@@ -173,7 +173,7 @@ def gen_late_graph(n):
 
 async def test_generator_not_retried_after_first_yield():
     CALLS["gen_late"] = 0
-    out = await Operon(gen_late_graph, params={"n": None}).run({"n": 1})
+    out = await ExecOp(gen_late_graph, params={"n": None}).run({"n": 1})
     assert CALLS["gen_late"] == 1
     assert out["kept"] == 1  # the one item, not repeated
     assert "dropped mid-stream" in str(out["$errors"])
@@ -197,7 +197,7 @@ def gen_early_graph(n):
 
 async def test_generator_retried_before_first_yield():
     CALLS["gen_early"] = 0
-    out = await Operon(gen_early_graph, params={"n": None}).run({"n": 3})
+    out = await ExecOp(gen_early_graph, params={"n": None}).run({"n": 3})
     assert CALLS["gen_early"] == 2
     assert out["kept"] == [0, 1, 2]
     assert "$errors" not in out
@@ -219,7 +219,7 @@ def sync_flaky_graph(x):
 
 
 async def test_sync_op_with_retry_runs_and_retries():
-    out = await Operon(sync_flaky_graph, params={"x": None}).run({"x": 7})
+    out = await ExecOp(sync_flaky_graph, params={"x": None}).run({"x": 7})
     assert out["z"] == 8 and len(SEEN["sync_flaky"]) == 2  # consumed downstream
 
 
@@ -243,7 +243,7 @@ def slow_graph(x):
 async def test_timeout_records_and_skips_successors():
     CALLS["after"] = 0
     t0 = time.perf_counter()
-    out = await Operon(slow_graph, params={"x": None}).run({"x": 1})
+    out = await ExecOp(slow_graph, params={"x": None}).run({"x": 1})
     took = time.perf_counter() - t0
 
     assert took < 0.4, took
@@ -280,7 +280,7 @@ async def test_timed_out_op_degrades_to_its_fallback_and_downstream_runs(errors)
     CALLS["after"] = 0
     FELL_BACK.clear()
     t0 = time.perf_counter()
-    out = await Operon(degrading_graph, params={"x": None}, errors=errors).run({"x": 1})
+    out = await ExecOp(degrading_graph, params={"x": None}, errors=errors).run({"x": 1})
     took = time.perf_counter() - t0
 
     assert took < 0.4, took  # Timeout(run=0.2) plus the fallback and plus_one
@@ -301,7 +301,7 @@ async def test_timeout_records_and_retries():
     retried = slow(x=1, retry=Retry(max_attempts=2, **FAST))  # outside a graph: just the op
     assert retried._policy.retry.max_attempts == 2
 
-    handle = Operon(slow_retried_graph, params={"x": None}).start({"x": 1})
+    handle = ExecOp(slow_retried_graph, params={"x": None}).start({"x": 1})
     out = await handle.result()
     assert CALLS["slow"] == 2
     assert [n.status for n in _nodes(handle, "s")] == ["retried", "error"]
@@ -325,7 +325,7 @@ def stalls_graph(n):
 
 async def test_idle_timeout_generator():
     t0 = time.perf_counter()
-    out = await Operon(stalls_graph, params={"n": None}).run({"n": 4})
+    out = await ExecOp(stalls_graph, params={"n": None}).run({"n": 4})
     assert time.perf_counter() - t0 < 0.5
     assert out["kept"] == [0, 1]
     assert "Timeout(idle=0.2)" in str(out["$errors"])
@@ -346,7 +346,7 @@ def ticker_graph(n):
 
 
 async def test_run_timeout_spans_a_generator():
-    out = await Operon(ticker_graph, params={"n": None}).run({"n": 10})
+    out = await ExecOp(ticker_graph, params={"n": None}).run({"n": 10})
     assert out["kept"] == [0, 1]
     assert "TimeoutError" in str(out["$errors"])
 
@@ -365,7 +365,7 @@ def crunch_graph(x):
 
 async def test_cpu_timeout_abandons_thread():
     t0 = time.perf_counter()
-    out = await Operon(crunch_graph, params={"x": None}).run({"x": 1})
+    out = await ExecOp(crunch_graph, params={"x": None}).run({"x": 1})
     assert time.perf_counter() - t0 < 0.5
     assert "TimeoutError" in str(out["$errors"])
 
@@ -383,7 +383,7 @@ def quick_graph(x):
 
 
 async def test_timeout_does_not_fire_on_a_fast_op():
-    handle = Operon(quick_graph, params={"x": None}).start({"x": 1})
+    handle = ExecOp(quick_graph, params={"x": None}).start({"x": 1})
     out = await handle.result()
     assert out["z"] == 3 and "$errors" not in out  # consumed downstream
     assert [n.attempt for n in _nodes(handle, "q")] == [1]
@@ -408,7 +408,7 @@ def waits_graph(x):
 
 async def test_outer_cancel_is_not_a_timeout():
     WAITING["started"] = asyncio.Event()
-    handle = Operon(waits_graph, params={"x": None}).start({"x": 1})
+    handle = ExecOp(waits_graph, params={"x": None}).start({"x": 1})
     await WAITING["started"].wait()
     handle.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -464,7 +464,7 @@ def fetch_graph(url):
 
 
 async def test_timeout_param_stays_an_input():
-    out = await Operon(fetch_graph, params={"url": None}).run({"url": "u"})
+    out = await ExecOp(fetch_graph, params={"url": None}).run({"url": "u"})
     assert out["got"] == "u@7.5"
 
 
@@ -481,7 +481,7 @@ def shaky_graph(x):
 
 
 async def test_per_call_override():
-    await Operon(shaky_graph, params={"x": None}).run({"x": 1})
+    await ExecOp(shaky_graph, params={"x": None}).run({"x": 1})
     assert len(SEEN["shaky"]) == 2
 
 
@@ -514,7 +514,7 @@ async def test_graph_timeout_cancels_its_ops():
     DONE["inner"] = 0
     CALLS["after"] = 0
     t0 = time.perf_counter()
-    out = await Operon(outer, params={"x": None}).run({"x": 1})
+    out = await ExecOp(outer, params={"x": None}).run({"x": 1})
     assert time.perf_counter() - t0 < 0.5
     assert any(
         k.endswith(".sub") and "Timeout(run=0.2)" in str(v) for k, v in out["$errors"].items()
@@ -588,7 +588,7 @@ async def test_retried_outputs_reach_their_consumers():
     """Batch and generator retried, read by the next op, in a fail-fast run
     whose graph also has an error edge — every R1 path at once."""
     COUNTS.update(batch=0, gen=0, handler=0)
-    handle = Operon(retried_graph, params={"x": None}, errors="raise").start({"x": 3})
+    handle = ExecOp(retried_graph, params={"x": None}, errors="raise").start({"x": 3})
     out = await handle.result()
 
     assert out["z"] == 31  # the third attempt's y reached consume

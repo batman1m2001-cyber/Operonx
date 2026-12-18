@@ -28,7 +28,10 @@ class OpenAISDKModel(BaseLLM):
         # Initialize OpenAI client
         if hasattr(config, "base_url"):
             self.client = AsyncOpenAI(
-                base_url=config.base_url, api_key=config.api_key, http_client=self.http_client
+                base_url=config.base_url,
+                api_key=config.api_key,
+                http_client=self.http_client,
+                max_retries=0,  # the resource's `retry:` is the only retry
             )
 
     async def stream(

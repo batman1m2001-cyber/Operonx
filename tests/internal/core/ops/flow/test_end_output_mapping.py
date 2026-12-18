@@ -8,7 +8,7 @@ Only applies when node doesn't have explicit outputs defined.
 
 import pytest
 
-from operonx.core import END, PARENT, START, FuncOp, GraphOp, Operon
+from operonx.core import END, PARENT, START, ExecOp, FuncOp, GraphOp
 from operonx.core.states.ref import Ref
 
 
@@ -56,7 +56,7 @@ class TestEndOutputMappingExecution:
             )
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={})
 
         assert result["a"] == 1
@@ -75,7 +75,7 @@ class TestEndOutputMappingExecution:
             )
             START >> step1 >> step2 >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={})
 
         assert result["doubled"] == 20
@@ -91,7 +91,7 @@ class TestEndOutputMappingExecution:
             )
             START >> node >> END
 
-        engine = Operon(graph)
+        engine = ExecOp(graph)
         result = await engine.run(inputs={"name": "World"})
 
         assert result["message"] == "Hello, World!"

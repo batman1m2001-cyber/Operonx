@@ -5,16 +5,17 @@ pages is a complete program, and the operonx test suite runs each one
 against the version this guide ships with (`operonx --version`).
 
 operonx is an async graph engine. You write **ops** (Python functions), wire
-them into a **graph**, and run it with **`Operon`**. The same graph runs as
-a **Job** over a batch of items or as a **Service** behind HTTP or a
-websocket, and an **Application** bundles a product's jobs and services.
+them into a **graph**, and run it with **`ExecOp`**. The same graph runs as
+a **JobOp** over a batch of items or as a **ServiceOp** behind HTTP or a
+websocket, and the project is one **`@operon`** function in which a
+product's jobs and services are made.
 
 ## Read in this order
 
 1. [Op types](01-ops.md): `@op`, generators, `@graph`, `LLMOp`, flow and
    retrieval ops.
-2. [The composition ladder](02-composition.md): op → operon → Job (with
-   `reduce` and `steps`) / Service → Application → `operonx.toml` and the CLIs.
+2. [The composition ladder](02-composition.md): op → operon → JobOp (with
+   `reduce` and `steps`) / ServiceOp → `@operon` → `operonx.toml` and the CLIs.
 3. [Control flow](03-control-flow.md): streaming, loops, if/else, `~`.
 4. [Gotchas](04-gotchas.md): the failures that raise nothing.
 5. [Project layout](05-project-layout.md): how to lay out a product.
@@ -65,34 +66,30 @@ Other extras: `anthropic`, `gemini`, `langfuse`, `postgres`, `mongo`,
 ## Start a project: `operonx init`
 
 ```bash run
-operonx init myapp          # hello: a job over data/, offline
-operonx init bot -t chat --http        # chat | agent; --http serves it
+operonx init myapp          # a command-line program: one command, one graph
+operonx init svc --app      # a service: POST /greet
 ```
 
-One template (`hello`, `chat`: one LLM call, `agent`: an agent with a tool)
-and up to three flags: `--http` (a service), `--web` (pages in `web/static/`, brings
-`--http`), `--deploy` (a Dockerfile and compose file). It writes the layout of
-[project layout](05-project-layout.md): `operonx.toml` (its `parts` say what
-was chosen), `resources.yaml`, `.env.example`, `app/main.py` with the
-`Application`, one feature in `src/<feature>.py` (its ops and graph) and
-`app/<feature>.py` (its `JOBS`, and its `SERVICES` with `--http`), its tests in
-`tests/<feature>/`, and `AGENTS.md` (with
-`CLAUDE.md` pointing at it). It also copies the guide of every installed
-operonx package into `myapp/.operonx/guide/`.
+It writes a starter `gen.yaml` (the project's map), `pyproject.toml` (uv or
+pip), `.gitignore`, `README.md` and `AGENTS.md` (with `CLAUDE.md` pointing at
+it), copies the guide of every installed operonx package into
+`myapp/.operonx/guide/`, then runs `operonx gen`, which writes the rest from
+`gen.yaml`: `operonx.toml`, `resources.yaml`, `.env.example`, the entry, the
+wired graphs, a typed stub for each step and the tests, so `operonx check`
+passes at once. A file already there is kept; `--force` overwrites.
 
-`operonx init . --web` later adds a flag: it writes the missing files,
-rewrites those still as init wrote them, and for a file you edited prints
-the lines to add. `--force` overwrites.
+The project grows by its spec: change `gen.yaml`, run `operonx gen`
+(`operonx gen --explain` lists every field), fill the new stubs.
 
 ## Imports
 
 ```python
-from operonx import END, PARENT, SCRATCH, START, EmitOp, InterruptOp, Operon, bootstrap, graph, op
+from operonx import END, PARENT, SCRATCH, START, EmitOp, InterruptOp, ExecOp, bootstrap, graph, op
 from operonx import OpFailed, Retry, Timeout  # failure policies (page 6)
 from operonx import TaskFailed, TaskFinished, TaskStarted, child, run_context  # page 8
-from operonx.app import Application, Eval, Service, asgi, env, http, schedule, webhook, websocket
-from operonx.app.jobs import Job
-from operonx.app.serve import current_session, egress, ingress
+from operonx.app import Application, Eval, JobOp, ServiceOp, operon  # the project (page 2)
+from operonx.app import asgi, env, http, schedule, webhook, websocket
+from operonx.app.serve import current_connection, egress, ingress
 from operonx.core.ops import if_
 from operonx.providers.ops import (
     DecisionOp,
@@ -112,7 +109,7 @@ from operonx.providers.ops import (
 2. **`a >> b` orders; `b(x=a["y"])` only reads.** Always draw the edge; a
    read nothing orders fails the build.
 3. **A graph parameter is a runtime input only with
-   `Operon(g, params={"x": None})`** — and inside the body it already is
+   `ExecOp(g, params={"x": None})`** — and inside the body it already is
    `PARENT["x"]`: use it by name, never `PARENT["x"]` beside it.
 4. **An op that raises does not raise.** Its outputs are just missing;
    the run's result has `"$errors"` naming it. `retry=`, `timeout=`,

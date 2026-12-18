@@ -67,6 +67,9 @@ class RunHeader:
     #: kept here so a resume seeds the same values, whatever the thread has
     #: saved since.
     carried: Dict[str, Any] = field(default_factory=dict)
+    #: The values the run gave its blocks (``now``, ``seed``, by scratch key):
+    #: kept so a resume gives the same ones (``operonx.core.run_values``).
+    given: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -221,7 +224,8 @@ CREATE TABLE IF NOT EXISTS runs (
     status      TEXT NOT NULL,
     created_at  REAL NOT NULL,
     updated_at  REAL NOT NULL,
-    carried     BLOB
+    carried     BLOB,
+    given       BLOB
 );
 CREATE TABLE IF NOT EXISTS threads (
     thread_id  TEXT PRIMARY KEY,
@@ -251,6 +255,9 @@ class SqliteJournal:
         self._local = threading.local()
         with self._conn() as c:
             c.executescript(_SCHEMA)
+            columns = {row[1] for row in c.execute("PRAGMA table_info(runs)")}
+            if "given" not in columns:  # a file made before runs kept their `now` / `seed`
+                c.execute("ALTER TABLE runs ADD COLUMN given BLOB")
 
     def _conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -266,7 +273,8 @@ class SqliteJournal:
         header.created_at = header.updated_at = now
         try:
             self._conn().execute(
-                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO runs (run_id, thread_id, fingerprint, inputs, status, created_at, "
+                "updated_at, carried, given) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     header.run_id,
                     header.thread_id,
@@ -276,6 +284,7 @@ class SqliteJournal:
                     now,
                     now,
                     _dump(header.carried),
+                    _dump(header.given),
                 ),
             )
         except sqlite3.IntegrityError:
@@ -305,7 +314,7 @@ class SqliteJournal:
         conn = self._conn()
         row = conn.execute(
             "SELECT run_id, thread_id, fingerprint, inputs, status, created_at, updated_at, "
-            "carried FROM runs WHERE run_id = ?",
+            "carried, given FROM runs WHERE run_id = ?",
             (run_id,),
         ).fetchone()
         if row is None:
@@ -319,6 +328,7 @@ class SqliteJournal:
             created_at=row[5],
             updated_at=row[6],
             carried=_load(row[7]) if row[7] is not None else {},
+            given=_load(row[8]) if row[8] is not None else {},
         )
         steps = [
             _load(b)

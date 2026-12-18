@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, START, Operon, Retry, child, graph, op, run_context
+from operonx import END, START, ExecOp, Retry, child, graph, op, run_context
 from operonx.core.runtime import invocation_key
 from operonx.telemetry.consumers.langfuse import build_tree
 
@@ -49,7 +49,7 @@ def solo(question):
 
 @pytest.mark.asyncio
 async def test_child_nesting():
-    handle = Operon(solo, params={"question": None}).start({"question": "where?"})
+    handle = ExecOp(solo, params={"question": None}).start({"question": "where?"})
     assert (await handle.result())["answer"] == "done"
     trace = handle.trace
     turn, model, lookup = (
@@ -101,7 +101,7 @@ def keyed():
 @pytest.mark.asyncio
 async def test_each_child_has_its_own_run_context():
     KEYS.clear()
-    await Operon(keyed).run({}, trace_id="r")
+    await ExecOp(keyed).run({}, trace_id="r")
     first, second, own = KEYS
     assert (first.op_path, first.ctx) == ("keyed.k.tool", ("main", "tool[0]"))
     assert second.ctx == ("main", "tool[1]")
@@ -125,7 +125,7 @@ def fails():
 
 @pytest.mark.asyncio
 async def test_child_error_is_recorded_and_reraised():
-    handle = Operon(fails).start({})
+    handle = ExecOp(fails).start({})
     out = await handle.result()
     assert "fails.f" in out["$errors"], "the error left the child and failed the op"
     (step,) = _by_name(handle.trace, "step")
@@ -152,7 +152,7 @@ def hanging():
 @pytest.mark.asyncio
 async def test_cancelled_child_is_marked_cancelled():
     STARTED.clear()
-    handle = Operon(hanging).start({})
+    handle = ExecOp(hanging).start({})
     await asyncio.wait_for(STARTED.wait(), 5)
     handle.cancel()
     await asyncio.sleep(0.05)
@@ -189,7 +189,7 @@ def streamed(n):
 
 @pytest.mark.asyncio
 async def test_child_in_generator_hangs_under_yield_record():
-    handle = Operon(streamed, params={"n": None}).start({"n": 2})
+    handle = ExecOp(streamed, params={"n": None}).start({"n": 2})
     await handle.result()
     trace = handle.trace
     fetches = _by_name(trace, "fetch")
@@ -219,7 +219,7 @@ def transient_g(n):
 
 @pytest.mark.asyncio
 async def test_child_of_a_transient_generator_hangs_under_its_summary():
-    handle = Operon(transient_g, params={"n": None}).start({"n": 3})
+    handle = ExecOp(transient_g, params={"n": None}).start({"n": 3})
     await handle.result()
     trace = handle.trace
     ticks = _by_name(trace, "tick")
@@ -252,7 +252,7 @@ def fan(n):
 
 @pytest.mark.asyncio
 async def test_child_in_parallel_fan_out():
-    handle = Operon(fan, params={"n": None}).start({"n": 3})
+    handle = ExecOp(fan, params={"n": None}).start({"n": 3})
     await handle.result()
     trace = handle.trace
     steps = {s.inputs["i"]: s for s in _by_name(trace, "step")}
@@ -278,7 +278,7 @@ def guarded_g(q, secret):
 
 @pytest.mark.asyncio
 async def test_child_exclude_honoured():
-    handle = Operon(guarded_g, params={"q": None, "secret": None}).start(
+    handle = ExecOp(guarded_g, params={"q": None, "secret": None}).start(
         {"q": "hi", "secret": "sk-123"}
     )
     await handle.result()
@@ -308,7 +308,7 @@ def retried():
 @pytest.mark.asyncio
 async def test_child_retry_ids_unique():
     TRIES.clear()
-    handle = Operon(retried).start({})
+    handle = ExecOp(retried).start({})
     assert (await handle.result())["ok"] is True
     trace = handle.trace
     models = _by_name(trace, "model")
@@ -339,7 +339,7 @@ def scalar_g():
 
 @pytest.mark.asyncio
 async def test_child_scalar_outputs_are_wrapped():
-    handle = Operon(scalar_g).start({})
+    handle = ExecOp(scalar_g).start({})
     await handle.result()
     (calc,) = _by_name(handle.trace, "calc")
     assert calc.outputs == {"_": 42}
@@ -380,7 +380,7 @@ def stream_consumed():
 
 @pytest.mark.asyncio
 async def test_child_held_across_yields_is_a_sibling_of_the_consumers_steps():
-    handle = Operon(stream_consumed).start({})
+    handle = ExecOp(stream_consumed).start({})
     assert (await handle.result())["ok"] is True
     trace = handle.trace
     (model,) = _by_name(trace, "model")
@@ -414,7 +414,7 @@ def abandoned_g():
 
 @pytest.mark.asyncio
 async def test_abandoned_stream_leaves_the_op_current_and_is_marked_cancelled():
-    handle = Operon(abandoned_g).start({})
+    handle = ExecOp(abandoned_g).start({})
     assert (await handle.result())["ok"] is True
     trace = handle.trace
     (after,) = _by_name(trace, "after")

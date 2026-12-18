@@ -21,7 +21,7 @@ class JsonConfigStorage(ConfigStorage):
                 "model": "gpt-4",
                 "api_key": "sk-xxx"
             },
-            "embedding:bge-m3": {
+            "embed:bge-m3": {
                 "api_type": "vllm",
                 "base_url": "http://localhost:8000/v1"
             }
@@ -42,12 +42,12 @@ class JsonConfigStorage(ConfigStorage):
         if not self._file_path.exists():
             return {}
 
-        with open(self._file_path, "r") as f:
+        with open(self._file_path, "r", encoding="utf-8") as f:
             return json.load(f)
 
     def _save_file(self, data: Dict[str, Any]):
         """Ghi dữ liệu vào file JSON."""
-        with open(self._file_path, "w") as f:
+        with open(self._file_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
     def load_one(self, key: str) -> Optional[Dict[str, Any]]:

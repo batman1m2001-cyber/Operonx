@@ -1,4 +1,4 @@
-"""`operonx run`: a Job by import path or by its application's name, and an
+"""`operonx run`: a JobOp by import path or by its application's name, and an
 exit status cron or CI can read (0 ok, 1 an item or step failed, 2 could
 not start)."""
 
@@ -14,8 +14,7 @@ import pytest
 from operonx.cli.run import main
 
 MODULE = """
-from operonx.app import Application
-from operonx.app.jobs import Job
+from operonx.app import JobOp, operon
 from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph, op
 
@@ -48,28 +47,41 @@ def counted(results):
 
 ITEMS = [{"id": "a", "text": "x"}, {"id": "b", "text": "y"}, {"id": "c", "text": "z"}]
 
-job = Job("shout", graph=flow, items=ITEMS, key="id", reduce=counted,
-          description="says it louder")
-failing = Job("shout_bad", graph=flow, items=ITEMS + [{"id": "z", "text": "", "bad": True}],
-              key="id")
-not_a_job = 42
-nightly = Job("nightly", steps=[job, failing], description="both, in order")
-from_file = Job("from_file", graph=flow, items="data.jsonl", key="id", output="out.jsonl")
 
-APP = Application("demo", jobs=[job, failing, nightly, from_file])
+def shout_job():
+    return JobOp("shout", graph=flow, items=ITEMS, key="id", reduce=counted,
+                 description="says it louder")
+
+
+def failing_job():
+    return JobOp("shout_bad", graph=flow,
+                 items=ITEMS + [{"id": "z", "text": "", "bad": True}], key="id")
+
+
+# run by import path: jobs of no project
+job = shout_job()
+failing = failing_job()
+not_a_job = 42
+
+
+@operon("demo")
+def demo():
+    shout, bad = shout_job(), failing_job()
+    JobOp("nightly", steps=[shout, bad], description="both, in order")
+    JobOp("from_file", graph=flow, items="data.jsonl", key="id", output="out.jsonl")
 """
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """A project whose module declares the jobs and the application, as the cwd."""
+    """A project whose module declares the jobs and the @operon, as the cwd."""
     name = f"demo_jobs_{uuid.uuid4().hex[:6]}"
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(MODULE), encoding="utf-8")
     (tmp_path / "data.jsonl").write_text(
         "".join(json.dumps({"id": i, "text": i}) + "\n" for i in "abc"), encoding="utf-8"
     )
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:APP"\n', encoding="utf-8"
+        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:demo"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     yield name, tmp_path

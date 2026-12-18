@@ -217,17 +217,19 @@ def _until_finished(ws) -> list:
 class TestTheServiceRun:
     def test_the_trace_is_agent_turn_model_and_tool(self, hub):
         agent, _ = cashier(hub, asks(("refund", {"order_id": "A1", "amount": 5})), says("Done."))
-        handles = []
-        spec = agent_service(
-            agent,
-            http("POST", "/c"),
-            store=InMemoryStateStore(),
-            on_close=lambda session, handle: handles.append(handle),
-        )
+        from operonx.telemetry.consumer import Consumer
+
+        class Kept(Consumer):
+            traces: list = []
+
+            def consume(self, trace):
+                self.traces.append(trace)
+
+        spec = agent_service(agent, http("POST", "/c"), store=InMemoryStateStore(), trace=[Kept()])
         with served(spec) as client:
             assert client.post("/c", json={"input": "refund 5"}).json()["status"] == "completed"
-        (handle,) = handles
-        tree = build_tree(handle.trace)
+        (trace,) = Kept.traces
+        tree = build_tree(trace)
         rows = {
             n["id"]: (n["name"], n["record"].op_type if n["record"] else None)
             for n in tree.values()

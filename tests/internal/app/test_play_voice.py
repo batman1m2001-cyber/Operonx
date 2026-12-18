@@ -25,7 +25,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from operonx.app import Application
-from operonx.app.play import Bridge, PcmCodec, add_noise, pcm_frames
+from operonx.app.play import Bridge, PcmPlayCodec, add_noise, pcm_frames
 from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph, op
 from operonx.core.registry import ResourceHub
@@ -34,7 +34,7 @@ from operonx.telemetry.runs.files import FilesRunStore
 PROJECT = """
 from operonx.core import END, START, graph, op
 from operonx.core.registry import ResourceHub
-from operonx.app.play import PcmCodec
+from operonx.app.play import PcmPlayCodec
 from operonx.app.serve import egress, ingress
 
 
@@ -66,7 +66,7 @@ def chat_flow():
     START >> src >> a >> out >> END
 
 
-VOICE = PcmCodec(rate=8000, frame_ms=40)
+VOICE = PcmPlayCodec(rate=8000, frame_ms=40)
 """
 
 
@@ -83,35 +83,33 @@ def project(tmp_path, monkeypatch):
     name = f"voice_{uuid.uuid4().hex[:6]}"
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(PROJECT), encoding="utf-8")
     (tmp_path / "resources.yaml").write_text("trace_local:\n  default: {}\n", encoding="utf-8")
+    (tmp_path / f"{name}_app.py").write_text(
+        textwrap.dedent(f"""
+        from operonx.app import ServiceOp, operon, websocket
+
+        @operon
+        def voicedemo():
+            ServiceOp("voice", websocket("/voice", port=8125), max_inflight=64,
+                      graph="{name}:voice_flow", playground="{name}:VOICE")
+            ServiceOp("chat", websocket("/chat", port=8125), max_inflight=64,
+                      graph="{name}:chat_flow")
+    """),
+        encoding="utf-8",
+    )
     (tmp_path / "operonx.toml").write_text(
         textwrap.dedent(f"""
         [project]
         name = "voicedemo"
         trace = ["trace_local:default"]
+        app = "{name}_app:voicedemo"
 
         [resources]
         overlay = "resources.yaml"
-
-        [[serve]]
-        name  = "voice"
-        kind  = "websocket"
-        path  = "/voice"
-        port  = 8125
-        max_inflight = 64
-        graph = "{name}:voice_flow"
-        playground = "{name}:VOICE"
-
-        [[serve]]
-        name  = "chat"
-        kind  = "websocket"
-        path  = "/chat"
-        port  = 8125
-        max_inflight = 64
-        graph = "{name}:chat_flow"
     """),
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
     real_get = ResourceHub.get
     monkeypatch.setattr(
         ResourceHub,
@@ -120,6 +118,7 @@ def project(tmp_path, monkeypatch):
     )
     yield name, tmp_path
     sys.modules.pop(name, None)
+    sys.modules.pop(f"{name}_app", None)
     ResourceHub.reset_instance()
 
 
@@ -152,7 +151,7 @@ def _audio(pcm):
 
 
 def test_a_pcm_codec_frames_and_plays_back():
-    c = PcmCodec(rate=8000, frame_ms=40)
+    c = PcmPlayCodec(rate=8000, frame_ms=40)
     assert c.audio == {"rate": 8000, "encoding": "pcm16", "frame_ms": 40} and "voice" in c.toys
     frames = c.to_door_items(_audio(_pcm(700)))  # 320 + 320 + 60 samples
     assert [len(f) for f in frames] == [640, 640, 640] and frames[-1][120:] == b"\x00" * 520
@@ -400,7 +399,7 @@ def upper_flow():
 def test_playground_runs_stay_local_unless_asked(tmp_path, monkeypatch):
     """A service that also ships to a remote tracer (Langfuse, say): a
     playground session records locally only; `remote: true` sends it on."""
-    from operonx.app import Service, websocket
+    from operonx.app import ServiceOp, operon, websocket
     from operonx.app.play import _split_consumers
     from operonx.telemetry.consumer import Consumer
     from operonx.telemetry.consumers.local import LocalConsumer
@@ -415,18 +414,18 @@ def test_playground_runs_stay_local_unless_asked(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     remote, local = Remote(), LocalConsumer({"root": str(tmp_path / "runs")})
     assert _split_consumers([local, remote]) == ([local], [remote])
-    app = Application(
-        "remote-demo",
-        services=[
-            Service(
-                "up",
-                websocket("/up", port=8126),
-                graph=upper_flow,
-                max_inflight=8,
-                trace=[local, remote],
-            )
-        ],
-    )
+
+    @operon("remote-demo")
+    def remote_demo():
+        ServiceOp(
+            "up",
+            websocket("/up", port=8126),
+            graph=upper_flow,
+            max_inflight=8,
+            trace=[local, remote],
+        )
+
+    app = remote_demo._application()
     events = []
     bridge = Bridge(app, events.append)
     assert bridge.describe()["doors"][0]["remote_trace"] == ["Remote"]

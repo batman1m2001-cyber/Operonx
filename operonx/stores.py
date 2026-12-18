@@ -1,51 +1,97 @@
 """A project's stores and the things it reaches outside itself, declared where their code is.
 
-A store is the project's own data under one name: a group of tables, a queue, a
-folder. It is declared once, in the module that holds the code touching it, and
-each function there says whether it reads or writes::
+A store is the project's own data under one name: a group of tables on one
+resource (``docs/V2_BLOCK_CONTRACTS.md``, ``store``). It is declared once, in the
+module that holds the code touching it, and each function there is one of its
+operations, a read or a write::
 
     # src/ledger/store.py
     from operonx import Store
 
-    ledger = Store("ledger", "What we own and every change to it.")
+    LEDGER = Store("ledger", "Every transaction.", resource="store:main",
+                   tables=["transactions", "accounts"])
 
-    @ledger.reads
-    def balance(account: str) -> float: ...
+    @LEDGER.reads
+    def transactions(db, until: str | None = None) -> list[dict]: ...
 
-    @ledger.writes
-    def add_transaction(row: dict) -> None: ...
+    @LEDGER.writes(idempotent=True)
+    def change(db, added: list[dict] = ()) -> list[int]: ...
+
+Its first parameter is the backend's handle, given by the library; it is called
+with keywords only. ``@LEDGER.writes(replace=True)`` replaces the store's content as a
+whole: the store's ``tables=`` are emptied in the write's own transaction before the
+function writes the new rows, so a raise anywhere leaves the old content, whole. Called in a ``@graph``, ``change(added=...)`` is a node of
+kind ``store`` (:class:`operonx.providers.ops.store.StoreOp`). Called anywhere
+else, it runs at once on a handle of its own (a write in one database
+transaction), and an operation it calls on the same resource, of this store or
+another on it, runs on that handle. A store with no ``resource=`` has no
+operations: ``@X.reads`` refuses it.
+
+The resource says where, the ``Store`` says what, the library opens
+(``docs/V2_SYSTEM_PLAN.md`` §11.2). The location is only in the resources file;
+the backend is looked up when a handle is first opened, and again after the hub
+changed (``ResourceHub.revision``), so a test points a store elsewhere by
+registering its resource again. ``schema=`` is the store's DDL, safe to run
+twice (``create table if not exists``): at the first handle a backend opens, the
+library runs the ``schema`` of every store declared on that resource, once, so a
+read on a new file finds its tables, empty. An ``async def`` operation gets the
+backend's async handle (``ahandle``), a plain one the sync handle.
 
 Something outside the project (another company's API, a service the project
-does not own) is declared the same way, with one verb::
+does not own) is declared the same way::
 
     # src/binance/source.py
     from operonx import Outside
 
-    binance = Outside("binance", "The exchange's API: balances and trades.")
+    binance = Outside("binance", "The exchange's API: balances and trades.",
+                      resource="http:binance")
 
-    @binance.calls
-    def fetch_balances() -> list[dict]: ...
+``binance.call(method=..., path=...)`` makes an ``http`` block
+(:class:`operonx.providers.ops.http.HttpOp`); ``@binance.calls`` marks a
+function that calls it.
 
-An op declares nothing. It calls ``balance()`` or ``fetch_balances()``, and
-``operonx extract`` follows the calls from the op's function to the marked
-functions it reaches (``touched_by``). The studio's project picture draws a
-thread between a flow and a store, or a thing outside, from that.
+An op declares nothing. ``operonx extract`` follows the calls from an op's
+function to the operations and marked functions it reaches (``touched_by``), and
+the studio's project picture draws a thread between a flow and a store, or a
+thing outside, from that.
 
-The decorators return the function they are given, with a mark on it: nothing
-is wrapped, so nothing costs at run time, and the engine does nothing with a
-store.
+A queue (``ORDERS = Queue("orders", "...", resource="queue:main")``) makes its
+nodes with ``ORDERS.publish(message=...)`` and ``ORDERS.consume(max=...)``: a
+``queue`` block (:class:`operonx.providers.ops.queue.QueueOp`); a job drains it
+with ``JobOp("orders", graph=..., items=ORDERS)``.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import dis
 import functools
+import inspect
 import sys
+import threading
 import types
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
+from typing import (
+    Any,
+    AsyncIterator,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    TypeVar,
+)
 
-__all__ = ["Outside", "Store", "declared", "touched_by"]
+from operonx.core.registry.resource_hub import ResourceHub
+from operonx.core.utils.auto_name import register_skip
+
+__all__ = ["Outside", "Queue", "Store", "declared", "touched_by"]
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -56,7 +102,12 @@ _MARK = "__operonx_touches__"
 _LOADS_A_NAME = frozenset({"LOAD_GLOBAL", "LOAD_NAME", "LOAD_DEREF", "LOAD_CLASSDEREF"})
 
 #: Everything declared in this process, by kind then name.
-_DECLARED: Dict[str, Dict[str, "_Declared"]] = {"store": {}, "outside": {}}
+_DECLARED: Dict[str, Dict[str, "_Declared"]] = {
+    "store": {},
+    "outside": {},
+    "queue": {},
+    "session": {},
+}
 
 
 class _Declared:
@@ -94,43 +145,549 @@ class _Declared:
         return fn
 
 
+def _resource_of(owner: str, resource: Any, category: str) -> Optional[str]:
+    """A declaration's ``resource=``: ``"<category>:<name>"``, or None."""
+    if resource is None:
+        return None
+    head, sep, name = resource.partition(":") if isinstance(resource, str) else ("", "", "")
+    if head != category or not sep or not name.strip():
+        raise TypeError(f'{owner}: resource= is "{category}:<name>", got {resource!r}')
+    return resource
+
+
+#: Where an operation keeps what it is: on the function its mark returned.
+_OPERATION = "__operonx_operation__"
+
+
+class _Operation:
+    """An operation as its marks made it: its function, its stores (the top mark's first),
+    its verb, whether it is idempotent and whether it replaces its stores' content."""
+
+    __slots__ = ("fn", "stores", "verb", "idempotent", "replace")
+
+    def __init__(
+        self, fn: Callable[..., Any], store: Store, verb: str, idempotent: bool, replace: bool
+    ) -> None:
+        self.fn = fn
+        self.stores: Tuple[Store, ...] = (store,)
+        self.verb = verb
+        self.idempotent = bool(idempotent)
+        self.replace = bool(replace)
+
+    @property
+    def tables(self) -> Tuple[str, ...]:
+        """The tables a replace empties: its stores' together."""
+        return tuple(dict.fromkeys(t for s in self.stores for t in s.tables))
+
+
 class Store(_Declared):
-    """The project's own data under one name: ``ledger = Store("ledger", "What we own.")``."""
+    """The project's own data under one name: ``ledger = Store("ledger", "What we own.")``.
+
+    With ``resource="store:<name>"`` (operonx 2) the functions it marks are its
+    operations, ``tables=`` names the tables they touch, for the IR, and ``schema=`` is
+    the DDL that makes them, safe to run twice: the library runs it on the resource's
+    backend at the first handle it opens, once. A store with no ``schema=`` (its tables
+    made by a job with DDL rights) is not touched."""
 
     kind = "store"
-    __slots__ = ()
+    #: The kind of the nodes its own operations make, and how the IR's store list names it:
+    #: ``memory`` for an ``operonx_agents.memory.Memory``.
+    block_kind = "store"
+    __slots__ = ("resource", "tables", "schema")
+
+    def __init__(
+        self,
+        name: str,
+        description: str = "",
+        *,
+        resource: Optional[str] = None,
+        tables: Sequence[str] = (),
+        schema: Optional[str] = None,
+    ) -> None:
+        global _SCHEMA_REVISION
+        owner = f"Store({name!r})"
+        self.resource = _resource_of(owner, resource, "store")
+        if isinstance(tables, str) or not all(isinstance(t, str) and t for t in tables):
+            raise TypeError(f"{owner}: tables= is a list of table names, got {tables!r}")
+        if tables and self.resource is None:
+            raise TypeError(f'{owner}: tables= goes with resource="store:<name>"')
+        self.tables: Tuple[str, ...] = tuple(tables)
+        if schema is not None and (not isinstance(schema, str) or not schema.strip()):
+            raise TypeError(
+                f"{owner}: schema= is the DDL text that makes its tables, safe to run twice "
+                f"(create table if not exists ...), got {schema!r}"
+            )
+        if schema is not None and self.resource is None:
+            raise TypeError(f'{owner}: schema= goes with resource="store:<name>"')
+        self.schema: Optional[str] = schema
+        super().__init__(name, description)  # declared once it is whole
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        if schema is not None:
+            _SCHEMA_REVISION += 1  # a backend already open runs it at its next handle
+
+    @property
+    def where(self) -> str:
+        """Where the store is, for a message, with no secret: its backend's ``where``
+        (sqlite: the file's path; postgres: ``host:port/database``). Read from the resource's
+        config: nothing connects, and no ``schema=`` runs."""
+        if self.resource is None:
+            raise TypeError(
+                f'{self.name}.where: Store({self.name!r}) names no resource="store:<name>", '
+                f"so no backend says where it is"
+            )
+        from operonx.providers.ops._utils import resolve_hub
+
+        return str(resolve_hub().get(self.resource).where)
 
     def reads(self, fn: F) -> F:
-        """Mark a function that reads this store."""
-        return self._mark(fn, "reads")
+        """The function is an operation that reads this store."""
+        self._needs_resource("reads")
+        return self._operation(fn, "reads", idempotent=False)
 
-    def writes(self, fn: F) -> F:
-        """Mark a function that writes this store."""
-        return self._mark(fn, "writes")
+    def writes(
+        self, fn: Optional[F] = None, *, idempotent: bool = False, replace: bool = False
+    ) -> Any:
+        """The function is an operation that writes this store: ``@LEDGER.writes``, or
+        ``@LEDGER.writes(idempotent=True)`` when the same call twice is one change (only
+        then is it retried).
+
+        ``@LEDGER.writes(replace=True)``: the function writes the store's whole new content.
+        Every table in ``tables=`` is emptied first, in the write's own transaction, so a
+        raise leaves the old content, whole (all or nothing). It is idempotent.
+
+        Args:
+            idempotent: the same call twice is one change, so it may be retried.
+            replace: empty the store's ``tables=`` first, in the same transaction.
+        """
+        self._needs_resource("writes")
+        if replace and not self.tables:
+            raise TypeError(
+                f"@{self.name}.writes(replace=True) empties the store's tables first, and "
+                f"Store({self.name!r}, ...) names none: give tables=[...]"
+            )
+        idempotent = idempotent or replace
+        if fn is None:
+            return lambda f: self._operation(f, "writes", idempotent=idempotent, replace=replace)
+        return self._operation(fn, "writes", idempotent=idempotent, replace=replace)
+
+    def _needs_resource(self, how: str) -> None:
+        """An operation runs on the store's backend: a store with no ``resource=`` has none."""
+        if self.resource is None:
+            raise TypeError(
+                f"@{self.name}.{how} needs Store({self.name!r}, ..., "
+                f'resource="store:<name>"), and the operation takes the backend\'s handle '
+                f"first: def op(db, ...). `operonx migrate` lists each such store"
+            )
+
+    def _operation(
+        self,
+        fn: Callable[..., Any],
+        how: str,
+        *,
+        idempotent: bool,
+        replace: bool = False,
+        node: Optional[Callable[..., Any]] = None,
+    ) -> Callable[..., Any]:
+        """The operation ``fn`` is: a node in a graph, a call on a handle of its own elsewhere.
+        A mark on an operation already made adds this store to its stores. ``node`` makes its
+        node (``StoreOp`` by default): a store the library writes gives its own (``MemoryOp``)."""
+        from operonx.core.ops._shortcuts import split_shorthand_kwargs
+        from operonx.core.ops.transform.func_op import _snapshot_source
+
+        verb = "read" if how == "reads" else "write"
+        made = getattr(fn, _OPERATION, None)
+        if isinstance(made, _Operation):
+            return self._also(fn, made, how, verb, idempotent, replace)
+        if not isinstance(fn, types.FunctionType):
+            raise TypeError(f"@{self.name}.{how} takes a function, got {fn!r}")
+        params = list(inspect.signature(fn).parameters.values())
+        if not params or params[0].kind not in (
+            params[0].POSITIONAL_ONLY,
+            params[0].POSITIONAL_OR_KEYWORD,
+        ):
+            raise TypeError(
+                f"store operation {fn.__name__}() takes the backend's handle as its first "
+                f"parameter: def {fn.__name__}(db, ...)"
+            )
+        self._mark(fn, how)
+        _snapshot_source(fn)
+        own = frozenset(
+            p.name for p in params[1:] if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
+        )
+        store, made = self, _Operation(fn, self, verb, idempotent, replace)
+
+        maker = node
+
+        def node(kwargs: Dict[str, Any]) -> Any:
+            from operonx.providers.ops.store import StoreOp
+
+            mappings, settings = split_shorthand_kwargs(kwargs, None, own=own)
+            if made.replace:
+                settings["replace"] = True
+            return (maker or StoreOp)(
+                code_fn=fn,
+                stores=made.stores,
+                verb=verb,
+                idempotent=idempotent,
+                _mappings=mappings or None,
+                **settings,
+            )
+
+        @functools.wraps(fn)
+        def operation(*args: Any, **kwargs: Any) -> Any:
+            if args:
+                raise TypeError(
+                    f"store operation {fn.__name__}() takes keywords only "
+                    f"({fn.__name__}(name=value, ...)): the handle is the library's, and an "
+                    f"operation called inside another on {store.resource} runs on its handle"
+                )
+            from operonx.core.ops.graph.graph_op import GraphOp
+
+            if GraphOp.get_current_graph() is not None:
+                return node(kwargs)
+            return store._run(fn, verb == "write", kwargs, made.tables if made.replace else ())
+
+        setattr(operation, _OPERATION, made)
+        register_skip(operation)
+        register_skip(node)
+        return operation
+
+    def _also(
+        self,
+        operation: Callable[..., Any],
+        made: "_Operation",
+        how: str,
+        verb: str,
+        idempotent: bool,
+        replace: bool = False,
+    ) -> Callable[..., Any]:
+        """A second mark on an operation (``@LEDGER.reads @INBOX.reads def household(db)``):
+        one operation of several stores, on one handle. Its stores share one resource and its
+        marks one verb (and one ``idempotent=``); anything else is refused here, at its line."""
+        fn, first = made.fn, made.stores[0]
+        code = fn.__code__
+        at = f"{code.co_filename}:{code.co_firstlineno}: store operation {fn.__name__}()"
+        theirs = f"@{first.name}.{'reads' if made.verb == 'read' else 'writes'}"
+        if self in made.stores:
+            raise TypeError(f"{at} is marked @{self.name}.{how} twice")
+        if self.resource != first.resource:
+            raise TypeError(
+                f"{at} is marked {theirs} on {first.resource} and @{self.name}.{how} on "
+                f"{self.resource}: an operation runs on one handle, so the stores it marks share "
+                f"one resource"
+            )
+        if verb != made.verb:
+            raise TypeError(
+                f"{at} is marked {theirs} and @{self.name}.{how}: an operation has one verb; one "
+                f"that writes a store and reads another is a write, @<store>.writes on each"
+            )
+        if bool(idempotent) != made.idempotent:
+            raise TypeError(
+                f"{at} is marked {theirs} and @{self.name}.{how} with different idempotent=: "
+                f"the operation is one change or not, give the same on each mark"
+            )
+        if bool(replace) != made.replace:
+            raise TypeError(
+                f"{at} is marked {theirs} and @{self.name}.{how} with different replace=: "
+                f"a replace empties every store it marks, give replace=True on each mark"
+            )
+        made.stores = (self,) + made.stores  # the marks read top-down
+        self._mark(fn, how)
+        setattr(operation, _MARK, getattr(fn, _MARK))
+        return operation
+
+    def _run(
+        self,
+        fn: Callable[..., Any],
+        write: bool,
+        kwargs: Dict[str, Any],
+        emptied: Sequence[str] = (),
+    ) -> Any:
+        """Run an operation outside a graph: on the handle open in this context for its
+        resource, else on one of its own (a write in one database transaction). *emptied*:
+        the tables a replace empties first, on that handle."""
+        if inspect.iscoroutinefunction(fn):
+
+            async def run() -> Any:
+                async with _ahandle(self.resource, write, fn.__name__) as db:
+                    if emptied:
+                        await _aempty(self.resource, db, emptied, fn.__name__)
+                    return await fn(db, **kwargs)
+
+            return run()
+        with _handle(self.resource, write, fn.__name__) as db:
+            if emptied:
+                _empty(self.resource, db, emptied, fn.__name__)
+            return fn(db, **kwargs)
+
+
+# ── the handles: per resource, sync and async ──────────────────────────────
+
+#: The handles open in this context, by resource key: ``{resource: (db, writes, is_async)}``.
+#: An operation called inside another on the same resource runs on its handle, so stores on
+#: one resource (one sqlite file) share one transaction. Never changed in place: each open
+#: sets a new mapping and resets it when the operation ends.
+_OPEN: ContextVar[Mapping[str, Tuple[Any, bool, bool]]] = ContextVar(
+    "operonx.stores.open", default=types.MappingProxyType({})
+)
+
+
+class _Backend:
+    """A ``store:`` resource's backend as the operations see it: the hub revision it was
+    looked up at, and the stores' ``schema=`` already run on it."""
+
+    __slots__ = ("backend", "revision", "ran", "done")
+
+    def __init__(self, backend: Any, revision: int) -> None:
+        self.backend = backend
+        self.revision = revision
+        self.ran = -1  # the _SCHEMA_REVISION its schemas were run at
+        self.done: Set[str] = set()
+
+
+#: The backend of each ``store:`` resource an operation opened, by key.
+_BACKENDS: Dict[str, _Backend] = {}
+#: Held while a backend is looked up and its schemas run: two threads run them once.
+_LOCK = threading.Lock()
+#: Goes up when a ``Store`` with ``schema=`` is declared.
+_SCHEMA_REVISION = 0
+
+
+def _backend(resource: str) -> Any:
+    """The backend of *resource*: a dict lookup and two numbers on the hot path; looked up
+    in the hub again when the hub changed (``ResourceHub.revision``), so a resource
+    registered again reaches operations that already ran."""
+    entry = _BACKENDS.get(resource)
+    if (
+        entry is not None
+        and entry.revision == ResourceHub.revision
+        and entry.ran == _SCHEMA_REVISION
+    ):
+        return entry.backend
+    return _look_up(resource)
+
+
+def _look_up(resource: str) -> Any:
+    """The backend, from the hub, with the ``schema=`` of every store declared on
+    *resource* run on it, once for each backend (a write connection, under the lock)."""
+    from operonx.providers.ops._utils import resolve_hub
+
+    with _LOCK:
+        revision, ran = ResourceHub.revision, _SCHEMA_REVISION
+        entry = _BACKENDS.get(resource)
+        if entry is None or entry.revision != revision:
+            backend = resolve_hub().get(resource)
+            if entry is None or entry.backend is not backend:
+                entry = _Backend(backend, revision)
+            entry.revision = revision
+            _BACKENDS[resource] = entry
+        if entry.ran != ran:
+            todo = [
+                s.schema
+                for s in list(_DECLARED["store"].values())
+                if s.resource == resource and s.schema and s.schema not in entry.done
+            ]
+            if todo:
+                entry.backend.prepare(todo)  # a raise leaves them to run at the next handle
+                entry.done.update(todo)
+            entry.ran = ran
+        return entry.backend
+
+
+async def _abackend(resource: str) -> Any:
+    """:func:`_backend` for an async operation: a lookup that goes to the hub, or runs the
+    schemas, runs in a worker thread, never on the loop."""
+    entry = _BACKENDS.get(resource)
+    if (
+        entry is not None
+        and entry.revision == ResourceHub.revision
+        and entry.ran == _SCHEMA_REVISION
+    ):
+        return entry.backend
+    return await asyncio.to_thread(_look_up, resource)
+
+
+def _held(resource: str, write: bool, is_async: bool, name: str) -> Optional[Any]:
+    """The handle already open on *resource* in this context, or None. Refused: a write
+    inside a read (its handle reads only), and a plain operation inside an async one or the
+    reverse (the handle is the other kind)."""
+    held = _OPEN.get().get(resource)
+    if held is None:
+        return None
+    db, writable, held_async = held
+    if held_async != is_async:
+        mine, theirs = ("async def", "plain def") if is_async else ("plain def", "async def")
+        raise TypeError(
+            f"store operation {name}() is {mine} and is called inside {theirs} operation on "
+            f"{resource}, whose handle is {'async' if held_async else 'sync'}: an operation "
+            f"called inside another on the same resource is the same kind ({theirs})"
+        )
+    if write and not writable:
+        raise TypeError(
+            f"store operation {name}() writes {resource} and is called inside a read of it, "
+            f"whose handle reads only: call it from a write"
+        )
+    return db
+
+
+@contextlib.contextmanager
+def _handle(resource: str, write: bool, name: str) -> Iterator[Any]:
+    """The sync handle a plain operation *name* runs on: the one already open on *resource*
+    in this context, else a new one from the backend, kept open until the operation ends (a
+    write commits then, or rolls back on a raise)."""
+    db = _held(resource, write, False, name)
+    if db is not None:
+        yield db
+        return
+    with _backend(resource).handle(write) as db:
+        token = _OPEN.set({**_OPEN.get(), resource: (db, write, False)})
+        try:
+            yield db
+        finally:
+            _OPEN.reset(token)
+
+
+@contextlib.asynccontextmanager
+async def _ahandle(resource: str, write: bool, name: str) -> AsyncIterator[Any]:
+    """:func:`_handle` for an ``async def`` operation: the backend's async handle."""
+    db = _held(resource, write, True, name)
+    if db is not None:
+        yield db
+        return
+    backend = await _abackend(resource)
+    async with backend.ahandle(write) as db:
+        token = _OPEN.set({**_OPEN.get(), resource: (db, write, True)})
+        try:
+            yield db
+        finally:
+            _OPEN.reset(token)
+
+
+def _emptier(backend: Any, resource: str, name: str, attr: str) -> Callable[..., Any]:
+    found = getattr(backend, attr, None)
+    if found is None:
+        raise TypeError(
+            f"store operation {name}() replaces its store's content on {resource}, whose "
+            f"backend ({type(backend).__name__}) has no transaction to do it in: replace=True "
+            f"is for sqlite and postgres"
+        )
+    return found
+
+
+def _empty(resource: str, db: Any, tables: Sequence[str], name: str) -> None:
+    """Empty *tables* on the write handle *db*: a replace's first step, in its transaction."""
+    _emptier(_backend(resource), resource, name, "empty")(db, tables)
+
+
+async def _aempty(resource: str, db: Any, tables: Sequence[str], name: str) -> None:
+    """:func:`_empty` on an async handle."""
+    await _emptier(await _abackend(resource), resource, name, "aempty")(db, tables)
 
 
 class Outside(_Declared):
-    """Something the project reaches and does not own: ``binance = Outside("binance", "The exchange's API.")``."""
+    """Something the project reaches and does not own: ``binance = Outside("binance", "The exchange's API.")``.
+
+    With ``resource="http:<name>"`` (operonx 2), ``binance.call(method=..., path=...)`` makes an
+    ``http`` block on that resource."""
 
     kind = "outside"
-    __slots__ = ()
+    __slots__ = ("resource",)
+
+    def __init__(self, name: str, description: str = "", *, resource: Optional[str] = None) -> None:
+        super().__init__(name, description)
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        self.resource = _resource_of(f"Outside({self.name!r})", resource, "http")
 
     def calls(self, fn: F) -> F:
         """Mark a function that calls this thing."""
         return self._mark(fn, "calls")
 
+    def call(self, **kwargs: Any) -> Any:
+        """An ``http`` block on this thing's resource: ``binance.call(method="GET",
+        path="/api/v3/account", query=...)``. Takes what ``HttpOp.of`` takes but ``resource``."""
+        if self.resource is None:
+            raise TypeError(
+                f'{self.name}.call(...) needs Outside({self.name!r}, ..., resource="http:<name>")'
+            )
+        if "resource" in kwargs:
+            raise TypeError(
+                f"{self.name}.call(...): the resource is the Outside's, {self.resource!r}"
+            )
+        from operonx.providers.ops.http import HttpOp
 
-def declared(root: Optional[Path] = None) -> Dict[str, List[Dict[str, str]]]:
+        node = HttpOp.of(resource=self.resource, **kwargs)
+        node._raises_when_called = True  # `binance.call(...)()` in plain code raises its failure
+        return node
+
+
+# `account = binance.call(...)` is named `account`: the call's own frame is not the line
+register_skip(Outside.call)
+
+
+class Queue(_Declared):
+    """Messages handed from one graph to another: ``ORDERS = Queue("orders", "...",
+    resource="queue:main")`` (``docs/V2_BLOCK_CONTRACTS.md``, ``queue``).
+
+    Its name is its topic on the resource. ``ORDERS.publish(message=..., key=...)`` and
+    ``ORDERS.consume(max=..., wait=...)`` make its nodes in a ``@graph``;
+    ``JobOp("orders", graph=..., items=ORDERS)`` drains what is waiting, one message for
+    each item, and ends."""
+
+    kind = "queue"
+    __slots__ = ("resource",)
+
+    def __init__(self, name: str, description: str = "", *, resource: str) -> None:
+        super().__init__(name, description)
+        self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one
+        self.resource = _resource_of(f"Queue({self.name!r})", resource, "queue")
+
+    def publish(self, **kwargs: Any) -> Any:
+        """A ``queue`` block that publishes to this queue: ``ORDERS.publish(message=order,
+        key=order_id)``; it gives ``id``. Takes the block's settings too (``retry=``...)."""
+        from operonx.providers.ops.queue import QueueOp
+
+        return QueueOp.of(self, "publish", **kwargs)
+
+    def consume(self, **kwargs: Any) -> Any:
+        """A ``queue`` block that takes from this queue inside a run:
+        ``ORDERS.consume(max=10, wait=1.0)``; it gives ``messages``."""
+        from operonx.providers.ops.queue import QueueOp
+
+        return QueueOp.of(self, "consume", **kwargs)
+
+    async def _drain(self) -> Any:
+        """What a job whose items are this queue loops over (``operonx.app.jobs.items``)."""
+        from operonx.providers.ops._utils import resolve_hub
+
+        async for message in resolve_hub().get(self.resource).drain(self.name):
+            yield message
+
+
+# `sent = ORDERS.publish(...)` is named `sent`
+register_skip(Queue.publish)
+register_skip(Queue.consume)
+
+
+def declared(root: Optional[Path] = None) -> Dict[str, List[Dict[str, Any]]]:
     """Every store and outside thing declared so far, by name: ``{"stores": [...], "outside": [...]}``.
 
-    With ``root``, only what was declared in a file under it."""
+    Each has its ``name`` and ``description``; one declared with ``resource=`` also its
+    ``resource`` (and a store its ``tables``). With ``root``, only what was declared in a
+    file under it."""
     root = Path(root).resolve() if root is not None else None
+
+    def entry(d: _Declared) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"name": d.name, "description": d.description}
+        if getattr(d, "resource", None) is not None:
+            out["resource"] = d.resource
+            if isinstance(d, Store):
+                out["tables"] = list(d.tables)
+                if d.block_kind != "store":
+                    out["kind"] = d.block_kind
+        return out
+
     return {
-        key: [
-            {"name": d.name, "description": d.description}
-            for _, d in sorted(_DECLARED[kind].items())
-            if _within(d.file, root)
-        ]
+        key: [entry(d) for _, d in sorted(_DECLARED[kind].items()) if _within(d.file, root)]
         for key, kind in (("stores", "store"), ("outside", "outside"))
     }
 
@@ -241,6 +798,14 @@ def touched_by(fn: Any, root: Optional[Path] = None) -> List[Tuple[str, str, str
                     getattr(obj, other)
                     for other in attrs.get(name, ())
                     if callable(getattr(obj, other, None))
+                )
+            elif isinstance(obj, Store):
+                # `MEMORY.recall(...)`: an operation the library wrote on a store it declares
+                stack.extend(
+                    getattr(obj, other)
+                    for other in attrs.get(name, ())
+                    if callable(getattr(obj, other, None))
+                    and isinstance(getattr(getattr(obj, other), _OPERATION, None), _Operation)
                 )
             elif isinstance(obj, type):
                 module = sys.modules.get(getattr(obj, "__module__", "") or "")

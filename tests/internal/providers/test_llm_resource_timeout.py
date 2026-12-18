@@ -54,7 +54,6 @@ def test_timeout_is_a_resource_field():
 async def test_a_silent_gateway_fails_at_the_resource_timeout():
     server, port = await _silent_server()
     llm = OpenAISDKModel(_config(port, timeout=0.3))
-    llm.client = llm.client.with_options(max_retries=0)  # the SDK's own retry would multiply it
     try:
         start = time.perf_counter()
         with pytest.raises(openai.APITimeoutError):
@@ -90,3 +89,26 @@ def test_every_backend_hands_its_client_the_timeout(api_type):
         )
         timeout = llm.http_client.timeout
     assert timeout.read == 0.75 and timeout.connect == 0.75
+
+
+@pytest.mark.parametrize("api_type", ["openai", "azure"])
+def test_the_sdk_client_retries_nothing_itself(api_type):
+    """The resource's `retry:` is the only retry: the SDK's own 2 extra tries would send a
+    request `max_attempts` x 3 times, and BRD-style rules ("exactly N attempts") break."""
+    from operonx.providers.llms.azure import AzureSDKModel
+
+    if api_type == "openai":
+        llm = OpenAISDKModel(_config(1))
+    else:
+        llm = AzureSDKModel(
+            LLMConfig.create_config(
+                {
+                    "api_type": "azure",
+                    "api_key": "k",
+                    "model": "m",
+                    "api_version": "2024-06-01",
+                    "azure_endpoint": "https://example.invalid",
+                }
+            )
+        )
+    assert llm.client.max_retries == 0

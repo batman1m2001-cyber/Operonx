@@ -1,6 +1,7 @@
 """The static rules: what an operonx project's conventions look like in source.
 
-Each rule is decided from one module's AST (C12 from the project's files).
+Each rule is decided from one module's AST (C12 from the project's files; C11
+reads the module a check is imported from).
 They mirror how operonx behaves at runtime, or a rule of the project's
 ``AGENTS.md`` that a reviewer would otherwise have to remember:
 
@@ -10,11 +11,16 @@ They mirror how operonx behaves at runtime, or a rule of the project's
 - **C5** ops built or edges wired inside loops: no stable node to map back to.
 - **C6** resources and credentials reached in ways a tool cannot resolve.
 - **C7** a ``@graph`` defined inside a function (a graph factory).
-- **C8** ``print()`` outside tests and terminal tools (``scripts/``, ``bench/``): log with ``LOGGER``.
+- **C8** ``print()`` outside tests, terminal tools (``scripts/``, ``bench/``) and a
+  command-line program's root file (:func:`is_entry_script`): log with ``LOGGER``.
 - **C9** a retry loop in an op: retry is ``[retry]`` / ``@op(retry=…)``.
 - **C10** logic in a graph's body: a Python ``if``, ``try``, ``with``,
-  ``await`` or I/O; and helper functions in ``graph.py``.
-- **C11** a graph that builds ops without writing ``START >> … >> END``.
+  ``await`` or I/O; and helper functions in ``graph.py``. An ``if`` on the
+  graph's own parameters only is a build parameter's (B6 reads the same) and
+  passes: a run input there is a ``Ref``, which refuses a truth value.
+- **C11** a graph that builds ops without writing its edges from ``START`` to
+  where it ends: ``>> END``, a check declared ``-> Verdict``, or an op whose
+  value is the graph's output (``op["k"]`` / ``branch.join("k") >> PARENT["k"]``).
 - **C12** an environment name used by ``resources.yaml`` or read as a
   credential that ``.env.example`` does not list.
 
@@ -31,9 +37,9 @@ import ast
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, List, Set
+from typing import Iterable, Iterator, List, Optional, Set
 
-__all__ = ["Finding", "SKIP_DIRS", "lint_env", "lint_path", "lint_source"]
+__all__ = ["Finding", "SKIP_DIRS", "is_entry_script", "lint_env", "lint_path", "lint_source"]
 
 SKIP_DIRS = {
     "__pycache__",
@@ -126,6 +132,30 @@ _TOOL_DIRS = {"scripts", "bench", "benchmarks", "tools"}
 def _is_script(path: Path) -> bool:
     """A tool a person runs at a terminal (``scripts/``, ``bench/``): its output is the point."""
     return bool(_TOOL_DIRS & set(path.parts))
+
+
+def is_entry_script(path: Path, tree: Optional[ast.Module] = None) -> bool:
+    """A command-line program's file at the project's root (``python qc.py ingest``): a
+    ``.py`` beside ``operonx.toml`` that ends in ``if __name__ == "__main__":``. Its
+    output is the point, as a tool's in ``scripts/`` is, and the root may hold it (C16)."""
+    path = Path(path)
+    if path.suffix != ".py" or not (path.parent / "operonx.toml").is_file():
+        return False
+    if tree is None:
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            return False
+    for node in tree.body:
+        test = node.test if isinstance(node, ast.If) else None
+        if (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Name)
+            and test.left.id == "__name__"
+            and any(isinstance(c, ast.Constant) and c.value == "__main__" for c in test.comparators)
+        ):
+            return True
+    return False
 
 
 # ── op-construction detection ────────────────────────────────────────────
@@ -359,7 +389,7 @@ def _c7_nested_graph(tree: ast.Module, path: Path) -> Iterator[Finding]:
 
 
 def _c8_print(tree: ast.Module, path: Path) -> Iterator[Finding]:
-    if _is_test_file(path) or _is_script(path):
+    if _is_test_file(path) or _is_script(path) or is_entry_script(path, tree):
         return
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print":
@@ -497,14 +527,48 @@ def _io_call(n: ast.AST) -> str:
     return ""
 
 
+def _on_parameters(test: ast.AST, params: Set[str]) -> bool:
+    """True when *test* reads only the graph's parameters (and literals), calling nothing:
+    an ``if`` on a build parameter, settled when the graph is built."""
+    names = {n.id for n in ast.walk(test) if isinstance(n, ast.Name)}
+    calls = any(isinstance(n, ast.Call) for n in ast.walk(test))
+    return bool(names) and names <= params and not calls
+
+
+def _is_on_parameter(test: ast.AST, params: Set[str]) -> str:
+    """The parameter *test* compares with ``is`` / ``is not``, or ``""``."""
+    for n in ast.walk(test):
+        if isinstance(n, ast.Compare) and any(isinstance(o, (ast.Is, ast.IsNot)) for o in n.ops):
+            for side in (n.left, *n.comparators):
+                if isinstance(side, ast.Name) and side.id in params:
+                    return side.id
+    return ""
+
+
 def _c10_logic_in_graph(tree: ast.Module, path: Path) -> Iterator[Finding]:
-    """A graph's body is wiring: ops, edges and ``if_`` branches."""
+    """A graph's body is wiring: ops, edges and ``if_`` branches, and an ``if`` on a
+    build parameter."""
     for fn in _graphs(tree):
+        a = fn.args
+        params = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]}
         for n in ast.walk(fn):
             if n is fn:
                 continue
             what = ""
             if isinstance(n, (ast.If, ast.IfExp)):
+                tested = _is_on_parameter(n.test, params)
+                if tested:
+                    yield Finding(
+                        "C10",
+                        path,
+                        n.lineno,  # type: ignore[attr-defined]
+                        f"`if` on `{tested} is ...` in @graph {fn.name}: `is` / `is not` on a "
+                        "parameter is never true of a runtime input; write `if not "
+                        f"{tested}` and give the parameter the default the picture shows",
+                    )
+                    continue
+                if _on_parameters(n.test, params):
+                    continue
                 what = "a Python `if` (branch with if_(cond, a).else_(b) in the >> chain)"
             elif isinstance(n, ast.Try):
                 what = "a `try` (an op's error is in the run's $errors)"
@@ -546,8 +610,177 @@ def _names_in(node: ast.AST) -> Set[str]:
     return out
 
 
+def _chain(node: ast.AST) -> List[ast.AST]:
+    """``a >> b >> c`` as ``[a, b, c]``."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.RShift):
+        return [*_chain(node.left), node.right]
+    return [node]
+
+
+def _root_name(node: ast.AST) -> str:
+    """The name ``x`` in ``x``, ``x["k"]``, ``x.join("k")``."""
+    while True:
+        if isinstance(node, (ast.Subscript, ast.Attribute)):
+            node = node.value
+        elif isinstance(node, ast.Call):
+            node = node.func
+        else:
+            return node.id if isinstance(node, ast.Name) else ""
+
+
+def _branch_arms(node: ast.AST) -> List[ast.AST]:
+    """The targets of an ``if_(c, a).if_(d, b).else_(e)`` chain (``[]`` if *node* is not one)."""
+    arms: List[ast.AST] = []
+    while isinstance(node, ast.Call):
+        f = node.func
+        name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+        if name in ("if_", "elif_") and len(node.args) > 1:
+            arms.append(node.args[1])
+        elif name == "else_" and node.args:
+            arms.append(node.args[0])
+        elif name != "build":
+            return []
+        if not isinstance(f, ast.Attribute):
+            break
+        node = f.value
+    return arms
+
+
+def _wired(node: ast.AST) -> Set[str]:
+    """The ops a chain element names: ``a``, ``[a, b]``, the arms of an inline ``if_``."""
+    if isinstance(node, ast.Name):
+        return {node.id}
+    parts = node.elts if isinstance(node, (ast.List, ast.Tuple)) else _branch_arms(node)
+    return set().union(*(_wired(p) for p in parts))
+
+
+_PARSED: dict = {}
+
+
+def _parse_file(path: Path):
+    """*path*'s AST, ``None`` if it cannot be read (cached by modification time)."""
+    try:
+        key = (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _PARSED:
+        try:
+            _PARSED[key] = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+            _PARSED[key] = None
+    return _PARSED[key]
+
+
+def _module_files(path: Path, module: str, level: int) -> Iterator[Path]:
+    """Where ``from <level dots><module> import …`` in *path* may be: a relative import
+    from *path*'s folder, an absolute one from *path*'s folder or any above it."""
+    parts = module.split(".") if module else []
+    if level:
+        base = path.parent
+        for _ in range(level - 1):
+            base = base.parent
+        bases = [base]
+    else:
+        bases = [path.parent, *path.parent.parents]
+    for base in bases:
+        stem = base.joinpath(*parts)
+        files = [stem / "__init__.py"]
+        if parts:
+            files.insert(0, stem.with_name(stem.name + ".py"))
+        yield from (f for f in files if f.is_file())
+
+
+def _find_def(tree: ast.Module, path: Path, name: str, depth: int = 0):
+    """The module-level ``def name`` of *tree*, or of the module it imports *name* from."""
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    if depth >= 3:
+        return None
+    for node in tree.body:
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        for alias in node.names:
+            if (alias.asname or alias.name) != name:
+                continue
+            for f in _module_files(path, node.module or "", node.level):
+                sub = _parse_file(f)
+                found = _find_def(sub, f, alias.name, depth + 1) if sub is not None else None
+                if found is not None:
+                    return found
+    return None
+
+
+def _is_ending_check(fn: ast.AST) -> bool:
+    """``@check def … -> Verdict``: the check whose no ends its graph."""
+    if "check" not in _decorator_names(fn):
+        return False
+    r = getattr(fn, "returns", None)
+    if isinstance(r, ast.Constant) and isinstance(r.value, str):
+        return "Verdict" in r.value
+    return r is not None and "Verdict" in _names_in(r)
+
+
+def _ends(fn: ast.AST, tree: ast.Module, path: Path) -> bool:
+    """Whether a graph that wires no ``END`` ends where its edges stop, as 2.0 has it
+    (the runtime ends a graph at its ops without a successor; what it gives is what
+    reaches the graph's outputs). Besides an explicit ``>> END``, it ends at:
+
+    - a last op that is a check declared ``-> Verdict``: its no ends the graph with its
+      result, and its exit feeds ``END``;
+    - a last op (a block, a subgraph, a branch) whose value is the graph's output:
+      ``op["k"] >> PARENT["k"]``, ``branch.join("k") >> PARENT["k"]``.
+
+    A graph whose edges stop at an op that is none of these gives nothing: it never ends.
+    """
+    statements = [
+        _chain(n.value)
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Expr)
+        and isinstance(n.value, ast.BinOp)
+        and isinstance(n.value.op, ast.RShift)
+    ]
+    outputs: Set[str] = set()  # ops whose value is written to the graph's outputs
+    followed: Set[str] = set()
+    last: Set[str] = set()
+    for c in statements:
+        end = c[-1]
+        if isinstance(end, ast.Subscript) and _root_name(end) == "PARENT":
+            outputs |= {_root_name(e) for e in c[:-1]} - {""}
+            continue
+        for e in c[:-1]:
+            followed |= _wired(e)
+        last |= _wired(end)
+    bound = {
+        t.id: n.value
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Assign)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+    # a branch the edges stop at ends on its arms too
+    tails, todo = set(), list(last - followed)
+    while todo:
+        t = todo.pop()
+        if t in tails:
+            continue
+        tails.add(t)
+        for arm in _branch_arms(bound.get(t)) if t in bound else ():
+            todo.extend(_wired(arm) - followed)
+    for t in tails:
+        if t in outputs:
+            return True
+        value = bound.get(t)
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+            d = _find_def(tree, path, value.func.id)
+            if d is not None and _is_ending_check(d):
+                return True
+    return False
+
+
 def _c11_explicit_edges(tree: ast.Module, path: Path) -> Iterator[Finding]:
-    """A graph that builds ops writes its edges out: ``START >> a >> END``."""
+    """A graph that builds ops writes its edges out, from ``START`` to where it ends
+    (:func:`_ends`)."""
     for fn in _graphs(tree):
         builds = any(
             isinstance(s, (ast.Assign, ast.AnnAssign))
@@ -562,14 +795,18 @@ def _c11_explicit_edges(tree: ast.Module, path: Path) -> Iterator[Finding]:
         seen: Set[str] = set()
         for c in chains:
             seen |= _names_in(c)
-        missing = [w for w in ("START", "END") if w not in seen]
+        missing = ["START"] if "START" not in seen else []
+        if "END" not in seen and not _ends(fn, tree, path):
+            missing.append("END")
         if missing:
             yield Finding(
                 "C11",
                 path,
                 fn.lineno,
                 f"@graph {fn.name} builds ops but never wires {' or '.join(missing)}: write the "
-                f"edges out, START >> … >> END",
+                f"edges out, START >> … >> END (or end at a check declared -> Verdict, or at "
+                f"an op whose value is the graph's output: op['k'] / branch.join('k') >> "
+                f"PARENT['k'])",
             )
 
 
@@ -685,8 +922,9 @@ def lint_path(root, skip: Iterable[str] = ()) -> List[Finding]:
     """Check every module under *root* (skipping venvs and caches), the
     project's environment contract (C12) when *root* is a directory, and its
     shape (C13–C17, C20, :mod:`operonx.lint.shape`), its prompts (C19,
-    :mod:`operonx.lint.prompts`) and its stores (C21–C24,
-    :mod:`operonx.lint.stores`) when it is a project."""
+    :mod:`operonx.lint.prompts`), its stores (C21–C23,
+    :mod:`operonx.lint.stores`) and its blocks (the B rules,
+    :mod:`operonx.lint.blocks`) when it is a project."""
     root = Path(root)
     if root.is_file():
         return lint_source(root.read_text(encoding="utf-8"), root)
@@ -705,4 +943,7 @@ def lint_path(root, skip: Iterable[str] = ()) -> List[Finding]:
         from operonx.lint.stores import lint_stores
 
         out.extend(lint_stores(root, files))
+        from operonx.lint.blocks import lint_blocks
+
+        out.extend(lint_blocks(root, files))
     return out

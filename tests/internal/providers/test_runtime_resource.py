@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from operonx.core.registry import ResourceHub
 from operonx.providers.ops import EmbeddingOp, LLMOp
 
@@ -42,7 +42,7 @@ def chat(model, question):
 
 
 def test_one_graph_answers_with_the_model_each_run_names(hub):
-    engine = Operon(chat, params={"model": None, "question": None})
+    engine = ExecOp(chat, params={"model": None, "question": None})
 
     async def both():
         return await asyncio.gather(  # alpha is slower: the runs overlap
@@ -56,7 +56,7 @@ def test_one_graph_answers_with_the_model_each_run_names(hub):
 
 
 def test_a_run_without_the_resource_fails_naming_it(hub):
-    out = asyncio.run(Operon(chat, params={"model": None, "question": None}).run({"question": "q"}))
+    out = asyncio.run(ExecOp(chat, params={"model": None, "question": None}).run({"question": "q"}))
     assert "$errors" in out
 
 
@@ -68,7 +68,7 @@ def batch_on_a_runtime_resource(model):
 
 def test_ratios_or_batch_need_a_fixed_resource():
     with pytest.raises(ValueError, match="one key per call"):
-        Operon(batch_on_a_runtime_resource, params={"model": None})
+        ExecOp(batch_on_a_runtime_resource, params={"model": None})
 
 
 @graph
@@ -78,7 +78,7 @@ def fixed():
 
 
 def test_a_fixed_resource_works_as_before(hub):
-    out = asyncio.run(Operon(fixed).run({}))
+    out = asyncio.run(ExecOp(fixed).run({}))
     assert (out["content"], out["model_used"]) == ("from beta", "beta")
 
 
@@ -92,7 +92,7 @@ class _Embedder:
 
 class _Hub:
     def get(self, key):
-        return {"embedding:one": _Embedder(1), "embedding:two": _Embedder(2)}[key]
+        return {"embed:one": _Embedder(1), "embed:two": _Embedder(2)}[key]
 
 
 @graph
@@ -105,7 +105,7 @@ def test_embedding_resolves_its_resource_per_call(monkeypatch):
     import operonx.providers.ops.embedding as mod
 
     monkeypatch.setattr(mod, "resolve_hub", lambda: _Hub())
-    engine = Operon(embed, params={"embedder": None, "texts": None})
+    engine = ExecOp(embed, params={"embedder": None, "texts": None})
     one = asyncio.run(engine.run({"embedder": "one", "texts": ["x"]}))
     two = asyncio.run(engine.run({"embedder": "two", "texts": ["x"]}))
     assert one["embeddings"] == [[1.0, 1.0]] and two["embeddings"] == [[2.0, 2.0]]

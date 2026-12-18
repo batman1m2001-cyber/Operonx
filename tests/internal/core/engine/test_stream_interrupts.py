@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx import END, START, InterruptOp, Operon, graph, op
+from operonx import END, START, ExecOp, InterruptOp, graph, op
 from operonx.checkpoint import InterruptEvent, bind_interrupt_bus
 
 
@@ -49,7 +49,7 @@ async def _consume(engine, mode: str, answer="yes") -> list:
 
 
 async def test_stream_updates_surfaces_interrupt_event():
-    engine = Operon(hitl, params={"x": None})
+    engine = ExecOp(hitl, params={"x": None})
     seen = await asyncio.wait_for(_consume(engine, "updates"), timeout=2)
 
     events = [s for s in seen if isinstance(s, InterruptEvent)]
@@ -67,7 +67,7 @@ async def test_stream_updates_surfaces_interrupt_event():
 
 
 async def test_stream_interrupts_yields_only_the_events():
-    engine = Operon(hitl, params={"x": None})
+    engine = ExecOp(hitl, params={"x": None})
     seen = await asyncio.wait_for(_consume(engine, "interrupts"), timeout=2)
 
     assert [type(s) for s in seen] == [InterruptEvent]
@@ -75,7 +75,7 @@ async def test_stream_interrupts_yields_only_the_events():
 
 
 async def test_resume_reports_whether_the_op_was_still_waiting():
-    engine = Operon(hitl, params={"x": None})
+    engine = ExecOp(hitl, params={"x": None})
     async for event in engine.stream({"x": 1}, mode="interrupts"):
         assert event.resume("first") is True
         assert event.resume("second") is False
@@ -83,7 +83,7 @@ async def test_resume_reports_whether_the_op_was_still_waiting():
 
 async def test_events_from_the_bus_resume_too():
     """One construction site: a handle's bus listener gets the same event."""
-    engine = Operon(hitl, params={"x": None})
+    engine = ExecOp(hitl, params={"x": None})
     handle = engine.start({"x": 1})
     events: list = []
     bind_interrupt_bus(handle.state, sink=events.append)
@@ -100,6 +100,6 @@ def plain(x):
 
 
 async def test_updates_without_an_interrupt_op_are_only_dicts():
-    engine = Operon(plain, params={"x": None})
+    engine = ExecOp(plain, params={"x": None})
     seen = [item async for item in engine.stream({"x": 1}, mode="updates")]
     assert seen and all(isinstance(s, dict) for s in seen)

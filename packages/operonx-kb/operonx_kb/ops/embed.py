@@ -1,4 +1,4 @@
-"""``embed_chunks`` — embeddings for chunks, through an operonx ``embedding:`` resource.
+"""``embed_chunks`` — embeddings for chunks, through an operonx ``embed:`` resource.
 
 The embedder is any operonx ``BaseEmbedder`` resource, unchanged. What this op
 adds over ``EmbeddingOp`` is the durable, content-addressed embedding cache in
@@ -44,7 +44,7 @@ async def embed_chunks(
 
     Args:
         chunks: Chunk dumps (``Chunk.model_dump()``) to embed.
-        embedder: The embedder key; a bare name is ``embedding:<name>``. ``""`` (a
+        embedder: The embedder key; a bare name is ``embed:<name>``. ``""`` (a
             lexical-only collection) embeds nothing.
         catalog: The catalog key holding the embedding cache.
         batch_size: Texts per embedder call.
@@ -60,7 +60,7 @@ async def embed_chunks(
         return {"vectors": {}, "stats": {"embedded": 0, "cached": 0, "calls": 0}}
     if "{text}" not in template:
         raise ValueError(f"embed_chunks template {template!r} must contain {{text}}")
-    backend = resolve(embedder, "embedding")  # the hub caches the instance
+    backend = resolve(embedder, "embed")  # the hub caches the instance
     cat = catalog_of(catalog)
     fp = embedder_fingerprint(embedder, backend, template)
     by_sha: Dict[str, str] = {}

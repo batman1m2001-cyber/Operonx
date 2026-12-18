@@ -4,15 +4,15 @@ When any op in a run records a failure, each subgraph drops the outputs no op
 under it wrote (`GraphOp._drop_unwritten`), so a graph never hands on its own
 input as an answer. It decided "wrote" from the writer's `error` cell — and a
 subgraph never writes one. Two levels down, every output a subgraph wrote was
-dropped: sentiment's l4 kept a verdict through a soften timeout
-(`on_failure="error"`), and the call still came back with no result.
+dropped: sentiment's l4 kept a verdict through a soften timeout (taken by an
+error edge, `on_error`), and the call still came back with no result.
 """
 
 import asyncio
 from unittest.mock import patch
 
 from operonx import END, START, graph, op
-from operonx.core import Operon
+from operonx.core import ExecOp
 from operonx.core.ops import if_
 from operonx.providers.ops import LLMOp
 from tests.internal.providers.test_extract_retry import make_mock_hub
@@ -24,8 +24,13 @@ def gate(raw: dict = None) -> dict:
 
 
 @op
-def keep(raw: dict = None, soft: dict = None, error: str = None) -> dict:
-    return {"result": {**(raw or {}), "soften": "failed" if error else "ok"}}
+def keep(raw: dict = None, soft: dict = None) -> dict:
+    return {"result": {**(raw or {}), "soften": "ok"}}
+
+
+@op
+def soften_failed(raw: dict = None, error: str = None) -> dict:
+    return {"result": {**(raw or {}), "soften": "failed"}}
 
 
 @op
@@ -52,11 +57,13 @@ def leaf(result: dict):
         fields=["result: dict"],
         parser="json",
         x=g["text"],
-        on_failure="error",
     )
-    k = keep(raw=result, soft=s["result"], error=s["error"])
+    k = keep(raw=result, soft=s["result"])
+    f = soften_failed(raw=result)
     START >> g >> if_(g["go"], s).else_(k)
     s >> k >> END
+    s.on_error(f)
+    f >> END
 
 
 @graph
@@ -104,7 +111,7 @@ def _run(g):
         patch.object(LLMOp, "_call_once", _timeout),
     ):
         m.instance.return_value = hub
-        return asyncio.run(Operon(g, params={"item": None}).run({"item": {"v": 1}}))
+        return asyncio.run(ExecOp(g, params={"item": None}).run({"item": {"v": 1}}))
 
 
 def test_a_handled_failure_two_levels_down_keeps_the_output():

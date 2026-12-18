@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.core.policy import _SLOTS, Retry, _Slots, backoff
 from operonx.durable import MemoryJournal
 
@@ -93,7 +93,7 @@ def _reset():
 @pytest.mark.parametrize("journal", [None, MemoryJournal], ids=["plain", "durable"])
 async def test_a_healthy_op_runs_while_a_retry_waits_at_max_concurrency_1(journal):
     kw = {"journal": journal()} if journal else {}
-    engine = Operon(side_by_side, params={"x": None}, max_concurrency=1, **kw)
+    engine = ExecOp(side_by_side, params={"x": None}, max_concurrency=1, **kw)
     out = await engine.run({"x": 4})
     assert out["a"] == 4 and out["h"] == 4 and "$errors" not in out
     at = {(name, n): t for name, n, t in LOG}
@@ -103,14 +103,14 @@ async def test_a_healthy_op_runs_while_a_retry_waits_at_max_concurrency_1(journa
 
 
 async def test_slots_given_back_are_taken_back_never_over_released():
-    engine = Operon(three, params={"x": None}, max_concurrency=1)
+    engine = ExecOp(three, params={"x": None}, max_concurrency=1)
     out = await engine.run({"x": 1})
     assert (out["a"], out["b"], out["h"]) == (1, 1, 1)
     assert RUNNING["most"] == 1  # two backoffs and a healthy op, one at a time
 
 
 async def test_a_run_cancelled_during_a_backoff_ends_cleanly():
-    engine = Operon(side_by_side, params={"x": None}, max_concurrency=1)
+    engine = ExecOp(side_by_side, params={"x": None}, max_concurrency=1)
     handle = engine.start({"x": 1})
     await asyncio.sleep(WAIT / 2)  # the flaky op is waiting out its backoff
     handle.cancel()

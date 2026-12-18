@@ -13,7 +13,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 # ── BUG-2 ───────────────────────────────────────────────────────────────────
 # Cache hit path skipped store_result() → downstream received None
@@ -38,7 +38,7 @@ async def test_bug2_cache_hit_propagates_to_downstream():
         cons = consumer(value=src["value"])
         START >> src >> cons >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
 
     # First run — cache miss, executes
     result1 = await engine.run(inputs={"x": 5})
@@ -79,7 +79,7 @@ async def test_bug3_first_yield_included_in_collect():
         START >> gen >> recv >> END
 
     # Run multiple times to expose any race condition
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     for trial in range(5):
         result = await engine.run(inputs={"n": 4})
         assert result["count"] == 4, (
@@ -116,7 +116,7 @@ async def test_bug4_all_buffered_yields_collected():
         recv = receiver(items=gen["item"].collect())
         START >> gen >> recv >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={})
 
     assert result["count"] == 6, (
@@ -151,7 +151,7 @@ async def test_bug5_collect_downstream_receives_non_none_input():
         snk = sink(values=src["val"].collect())
         START >> src >> snk >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"n": 3})
 
     assert len(received_inputs) == 1, "sink must be called exactly once"
@@ -185,7 +185,7 @@ async def test_bug6_collect_graph_output_is_scalar_not_list():
         agg = aggregator(items=g["item"].collect())
         START >> g >> agg >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"n": 5})
 
     # count must be 5, not [5]

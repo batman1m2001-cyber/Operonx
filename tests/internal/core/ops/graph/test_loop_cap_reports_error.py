@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import if_
 
 
@@ -47,7 +47,7 @@ def runaway():
 
 
 async def test_loop_cap_reports_error():
-    engine = Operon(runaway)
+    engine = ExecOp(runaway)
     out = await engine.run(inputs={})
 
     errors = _loop_errors(out)
@@ -70,7 +70,7 @@ def capped():
 
 
 async def test_max_iterations_sets_the_cap():
-    engine = Operon(capped)
+    engine = ExecOp(capped)
     out = await engine.run(inputs={})
 
     assert out["$state"].get(engine.name, "n") == 5
@@ -89,7 +89,7 @@ def exits_on_the_last_allowed_iteration():
 
 async def test_a_loop_that_exits_within_the_cap_reports_nothing():
     """Three iterations under a cap of three: the third did not loop back."""
-    out = await Operon(exits_on_the_last_allowed_iteration).run(inputs={})
+    out = await ExecOp(exits_on_the_last_allowed_iteration).run(inputs={})
 
     assert out["final"] == 3
     assert "$errors" not in out
@@ -106,7 +106,7 @@ def cap_before_exit():
 
 
 async def test_the_ops_after_a_capped_loop_do_not_run():
-    engine = Operon(cap_before_exit)
+    engine = ExecOp(cap_before_exit)
     out = await engine.run(inputs={})
 
     assert "final" not in out
@@ -135,7 +135,7 @@ def outer_of_runaway():
 
 async def test_a_capped_loop_inside_a_subgraph_is_reported_under_its_path():
     """Nested, the loop is keyed by its full path like any nested op."""
-    engine = Operon(outer_of_runaway)
+    engine = ExecOp(outer_of_runaway)
     out = await engine.run(inputs={})
 
     errors = out["$errors"]
@@ -152,7 +152,7 @@ def no_loop():
 
 def test_max_iterations_on_a_branch_that_closes_no_loop_is_refused():
     with pytest.raises(ValueError, match="max_iterations.*closes no loop"):
-        Operon(no_loop)
+        ExecOp(no_loop)
 
 
 @pytest.mark.parametrize("bad", [0, -1, 2.5, True])

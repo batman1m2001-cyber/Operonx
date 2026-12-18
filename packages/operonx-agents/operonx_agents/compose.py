@@ -188,9 +188,10 @@ class AgentOp(BaseOp):
 
     show_keys_default = ("status", "output")
 
-    __slots__ = ["agent", "stream", "store", "sessions", "durability"]
+    __slots__ = ["agent", "stream", "store", "sessions", "durability", "verb"]
 
     type = "agent"
+    kind_default = "agent"
 
     def __init__(
         self,
@@ -216,18 +217,28 @@ class AgentOp(BaseOp):
         self.store = store
         self.sessions = sessions
         self.durability = durability
-        input_schema = {
-            "input": Param(required=True),
-            "session_id": Param(type=str, required=False, default=None),
-            "deps": Param(required=False, default=None),
-        }
+        self.verb = "run"  # the kind `agent`'s one verb
+        ports = self.static_ports()
         if stream:
             output_schema = {"event": Param(default=None)}
         else:
-            output_schema = {name: Param(default=None) for name in _RESULT_OUTPUTS}
-        self.inputs = self._merge_params(input_schema, self._normalize_params(inputs))
+            output_schema = ports["out"]
+        self.inputs = self._merge_params(ports["in"], self._normalize_params(inputs))
         self.outputs = self._merge_params(output_schema, self._normalize_params(outputs))
         self._set_core(self._events if stream else self._run)
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """``input``, ``session_id``, ``deps`` in; the result's fields out. With
+        ``stream=True`` the one output is ``event`` in place of the result's."""
+        return {
+            "in": {
+                "input": Param(required=True),
+                "session_id": Param(type=str, required=False, default=None),
+                "deps": Param(required=False, default=None),
+            },
+            "out": {name: Param(default=None) for name in _RESULT_OUTPUTS},
+        }
 
     @shorthand
     def of(
@@ -298,7 +309,7 @@ class AgentOp(BaseOp):
 
     @property
     def specific_metadata(self) -> Dict[str, Any]:
-        return {"agent": self.agent.name, "model": self.agent.model.resource}
+        return {"agent": self.agent.name, "model": self.agent.model.resource, "verb": self.verb}
 
 
 def _outputs(res: "RunResult") -> Dict[str, Any]:

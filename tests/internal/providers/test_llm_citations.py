@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from operonx.core import Operon
+from operonx.core import ExecOp
 
 from .test_extract_retry import _wf
 from .test_llm_stream_fallback import _LLM, MESSAGES, _op, chunk
@@ -50,7 +50,7 @@ def _hub(citations):
 async def test_a_batch_answer_carries_the_messages_citations(citations):
     with patch("operonx.providers.ops._utils.ResourceHub") as cls:
         cls.instance.return_value = _hub(citations)
-        out = await Operon(_wf(resource="fake", prompt="Who runs it?")).run(inputs={})
+        out = await ExecOp(_wf(resource="fake", prompt="Who runs it?")).run(inputs={})
 
     assert out["extras"]["citations"] == citations
     assert set(out["extras"]) == {"thinking_content", "refusal", "logprobs", "citations"}

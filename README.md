@@ -16,8 +16,9 @@ audio → STT → LLM → TTS), or behind an HTTP or WebSocket service.
 
 You build with it through a coding assistant (Claude Code, Codex, Cursor,
 …). `operonx init` makes a project the assistant can work in at once: a
-layout, a first feature with its tests, the project's rules in `AGENTS.md`,
-and the API guide of your installed operonx beside the code.
+starter `gen.yaml` (the project's map), what `operonx gen` writes from it,
+the way to work in `AGENTS.md`, and the API guide of your installed operonx
+beside the code.
 
 ## Start a project
 
@@ -27,7 +28,7 @@ With [uv](https://docs.astral.sh/uv/):
 uvx operonx init myapp     # uvx runs operonx without installing it
 cd myapp
 uv sync
-uv run pytest              # the first feature's tests, offline
+uv run operonx check       # gen, lint, the tests, every graph built: offline
 ```
 
 With pip only (no uv, e.g. behind a company mirror):
@@ -39,45 +40,44 @@ cd myapp
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -e ".[test]"
-pytest
+operonx check
 ```
 
 `operonx init` writes the commands of the toolchain you use into the
 project's docs: uv when it is installed, else pip (`--uv` or `--pip` to
-choose). The first feature is `--template hello` (pure compute, a job over
-`data/`), `chat` (one LLM call) or `agent` (an agent with a tool). Plain
-`init` is offline; `--http` adds a service, `--web` pages in `web/`,
-`--deploy` a Dockerfile (`operonx init myapp --web` to serve at once).
+choose). The starter is a command-line program with one command; `--app`
+makes a service instead.
 
-Then open the folder in your coding assistant and ask for what you want:
-*"add a feature that scores each call in `datasets/calls.jsonl` with the
-assistant model, and a job that runs it nightly"*.
+Then put the requirement beside it, open the folder in your coding
+assistant and ask for what it says. `AGENTS.md` has it read the
+requirement once, write `gen.yaml` with each node pointing at the item it
+answers, run `operonx gen`, then fill one node at a time from its work
+packet (`operonx gen --packet NAME`), checking each.
 
 ## What you get
 
 ```
 myapp/
-├── AGENTS.md            the rules your assistant reads first (CLAUDE.md is `@AGENTS.md`)
+├── AGENTS.md            how your assistant works here (CLAUDE.md is `@AGENTS.md`)
 ├── .operonx/guide/      the operonx API guide, for the version installed here
-├── src/greeting.py      the feature's logic: its ops (plain Python functions) and the graph that wires them
-├── app/greeting.py      how it is exposed: its job over data/ (and its route, with --http)
-├── app/main.py          the map: every feature's jobs and services, in one Application
-├── tests/greeting/      the feature's tests; no test calls a real model
-├── data/                what jobs run over (.jsonl); out/ is what they write
-├── resources.yaml       models and stores, by key (`llm:assistant`)
-├── .env.example         the secrets resources.yaml names; copy to .env
-├── operonx.toml         points the operonx command at app/main.py
-├── pyproject.toml       works with uv and with pip
-└── web/                 with --web: the pages, served at / (routes under /api/)
+├── gen.yaml             the map: graphs and their steps, commands or services, `req:` pointers
+├── myapp.py             generated: the command line (app/main.py with --app)
+├── src/myapp/graphs.py  generated: each graph wired from its steps
+├── src/myapp/steps.py   yours: the bodies of the steps, a typed stub each to begin with
+├── tests/myapp/         a test per step, and every graph and command run on dummies
+├── resources.yaml       generated: models and stores, by key
+├── .env.example         generated: every name resources.yaml reads; copy to .env
+├── operonx.toml         generated: names the project
+└── pyproject.toml       works with uv and with pip
 ```
 
 ## What your assistant reads
 
 | File | What it is | Who writes it |
 |---|---|---|
-| `AGENTS.md` | the project's rules: the layout, the ladder (op → graph → job or service → application), the commands, what never to do | you; start from what `init` wrote |
+| `AGENTS.md` | how to work here: requirement → `gen.yaml` → `operonx gen` → one node at a time; the commands | you; start from what `init` wrote |
 | `.operonx/guide/` | how every operonx API is used; every example in it is tested against the installed version | operonx, never edit |
-| `app/main.py` | what the product runs | you and the assistant |
+| `gen.yaml` | what the product is, pointing into its requirement | you and the assistant |
 
 `AGENTS.md` tells the assistant to read the guide before it uses an operonx
 API, so it does not write operonx from memory or from an older version.
@@ -96,8 +96,8 @@ pip install -U operonx && operonx guide                                # pip
 ## Run it, serve it, see it
 
 ```bash
-uv run operonx run greet_people   # a job: the graph once per line of datasets/people.jsonl
-uv run operonx serve              # the services: POST /greet on :8000
+uv run python myapp.py hello --who ada   # a program: its command
+uv run operonx serve                     # a service (--app): POST /greet on :8000
 ```
 
 With pip, the same commands without `uv run`, in the activated `.venv`.

@@ -15,7 +15,7 @@ from typing import Any
 from .formatters import _summarize_array_like
 
 # Load templates once at import time
-_TEMPLATES = json.loads((Path(__file__).parent / "log_templates.json").read_text())
+_TEMPLATES = json.loads((Path(__file__).parent / "log_templates.json").read_text(encoding="utf-8"))
 
 # Matches [text] that is NOT a known Rich style tag.
 # Rich tags look like [bold], [red], [muted], [/bold], [str], [value], [title], [highlight].

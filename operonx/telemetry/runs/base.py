@@ -7,7 +7,7 @@ joins, no updates — a backend implements five methods natively, and
 anything past that line is the caller's own code over a backend's client.
 
 A store **is** a trace consumer: its :meth:`consume` writes the finished
-trace, so ``Operon(graph, trace="run_store:default")`` needs no adapter,
+trace, so ``ExecOp(graph, trace="run_store:default")`` needs no adapter,
 and there is exactly one capture path — the engine's — into every store.
 
 The methods are synchronous. Both callers are: the engine runs consumers
@@ -146,7 +146,7 @@ class RunStore(Consumer):
     ) -> int:
         """Delete the runs of *job* started before *started_at* (when its
         oldest kept job run, *job_run*, started) — what
-        ``Job(keep_runs=)`` asks of every place its runs are traced to.
+        ``JobOp(keep_runs=)`` asks of every place its runs are traced to.
         Returns how many runs went; ``0`` on a store that cannot delete."""
         if not self.writable or started_at is None:
             return 0

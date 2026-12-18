@@ -55,6 +55,27 @@ class ResourceUnreachable(RuntimeError):
         )
 
 
+class ResourceConfigError(KeyError):
+    """A declared resource whose config does not parse: a key its class does not take,
+    a value of the wrong type (``timeout: ${T}`` with ``T=abc``). Its failure type is
+    ``invalid``. ``key`` is the resource, ``problems`` one ``"field: why"`` line each.
+
+    Subclasses ``KeyError`` because :meth:`ResourceHub.get` has always raised that
+    for a resource it cannot build, and callers catch it.
+    """
+
+    def __init__(self, key: str, source: str, config_class: str, problems: List[str]):
+        self.key = key
+        self.problems = list(problems)
+        lines = "\n".join(f"  {p}" for p in self.problems)
+        super().__init__(
+            f"Resource '{key}' in {source} has an invalid config ({config_class}):\n{lines}"
+        )
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+
 class ResourceCategoryError(KeyError):
     """A resource key's category has no config class to parse it with.
 

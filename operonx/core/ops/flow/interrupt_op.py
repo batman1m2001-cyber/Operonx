@@ -31,7 +31,7 @@ Example::
 """
 
 import asyncio
-from typing import Any
+from typing import Any, Dict, Optional
 
 from operonx.core.configs.op_config import OpType
 from operonx.core.ops.base import BaseOp
@@ -63,7 +63,7 @@ class InterruptOp(BaseOp):
         - Returns ``{"response": <value>}`` — downstream refs like
           ``approve["response"]`` read the answer.
         - Also exposes ``timed_out`` (bool) and ``interrupt_id`` (str) outputs.
-        - With ``Operon(journal=…)`` the run **parks** instead: the question
+        - With ``ExecOp(journal=…)`` the run **parks** instead: the question
           is journalled, the ops in flight finish, nothing new starts, and
           the run stops with status ``interrupted`` — its result holds
           ``"$interrupted": [{interrupt_id, op, ctx, payload}]``.
@@ -78,6 +78,7 @@ class InterruptOp(BaseOp):
     """
 
     type: OpType = "interrupt"
+    kind_default = "human"
 
     __slots__ = ("timeout",)
 
@@ -94,19 +95,44 @@ class InterruptOp(BaseOp):
         super().__init__(**kwargs)
         self.timeout = timeout
 
+        # Declared ports — downstream ops read approve["response"] etc.
+        ports = self.static_ports()
         if self.inputs is None:
             self.inputs = {}
         if "payload" not in self.inputs:
-            self.inputs["payload"] = Param(type=Any, required=False, default=None)
-
-        # Declared outputs — downstream ops read approve["response"] etc.
+            self.inputs["payload"] = ports["in"]["payload"]
         if self.outputs is None:
             self.outputs = {}
-        for out_name in ("response", "timed_out", "interrupt_id"):
+        for out_name, param in ports["out"].items():
             if out_name not in self.outputs:
-                self.outputs[out_name] = Param(type=Any, required=False, default=None)
+                self.outputs[out_name] = param
 
         self._set_core(self._interrupt_impl)
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """``payload`` in; ``response``, ``timed_out`` and ``interrupt_id`` out."""
+        return {
+            "in": {
+                "payload": Param(
+                    type=Any, required=False, default=None, description="What the person is asked"
+                )
+            },
+            "out": {
+                "response": Param(
+                    type=Any, required=False, default=None, description="The person's answer"
+                ),
+                "timed_out": Param(
+                    type=Any, required=False, default=None, description="No answer in time"
+                ),
+                "interrupt_id": Param(
+                    type=Any,
+                    required=False,
+                    default=None,
+                    description="The question's id: what a resume answers",
+                ),
+            },
+        }
 
     async def _interrupt_impl(self, payload: Any = None) -> dict:
         """Emit InterruptEvent, block until resume, return the response."""

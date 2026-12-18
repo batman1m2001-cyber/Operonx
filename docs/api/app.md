@@ -15,7 +15,7 @@ Guides: [Deployment](../guide/08-deployment.md), [Jobs](../guide/10-jobs.md),
 
 ## Declaring it in Python
 
-::: operonx.app.Service
+::: operonx.app.ServiceOp
 ::: operonx.app.websocket
 ::: operonx.app.http
 ::: operonx.app.asgi
@@ -46,11 +46,11 @@ between it and `trace=` in Python. See [Tracing](../guide/07-tracing.md#switchin
 ::: operonx.app.serve.app.compile_graph
 ::: operonx.app.serve.ingress
 ::: operonx.app.serve.egress
-::: operonx.app.serve.current_session
-::: operonx.app.serve.serve_session
-::: operonx.app.serve.protocol.Session
+::: operonx.app.serve.current_connection
+::: operonx.app.serve.serve_connection
+::: operonx.app.serve.protocol.Connection
 ::: operonx.app.serve.protocol.RunRequest
-::: operonx.app.serve.protocol.BoundedSession
+::: operonx.app.serve.protocol.BoundedConnection
 
 ## Evals
 
@@ -88,10 +88,10 @@ between it and `trace=` in Python. See [Tracing](../guide/07-tracing.md#switchin
     options:
       members: false
 
-::: operonx.app.play.Codec
-::: operonx.app.play.JsonCodec
-::: operonx.app.play.TextCodec
-::: operonx.app.play.PcmCodec
+::: operonx.app.play.PlayCodec
+::: operonx.app.play.JsonPlayCodec
+::: operonx.app.play.TextPlayCodec
+::: operonx.app.play.PcmPlayCodec
 ::: operonx.app.play.codec_for
 
 ## Where a run came from

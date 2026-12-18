@@ -19,7 +19,7 @@ from operonx.core.workflow_trace import run_metadata
 from operonx.telemetry.runs.model import percentile
 from operonx.telemetry.scores import Experiment, ScoreStore, open_score_store
 
-from ..jobs import Job
+from ..jobs.job import Job
 from ..jobs.record import (
     ITEM_EMPTY,
     ITEM_OK,
@@ -27,6 +27,7 @@ from ..jobs.record import (
     RUN_OK,
     RUN_RUNNING,
     JobRun,
+    run_cost,
     runs_of,
 )
 from .dataset import Dataset, dataset_path
@@ -50,7 +51,7 @@ from .gate import (
 from .judges import Judging, evaluator_of
 from .publish import ScoreWriter, experiment_of, item_of, scores_of, warn_lost
 from .stats import Estimate, estimate, pass_hat_k
-from .traceview import TraceView, run_cost
+from .traceview import TraceView
 
 __all__ = ["Eval", "gate_run", "git_baseline", "numbers", "record_baseline"]
 
@@ -680,7 +681,7 @@ def recorded_verdict(
     verdict.update(case=case, repeat=repeat, case_hash=digest)
     if cluster is not None:
         verdict["cluster"] = cluster
-    verdict.update(run_cost(trace))
+    verdict.update({k: v for k, v in run_cost(trace).items() if k not in ("by_kind", "by_model")})
     return verdict
 
 

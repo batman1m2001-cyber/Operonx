@@ -357,6 +357,8 @@ class LangfuseConsumer(Consumer):
                     body["metadata"]["inputs_from"] = ext(rec.inputs_from)
                 if rec.attempt != 1:
                     body["metadata"]["attempt"] = rec.attempt
+                if rec.failed is not None:
+                    body["metadata"]["failed"] = rec.failed
                 if rec.attrs:
                     body["metadata"]["attrs"] = self.sanitize(rec.attrs)
                 body["output"] = self.offload_media(
@@ -441,18 +443,12 @@ class LangfuseConsumer(Consumer):
 
 
 class LangfuseConsumerConfig(YamlModel):
-    """YAML-configurable :class:`LangfuseConsumer`.
-
-    ``parent_strategy`` is accepted and ignored: the tree comes from ctx
-    now. It stays in the schema so an existing ``resources.yaml`` keeps
-    loading; remove it at leisure.
-    """
+    """YAML-configurable :class:`LangfuseConsumer`."""
 
     _category: ClassVar[str] = "trace_langfuse"
 
     client_resource: str  # e.g. "langfuse:edupia"
     workflow_name: Optional[str] = None
-    parent_strategy: Optional[str] = None  # deprecated, ignored
     media_threshold: int = 1024
     media_dir: Optional[str] = None
 
@@ -461,10 +457,6 @@ def _create_langfuse_consumer(cfg: LangfuseConsumerConfig) -> LangfuseConsumer:
     from operonx.core.registry import ResourceHub
 
     client = ResourceHub.instance().get(cfg.client_resource)
-    if cfg.parent_strategy:
-        LOGGER.warning(
-            "trace_langfuse: parent_strategy is ignored since the ctx-tree consumer; remove it"
-        )
     return LangfuseConsumer(
         config={
             "client": client,

@@ -17,18 +17,26 @@ pytestmark = pytest.mark.unit
 _SEQ = itertools.count(1000)
 
 
-def test_a_decorator_marks_and_returns_the_same_function():
-    ledger = Store("t_ledger", "What  we\n own.")
+def test_an_operation_is_marked_and_an_outside_decorator_returns_the_same_function():
+    ledger = Store("t_ledger", "What  we\n own.", resource="store:t")
+    api = Outside("t_api", "An API.")
 
-    def balance():
+    def balance(db):
         return 1
 
-    assert ledger.reads(balance) is balance
-    assert ledger.writes(balance) is balance
-    assert ledger.reads(balance) is balance  # twice is once
+    ledger.reads(balance)
+    ledger.writes(balance)
+    ledger.reads(balance)  # twice is once
     assert touched_by(balance) == [("store", "t_ledger", "reads"), ("store", "t_ledger", "writes")]
     assert ledger.description == "What we own."
-    assert {"name": "t_ledger", "description": "What we own."} in declared()["stores"]
+    (listed,) = [s for s in declared()["stores"] if s["name"] == "t_ledger"]
+    assert listed["description"] == "What we own." and listed["resource"] == "store:t"
+
+    def fetch():
+        return []
+
+    assert api.calls(fetch) is fetch
+    assert touched_by(fetch) == [("outside", "t_api", "calls")]
 
 
 def test_a_name_is_needed():
@@ -37,27 +45,27 @@ def test_a_name_is_needed():
     with pytest.raises(TypeError):
         Outside("api", description=3)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        Store("x").reads(3)  # type: ignore[type-var]
+        Store("x", resource="store:x").reads(3)  # type: ignore[type-var]
 
 
 STORE = """
 from operonx import Outside, Store
 
-ledger = Store("ledger", "What we own and every change to it.")
-prices = Store("prices")
-unused = Store("unused", "Nothing touches it yet.")
+ledger = Store("ledger", "What we own and every change to it.", resource="store:main")
+prices = Store("prices", resource="store:main")
+unused = Store("unused", "Nothing touches it yet.", resource="store:main")
 binance = Outside("binance", "The exchange's API.")
 
 @ledger.reads
-def balance(account):
+def balance(db, account):
     return 0
 
 @ledger.writes
-def add_transaction(row):
+def add_transaction(db, row):
     return None
 
 @prices.reads
-async def latest(symbol):
+async def latest(db, symbol):
     return 1.0
 
 @binance.calls
@@ -65,13 +73,13 @@ def fetch_balances():
     return []
 
 class Book:
-    @ledger.writes
     def close(self):
-        return None
+        # a method that reaches the store through an operation it calls
+        return add_transaction(row=None)
 
 def helper(account):
     # not marked itself: it reaches the store through what it calls
-    return balance(account)
+    return balance(account=account)
 """
 
 FLOWS = """
@@ -83,7 +91,7 @@ from operonx.core import END, START, graph, op
 def sync():
     rows = fetch_balances()
     for row in rows:
-        add_transaction(row)
+        add_transaction(row=row)
     return {"n": len(rows)}
 
 @op
@@ -97,14 +105,14 @@ class Bag:
 @op
 async def quote(symbol: str):
     Bag().add_transaction(symbol)  # another thing's method of the same name: not the store's
-    return {"price": await STOREMOD.latest(symbol)}
+    return {"price": await STOREMOD.latest(symbol=symbol)}
 
 @op
 def close_books():
     Book().close()
     return {"ok": True}
 
-@op(writes="notes")
+@op
 def plain(x: int):
     return {"y": [v for v in range(x)]}
 
@@ -146,12 +154,10 @@ def test_an_op_declares_nothing_and_the_ir_knows_what_it_touches(tmp_path):
     assert nodes["q"]["reads"] == ["prices"]  # `module.function`, and an async one
     assert "writes" not in nodes["q"]  # a method that only shares a marked function's name
     assert nodes["c"]["writes"] == ["ledger"]  # a method of a class the op names
-    assert (
-        nodes["p"]["writes"] == ["notes"] and "calls" not in nodes["p"]
-    )  # the old keyword is still read
+    assert not {"reads", "writes", "calls"} & set(nodes["p"])  # an op that touches nothing
 
     stores = {s["name"]: s for s in ir["stores"]}
-    assert sorted(stores) == ["ledger", "notes", "prices", "unused"]
+    assert sorted(stores) == ["ledger", "prices", "unused"]
     assert stores["ledger"]["description"] == "What we own and every change to it."
     assert [w["graph"] for w in stores["ledger"]["writers"]] == ["sync_binance", "show"]
     assert [r["op"] for r in stores["ledger"]["readers"]] == ["show.r"]
@@ -210,3 +216,49 @@ def test_zones_are_what_the_manifest_names(tmp_path):
         {"name": "eval", "flows": ["ask_scan"]},
         {"name": "empty", "flows": []},
     ]
+
+
+USES = """
+import STOREMOD
+from STOREMOD import add_transaction, balance, helper
+from operonx.app import ServiceOp, asgi, operon
+
+
+class Gate:  # a middleware that writes the ledger on each request: outside any graph
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        add_transaction(row=None)
+        await self.app(scope, receive, send)
+
+
+async def web(scope, receive, send):
+    pass
+
+
+@operon("shop", middleware=[Gate], uses=[add_transaction])
+def shop():
+    ServiceOp("web", asgi("/", port=8502), app=web, uses=[helper, STOREMOD.latest])
+"""
+
+
+def test_what_uses_names_reads_and_writes_its_stores_the_declarer_the_caller(tmp_path):
+    """`uses=` on the @operon and on an entry: each named operation a reader or writer of
+    the stores it touches (followed as a node's function is), its caller the declarer."""
+    n = next(_SEQ)
+    store, app = f"st_{n}", f"ap_{n}"
+    (tmp_path / f"{store}.py").write_text(STORE, encoding="utf-8")
+    (tmp_path / f"{app}.py").write_text(USES.replace("STOREMOD", store), encoding="utf-8")
+    (tmp_path / "operonx.toml").write_text(
+        f'[project]\nname="shop"\napp="{app}:shop"\n', encoding="utf-8"
+    )
+    ir = extract_project(Manifest.load(tmp_path))
+    stores = {s["name"]: s for s in ir["stores"]}
+    assert stores["ledger"]["writers"] == [{"operon": "shop", "op": f"{store}:add_transaction"}]
+    assert stores["ledger"]["readers"] == [
+        {"entry": "shop/web", "op": f"{store}:helper"}  # through what it calls
+    ]
+    assert stores["prices"]["readers"] == [{"entry": "shop/web", "op": f"{store}:latest"}]
+    assert stores["unused"]["readers"] == [] and stores["unused"]["writers"] == []
+    assert ir["system"]["uses"] == [f"{store}:add_transaction"]  # the system zoom unchanged

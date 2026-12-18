@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Media, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, Media, op
 
 # ---------------------------------------------------------------------------
 # LLMOp.normalize_trace_io
@@ -127,7 +127,7 @@ class TestAutoUnwrap:
             consumer = consume_audio(audio=producer["audio"], label=producer["label"])
             START >> producer >> consumer >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.run(inputs={"label": "hello"})
         assert result["seen_size"] == len(b"wav_bytes")
         assert result["seen_label"] == "hello"

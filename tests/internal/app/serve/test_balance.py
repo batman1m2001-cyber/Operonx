@@ -25,7 +25,7 @@ pytestmark = pytest.mark.slow
 
 MAIN = """
 import os
-from operonx.app import Application, Service, http
+from operonx.app import ServiceOp, http, operon
 from operonx.core import END, START, graph, op
 
 
@@ -40,19 +40,16 @@ def worker():
     START >> w >> END
 
 
-APP = Application(
-    "spread",
-    services=[Service("pid", http("GET", "/pid", port=PORT, workers=4), graph=worker)],
-    resources=None,
-    src=["."],
-)
+@operon("spread", resources=None, src=["."])
+def spread():
+    ServiceOp("pid", http("GET", "/pid", port=PORT, workers=4), graph=worker)
 """
 
 MANIFEST = """
 [project]
 name = "spread"
 src = ["."]
-app = "main:APP"
+app = "main:spread"
 """
 
 

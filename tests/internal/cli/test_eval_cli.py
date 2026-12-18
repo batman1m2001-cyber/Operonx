@@ -55,14 +55,15 @@ def strict_label(output=None, expected=None):
 
 
 APP = """
-from operonx.app import Application, Eval
+from operonx.app import Eval, operon
 from operonx.app.evals import Gate
 from operonx.app.serve.registry import load_object
 
-APP = Application("demo", jobs=[
+
+@operon
+def demo():
     Eval("labels", graph=load_object("labels:flow"), input="text", dataset="dataset:labels",
-         evaluators=[load_object(e) for e in {evaluators}], gate=Gate({gate})),
-])
+         evaluators=[load_object(e) for e in {evaluators}], gate=Gate({gate}))
 """
 
 
@@ -72,7 +73,7 @@ def _declare(
     """The eval, declared in Python (evalapp.py) and pointed at by operonx.toml."""
     (root / "evalapp.py").write_text(APP.format(gate=gate, evaluators=evaluators))
     (root / "operonx.toml").write_text(
-        f'[project]\nname = "demo"\napp = "evalapp:APP"\n\n[resources]\n'
+        f'[project]\nname = "demo"\napp = "evalapp:demo"\n\n[resources]\n'
         f'overlay = "resources.yaml"\n{toml}'
     )
     sys.modules.pop("evalapp", None)
@@ -542,29 +543,30 @@ def _online_project(project):
     )
     (project / "onlineapp.py").write_text(
         """
-from operonx.app import Application, Job
+from operonx.app import JobOp, operon
 from operonx.app.evals.online import OnlineEval
 from operonx.app.serve.registry import load_object
 
-APP = Application("demo", jobs=[
-    Job("bot", graph=load_object("labels:flow"), items="traffic.jsonl", input="text",
-        trace=["run_store:main"]),
+
+@operon
+def demo():
+    JobOp("bot", graph=load_object("labels:flow"), items="traffic.jsonl", input="text",
+          trace=["run_store:main"])
     OnlineEval("quality", runs={"origin": "job", "name": "bot"}, store="run_store:main",
                scores="score_store:main", evaluators=[load_object("online_checks:refund_said")],
-               queue={"to": "refunds", "when": "any_failed"}),
-])
+               queue={"to": "refunds", "when": "any_failed"})
 """
     )
     sys.modules.pop("onlineapp", None)
     (project / "operonx.toml").write_text(
         """[project]
 name = "demo"
-app = "onlineapp:APP"
+app = "onlineapp:demo"
 
 [resources]
 overlay = "resources.yaml"
 
-[[queue]]
+[[review]]
 name      = "refunds"
 reviewers = 1
 rubric    = { resolved = "bool" }
@@ -581,7 +583,7 @@ def test_an_online_eval_runs_from_the_manifest_and_fills_its_queue(project, caps
     assert len(got) == 4 and sum(1 for s in got if not s.passed) == 2
 
     capsys.readouterr()
-    assert _eval("queue", "list", "refunds") == 0
+    assert _eval("review", "list", "refunds") == 0
     assert "refunds: 2 waiting for 1 reviewer(s)" in capsys.readouterr().out
 
     # a second live pass finds nothing new; a backfill judges the window again, same rows
@@ -591,10 +593,10 @@ def test_an_online_eval_runs_from_the_manifest_and_fills_its_queue(project, caps
     assert len(scores.scores(ScoreFilter(rule="quality"))) == 4
 
 
-def test_queue_commands_refuse_an_undeclared_queue(project, capsys):
+def test_review_commands_refuse_an_undeclared_review_list(project, capsys):
     _online_project(project)
-    assert _eval("queue", "list", "nope") == 2
-    assert "no [[queue]] named 'nope'" in capsys.readouterr().err
+    assert _eval("review", "list", "nope") == 2
+    assert "no [[review]] named 'nope'" in capsys.readouterr().err
 
 
 def test_migrate_reviews_writes_studio_reviews_as_scores(project, capsys):

@@ -10,9 +10,9 @@ Replacements:
 - Triton-hosted models — write a bare ``@op`` around
   :class:`operonx.providers.triton.TritonClient`, which supplies the
   pooled gRPC client, dtype translation and output decoding.
-- ONNX models — write a bare ``@op`` around
-  :func:`operonx.providers._utils.onnx.load_onnx_session`. ONNX also
-  remains a *backend* for ``EmbeddingOp`` and ``RerankOp``.
+- ONNX classifiers — a ``decide:`` resource with ``api_type: onnx``, run by
+  ``DecisionOp(verb="classify")``. ONNX also remains a *backend* for
+  ``EmbeddingOp`` and ``RerankOp``.
 
 See MIGRATION.md for recipes.
 

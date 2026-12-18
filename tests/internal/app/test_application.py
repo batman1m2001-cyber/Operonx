@@ -16,12 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from operonx.app import Application, GraphRef, ManifestError
-from operonx.app.jobs import RUN_OK, Job
+from operonx.app import Application, GraphRef, JobOp, ManifestError, ServiceOp, http, operon
+from operonx.app.jobs import RUN_OK
 
 PIPELINE = """
 from operonx.core import END, START, graph, op
-from operonx.app.jobs import Job
+from operonx.app import JobOp
 from operonx.app.serve import egress, ingress
 
 
@@ -45,7 +45,7 @@ def other_flow():
     START >> src >> out >> END
 
 
-inner = Job("inner", graph=score_flow, items=[{"call_id": "z", "text": "a b"}], key="call_id")
+inner = JobOp("inner", graph=score_flow, items=[{"call_id": "z", "text": "a b"}], key="call_id")
 
 
 class Stamp:
@@ -98,10 +98,24 @@ def project(tmp_path, monkeypatch):
     """),
         encoding="utf-8",
     )
+    # the services, declared in Python; their graphs named as `module:attr`, so
+    # loading the application imports the declaration and not the pipeline
+    (tmp_path / f"{name}_app.py").write_text(
+        textwrap.dedent(f"""
+        from operonx.app import ServiceOp, http, operon
+
+        @operon("demo")
+        def demo():
+            ServiceOp("score", http("POST", "/score", port=8123), graph="{name}:score_flow")
+            ServiceOp("echo", http("POST", "/echo", port=8123), graph="{name}:other_flow")
+    """),
+        encoding="utf-8",
+    )
     (tmp_path / "operonx.toml").write_text(
         textwrap.dedent(f"""
         [project]
         name = "demo"
+        app  = "{name}_app:demo"
 
         [resources]
         overlay = "resources.yaml"
@@ -109,26 +123,14 @@ def project(tmp_path, monkeypatch):
         [[graph]]
         name  = "other"
         entry = "{name}:other_flow"
-
-        [[serve]]
-        name  = "score"
-        kind  = "http"
-        path  = "/score"
-        port  = 8123
-        graph = "{name}:score_flow"
-
-        [[serve]]
-        name  = "echo"
-        kind  = "http"
-        path  = "/echo"
-        port  = 8123
-        graph = "{name}:other_flow"
     """),
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
     yield name, tmp_path
     sys.modules.pop(name, None)
+    sys.modules.pop(f"{name}_app", None)
     from operonx.core.registry import ResourceHub
 
     ResourceHub.reset_instance()
@@ -167,7 +169,6 @@ def test_describe_is_plain_data_and_imports_nothing(project):
         "kind": "http",
         "path": "/score",
         "port": 8123,
-        "session": "per_request",
         "graph": f"{name}:score_flow",
         "job": None,
         "doors": None,  # named as module:attr — describing imports nothing
@@ -175,8 +176,6 @@ def test_describe_is_plain_data_and_imports_nothing(project):
         "host": "0.0.0.0",
         "workers": 1,
         "on_startup": [],
-        "on_session": None,
-        "on_close": None,
         "app": None,
         "resume": None,
         "description": "",
@@ -209,15 +208,19 @@ def _declared(name, root, monkeypatch):
 
     monkeypatch.syspath_prepend(str(root))
     mod = importlib.import_module(name)
-    score_calls = Job(
-        "score_calls",
-        graph=mod.score_flow,
-        items=root / "data" / "calls.jsonl",
-        output=root / "out" / "scores.jsonl",
-        key="call_id",
-    )
-    nightly = Job("nightly", steps=[mod.inner], record_dir=root / "runs")
-    return Application("demo", jobs=[score_calls, nightly], root=root, resources=None)
+
+    @operon("demo", root=root, resources=None)
+    def demo():
+        JobOp(
+            "score_calls",
+            graph=mod.score_flow,
+            items=root / "data" / "calls.jsonl",
+            output=root / "out" / "scores.jsonl",
+            key="call_id",
+        )
+        JobOp("nightly", steps=[mod.inner], record_dir=root / "runs")
+
+    return demo._application()
 
 
 async def test_run_a_job_and_a_job_of_steps(project, monkeypatch):
@@ -266,8 +269,6 @@ def test_middleware_wraps_the_whole_listener_from_the_toml_or_python(project, mo
     pytest.importorskip("starlette")
     from starlette.testclient import TestClient
 
-    from operonx.app import Service, http
-
     name, root = project
     toml = root / "operonx.toml"
     toml.write_text(
@@ -284,13 +285,12 @@ def test_middleware_wraps_the_whole_listener_from_the_toml_or_python(project, mo
 
     monkeypatch.syspath_prepend(str(root))
     mod = __import__(name)
-    declared = Application(
-        "demo",
-        services=[Service("echo", http("POST", "/echo", port=8124), graph=mod.other_flow)],
-        middleware=[mod.outer, mod.Stamp],
-        root=root,
-        resources=None,
-    )
+
+    @operon("demo", middleware=[mod.outer, mod.Stamp], root=root, resources=None)
+    def demo():
+        ServiceOp("echo", http("POST", "/echo", port=8124), graph=mod.other_flow)
+
+    declared = demo._application()
     with TestClient(declared.asgi(port=8124)) as client:
         r = client.post("/echo", json="hi")
         assert r.json() == "hi" and r.headers["x-stamp"] == "1" and r.headers["x-outer"] == "1"
@@ -304,34 +304,12 @@ def test_the_graph_ref_compiles_like_a_served_graph(project):
     _, root = project
     app = Application.find(root)
     app.bootstrap()
-    from operonx.core import Operon
+    from operonx.core import ExecOp
 
     engine = next(g for g in app.graphs if g.name == "other").compile()
-    assert isinstance(engine, Operon)
+    assert isinstance(engine, ExecOp)
     assert engine.name == "other_flow"  # what a served graph is named too:
     # after its graph function, not the variable that compiled it
-
-
-def test_the_old_import_paths_still_work_and_warn():
-    for old in ("operonx.core.serve", "operonx.core.manifest"):
-        sys.modules.pop(old, None)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        import importlib
-
-        core_serve = importlib.import_module("operonx.core.serve")
-        from operonx.core.manifest import Manifest as OldManifest
-        from operonx.core.serve.protocol import RunRequest as OldRunRequest
-    from operonx.app.manifest import Manifest
-    from operonx.app.serve.protocol import RunRequest
-
-    assert OldManifest is Manifest and OldRunRequest is RunRequest
-    assert (
-        core_serve.current_session is importlib.import_module("operonx.app.serve").current_session
-    )
-    assert {
-        str(x.message).split("`")[1] for x in w if issubclass(x.category, DeprecationWarning)
-    } >= {"operonx.core.serve", "operonx.core.manifest"}
 
 
 def test_application_stays_small():

@@ -432,16 +432,18 @@ def test_a_declared_eval_reads_repeats_cluster_and_its_gate(tmp_path, monkeypatc
 
     name = f"ev_{uuid.uuid4().hex[:6]}"
     app = (
-        "\nfrom operonx.app import Application, Eval\nfrom operonx.app.evals import Gate\n\n"
-        'APP = Application("evdemo", jobs=[Eval("labels", graph=flow, input="text", '
+        "\nfrom operonx.app import Eval, operon\nfrom operonx.app.evals import Gate\n\n"
+        '@operon("evdemo")\n'
+        "def evdemo():\n"
+        '    Eval("labels", graph=flow, input="text", '
         'dataset="dataset:labels", evaluators=[label_ok], repeats=2, cluster="scenario", '
-        'gate=Gate(threshold=0.5, must_pass_tag="smoke"))])\n'
+        'gate=Gate(threshold=0.5, must_pass_tag="smoke"))\n'
     )
     (tmp_path / f"{name}.py").write_text(textwrap.dedent(MOD) + app, encoding="utf-8")
     (tmp_path / "datasets").mkdir()
     _dataset(tmp_path / "datasets" / "labels.jsonl", n=6)
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "evdemo"\napp = "{name}:APP"\n', encoding="utf-8"
+        f'[project]\nname = "evdemo"\napp = "{name}:evdemo"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     try:

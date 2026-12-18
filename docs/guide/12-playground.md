@@ -43,13 +43,13 @@ Toys speak one small protocol — `{"kind": "text", "text": …}`,
 **codec** translates: `to_door` turns a toy message into an ingress item,
 `from_door` an egress item into a toy message.
 
-http and websocket doors have built-in codecs (`JsonCodec` for a form,
-`TextCodec` for a chat). A door whose protocol is its own declares one:
+http and websocket doors have built-in codecs (`JsonPlayCodec` for a form,
+`TextPlayCodec` for a chat). A door whose protocol is its own declares one:
 
 ```python
-from operonx.app.play import Codec, PcmCodec
+from operonx.app.play import PcmPlayCodec, PlayCodec
 
-class TelcoCodec(Codec):
+class TelcoCodec(PlayCodec):
     toys = ("voice", "chat")
     audio = {"rate": 8000, "encoding": "pcm16", "frame_ms": 40}
 
@@ -59,16 +59,15 @@ class TelcoCodec(Codec):
     def from_door(self, item):
         ...                      # what the egress op sent → a toy message
 
-Service("call", websocket("/ws/call"), graph=call_graph, playground=TelcoCodec)
+ServiceOp("call", websocket("/ws/call"), graph=call_graph, max_inflight=64, playground=TelcoCodec)
 ```
 
-(`playground = "module:attr"` in a deprecated `[[serve]]` block does the same.) A
-door with no codec offers no toy. A session hook can tell a playground
-session apart by `session.meta["playground"]`.
+A door with no codec offers no toy. An op can tell a playground session
+apart by `current_connection().meta["playground"]`.
 
 **Voice.** A codec with `audio` set offers the Voice toy: the toy sends
 16-bit mono PCM at that rate in short batches, and `to_door_items` cuts a
-batch into the door's own frames. `PcmCodec(rate=16000, frame_ms=20)`
+batch into the door's own frames. `PcmPlayCodec(rate=16000, frame_ms=20)`
 covers a door that takes raw PCM frames. What the door sends that is not
 audio — a transcript, an event — still reaches the toy.
 
@@ -113,10 +112,10 @@ A playground session keeps what the toy sent, so it can be replayed. A
 real client's session can keep the same, when its service opts in:
 
 ```python
-Service("summary", http("/summary"), graph=summary_graph, replay=True)
+ServiceOp("summary", http("POST", "/summary"), graph=summary_graph, replay=True)
 ```
 
-(or `replay = true` in a deprecated `[[serve]]` block). Each run of that door then
+Each run of that door then
 carries what the client sent, in order and stamped (`replay_script`), and
 the connection's query (`replay_query`). On Monday a request crashes; on
 Tuesday you fix the code and replay that very request in the playground.
@@ -142,7 +141,7 @@ recorded as a run of its own, with `rerun_of` pointing at the original.
 
 ## Key ops
 
-`Service(..., key_ops=["stt", "llm_classify", "synthesize"])` names the
+`ServiceOp(..., key_ops=["stt", "llm_classify", "synthesize"])` names the
 ops whose latency a team watches first — time to first audio, the LLM
 call. `describe_service` carries them, and a dashboard pins them above
 the rest.

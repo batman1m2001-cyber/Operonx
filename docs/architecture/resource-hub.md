@@ -134,7 +134,7 @@ Every error message names the fix. The hub tracks enough state for
 | 4 | Key present, `${VAR}` interpolation failed at resolve time | `Resource 'llm:gpt-4o': environment variable OPENAI_API_KEY is unset.\nLoaded from: <source_path>. .env searched: <list>.` | `YamlConfigStorage.load_one` (wrapped as `EnvVarUnsetError`) |
 | 5 | Key present, env OK, factory raised | `Resource 'llm:gpt-4o' failed to initialize: <inner error>` | `hub.get` |
 | 6 | Key present, no package registers its category (or the `type:` it names) | `Resource 'kb_catalog:main' in <source_path>: no package registers category 'kb_catalog'. …` (`ResourceCategoryError`, a `KeyError`) | `hub.get` / `hub.get_config` |
-| 7 | Key present, config does not parse as its class | `Resource 'llm:x' in <source_path> has an invalid config for LLMConfig: <validation error>` | `hub.get` / `hub.get_config` |
+| 7 | Key present, config does not parse as its class | `ResourceConfigError` (a `KeyError`, failure type `invalid`): `Resource 'llm:x' in <source_path> has an invalid config (LLMConfig):` then one `field: why (got value)` line each | `hub.get` / `hub.get_config` |
 
 ### Where a category's config class comes from
 

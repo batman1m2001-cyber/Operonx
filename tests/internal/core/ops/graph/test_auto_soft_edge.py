@@ -331,7 +331,7 @@ async def test_shape10_merge_actually_fires_on_the_direct_arm():
     merge is reachable. Before the fix this graph produced no output at
     all — the scheduler simply never dispatched ``m``.
     """
-    from operonx.core import Operon
+    from operonx.core import ExecOp
 
     with GraphOp(name="s10run") as g:
         seed = FuncOp(name="seed", code_fn=lambda: {"is_short": False}, inputs={})
@@ -356,7 +356,7 @@ async def test_shape10_merge_actually_fires_on_the_direct_arm():
         m >> END
         m["z"] >> PARENT["z"]
 
-    out = await Operon(g).run(inputs={})
+    out = await ExecOp(g).run(inputs={})
     assert out.get("z") == "reached", (
         "the merge never ran — the branch's direct arm into it is still hard"
     )

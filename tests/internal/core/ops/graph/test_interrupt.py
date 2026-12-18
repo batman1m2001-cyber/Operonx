@@ -14,9 +14,9 @@ from operonx.core import (
     PARENT,
     SCRATCH,
     START,
+    ExecOp,
     GraphOp,
     Interrupt,
-    Operon,
     op,
 )
 
@@ -53,7 +53,7 @@ class TestB1DropQueuedFrames:
             em = emit_interrupt_after(j=cons["j"], target_ctx_str=PARENT["target_ctx_str"])
             START >> gen >> cons >> em >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         # ctx_to_cancel = ("main",) cancels all the in-flight item branches.
         h = engine.start(inputs={"n": 8, "target_ctx_str": "main"})
         await h.collect()
@@ -96,7 +96,7 @@ class TestB2PreserveSiblings:
             m = maybe_interrupt(out=s["out"], target_ctx_str=PARENT["target_ctx_str"])
             START >> entry >> s >> m >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         # Use an unrelated ctx for cancel — siblings remain alive.
         h = engine.start(
             inputs={"seed": "go", "target_ctx_str": "nowhere"},
@@ -139,7 +139,7 @@ class TestB3SubtreeCancellation:
             s >> END
             k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         # Use a wall-clock budget — if cancel works, this returns fast;
         # if not, it'd wait 2s for slow_descendant.
         start = asyncio.get_event_loop().time()
@@ -181,7 +181,7 @@ class TestB4InflightQueueDrops:
             k = maybe_kick(j=s["j"])
             START >> gen >> s >> k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         # Use a wall-clock budget — termination implies inflight reached 0.
         h = engine.start(inputs={"n": 20})
         await asyncio.wait_for(h.collect(), timeout=2.0)
@@ -212,7 +212,7 @@ class TestB5InflightTaskCancels:
             l3 >> END
             k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         await asyncio.wait_for(h.collect(), timeout=2.0)
 
@@ -243,7 +243,7 @@ class TestB6InflightCollect:
             gen >> c >> END
             k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "go"})
         await asyncio.wait_for(h.collect(), timeout=2.0)
 
@@ -281,7 +281,7 @@ class TestB7MidAwaitCancel:
             s >> END
             k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         start = asyncio.get_event_loop().time()
         h = engine.start(inputs={"seed": "x"})
         await asyncio.wait_for(h.collect(), timeout=2.0)
@@ -306,7 +306,7 @@ class TestB9HandlePropagation:
             e = emit(seed=PARENT["seed"])
             START >> e >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         # Drain entire stream — collect handles unknown op tags gracefully.
         await h.collect()
@@ -339,7 +339,7 @@ class TestB10HandleInterruptsAccessor:
             e = emit(i=entry["i"])
             START >> entry >> e >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "go"})
         await h.collect()
 
@@ -381,7 +381,7 @@ class TestB11SiblingDispatch:
             e = emit(branch=s["branch"])
             START >> entry >> s >> e >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         await h.collect()
 
@@ -420,7 +420,7 @@ class TestB12SyncOpRace:
             f >> END
             k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "abc"})
         await asyncio.wait_for(h.collect(), timeout=2.0)
         # fast_sync ran inline before any Interrupt could possibly hit.
@@ -452,7 +452,7 @@ class TestB13SelfCancelGuard:
             e = emit_self(_seed=PARENT["seed"])
             START >> e >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         # If self-cancel guard works, this returns; otherwise hangs.
         await asyncio.wait_for(h.collect(), timeout=2.0)
@@ -483,7 +483,7 @@ class TestB14ConsumerQueueNotDrained:
             p = push_then_interrupt(seed=PARENT["seed"])
             START >> p >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         await asyncio.wait_for(h.collect(), timeout=2.0)
 
@@ -550,7 +550,7 @@ class TestB1bSequentialAdvanceAfterCancel:
             START >> entry >> s >> END
             START >> k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         # Wall-clock budget: with three sequential 0.2s items, worst
         # legitimate case is ~0.6s. Anything beyond ~1s means slow(i=1)
@@ -608,7 +608,7 @@ class TestB1bSequentialAdvanceAfterCancel:
             START >> entry >> s >> END
             START >> k >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         h = engine.start(inputs={"seed": "x"})
         # Should terminate well under the would-be-serial 0.6s — sweep
         # cancels in-flight + drops descendants without dispatching them.

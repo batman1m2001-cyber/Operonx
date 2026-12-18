@@ -1,7 +1,7 @@
 # Evals: cases, repeats, a gate
 
 An **eval** runs a graph over a dataset of cases and judges each output. It
-is a [Job](02-composition.md) with `origin=eval`, so it runs concurrently,
+is a [JobOp](02-composition.md) with `origin=eval`, so it runs concurrently,
 resumes and writes a record; `operonx run <eval>` exits with the gate's
 code, which is what CI reads. One eval run is one **experiment**: its
 record says what produced the numbers (a fingerprint), how sure they are
@@ -286,7 +286,7 @@ assert len(store.scores(ScoreFilter(experiment_id=run.run_id))) == 3
 - In `resources.yaml`: `score_store: {team: {backend: clickhouse, host: …,
   database: …}}`; on the eval: `Eval(..., scores="score_store:team")`.
 
-## Declared in the application
+## Declared in the project
 
 ```python file=checks.py
 from operonx.app.evals import exact
@@ -295,32 +295,30 @@ label = exact("label")
 ```
 
 ```python file=app.py
-from operonx.app import Application, Eval
+from operonx.app import Eval, operon
 from operonx.app.evals import Gate
 
 from checks import label
 from labels import flow
 
-APP = Application(
-    "evaldemo",
-    jobs=[
-        Eval(
-            "labels",
-            graph=flow,
-            input="text",
-            dataset="dataset:labels",
-            evaluators=[label],
-            repeats=2,
-            gate=Gate(threshold=0.9),
-        )
-    ],
-)
+
+@operon
+def evaldemo():
+    Eval(  # an Eval made in the @operon registers itself, as a JobOp does
+        "labels",
+        graph=flow,
+        input="text",
+        dataset="dataset:labels",
+        evaluators=[label],
+        repeats=2,
+        gate=Gate(threshold=0.9),
+    )
 ```
 
 ```toml file=operonx.toml
 [project]
 name = "evaldemo"
-app  = "app:APP"
+app  = "app:evaldemo"
 ```
 
 ```bash run
@@ -596,14 +594,14 @@ the service's path, so its latency cannot move.
 ```python
 import asyncio
 
+from operonx.app import JobOp
 from operonx.app.evals import OnlineEval
-from operonx.app.jobs import Job
 from operonx.telemetry.runs.sqlite import SqliteRunStore
 from operonx.telemetry.scores import ScoreFilter, open_score_store
 
 runs = SqliteRunStore(path="runs.sqlite")
 traffic = ["hello", "I want my money back", "money back please", "hi"]
-asyncio.run(Job("bot", graph="labels:flow", items=traffic, input="text", trace=[runs]).run())
+asyncio.run(JobOp("bot", graph="labels:flow", items=traffic, input="text", trace=[runs]).run())
 
 
 def no_refund(output) -> bool:  # reference-free: it reads only what the run said
@@ -626,7 +624,7 @@ assert len(scores.scores(ScoreFilter(rule="refund_watch"))) == 4
 assert asyncio.run(online.run()).counts.get("ok", 0) == 0  # nothing new since
 ```
 
-- Declared, it is an `OnlineEval` in `Application(jobs=[...])`; cron (or a
+- Declared, it is an `OnlineEval` made in the `@operon`; cron (or a
   CI schedule) calls `operonx run refund_watch`.
 - `sample` is stable — `sha1(trace_id)` under the rate — so a second
   worker and a backfill judge the same runs.
@@ -638,19 +636,19 @@ assert asyncio.run(online.run()).counts.get("ok", 0) == 0  # nothing new since
   answer. It gets `input`, `output` (the run's request and answer),
   `trace`, `trace_summary`, `run` and `judging`.
 
-## Review queues: what people look at
+## Review lists: what people look at
 
-A queue is declared in `operonx.toml` (`[[queue]]` with `name`,
+A review list is declared in `operonx.toml` (`[[review]]` with `name`,
 `reviewers`, `rubric`) and filled by an online eval's `queue = {to = …}` or
-by `operonx eval queue add`. A review is a human score, so it is what a
+by `operonx eval review add`. A review is a human score, so it is what a
 judge is aligned against.
 
 ```python
-from operonx.app.evals import QueueSpec, pending, queue_agreement, review
+from operonx.app.evals import ReviewSpec, pending, review_agreement, review
 from operonx.telemetry.scores import open_score_store
 
 scores = open_score_store({"backend": "files"})  # the online eval's store, from above
-spec = QueueSpec("refunds", rubric={"resolved": "bool"}, reviewers=1)
+spec = ReviewSpec("refunds", rubric={"resolved": "bool"}, reviewers=1)
 waiting = pending(scores, ".operonx/queues", spec)
 assert len(waiting) == 2  # the two runs the check failed
 item, reviewed_by = waiting[0]
@@ -664,14 +662,14 @@ review(
     queue="refunds",
 )
 assert len(pending(scores, ".operonx/queues", spec)) == 1
-print(queue_agreement(scores, "refunds"))  # κ needs two people on ≥ 10 items
+print(review_agreement(scores, "refunds"))  # κ needs two people on ≥ 10 items
 ```
 
-`operonx eval queue list refunds` prints what still waits, and
-`operonx eval queue add refunds --experiment <id> --failed` queues an
+`operonx eval review list refunds` prints what still waits, and
+`operonx eval review add refunds --experiment <id> --failed` adds an
 experiment's failed cases.
 
-- `reviewers = 2` sends each item to two people; `queue_agreement`
+- `reviewers = 2` sends each item to two people; `review_agreement`
   reports Cohen's κ between them per rubric entry — if people disagree,
   aligning a judge against them means little.
 - Studio's older `reviews.jsonl` reads as review scores

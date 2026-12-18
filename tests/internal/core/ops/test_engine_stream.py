@@ -2,7 +2,7 @@
 
 import pytest
 
-from operonx.core import END, PARENT, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, op
 
 
 @op
@@ -23,7 +23,7 @@ class TestStartBatchGraph:
             d = double(x=PARENT["x"])
             START >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         frames = []
         async for op_name, ctx, data in engine.start(inputs={"x": 5}):
             frames.append((op_name, ctx, data))
@@ -53,7 +53,7 @@ class TestStartGeneratorGraph:
             d = double(x=s["value"])
             START >> s >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         frames = []
         async for op_name, ctx, data in engine.start(inputs={"items": [1, 2, 3]}):
             frames.append((op_name, ctx, data))
@@ -74,7 +74,7 @@ class TestStartGeneratorGraph:
             s = source(items=PARENT["items"])
             START >> s >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         frame_ops = []
         async for op_name, ctx, data in engine.start(inputs={"items": [1]}):
             frame_ops.append(op_name)
@@ -103,7 +103,7 @@ class TestStartAsyncGenerator:
             d = double(x=s["x"])
             START >> s >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         frames = []
         async for op_name, ctx, data in engine.start(inputs={"items": [10, 20]}):
             frames.append(data)
@@ -132,7 +132,7 @@ class TestStartEmptyGenerator:
             d = double(x=s["x"])
             START >> s >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         frames = []
         async for op_name, ctx, data in engine.start(inputs={"items": []}):
             frames.append(data)
@@ -160,7 +160,7 @@ class TestCollect:
             d = double(x=s["x"])
             START >> s >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.start(inputs={"items": [1, 2, 3]}).collect()
 
         assert result["result"] == [2, 4, 6]
@@ -179,7 +179,7 @@ class TestCollect:
             d = double(x=s["x"])
             START >> s >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.start(inputs={"items": [1, 2, 3]}).collect("flat")
 
         assert isinstance(result, list)
@@ -194,7 +194,7 @@ class TestCollect:
             d = double(x=PARENT["x"])
             START >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.start(inputs={"x": 5}).collect(unwrap=True)
 
         assert result["result"] == 10  # single frame → scalar
@@ -207,7 +207,7 @@ class TestCollect:
             d = double(x=PARENT["x"])
             START >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.run(inputs={"x": 5})
 
         assert result["result"] == 10
@@ -227,7 +227,7 @@ class TestCollect:
             d = double(x=s["x"])
             START >> s >> d >> END
 
-        engine = Operon(g)
+        engine = ExecOp(g)
         result = await engine.run(inputs={"items": [1, 2, 3]})
 
         assert result["result"] == [2, 4, 6]

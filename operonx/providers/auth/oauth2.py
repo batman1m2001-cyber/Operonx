@@ -7,13 +7,13 @@ Keycloak's response format.
 
 Both providers expose ``get_token()``, which is the whole interface
 :class:`~operonx.core.registry.ResourceHub` needs to resolve an
-``api_key: oauth2:<name>`` reference.
+``api_key: auth:<name>`` reference.
 """
 
 import atexit
 import threading
 import time
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import httpx
 
@@ -187,6 +187,13 @@ class OAuth2TokenProvider:
             if self._token and time.time() < self._expires_at:
                 return self._token
             return self._fetch_token()
+
+    def apply(self, request: Any) -> Any:
+        """Give *request* (an ``httpx.Request``) ``Authorization: Bearer`` with the current
+        token, unless it already carries an ``Authorization`` header; give it back."""
+        if "Authorization" not in request.headers:
+            request.headers["Authorization"] = f"Bearer {self.get_token()}"
+        return request
 
     def invalidate(self) -> None:
         """Force a fresh fetch on the next :meth:`get_token`."""

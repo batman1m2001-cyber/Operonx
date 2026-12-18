@@ -7,7 +7,7 @@ with a record per run. `steps=[...]` runs jobs in order. The guide:
 
 ## Job
 
-::: operonx.app.jobs.Job
+::: operonx.app.JobOp
 
 ## The record
 
@@ -19,6 +19,6 @@ with a record per run. `steps=[...]` runs jobs in order. The guide:
 
 ::: operonx.app.jobs.iter_items
 
-## The session
+## The connection
 
-::: operonx.app.jobs.JobSession
+::: operonx.app.jobs.JobConnection

@@ -79,8 +79,8 @@ class TestEmbeddingOpIntegration:
         from operonx.providers.ops import EmbeddingOp
 
         # Check if bge-m3 is available
-        if not hub.has("embedding:bge-m3"):
-            pytest.skip("embedding:bge-m3 not configured in resources.yaml")
+        if not hub.has("embed:bge-m3"):
+            pytest.skip("embed:bge-m3 not configured in resources.yaml")
 
         node = EmbeddingOp(name="embed", resource="bge-m3")
 
@@ -100,3 +100,45 @@ class TestEmbeddingOpIntegration:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class _Backend:
+    """Embeds a text as its length, and keeps what it was given."""
+
+    def __init__(self):
+        self.given = []
+
+    async def run(self, texts):
+        self.given.append(texts)
+        return {"embeddings": [[float(len(t))] for t in texts]}
+
+
+@pytest.mark.unit
+async def test_one_text_gives_one_embedding_beside_the_list_form():
+    """`text=` takes one text and gives one `embedding` (V2_SYSTEM_PLAN.md §13.2 F); `texts=`
+    is as it was. The backend is given a list of one either way."""
+    from operonx import END, PARENT, START, ExecOp
+    from operonx.core.ops import GraphOp
+    from operonx.providers.ops import EmbeddingOp
+
+    backend = _Backend()
+    with GraphOp(name="g") as g:
+        one = EmbeddingOp.of(resource="embed:x", text=PARENT["query"])
+        many = EmbeddingOp.of(resource="embed:x", texts=[PARENT["query"], "ab"])
+        one["embedding"] >> PARENT["vector"]
+        many["embeddings"] >> PARENT["vectors"]
+        START >> one >> many >> END
+    for node in (one, many):
+        node.backend, node._initialized = backend, True
+    out = await ExecOp(g, params={"query": None}).invoke({"query": "abc"})
+    assert out["vector"] == [3.0] and out["vectors"] == [[3.0], [2.0]]
+    assert backend.given == [["abc"], ["abc", "ab"]]
+    assert list(one.inputs) == ["texts", "text"] and list(one.outputs) == [
+        "embeddings",
+        "embedding",
+        "usage",
+        "cost_usd",
+        "by_model",
+    ]
+    with pytest.raises(ValueError, match="not both"):
+        EmbeddingOp.of(resource="embed:x", text="a", texts=["b"])

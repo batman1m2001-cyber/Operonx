@@ -144,12 +144,12 @@ class TestDeterministicId:
 
     @staticmethod
     def _engine():
-        from operonx.core import Operon
+        from operonx.core import ExecOp
 
         with GraphOp(name="g") as g:
             approve = InterruptOp(name="approve", payload="ok?")
             START >> approve >> END
-        return Operon(g)
+        return ExecOp(g)
 
     async def _ask(self, trace_id):
         from operonx.checkpoint import InterruptEvent

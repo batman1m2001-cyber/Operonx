@@ -1,30 +1,24 @@
-"""Declaring the application in Python: a service is a listener, a graph
-and the two door hooks, written where a reader can see all three.
+"""What a project's declaration is made of: the listeners (``http``,
+``websocket``, ``webhook``, ``asgi``, ``schedule``), ``env``, the record a
+service is (:func:`_service`, which ``ServiceOp`` calls), the project's
+options (:data:`_OPTIONS`) and what an ``Application`` delegates to.
 
 ::
 
-    APP = Application(
-        "callbot",
-        services=[
-            Service("call", websocket("/ws/call", port=env("WS_PORT", 9922), workers=4),
-                    graph=ws_callbot_pipeline, session="per_connection", max_inflight=4000,
-                    on_session=open_call, on_close=close_call,
-                    on_startup=[startup.warmup]),
-            Service("admin", asgi("/", port=9923), app=admin.app),
-        ],
-    )
+    @operon
+    def callbot():
+        ServiceOp("call", websocket("/ws/call", port=env("WS_PORT", 9922), workers=4),
+                  graph=ws_callbot_pipeline, max_inflight=4000,
+                  on_startup=[startup.warmup])
+        ServiceOp("admin", asgi("/", port=9923), app=admin.app)
 
-    APP.serve()     # every listener, each in the shape it declares
+The graph's own parameters are the door's contract, and the door ops say
+what they are themselves (``@trigger`` / ``@reply``), so a service names
+neither.
 
-The graph's own parameters are the door's contract — what `on_session`
-builds is checked against them at the door — and the door ops say what
-they are themselves (`@op(door="ingress")`), so a service names neither.
-
-`operonx.toml` then says only what is not code — the project's name, its
-import roots, and ``app = "app.main:APP"`` so ``operonx serve``, the
-jobs CLI and the studio find the object. The same declarations in TOML
-keep working; :func:`Service` builds the same :class:`ServeSpec` the
-manifest parser does, so nothing downstream knows which way it came.
+``operonx.toml`` then says only what is not code: the project's name, its
+import roots, and ``app = "app.main:callbot"`` so ``operonx serve``, the
+jobs CLI and the studio find the function.
 """
 
 from __future__ import annotations
@@ -34,22 +28,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Union
 
-from operonx.core.loggings import LOGGER
-
 from .doors import body_contract
 from .manifest import (
     MANIFEST_FILENAME,
-    SESSION_MODES,
     STREAM_KINDS,
     ManifestError,
     ServeSpec,
-    _default_session,
     check_codec,
     check_resume,
 )
 from .tracing import sink_name
 
-__all__ = ["Listener", "Service", "asgi", "env", "http", "schedule", "webhook", "websocket"]
+__all__ = ["Listener", "asgi", "env", "http", "schedule", "webhook", "websocket"]
 
 
 #: What ``operonx lint --build`` (and ``operonx check``) set a name that
@@ -139,7 +129,7 @@ def http(
 ) -> Listener:
     """An HTTP door: the body is the one ingress item, decoded by ``codec``
     — ``"json"`` (the default), ``"text"``, or ``"bytes"``, the body as it
-    came (an upload: give it to one parameter with ``Service(input=...)``).
+    came (an upload: give it to one parameter with ``ServiceOp(input=...)``).
     An empty body is ``None``; a body the codec cannot read is answered
     ``400`` and starts no run.
 
@@ -161,6 +151,8 @@ def http(
 
 
 def asgi(path: str = "/", port: int = 8000, host: str = "0.0.0.0", workers: int = 1) -> Listener:
+    """A door that mounts an ASGI app of your own (FastAPI, Starlette) at ``path``:
+    ``ServiceOp("admin", asgi("/", port=9923), app=admin.app)``."""
     return Listener("asgi", path, int(port), host, workers=_workers(workers))
 
 
@@ -183,13 +175,12 @@ def webhook(
 def schedule(
     every: Any = None, at: Optional[str] = None, port: int = 8000, host: str = "0.0.0.0"
 ) -> Listener:
-    """A clock that starts a run: ``every=`` (``30``, ``"5m"``, ``"1h"``) or
-    daily ``at="08:00"`` (local time).
+    """A job's clock (``JobOp(schedule=schedule(...))``): ``every=`` (``30``,
+    ``"5m"``, ``"1h"``) or daily ``at="08:00"`` (local time).
 
     It has no route of its own: it runs inside the server on ``port``,
-    beside that port's other services. A tick that lands while the last run
+    beside that port's services. A tick that lands while the last run
     is still going is skipped and counted; a failing run does not stop it.
-    The graph's ingress item is ``{"tick": n, "at": "<iso time>"}``.
     """
     from .serve.triggers import _parse_at, parse_every
 
@@ -203,19 +194,16 @@ def schedule(
     return Listener("schedule", f"/__schedule__/{every or at}", int(port), host, "*", options=opts)
 
 
-def Service(  # noqa: N802 — reads as a declaration
+def _service(
     name: str,
     listener: Listener,
     *,
     graph: Any = None,
     app: Any = None,
-    session: Optional[str] = None,
     max_inflight: Optional[int] = None,
     concurrency: Optional[int] = None,
     trace: Optional[Sequence[str]] = None,
     variants: Optional[Mapping[str, Mapping[str, Any]]] = None,
-    on_session: Any = None,
-    on_close: Any = None,
     on_startup: Sequence[Any] = (),
     resume: Any = None,
     description: str = "",
@@ -227,8 +215,9 @@ def Service(  # noqa: N802 — reads as a declaration
     body: Any = None,
     **options: Any,
 ) -> ServeSpec:
-    """One endpoint, as :class:`ServeSpec` — the same record ``[[serve]]``
-    parses to, with objects where the manifest has ``module:attr``.
+    """One endpoint, as :class:`ServeSpec` — the record ``operonx serve``,
+    the studio and the IR read. ``ServiceOp`` is the public way in; the
+    playground's flow doors are made here too.
 
     ``graph`` is a module-level ``@graph`` (``variants`` bind its parameters), ``app`` an
     ASGI app for an ``asgi`` listener. ``on_startup`` hooks run before the
@@ -242,7 +231,7 @@ def Service(  # noqa: N802 — reads as a declaration
     the way ``show_keys`` names the outputs that stand for an op.
 
     ``playground`` is the codec the studio's playground drives this door
-    with (:class:`operonx.app.play.Codec`, or ``"module:attr"``) — needed
+    with (:class:`operonx.app.play.PlayCodec`, or ``"module:attr"``) — needed
     only when the door's protocol is its own; http and websocket doors have
     built-in ones.
 
@@ -263,10 +252,9 @@ def Service(  # noqa: N802 — reads as a declaration
     one-shot door's body): a ``""`` value is absent, a key the graph does
     not take is ignored, a missing required parameter is refused before
     any run — a websocket before its handshake. ``?variant=`` picks one of
-    ``variants`` (the first when absent). ``on_session``, ``on_close`` and
-    ``session`` are deprecated (removed in 2.0): the graph's parameters
-    are the connection's data, its first op opens what a run needs, and
-    ``END >> op`` closes it however the run ended.
+    ``variants`` (the first when absent). A websocket is one run per
+    connection, an http door one per request; the graph's first op opens
+    what a run needs, and ``END >> op`` closes it however the run ended.
 
     ``body=fn`` makes a plain function's signature this route's request
     contract (names, which are required, defaults), in place of the graph's
@@ -282,9 +270,8 @@ def Service(  # noqa: N802 — reads as a declaration
     can be replayed in the playground later. Off by default: a script holds
     what users typed, and lives as long as the run.
     """
-    label = f"Service({name!r})"
+    label = f"ServiceOp({name!r})"
     _refuse_moved(options, label)
-    _warn_hooks(label, on_session=on_session, on_close=on_close, session=session)
     kind = listener.kind
     if kind == "asgi":
         if app is None:
@@ -296,11 +283,6 @@ def Service(  # noqa: N802 — reads as a declaration
     elif app is not None:
         raise ManifestError(f"{label} takes a graph or an app, not both")
 
-    session = session or _default_session(kind)
-    if session not in SESSION_MODES:
-        raise ManifestError(
-            f"{label} has session {session!r}; expected one of {', '.join(sorted(SESSION_MODES))}"
-        )
     if kind in STREAM_KINDS and max_inflight is None:
         raise ManifestError(
             f"{label} is a {kind} listener and must set max_inflight= — "
@@ -343,8 +325,6 @@ def Service(  # noqa: N802 — reads as a declaration
             raise ManifestError(f"{label}: body= is for a graph's one-shot door, not a {kind}")
         if input is not None:
             raise ManifestError(f"{label}: body= and input= both say what the body is; pick one")
-        if on_session is not None:
-            raise ManifestError(f"{label}: body= and on_session both build the inputs; pick one")
         if callable(body):
             try:
                 body_contract(body, f"{label} body=")
@@ -360,10 +340,7 @@ def Service(  # noqa: N802 — reads as a declaration
         method=listener.method,
         host=listener.host,
         port=int(listener.port),
-        session=session,
         max_inflight=max_inflight,
-        on_session=on_session,
-        on_close=on_close,
         app=app,
         resume=resume,
         description=description,
@@ -376,8 +353,7 @@ def Service(  # noqa: N802 — reads as a declaration
     )
 
 
-_WARNED_HOOKS: set = set()
-
+#: What a service's hooks of 1.x are, in operonx 2: ``ServiceOp`` refuses each, saying so.
 _HOOK_MOVES = {
     "on_session": "the graph's parameters are the connection's data (its query, bound and "
     "refused by the door), and its first op opens what a run needs",
@@ -386,28 +362,11 @@ _HOOK_MOVES = {
 }
 
 
-def _warn_hooks(label: str, **given: Any) -> None:
-    """``on_session``, ``on_close`` and ``session``: deprecated, removed in
-    2.0. Warned once per name per process; they still work until then."""
-    import warnings
-
-    for name, value in given.items():
-        if value is None or name in _WARNED_HOOKS:
-            continue
-        _WARNED_HOOKS.add(name)
-        message = (
-            f"{label}: {name}= is deprecated and removed in operonx 2.0 — {_HOOK_MOVES[name]}."
-        )
-        warnings.warn(message, DeprecationWarning, stacklevel=3)
-        LOGGER.warning(message)
-
-
 def _refuse_moved(options: Mapping[str, Any], label: str) -> None:
     """What moved out of the service, named where it went."""
     if "inputs" in options:
         raise ManifestError(
-            f"{label}: inputs= is gone — the graph's own runtime parameters are the "
-            "door's contract; on_session's RunRequest.inputs is checked against them"
+            f"{label}: inputs= is gone — the graph's own runtime parameters are the door's contract"
         )
     doors = [k for k in ("ingress", "egress") if k in options]
     if doors:
@@ -441,7 +400,41 @@ def ref_name(value: Union[str, Any]) -> str:
     return type(value).__name__
 
 
-# ── what `Application(...)` delegates to ────────────────────────────────
+# ── what an `Application` delegates to ──────────────────────────────────
+
+#: What a project sets beside its entries, and its default: the options of the
+#: root ``@operon``, listed here only.
+#:
+#: - ``on_startup``: hooks run in every worker process before it accepts;
+#: - ``middleware``: ASGI middleware around each listener, outermost first;
+#: - ``root``: the project folder (the nearest ``operonx.toml`` when absent);
+#: - ``src``: the folders put on ``sys.path``;
+#: - ``resources``: the resources overlay, under the root;
+#: - ``description``: one sentence;
+#: - ``trace``: the consumers a run traces to (``[]``: none);
+#: - ``uses``: what the middleware and the hooks reach outside any graph (store operations,
+#:   graphs, entries by address), as a service's ``uses=``: kept and drawn, never run.
+_OPTIONS: Dict[str, Any] = {
+    "on_startup": (),
+    "middleware": (),
+    "root": None,
+    "src": ("src", "."),
+    "resources": "resources.yaml",
+    "description": "",
+    "trace": None,
+    "uses": (),
+}
+
+
+def options_of(given: Dict[str, Any], label: str) -> Dict[str, Any]:
+    """*given* checked against :data:`_OPTIONS`, with the defaults of the rest."""
+    unknown = sorted(set(given) - set(_OPTIONS))
+    if unknown:
+        raise TypeError(
+            f"{label}: {', '.join(unknown)} is not an option of the project; the options are "
+            f"{', '.join(_OPTIONS)}"
+        )
+    return {**_OPTIONS, **given}
 
 
 def project_root(start: Path) -> Path:
@@ -458,11 +451,11 @@ def manifest_from(
     name: str,
     *,
     services: Sequence[ServeSpec],
-    on_startup: Sequence[Any],
     root: Path,
-    src: Sequence[str],
-    resources: Optional[str],
-    description: str,
+    on_startup: Sequence[Any] = (),
+    src: Sequence[str] = ("src", "."),
+    resources: Optional[str] = "resources.yaml",
+    description: str = "",
     trace: Optional[Sequence[Any]] = None,
     jobs: Sequence[Any] = (),
     middleware: Sequence[Any] = (),
@@ -476,7 +469,7 @@ def manifest_from(
     specs = tuple(services)
     for spec in specs:
         if not isinstance(spec, ServeSpec):
-            raise ManifestError(f"services= takes Service(...) entries, got {type(spec).__name__}")
+            raise ManifestError(f"a service is a ServiceOp(...), not {type(spec).__name__}")
     specs += tuple(job_clock(j) for j in jobs if getattr(j, "schedule", None) is not None)
     _reject_duplicates(specs, f"Application({name!r})")
     overlay = resources if resources and (root / resources).is_file() else None
@@ -546,7 +539,6 @@ def describe_service(s: ServeSpec) -> Dict[str, Any]:
         "path": s.path,
         "host": s.host,
         "port": s.port,
-        "session": s.session,
         "graph": ref_name(s.graph) if s.graph else None,
         # a scheduled job's clock: the job its ticks run
         "job": s.options["job"].name if s.options.get("job") is not None else None,
@@ -556,8 +548,6 @@ def describe_service(s: ServeSpec) -> Dict[str, Any]:
         "variants": list(s.variants),
         "workers": s.workers,
         "on_startup": [ref_name(h) for h in s.on_startup],
-        "on_session": ref_name(s.on_session) if s.on_session else None,
-        "on_close": ref_name(s.on_close) if s.on_close else None,
         "app": ref_name(s.app) if s.app else None,
         "resume": ref_name(s.resume) if s.resume else None,
         "description": s.description,
@@ -616,7 +606,6 @@ def job_clock(job: Any) -> ServeSpec:
         method=listener.method,
         host=listener.host,
         port=int(listener.port),
-        session="per_request",
         description=job.description or f"runs job {job.name!r} on its schedule",
         options={**listener.options, "job": job},
         workers=listener.workers,
@@ -657,21 +646,49 @@ def _job_sinks(
 
 
 def load_declared(manifest: Any) -> Any:
-    """The `Application` an ``operonx.toml`` points at with ``[project]
-    app = "module:APP"``, carrying the file's own root, import roots and
-    resources overlay. The file is where the project is found; the object
-    is what it declares."""
-    from dataclasses import replace
-
+    """The `Application` of the ``@operon`` an ``operonx.toml`` points at with
+    ``[project] app = "module:function"``, carrying the file's own root,
+    import roots and resources overlay. The file is where the project is
+    found; the function is what it declares, built here once
+    (``operonx.app.tree``)."""
     from .serve.registry import load_object
 
     obj = load_object(manifest.app_entry, field="[project] app")
     from .application import Application
+    from .tree import _Operon
 
+    if isinstance(obj, _Operon):
+        obj = obj._application()
     if not isinstance(obj, Application):
         raise ManifestError(
-            f"[project] app {manifest.app_entry!r} is a {type(obj).__name__}, not an Application"
+            f"[project] app {manifest.app_entry!r} is a {type(obj).__name__}, not an @operon"
         )
+    return settle_declared(obj, manifest)
+
+
+def fresh_declared(manifest: Any) -> Any:
+    """A new `Application` from the ``@operon`` ``[project] app`` names: the tree is
+    built again (the cached one is not touched) and settled as `load_declared` does."""
+    from .serve.registry import load_object
+    from .tree import _build, _Operon
+
+    if not manifest.app_entry:
+        raise ManifestError(
+            f'{manifest.source or "operonx.toml"}: no [project] app = "module:function" to build again'
+        )
+    obj = load_object(manifest.app_entry, field="[project] app")
+    if not isinstance(obj, _Operon):
+        raise ManifestError(
+            f"[project] app {manifest.app_entry!r} is a {type(obj).__name__}, not an @operon"
+        )
+    return settle_declared(_build(obj), manifest)
+
+
+def settle_declared(obj: Any, manifest: Any) -> Any:
+    """Settle the file's root, import roots, resources overlay and sections onto *obj*,
+    an `Application` built from the ``@operon``."""
+    from dataclasses import replace
+
     # The object's values win, except an empty one — its default description
     # must not blank the file's. `trace` is there only when the object gave
     # one, and then `[]` is a choice ("trace nothing"), not an empty default.
@@ -706,8 +723,13 @@ def load_declared(manifest: Any) -> Any:
         graphs=obj.manifest.graphs or manifest.graphs,
         fixtures={**manifest.fixtures, **obj.manifest.fixtures},
         resources_overlay=obj.manifest.resources_overlay or manifest.resources_overlay,
+        # `[project] middleware` / `on_startup` in the file reach the object's
+        # services when the object declares none (a service is declared in
+        # Python only since operonx 2, so the file's keys apply here)
+        middleware=obj.manifest.middleware or manifest.middleware,
+        on_startup=obj.manifest.on_startup or manifest.on_startup,
         jobs_dir=manifest.jobs_dir,
-        queues=manifest.queues,
+        reviews=manifest.reviews,
     )
     obj._bootstrapped = False  # the file's roots may differ from the object's guess
     return obj
@@ -745,20 +767,33 @@ def graph_refs(manifest: Any, jobs: Any = ()) -> list:
         job = todo.pop(0)
         todo += list(getattr(job, "steps", None) or [])
         graph = getattr(job, "graph", None)
-        if graph is None or ref_name(graph) in varied:
+        if graph is None:
             continue
-        entry = ref_name(graph)
+        # a graph handed over built (`ExecOp(g, params={...})`) is the graph of its @graph
+        # function: named after it, and one of a door's variants when the door varies it
+        entry = ref_name(_built_from(graph))
+        if entry in varied:
+            continue
         obj = None if isinstance(graph, str) else graph
         by_entry.setdefault(entry, [entry.rpartition(":")[2], [], obj])[1].append(f"job:{job.name}")
     plain = [(n, e, tuple(u), {}, obj) for e, (n, u, obj) in by_entry.items()]
     return plain + variants
 
 
+def _built_from(graph: Any) -> Any:
+    """The ``@graph`` function a built graph (an ``ExecOp``, a ``GraphOp``) came from; the
+    graph as given when it is not built, or was not built by one."""
+    built = getattr(graph, "graph", None) if type(graph).__name__ == "ExecOp" else graph
+    fn = getattr(built, "_built_by", None)
+    return fn if callable(fn) else graph
+
+
 def settle_jobs(jobs: Dict[str, Any], manifest: Any, root: Path) -> Dict[str, Any]:
     """An application's jobs, each tracing where `operonx.app.tracing`
     says: ``[tracing.jobs.<name>]``, its own consumers, ``[tracing] sinks``,
     the application's (``trace=`` / ``[project] trace``), else locally —
-    and recording under the project unless it names its own folder.
+    and recording under the project unless it names its own folder, which
+    is the resource ``runs:<name>`` from then on.
     Idempotent: each job's own choice is kept aside the first time."""
     tracing = getattr(manifest, "tracing", None)
     if tracing is not None:
@@ -775,6 +810,9 @@ def settle_jobs(jobs: Dict[str, Any], manifest: Any, root: Path) -> Dict[str, An
         _place(job, root, getattr(manifest, "jobs_dir", None))
         _op_retry(job, retry)
         _journal(job, journal, durable)
+    from .jobs.runs import register_records
+
+    register_records(jobs.values())  # `runs:<job>`: each one's record folder
     return jobs
 
 

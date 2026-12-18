@@ -85,7 +85,7 @@ run_store:
 ```
 
 ```python
-engine = Operon(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default"])
+engine = ExecOp(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default"])
 ```
 
 **A run never waits on ClickHouse.** The consumer's `consume` puts the
@@ -175,9 +175,8 @@ store = next(s for s in project_stores("/srv/callbot") if s.backend == "clickhou
 ```
 
 `project_stores(root)` reads `[tracing]` in `operonx.toml` — the
-project-wide `sinks`, every `[tracing.services.<n>]` and
-`[tracing.jobs.<n>]`, and the `trace =` of any (deprecated) `[[serve]]` block
-they do not override — and returns each sink once, as a
+project-wide `sinks`, every `[tracing.services.<n>]`
+and `[tracing.jobs.<n>]` — and returns each sink once, as a
 `StoreSource`: its `spec` for `open_run_store`, the `levels` that name it,
 `source` in one line, and `describe()` without credentials.
 

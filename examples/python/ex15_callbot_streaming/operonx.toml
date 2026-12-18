@@ -3,21 +3,8 @@
 
 [project]
 name = "ex15-callbot-streaming"
+app  = "main:ex15_callbot_streaming"   # the @operon in main.py: its service
 description = "Operonx multi-level streaming callbot pipeline."
-
-# ── the front door ──────────────────────────────────────────────────────
-# One socket, one long-lived run — the shape the real callbot uses. The
-# bound is mandatory for a stream: a peer that never slows down needs
-# something to push back against, and at the bound the transport simply
-# stops reading, which for TCP is the connection's own flow control.
-[[serve]]
-kind         = "websocket"
-path         = "/ws/call"
-graph        = "main:served_callbot"
-session      = "per_connection"
-max_inflight = 256
-description  = "Audio frames in ('payload@timestamp_ms'), TTS chunks out, per connection."
-
 
 # ── studio ──────────────────────────────────────────────────────────────
 # Where the local trace consumer writes runs; the Traces tab reads this.

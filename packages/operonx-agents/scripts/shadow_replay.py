@@ -39,7 +39,7 @@ import httpx
 import operonx
 import yaml
 from dotenv import load_dotenv
-from operonx.core import END, START, Operon, graph
+from operonx.core import END, START, ExecOp, graph
 from operonx.providers.ops import LLMOp
 
 from operonx_agents import Choice, Model, ModelSettings, llm_step
@@ -128,8 +128,8 @@ async def main(args) -> None:
         f"distinct utterances: {len({t['utterance'] for t in turns})}",
         flush=True,
     )
-    eng_c = Operon(control, params={"system": None, "user": None})
-    eng_s = Operon(step, params={"system": None, "user": None, "allowed": None})
+    eng_c = ExecOp(control, params={"system": None, "user": None})
+    eng_s = ExecOp(step, params={"system": None, "user": None, "allowed": None})
     first = usable[0]
     await eng_c.run({"system": first["system"], "user": first["user"]})  # connection warm-up
     await eng_s.run({"system": first["system"], "user": first["user"], "allowed": first["allowed"]})
@@ -150,7 +150,7 @@ async def main(args) -> None:
                 if arm == "control":
                     out = await eng_c.run({"system": t["system"], "user": t["user"]})
                     row["control"] = out.get("intent")
-                    row["control_error"] = bool(out.get("$errors")) or out.get("error")
+                    row["control_error"] = bool(out.get("$errors"))
                 else:
                     out = await eng_s.run(
                         {"system": t["system"], "user": t["user"], "allowed": t["allowed"]}

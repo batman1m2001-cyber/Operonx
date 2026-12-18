@@ -118,7 +118,7 @@ class TestConsumedMediaInTheTrace:
     def test_the_input_keeps_its_type_in_the_trace_only(self):
         import asyncio
 
-        from operonx.core import END, START, GraphOp, Operon, op
+        from operonx.core import END, START, ExecOp, GraphOp, op
 
         seen = {}
 
@@ -139,7 +139,7 @@ class TestConsumedMediaInTheTrace:
             START >> m >> h >> END
 
         async def go():
-            handle = Operon(g).start(inputs={})
+            handle = ExecOp(g).start(inputs={})
             await handle.collect()
             return handle.trace
 

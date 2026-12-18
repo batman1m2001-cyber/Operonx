@@ -1,0 +1,50 @@
+# The smallest program: no requirements file, one store, a summary and a custom write.
+project: notes
+program: notes.py
+
+resources:
+  store:main: {api_type: sqlite, path: data/notes.db}
+  llm:writer: {api_type: vllm, base_url: "${NOTES_MODEL_URL:http://127.0.0.1:8765}/v1", api_key: "${NOTES_API_KEY:}", model: writer}
+
+stores:
+  notes:
+    resource: store:main
+    tables:
+      notes: {id: text key, text: text, summary: text, tags: json}
+    writes:
+      keep: {fill: [notes], idempotent: true}
+      forget: {custom: true, args: {id: str}, returns: int}
+    reads:
+      one: {from: notes, where: [id], one: true}
+      all: {from: notes, order: id}
+
+graphs:
+  summarize:
+    in: {id: str, text: str}
+    out: {summary: str}
+    steps:
+      - short: {check: is_short, in: {text: text}, out: {}, ends: false}
+      - sum: {llm: writer, unless: short.ok, parser: yaml, temperature: 0.2,
+              prompt: {system: Summarize in one sentence, user: "{text}"}, in: {text: text},
+              fields: ["summary as summary: str", "tags as tags: list"]}
+      - row: {transform: note_row, in: {id: id, text: text, summary: sum.summary, tags: sum.tags},
+              out: {rows: list, summary: str}}
+      - kept: {store: notes.keep, in: {notes: row.rows}}
+      - shown: {transform: shown, in: {summary: row.summary}, out: {summary: str}}
+
+  drop:
+    in: {id: str}
+    steps:
+      - gone: {store: notes.forget, in: {id: id}}
+      - said: {transform: said_gone, in: {count: gone.value}, out: {line: str}}
+
+commands:
+  add:
+    args: {--id: str!, --text: str!}
+    graph: summarize
+  drop:
+    args: {--id: str!}
+    graph: drop
+    exit: {failed: 3}
+  list:
+    do: list_notes

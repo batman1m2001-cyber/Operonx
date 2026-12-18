@@ -55,6 +55,7 @@
     "name": "looping",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef finish(n: int):\n    return {\"total\": n}\n",
       "end": true,
@@ -96,6 +97,7 @@
       "transient": false
      },
      {
+      "block_kind": "graph",
       "bound": "sync",
       "end": false,
       "graph": {
@@ -125,6 +127,7 @@
        "finals": [],
        "nodes": [
         {
+         "block_kind": "branch",
          "bound": "sync",
          "end": true,
          "id": "looping.__loop_0__.gate",
@@ -181,6 +184,7 @@
          "transient": false
         },
         {
+         "block_kind": "transform",
          "bound": "sync",
          "code": "@op\ndef step(n: int = 0):\n    return {\"n\": n + 1, \"done\": n >= 2}\n",
          "end": false,
@@ -261,7 +265,7 @@
     }
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -276,6 +280,15 @@
   "serves": [],
   "services": [],
   "stores": [],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "queues": [],
+   "runs": [],
+   "source": null,
+   "uses": [],
+   "zones": []
+  },
   "zones": []
  },
  "linear": {
@@ -315,6 +328,7 @@
     "name": "flow",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef first(x: int):\n    return {\"y\": x + 1}\n",
       "end": false,
@@ -356,6 +370,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef second(y: int):\n    return {\"z\": y * 2}\n",
       "end": true,
@@ -399,7 +414,7 @@
     ]
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -414,6 +429,15 @@
   "serves": [],
   "services": [],
   "stores": [],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "queues": [],
+   "runs": [],
+   "source": null,
+   "uses": [],
+   "zones": []
+  },
   "zones": []
  },
  "show": {
@@ -469,6 +493,7 @@
     "name": "flow",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op(show_keys=\"text\")\ndef declared(x: int):\n    return {\"text\": str(x), \"n\": x}\n",
       "end": false,
@@ -512,6 +537,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef passthrough(text: str, n: int):\n    # `text` goes in and comes out: plumbing. `flag` is this op's product.\n    return {\"text\": text, \"flag\": n > 1, \"n\": n}\n",
       "end": false,
@@ -566,6 +592,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef rare(text: str, flag: bool):\n    # `text` is produced by two other ops; `verdict` only here.\n    return {\"verdict\": flag, \"text\": text}\n",
       "end": false,
@@ -619,6 +646,7 @@
       "transient": false
      },
      {
+      "block_kind": "transform",
       "bound": "sync",
       "code": "@op\ndef sink(verdict: bool, text: str):\n    return {\"done\": verdict}\n",
       "end": true,
@@ -673,7 +701,7 @@
     ]
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -688,6 +716,15 @@
   "serves": [],
   "services": [],
   "stores": [],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "queues": [],
+   "runs": [],
+   "source": null,
+   "uses": [],
+   "zones": []
+  },
   "zones": []
  },
  "stores": {
@@ -709,9 +746,9 @@
     ],
     "exports": [
      {
-      "as": "kept",
+      "as": "value",
       "from": "k",
-      "output": "kept"
+      "output": "value"
      }
     ],
     "finals": [],
@@ -719,8 +756,9 @@
     "name": "ingest",
     "nodes": [
      {
-      "bound": "sync",
-      "code": "@op(writes=\"inbox\")\ndef keep(rows: list):\n    \"\"\"Keep the new rows.\"\"\"\n    return {\"kept\": len(rows)}\n",
+      "block_kind": "store",
+      "bound": "cpu",
+      "code": "@INBOX.writes\ndef keep(db, rows: list) -> int:\n    \"\"\"Keep the new rows.\"\"\"\n    return len(rows)\n",
       "description": "Keep the new rows.",
       "end": true,
       "id": "ingest.k",
@@ -738,27 +776,46 @@
        }
       ],
       "is_gen": false,
-      "kind": "FuncOp",
+      "kind": "StoreOp",
       "name": "k",
       "op_type": "code",
+      "operation": {
+       "idempotent": false,
+       "name": "keep",
+       "parameters": [
+        {
+         "name": "rows",
+         "required": true,
+         "type": "list"
+        }
+       ],
+       "returns": "int",
+       "stores": [
+        "inbox"
+       ],
+       "tables": [],
+       "verb": "write"
+      },
       "outputs": [
-       "kept"
+       "value"
       ],
+      "resource": "store:main",
       "show_keys": [
-       "kept"
+       "value"
       ],
       "source": {
        "defined_at": {
         "file": "irshape_stores.py",
-        "line": 4
+        "line": 8
        },
        "wired_at": {
         "file": "irshape_stores.py",
-        "line": 18
+        "line": 30
        }
       },
       "start": true,
       "transient": false,
+      "verb": "write",
       "writes": [
        "inbox"
       ]
@@ -786,8 +843,9 @@
     "name": "pages",
     "nodes": [
      {
+      "block_kind": "transform",
       "bound": "sync",
-      "code": "@op(reads=[\"inbox\", \"events\"])\ndef feed(tick: int):\n    return {\"items\": tick}\n",
+      "code": "@op\ndef feed(tick: int):\n    return {\"items\": waiting() + happened()}\n",
       "end": true,
       "id": "pages.f",
       "inputs": [
@@ -811,8 +869,8 @@
        "items"
       ],
       "reads": [
-       "inbox",
-       "events"
+       "events",
+       "inbox"
       ],
       "show_keys": [
        "items"
@@ -820,11 +878,11 @@
       "source": {
        "defined_at": {
         "file": "irshape_stores.py",
-        "line": 9
+        "line": 21
        },
        "wired_at": {
         "file": "irshape_stores.py",
-        "line": 23
+        "line": 35
        }
       },
       "start": true,
@@ -833,7 +891,7 @@
     ]
    }
   ],
-  "ir_version": 1,
+  "ir_version": 2,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -863,6 +921,8 @@
       "op": "pages.f"
      }
     ],
+    "resource": "store:main",
+    "tables": [],
     "writers": []
    },
    {
@@ -874,6 +934,8 @@
       "op": "pages.f"
      }
     ],
+    "resource": "store:main",
+    "tables": [],
     "writers": [
      {
       "graph": "ingest",
@@ -882,6 +944,15 @@
     ]
    }
   ],
+  "system": {
+   "entries": [],
+   "name": "d",
+   "queues": [],
+   "runs": [],
+   "source": null,
+   "uses": [],
+   "zones": []
+  },
   "zones": []
  }
 }

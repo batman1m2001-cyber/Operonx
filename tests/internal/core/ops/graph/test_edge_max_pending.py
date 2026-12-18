@@ -26,7 +26,7 @@ import time
 
 import pytest
 
-from operonx import END, PARENT, START, Operon, graph, op
+from operonx import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops import op as core_op
 from operonx.core.ops.graph import GraphOp
 
@@ -104,7 +104,7 @@ def _graph(producer: str, consumer: str, **bound):
 async def _run(g, n=30):
     global M
     M = Meter()
-    out = await Operon(g).run(inputs={"n": n})
+    out = await ExecOp(g).run(inputs={"n": n})
     return out, M
 
 
@@ -197,7 +197,7 @@ def transient_bounded(n=0):
 
 async def test_a_transient_producer_keeps_freeing_items():
     global M
-    engine = Operon(transient_bounded, params={"n": None})
+    engine = ExecOp(transient_bounded, params={"n": None})
     counts = []
     for n in (20, 200):
         M = Meter()
@@ -223,7 +223,7 @@ async def test_a_waiting_producer_does_not_hold_the_concurrency_slot():
         w = slow_async(i=it["i"].sequential(max_pending=2))
         START >> it >> w >> END
 
-    out = await asyncio.wait_for(Operon(g).run(inputs={"n": 10}), timeout=10)
+    out = await asyncio.wait_for(ExecOp(g).run(inputs={"n": 10}), timeout=10)
     assert out["o"] == list(range(10))
     assert max(M.backlog) <= 2
 
@@ -257,7 +257,7 @@ async def test_cancel_during_the_wait_does_not_hang():
         w = stuck(i=s["i"].sequential(max_pending=2))
         START >> s >> w >> END
 
-    handle = Operon(g).start(inputs={})
+    handle = ExecOp(g).start(inputs={})
     await asyncio.sleep(0.1)
     # One in flight + 2 waiting: the producer is parked after its 3rd yield.
     assert not parked.is_set(), "the producer ran past the bound"
@@ -278,7 +278,7 @@ def dropping(n):
 async def test_drop_oldest_never_waits_and_counts_what_it_dropped():
     global M
     M = Meter()
-    engine = Operon(dropping, params={"n": None})
+    engine = ExecOp(dropping, params={"n": None})
     handle = engine.start(inputs={"n": 30})
     out = await handle.collect()
     # The producer never waited: it ran all the way ahead.
@@ -297,7 +297,7 @@ async def test_drop_oldest_never_waits_and_counts_what_it_dropped():
 async def test_no_drops_reports_an_empty_dict():
     global M
     M = Meter()
-    handle = Operon(_graph("async_gen", "async", max_pending=3)).start(inputs={"n": 5})
+    handle = ExecOp(_graph("async_gen", "async", max_pending=3)).start(inputs={"n": 5})
     await handle.collect()
     assert handle.drops == {}
 
@@ -330,4 +330,4 @@ def _bad(n):
 
 def test_collect_with_max_pending_is_a_compile_error():
     with pytest.raises(ValueError, match="max_pending"):
-        Operon(_bad, params={"n": None})
+        ExecOp(_bad, params={"n": None})

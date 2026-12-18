@@ -60,6 +60,23 @@ class DocFetchOp(BaseOp):
     __slots__ = ["resource", "backend", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "doc-fetch"
+    kind_default = "fetch"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """The ports every DocFetchOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
+                "ids": Param(type=list, required=True),
+                "collection": Param(type=str, required=False, default=None),
+                "fields": Param(type=list, required=False, default=None),
+                "id_field": Param(type=str, required=False, default=None),
+            },
+            "out": {
+                "rows": Param(type=list, required=True),
+                "missing": Param(type=list, required=False),
+            },
+        }
 
     def __init__(
         self,
@@ -72,7 +89,7 @@ class DocFetchOp(BaseOp):
 
         Args:
             resource: Resource key for the document store. A bare name is
-                looked up as ``doc_store:{resource}``; a key that already
+                looked up as ``doc:{resource}``; a key that already
                 contains ``:`` is used verbatim.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
@@ -85,16 +102,8 @@ class DocFetchOp(BaseOp):
         self._bound = {}
         self.resource = resource
 
-        input_schema = {
-            "ids": Param(type=list, required=True),
-            "collection": Param(type=str, required=False, default=None),
-            "fields": Param(type=list, required=False, default=None),
-            "id_field": Param(type=str, required=False, default=None),
-        }
-        output_schema = {
-            "rows": Param(type=list, required=True),
-            "missing": Param(type=list, required=False),
-        }
+        ports = self.static_ports()
+        input_schema, output_schema = ports["in"], ports["out"]
 
         if self._dynamic:
             input_schema = {**input_schema, "resource": RESOURCE_PARAM}
@@ -116,7 +125,7 @@ class DocFetchOp(BaseOp):
         if self._initialized:
             return
         hub = resolve_hub()
-        key = self.resource if ":" in (self.resource or "") else f"doc_store:{self.resource}"
+        key = self.resource if ":" in (self.resource or "") else f"doc:{self.resource}"
         self.backend = hub.get(key)
         backend_bound = getattr(self.backend, "bound", None)
         if backend_bound:

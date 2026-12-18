@@ -34,11 +34,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from operonx.core.policy import error_line
 from operonx.core.workflow_trace import SUBGRAPH, child_parent_id, superseded_ids
 from operonx.telemetry.consumer import Consumer
 from operonx.telemetry.runs.model import RunSummary, rows_of_trace, summarize
 
-__all__ = ["OpRow", "ToolCall", "TraceView", "run_cost"]
+__all__ = ["OpRow", "ToolCall", "TraceView"]
 
 #: Executions that route or contain, not steps: left out of ``path()``
 #: unless asked for by type.
@@ -443,9 +444,7 @@ class TraceView:
                 continue
             out = json.dumps(r.outputs, ensure_ascii=False, default=str)
             out = out if len(out) <= 200 else out[:199] + "…"
-            err = (
-                f" error={r.error.strip().splitlines()[-1]}" if r.error and r.error.strip() else ""
-            )
+            err = f" error={error_line(r.error)}" if r.error and r.error.strip() else ""
             lines.append(
                 f"{r.op_name} ({r.op_type}) {r.status} {r.duration_ms:.0f} ms{err} → {out}"
             )
@@ -467,26 +466,3 @@ class TraceView:
     def __repr__(self) -> str:
         n = "?" if self._rows is None else len(self._rows)
         return f"TraceView({self.trace_id!r}, {n} executions)"
-
-
-def run_cost(trace: Any) -> Dict[str, Any]:
-    """A run's own LLM cost and tokens, read off a live ``WorkflowTrace``
-    as the run store counts them (an execution reporting ``cost_usd`` is
-    an LLM call; the cost is ``None`` when none was priced). Empty for a
-    run with no LLM call. An eval reads it for each case's run and each
-    judge's — two traces, so the system's cost never holds a judge's."""
-    calls, cost, tokens_in, tokens_out = 0, None, 0, 0
-    for node in getattr(trace, "nodes", None) or ():
-        out = node.outputs
-        if not isinstance(out, dict) or "cost_usd" not in out:
-            continue
-        calls += 1
-        if isinstance(out["cost_usd"], (int, float)):
-            cost = (cost or 0.0) + float(out["cost_usd"])
-        usage = out.get("usage")
-        if isinstance(usage, dict):
-            tokens_in += int(usage.get("prompt_tokens") or 0)
-            tokens_out += int(usage.get("completion_tokens") or 0)
-    if not calls:
-        return {}
-    return {"cost_usd": cost, "tokens_in": tokens_in, "tokens_out": tokens_out}

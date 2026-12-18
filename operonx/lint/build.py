@@ -10,6 +10,9 @@ The network is blocked outright rather than timed: a build that reaches the
 network on a fast connection looks cheap and is not. Blocking names the
 address, so the offending call is findable. Slowness is reported, never
 failed: a threshold that fails a build on a loaded CI box is a flaky test.
+
+The same import gives the B rules about nodes their facts: :func:`lint_built`
+extracts the project's IR and checks it (:mod:`operonx.lint.blocks`).
 """
 
 from __future__ import annotations
@@ -26,8 +29,16 @@ from typing import Any, Iterator, List, Optional, Tuple
 
 # what a name `.env.example` lists with no value, and the environment lacks, holds while building
 from operonx.app.declare import PLACEHOLDER
+from operonx.lint.rules import Finding
 
-__all__ = ["BuildReport", "NetworkAttempt", "SLOW_BUILD_SECONDS", "check_build", "no_network"]
+__all__ = [
+    "BuildReport",
+    "NetworkAttempt",
+    "SLOW_BUILD_SECONDS",
+    "check_build",
+    "lint_built",
+    "no_network",
+]
 
 SLOW_BUILD_SECONDS = 1.0
 
@@ -57,6 +68,10 @@ class BuildReport:
     seconds: float = 0.0
     error: Optional[str] = None
     network: List[NetworkAttempt] = field(default_factory=list)
+    #: Each error as ``path:line: message``, the path relative to the project: a wiring
+    #: error per line (the graph's validation), else the failure at the project's frame
+    #: that raised it. Empty when it built, or when no place is known.
+    issues: List[str] = field(default_factory=list)
 
     @property
     def clean(self) -> bool:
@@ -146,7 +161,7 @@ def _env_contract(root: Path) -> Iterator[List[str]]:
     if example.is_file():
         for name, value in re.findall(
             r"^\s*#?\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=[ \t]*([^\n#]*)",
-            example.read_text(),
+            example.read_text(encoding="utf-8"),
             re.M,
         ):
             if name not in os.environ:
@@ -176,6 +191,29 @@ def check_build(root: Path) -> List[BuildReport]:
         return _build_all(Application, root)
 
 
+def lint_built(root: Path) -> List[Finding]:
+    """The B rules that read the built graph (:func:`operonx.lint.blocks.lint_ir`): the
+    project at *root* extracted to its IR with the network blocked, as
+    :func:`check_build` builds it. Imports the project, so it runs where
+    ``check_build`` does. A project that does not extract gives none: C1 says why."""
+    from operonx.ir.extract import extract_project
+    from operonx.ir.manifest import Manifest
+    from operonx.lint.blocks import lint_ir
+    from operonx.lint.rules import python_files
+
+    root = Path(root).resolve()
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    with _env_contract(root):
+        try:
+            with no_network([]):
+                manifest = Manifest.load(root)
+                ir = extract_project(manifest)
+        except Exception:  # noqa: BLE001 — any project failure is C1's finding
+            return []
+    return lint_ir(ir, root, list(python_files(root)), manifest.src)
+
+
 def _build_all(Application: Any, root: Path) -> List[BuildReport]:
     attempts: List[NetworkAttempt] = []
     started = time.perf_counter()
@@ -195,6 +233,7 @@ def _build_all(Application: Any, root: Path) -> List[BuildReport]:
                 error=f"{type(exc).__name__}: {exc}",
                 seconds=time.perf_counter() - started,
                 network=attempts,
+                issues=_issues(exc, root),
             )
         ]
     reports: List[BuildReport] = []
@@ -208,7 +247,37 @@ def _build_all(Application: Any, root: Path) -> List[BuildReport]:
             report.ok = True
         except Exception as exc:  # any project failure is a finding
             report.error = f"{type(exc).__name__}: {exc}"
+            report.issues = _issues(exc, root)
         report.seconds = time.perf_counter() - t0
         report.network = attempts
         reports.append(report)
     return reports
+
+
+def _shown(file: str, root: Path) -> str:
+    try:
+        return str(Path(file).resolve().relative_to(root)).replace("\\", "/")
+    except (OSError, ValueError):
+        return str(file)
+
+
+def _issues(exc: BaseException, root: Path) -> List[str]:
+    """*exc* as ``path:line: message`` lines (see ``BuildReport.issues``)."""
+    from operonx.core.ops.graph.validation import GraphValidationError
+
+    if isinstance(exc, GraphValidationError):
+        return [
+            (f"{_shown(i.file, root)}:{i.line}: " if i.file and i.line else "")
+            + f"graph {exc.result.graph_name}: {i.message}"
+            for i in exc.result.errors
+        ]
+    import traceback
+
+    where = ""
+    for frame in traceback.extract_tb(exc.__traceback__):
+        shown = _shown(frame.filename, root)
+        if not Path(shown).is_absolute() and not any(
+            part in (".venv", "venv", "site-packages") for part in Path(shown).parts
+        ):
+            where = f"{shown}:{frame.lineno}: "
+    return [f"{where}{type(exc).__name__}: {exc}"] if where else []

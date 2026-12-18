@@ -44,7 +44,7 @@ def tombstone_document(
     cat.tombstone(doc_id)
     if not store:  # lexical only: its entries go by document id (delete_document_lexical)
         return {"document_id": doc_id, "chunk_ids": [], "vector_ids": []}
-    entries = cat.index_entries(full_key(store, "vector_store"), vcollection, document_id=doc_id)
+    entries = cat.index_entries(full_key(store, "vector"), vcollection, document_id=doc_id)
     return {
         "document_id": doc_id,
         "chunk_ids": sorted(entries),
@@ -70,7 +70,7 @@ def finish_delete(
     """After the vectors and lexical entries are gone: drop the dense ledger rows, and with
     ``purge`` erase the document and prove nothing is left in either index's ledger."""
     cat = catalog_of(catalog)
-    store_key = full_key(store, "vector_store") if store else None
+    store_key = full_key(store, "vector") if store else None
     forgotten = cat.forget_index_entries(store_key, vcollection, chunk_ids) if store_key else 0
     report = {
         "document_id": document_id,
@@ -102,9 +102,7 @@ def find_stale_entries(
     if not store:
         return {"chunk_ids": [], "vector_ids": [], "count": 0}
     cat = catalog_of(catalog)
-    entries = cat.index_entries(
-        full_key(store, "vector_store"), vcollection, collection_id=collection
-    )
+    entries = cat.index_entries(full_key(store, "vector"), vcollection, collection_id=collection)
     live = set() if everything else cat.active_chunk_ids(collection_id=collection)
     stale = sorted(set(entries) - live)
     return {"chunk_ids": stale, "vector_ids": [entries[c] for c in stale], "count": len(stale)}
@@ -190,7 +188,7 @@ def finish_rebuild(
     report = {
         "chunks": chunks,
         "upserted": upserted,
-        "store": full_key(store, "vector_store"),
+        "store": full_key(store, "vector"),
         "collection": vcollection,
         "switched": switch,
         "previous": {"store": previous.store, "collection": previous.collection}

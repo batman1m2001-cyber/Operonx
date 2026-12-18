@@ -147,6 +147,9 @@ class _CitedSpans:
 class AnthropicModel(BaseLLM):
     """Anthropic Claude provider using httpx.AsyncClient (no SDK)."""
 
+    #: `_to_chat_completion` adds the cache writes into `prompt_tokens`.
+    prompt_has_cache_writes = True
+
     def __init__(self, config: LLMConfig) -> None:
         super().__init__(config)
         self.client = create_http_client(timeout=config.timeout)
@@ -351,8 +354,8 @@ class AnthropicModel(BaseLLM):
                 completion_tokens=output_tokens,
                 total_tokens=prompt_tokens + output_tokens,
                 prompt_tokens_details={"cached_tokens": cache_read},
-                # Stash the Anthropic-only write count as a model_extra so
-                # base.cache_metrics() can retrieve it without a new schema.
+                # The Anthropic-only write count, as a model_extra:
+                # LLMOp._normalize_usage reads it without a new schema.
                 cache_write_tokens=cache_write,
             ),
         )

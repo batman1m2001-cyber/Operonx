@@ -153,8 +153,8 @@ class TestRerankOpIntegration:
         pytest.importorskip("tokenizers")
 
         # Check if bge-m3-onnx reranker is available
-        if not hub.has("reranking:bge-m3-onnx"):
-            pytest.skip("reranking:bge-m3-onnx not configured in resources.yaml")
+        if not hub.has("rerank:bge-m3-onnx"):
+            pytest.skip("rerank:bge-m3-onnx not configured in resources.yaml")
 
         # Probe the actual backend init — `hub.has` only confirms the
         # config block exists, not that the model files are reachable.
@@ -163,14 +163,14 @@ class TestRerankOpIntegration:
         # letting `_process()` swallow the error and surface a confusing
         # `reranks not in result` AssertionError.
         try:
-            hub.get("reranking:bge-m3-onnx")
+            hub.get("rerank:bge-m3-onnx")
         except Exception as exc:
-            pytest.skip(f"reranking:bge-m3-onnx not available ({exc})")
+            pytest.skip(f"rerank:bge-m3-onnx not available ({exc})")
 
         try:
             node = RerankOp(name="rerank", resource="bge-m3-onnx")
         except (KeyError, ImportError):
-            pytest.skip("reranking:bge-m3-onnx failed to initialize (missing dependencies)")
+            pytest.skip("rerank:bge-m3-onnx failed to initialize (missing dependencies)")
 
         schema = StateSchema(op=node)
         state = MemoryState(
@@ -203,8 +203,8 @@ class TestRerankOpIntegration:
         from operonx.providers.ops import RerankOp
 
         # Check if bge-m3 (Pinecone) reranker is available
-        if not hub.has("reranking:bge-m3"):
-            pytest.skip("reranking:bge-m3 not configured in resources.yaml")
+        if not hub.has("rerank:bge-m3"):
+            pytest.skip("rerank:bge-m3 not configured in resources.yaml")
 
         node = RerankOp(name="rerank_pinecone", resource="bge-m3")
 

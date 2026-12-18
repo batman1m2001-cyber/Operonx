@@ -319,32 +319,31 @@ Without a `gate`, nothing changes from 1.9.0: `threshold` (or "any case
 failed") decides, and the exit code is 0 or 1. Exit 3 exists so CI can
 tell "the endpoint was down" from "the prompt got worse".
 
-## In the application
+## In the project
 
-An eval is declared in Python, in `Application(jobs=[...])` beside the
-other jobs — `repeats`, `cluster` and the `gate` are its arguments:
+An eval is declared in Python, made in the project's `@operon` beside the
+other jobs (it registers itself, as a `JobOp` does) — `repeats`, `cluster`
+and the `gate` are its arguments:
 
 ```python
 # app/main.py
-from operonx.app import Application, Eval
+from operonx.app import Eval, operon
 from operonx.app.evals import Gate
 
 from bot import reply_flow
 from checks import names_the_time, polite
 
-APP = Application(
-    "bot",
-    jobs=[
-        Eval(
-            "replies",
-            graph=reply_flow,
-            dataset="dataset:replies",
-            evaluators=[polite, names_the_time],
-            repeats=3,
-            gate=Gate(threshold=0.9, baseline="latest", tolerance=0.03),
-        )
-    ],
-)
+
+@operon
+def bot():
+    Eval(
+        "replies",
+        graph=reply_flow,
+        dataset="dataset:replies",
+        evaluators=[polite, names_the_time],
+        repeats=3,
+        gate=Gate(threshold=0.9, baseline="latest", tolerance=0.03),
+    )
 ```
 
 A `[[job]]` block in `operonx.toml` is refused with a pointer to

@@ -1,6 +1,6 @@
 """`operonx serve` — run what the manifest declares.
 
-operonx serve                    # every [[serve]] entry
+operonx serve                    # every service of the application
 operonx serve --only call        # one of them
 operonx serve --list             # what would run, and where
 operonx serve --host 0.0.0.0 --port 9000 --reload
@@ -33,7 +33,10 @@ def main(argv=None) -> int:
         "-f", "--manifest", default=None, help="path to operonx.toml (default: search upward)"
     )
     parser.add_argument(
-        "--only", action="append", default=None, help="serve only this [[serve]] name; repeatable"
+        "--only",
+        action="append",
+        default=None,
+        help="serve only the service of this name; repeatable",
     )
     parser.add_argument("--list", action="store_true", help="print what would run, and exit")
     parser.add_argument("--host", default=None, help="bind here instead of the declared host")
@@ -56,7 +59,7 @@ def main(argv=None) -> int:
     if args.list:
         print(app.name)
         if not app.services:
-            print("  no [[serve]] entries")
+            print("  no services")
         from operonx.app.declare import ref_name
 
         described = {d["name"]: d for d in app.describe()["services"]}
@@ -72,18 +75,12 @@ def main(argv=None) -> int:
                     print(f"    {s.name:14s} {s.kind:10s} {when:16s} -> job {d['job']}")
                     continue
                 target = d["app"] if s.kind == "asgi" else d["graph"]
-                bound = f" max_inflight={s.max_inflight}" if s.max_inflight else ""
-                print(
-                    f"    {s.name:14s} {s.kind:10s} {s.path:16s} -> {target}  [{s.session}{bound}]"
-                )
+                bound = f"  [max_inflight={s.max_inflight}]" if s.max_inflight else ""
+                print(f"    {s.name:14s} {s.kind:10s} {s.path:16s} -> {target}{bound}")
                 if s.kind != "asgi":
                     print(f"      {_sinks(d)}")
                 if d["on_startup"]:
                     print(f"      on_startup={','.join(d['on_startup'])}")
-                if d["on_session"] or d["on_close"]:
-                    print(
-                        f"      on_session={d['on_session'] or '-'} on_close={d['on_close'] or '-'}"
-                    )
                 for v, bind in s.variants.items():
                     print(
                         f"      [{v}]" + "".join(f" {k}={ref_name(val)}" for k, val in bind.items())

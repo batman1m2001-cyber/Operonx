@@ -16,9 +16,10 @@ import pytest
 from starlette.testclient import TestClient
 
 from operonx import END, START, graph, op
-from operonx.app import Application, Service, schedule, webhook
+from operonx.app import ServiceOp, schedule, webhook
 from operonx.app.queue import SqliteQueue
 from operonx.app.serve import ingress
+from operonx.app.serve.app import build_app
 from operonx.app.serve.triggers import ScheduleTransport
 
 pytestmark = pytest.mark.unit
@@ -51,8 +52,8 @@ def _wait(predicate, timeout=10.0):
 def test_a_queued_webhook_event_runs_and_its_row_ends(tmp_path):
     SEEN.clear()
     db = tmp_path / "q.db"
-    service = Service("mail", webhook("/mail", port=8821), graph=on_event, queue=str(db))
-    with TestClient(Application("t", services=[service]).asgi()) as client:
+    service = ServiceOp("mail", webhook("/mail", port=8821), graph=on_event, queue=str(db))
+    with TestClient(build_app((service,))) as client:
         reply = client.post("/mail", json={"subject": "hi"})
         assert reply.status_code == 202
         run_id = reply.json()["run_id"]
@@ -64,8 +65,8 @@ def test_the_event_is_in_the_queue_before_the_202(tmp_path):
     """No worker runs it here (the transport's runner never starts): the
     202 still means the event is durable."""
     db = tmp_path / "q.db"
-    service = Service("mail", webhook("/mail", port=8822), graph=on_event, queue=str(db))
-    app = Application("t", services=[service]).asgi()
+    service = ServiceOp("mail", webhook("/mail", port=8822), graph=on_event, queue=str(db))
+    app = build_app((service,))
     with TestClient(app) as client:
         for runner in app.state.operonx_runners:
             runner.transport._stop_claims.set()  # this replica takes nothing
@@ -82,9 +83,10 @@ import asyncio, os, sys, time
 sys.path.insert(0, {root!r})
 from starlette.testclient import TestClient
 from operonx import END, START, graph, op
-from operonx.app import Application, Service, webhook
+from operonx.app import ServiceOp, webhook
 from operonx.app.queue import SqliteQueue
 from operonx.app.serve import egress, ingress
+from operonx.app.serve.app import build_app
 
 LOG, DB, HOOK = {log!r}, {db!r}, {hook!r}
 
@@ -104,9 +106,9 @@ def orders():
     out = egress(item=s["shipped"])
     START >> src >> s >> out >> END
 
-service = Service("orders", webhook("/orders", port=8823), graph=orders, queue=DB,
-                  lease=0.5, poll=0.1, callback_hosts=["127.0.0.1"])
-with TestClient(Application("t", services=[service]).asgi()) as client:
+service = ServiceOp("orders", webhook("/orders", port=8823), graph=orders, queue=DB,
+                    lease=0.5, poll=0.1, callback_hosts=["127.0.0.1"])
+with TestClient(build_app((service,))) as client:
     if sys.argv[1] == "start":
         reply = client.post(f"/orders?callback={{HOOK}}", json={{"order": 42}})
         print("ACCEPTED", reply.status_code, reply.json()["run_id"], flush=True)

@@ -291,8 +291,9 @@ class TestC10:
     @pytest.mark.parametrize(
         "line,what",
         [
-            ("if v:\n        a = step(x=v)", "`if`"),
-            ("a = step(x=v) if v else None", "`if`"),
+            ("if settings.on:\n        a = step(x=v)", "`if`"),
+            ("a = step(x=v) if on() else None", "`if`"),
+            ("if v and settings.on:\n        a = step(x=v)", "`if`"),
             ("try:\n        a = step(x=v)\n    except E:\n        a = None", "`try`"),
             ("with lock:\n        a = step(x=v)", "`with`"),
             ("cfg = open('x.json').read()", "open()"),
@@ -324,6 +325,35 @@ def flow(v):
             == []
         )
 
+    def test_an_if_on_the_graphs_own_parameters_is_a_build_parameters_and_passes(self):
+        src = """
+@graph
+def flow(v, redis: bool = False, mode: str = "a"):
+    a = step(x=v) if mode == "b" else step(x=1)
+    if redis:
+        b = step(x=a["y"])
+        START >> a >> b >> END
+    else:
+        START >> a >> END
+"""
+        assert [f for f in lint_source(src, HERE) if f.rule == "C10"] == []
+
+    def test_is_on_a_build_parameter_is_refused(self):
+        src = """
+@graph
+def flow(v, has_key=True):
+    if has_key is False:
+        a = step(x=v)
+    else:
+        a = step(x=1)
+    START >> a >> END
+"""
+        found = [f for f in lint_source(src, HERE) if f.rule == "C10"]
+        assert len(found) == 1 and "never true of a runtime input" in found[0].message
+        assert "if not has_key" in found[0].message
+        assert [f for f in lint_source(src.replace("has_key is False", "has_key is not None"), HERE) if f.rule == "C10"]
+        assert [f for f in lint_source(src.replace("has_key is False", "not has_key"), HERE) if f.rule == "C10"] == []
+
     def test_a_helper_function_in_graph_py_warns(self):
         found = lint_source("def helper(x):\n    return x\n", Path("src/f/graph.py"))
         assert [(f.rule, f.severity) for f in found] == [("C10", "warning")]
@@ -351,6 +381,84 @@ class TestC11:
 
     def test_a_graph_that_builds_nothing_needs_no_edges(self):
         assert rules("@graph\ndef flow(v):\n    ...\n") == []
+
+    # 2.0: a graph also ends at an ending check, or at an op whose value is its output
+
+    CHECKS = """
+@check
+def gate(x) -> Verdict:
+    return Verdict(True)
+
+@check
+def answers(x) -> bool:
+    return True
+"""
+
+    def test_ending_at_a_verdict_check_counts(self):
+        src = self.CHECKS + (
+            "@graph\ndef flow(v):\n    a = step(x=v)\n    g = gate(x=a)\n    START >> a >> g\n"
+        )
+        assert "C11" not in rules(src)
+
+    def test_ending_at_a_check_imported_from_the_ops_module_counts(self, tmp_path):
+        (tmp_path / "ops.py").write_text("from operonx import Verdict, check\n" + self.CHECKS)
+        src = (
+            "from .ops import gate as g8\n\n@graph\ndef flow(v):\n"
+            "    a = step(x=v)\n    g = g8(x=a)\n    START >> a >> g\n"
+        )
+        assert "C11" not in rules(src, tmp_path / "graph.py")
+        # the same graph, the check not found: it is not taken on trust
+        assert "C11" in rules(src, tmp_path / "elsewhere" / "graph.py")
+
+    def test_ending_at_a_branch_whose_join_is_the_output_counts(self):
+        # the shape of hangup_v2 (tests/internal/core/ops/test_v2_rewrites.py)
+        src = self.CHECKS + (
+            "@graph\ndef flow(v):\n    a = step(x=v)\n    scope = gate(x=a)\n"
+            "    one = step(x=v)\n    two = step(x=v)\n"
+            "    route = if_(a['q'], one).else_(two)\n"
+            "    route.join('result') >> PARENT['result']\n"
+            "    START >> a >> scope >> route\n"
+        )
+        assert "C11" not in rules(src)
+
+    def test_ending_at_an_op_whose_value_is_the_output_counts(self):
+        src = (
+            "@graph\ndef flow(v):\n    a = step(x=v)\n    sub = other(x=a)\n"
+            "    sub['result'] >> PARENT['result']\n    START >> a >> sub\n"
+        )
+        assert "C11" not in rules(src)
+
+    def test_ending_on_the_arm_of_a_branch_counts(self):
+        src = self.CHECKS + (
+            "@graph\ndef flow(v):\n    a = step(x=v)\n    k = step(x=v)\n    g = gate(x=k)\n"
+            "    short = if_(a['n'] < 3, k).build()\n    START >> a >> short\n    k >> g\n"
+        )
+        assert "C11" not in rules(src)
+        inline = self.CHECKS + (
+            "@graph\ndef flow(v):\n    a = step(x=v)\n    g = gate(x=a)\n    b = step(x=a)\n"
+            "    START >> a >> if_(a['ok'], g).else_(b)\n    b >> g\n"
+        )
+        assert "C11" not in rules(inline)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            # the edges stop at an op that gives nothing
+            "    a = step(x=v)\n    b = step(x=a)\n    START >> a >> b\n",
+            # a check that only answers does not end the graph
+            "    a = step(x=v)\n    g = answers(x=a)\n    START >> a >> g\n",
+            # an ending check before the last op: the last op's value is lost
+            "    a = step(x=v)\n    g = gate(x=a)\n    b = step(x=a)\n    START >> a >> g >> b\n",
+            # an output written by an op the edges go on from
+            "    a = step(x=v)\n    b = step(x=a)\n    a['y'] >> PARENT['y']\n    START >> a >> b\n",
+            # a branch's join is the output, but the edges go on after it
+            "    a = step(x=v)\n    b = step(x=a)\n    r = if_(a['q'], b).else_(a)\n"
+            "    r.join('y') >> PARENT['y']\n    c = step(x=a)\n    START >> r >> c\n",
+        ],
+    )
+    def test_a_graph_that_truly_never_ends_is_still_flagged(self, body):
+        f = only(self.CHECKS + "@graph\ndef flow(v):\n" + body)
+        assert f.rule == "C11" and "never wires END:" in f.message
 
 
 # ── C12 ──

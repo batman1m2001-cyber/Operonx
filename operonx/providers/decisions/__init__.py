@@ -18,6 +18,7 @@ _LAZY_BACKENDS = {
     "SystemOneDecider": "operonx.providers.decisions.system_one",
     "RunDecider": "operonx.providers.decisions.system_one",
     "FakeDecider": "operonx.providers.decisions.fake",
+    "OnnxClassifier": "operonx.providers.decisions.onnx",
 }
 
 
@@ -37,6 +38,7 @@ __all__ = [
     "DecisionConfig",
     "DecisionType",
     "FakeDecider",
+    "OnnxClassifier",
     "RunDecider",
     "SystemOneDecider",
     "check_questions",

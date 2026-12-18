@@ -28,6 +28,7 @@ import inspect
 import inspect as _insp
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -62,14 +63,17 @@ __all__ = [
     "ExtractError",
 ]
 
-IR_VERSION = 1
+#: 2 (operonx 2, step 3): the system zoom, ``system``, and ``source`` on a
+#: held graph. Every key of version 1 is there with its value.
+IR_VERSION = 2
 
-_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Types we are willing to reach inside. Anything else is rendered by repr,
 # never probed — see the S9 note above.
 _REF = "Ref"
 _SCRATCH_REF = "ScratchRef"
+_SESSION_REF = "_SessionRef"
 
 
 class ExtractError(Exception):
@@ -145,6 +149,9 @@ def _binding(value: Any) -> Dict[str, Any]:
         return out
     if kind == _SCRATCH_REF:
         return {"kind": "scratch", "key": _slot(value, "key")}
+    if kind == _SESSION_REF:
+        # `session=CALL` (operonx 2): the block is handed the run's live session
+        return {"kind": "session", "session": _slot(_slot(value, "session"), "name")}
     if value is None:
         return {"kind": "unset"}
     if isinstance(value, (bool, int, float, str, list, tuple, dict)):
@@ -258,21 +265,31 @@ def _source_of(
 ) -> Optional[Dict[str, Any]]:
     """Where this node came from — two different questions, both useful.
 
-    ``defined_at`` is where the op's body lives, available only for a
-    ``FuncOp`` via ``code_fn.__code__``. ``wired_at`` is where it was
-    constructed inside the graph, recovered from the AST — the only anchor a
-    class-based op such as ``InterruptOp`` or ``LLMOp`` has, since its class
-    lives in operonx rather than the project.
+    ``defined_at`` is where the op's body lives: a ``FuncOp``'s function, via
+    ``code_fn.__code__``, or the class of a class-based op the project wrote
+    itself. ``wired_at`` is where it was constructed inside the graph,
+    recovered from the AST — the only anchor a class-based op such as
+    ``InterruptOp`` or ``LLMOp`` has, since its class lives in operonx rather
+    than the project.
     """
     out: Dict[str, Any] = {}
     code_fn = _slot(op, "code_fn")
     code = getattr(code_fn, "__code__", None) if code_fn is not None else None
+    # a project file is written with `/` on every platform, as `wired_at` is
     if code is not None:
         try:
-            rel = str(Path(code.co_filename).resolve().relative_to(root))
+            rel = Path(code.co_filename).resolve().relative_to(root).as_posix()
         except ValueError:
             rel = code.co_filename
         out["defined_at"] = {"file": rel, "line": code.co_firstlineno}
+    else:
+        try:  # the file first: only a class under the project is parsed for its line
+            file = inspect.getsourcefile(type(op))
+            if file:
+                rel = Path(file).resolve().relative_to(root).as_posix()
+                out["defined_at"] = {"file": rel, "line": inspect.getsourcelines(type(op))[1]}
+        except (TypeError, OSError, ValueError):
+            pass
     if anchor_line is not None:
         out["wired_at"] = {"file": module.replace(".", "/") + ".py", "line": anchor_line}
     return out or None
@@ -359,7 +376,7 @@ def _code_of(fn: Any, root: Path) -> Dict[str, Any]:
     code = getattr(fn, "__code__", None)
     if code is not None:
         try:
-            rel = str(Path(code.co_filename).resolve().relative_to(root))
+            rel = Path(code.co_filename).resolve().relative_to(root).as_posix()
         except ValueError:
             rel = code.co_filename
         out["source"] = {"defined_at": {"file": rel, "line": code.co_firstlineno}}
@@ -367,12 +384,13 @@ def _code_of(fn: Any, root: Path) -> Dict[str, Any]:
 
 
 # A part's op kind, by what the tool is: each draws as that op's own card.
+# The third is its kind of block (operonx.core.kinds): what backs the tool.
 _TOOL_NODE_KIND = {
-    "function": ("FuncOp", "code"),
-    "op": ("FuncOp", "code"),
-    "graph": ("GraphOp", "graph"),
-    "agent": ("AgentOp", "agent"),
-    "mcp": ("MCPTool", "io"),
+    "function": ("FuncOp", "code", "transform"),
+    "op": ("FuncOp", "code", "transform"),
+    "graph": ("GraphOp", "graph", "graph"),
+    "agent": ("AgentOp", "agent", "agent"),
+    "mcp": ("MCPTool", "io", "tool"),
 }
 
 
@@ -402,6 +420,7 @@ def _agent_parts(
             "name": model[0] if model else "model",
             "kind": "LLMOp",
             "op_type": "llm",
+            "block_kind": "llm",
             "part": "model",
             "resource": model,
             "description": "The model the agent thinks with: it reads the conversation, then "
@@ -420,6 +439,7 @@ def _agent_parts(
                 "name": name,
                 "kind": "Session",
                 "op_type": "memory",
+                "block_kind": "memory",
                 "part": "memory",
                 "description": doc
                 or "Where the agent keeps each conversation, by session id: "
@@ -438,13 +458,14 @@ def _agent_parts(
         schema = getattr(getattr(t, "spec", None), "params_schema", None)
         if isinstance(schema, dict) and schema:
             tinfo["args"] = _json_safe(schema)
-        op_kind, op_type = _TOOL_NODE_KIND.get(kind, ("FuncOp", "code"))
+        op_kind, op_type, block_kind = _TOOL_NODE_KIND.get(kind, ("FuncOp", "code", "transform"))
         node: Dict[str, Any] = {
             **blank,
             "id": f"{base}.{name}",
             "name": name,
             "kind": op_kind,
             "op_type": op_type,
+            "block_kind": block_kind,
             "part": "tool",
             "tool": tinfo,
             "description": tinfo.get("description") or "",
@@ -486,7 +507,7 @@ def _tool_graph(
         except Exception:  # noqa: BLE001 - the unbuilt ops still describe it
             pass
         module = getattr(fn, "__module__", "") or ""
-        return _subgraph(g, root, anchors, module)
+        return _held(g, root, anchors, module)
     except Exception:  # noqa: BLE001 - a tool that cannot build is shown flat
         return None
 
@@ -592,6 +613,9 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         # operonx's OpType (`code`, `llm`, `graph`, `agent`, ...): what an
         # op IS, where `kind` is only its class
         "op_type": _slot(op, "type"),
+        # Its kind of block (operonx.core.kinds: `llm`, `graph`, `transform`,
+        # ...); null for START, END and PARENT, which are markers
+        "block_kind": _slot(op, "kind"),
         "bound": _slot(op, "bound"),
         # Semantics a normal workflow tool does not have, and the reason a
         # viewer must carry them: a generator op is invoked once and its
@@ -607,15 +631,37 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         "outputs": sorted((_slot(op, "outputs") or {}).keys()),
         "source": _source_of(op, root, anchors.get(op.name), module),
     }
-    for extra in ("resource", "channel"):
+    # `verb`: which of its kind's verbs a block carries out (operonx 2: `get` on a cache)
+    for extra in ("resource", "channel", "verb"):
         value = _slot(op, extra)
         if value is not None:
             node[extra] = _json_safe(value)
-    # The project's stores the op says it reads and writes (`@op(reads=,
-    # writes=)`, operonx ≥ 1.39): names, declared and not checked.
-    # And what its function reaches (`operonx.stores`, operonx ≥ 1.56): the
-    # stores behind the marked functions it calls, and the things outside.
+    # A store operation (`@LEDGER.reads`, operonx 2): its store, name, verb, tables,
+    # parameters and return, so a reader knows which node touches which table.
+    if _slot(op, "kind") in ("store", "session", "memory"):
+        try:
+            node["operation"] = _json_safe(op.operation)
+        except Exception:  # noqa: BLE001 — an operation that cannot be read costs its record only
+            pass
+    # The session a block holds (operonx 2): a session operation's own, or the one
+    # handed to it with `session=CALL`. An edge to the session, not a node.
+    session = _slot(op, "session") if _slot(op, "kind") == "session" else None
+    if session is None:
+        held = [i["binding"] for i in inputs if i["binding"]["kind"] == "session"]
+        session = held[0]["session"] if held else None
+    else:
+        session = _slot(session, "name")
+    if isinstance(session, str):
+        node["session"] = session
+    # What its function reaches (`operonx.stores`): the stores behind the
+    # operations it is or calls, and the things outside.
     touched: Dict[str, List[str]] = {"reads": [], "writes": [], "calls": []}
+    # an `http` block calls the Outside declared with its resource (`binance.call(...)`)
+    if _slot(op, "kind") == "http" and _slot(op, "resource") is not None:
+        resource = str(_slot(op, "resource"))
+        touched["calls"] += [
+            d["name"] for d in stores_declared(root)["outside"] if d.get("resource") == resource
+        ]
     core = _slot(op, "core")
     if callable(core):
         try:
@@ -624,8 +670,7 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         except Exception:  # noqa: BLE001 — a function that cannot be read costs its threads, not the extraction
             pass
     for extra in ("reads", "writes", "calls"):
-        declared_names = [str(n) for n in (_slot(op, extra) or ())] if extra != "calls" else []
-        names = list(dict.fromkeys(declared_names + touched[extra]))
+        names = list(dict.fromkeys(touched[extra]))
         if names:
             node[extra] = names
     # The prompts the op asked for by name (`prompt("intake.system")`, operonx ≥ 1.40):
@@ -649,10 +694,9 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
     # draws as one. A project's own door op keeps its code below; the
     # built-in ingress/egress are recognised by identity on older operonx.
     door = _slot(op, "door")
-    builtin_door = getattr(code_fn, "__module__", None) in (
-        "operonx.app.serve.ops",
-        "operonx.core.serve.ops",
-    ) and getattr(code_fn, "__name__", "") in ("ingress", "egress")
+    builtin_door = getattr(code_fn, "__module__", None) == "operonx.app.serve.ops" and getattr(
+        code_fn, "__name__", ""
+    ) in ("ingress", "egress")
     if door in ("ingress", "egress"):
         node["serve_role"] = door
     elif builtin_door:
@@ -711,8 +755,79 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
         if routes:
             node["routes"] = routes
     if _slot(op, "_ops"):
-        node["graph"] = _subgraph(op, root, anchors, module)
+        node["graph"] = _held(op, root, anchors, module)
+    # A node the library added when the graph was built (operonx 2, step 4):
+    # the join of a branch, the exit of a check that ends its graph. On the
+    # picture it is part of the block it belongs to, `of`.
+    hidden = _slot(op, "hidden")
+    if isinstance(hidden, dict):
+        node["hidden"] = dict(hidden)
     return node
+
+
+def _literal_params(g: Any) -> Dict[str, List[Any]]:
+    """The parameters of the ``@graph`` that built *g* typed ``Literal[...]``,
+    with their choices."""
+    fn = _slot(g, "_built_by")
+    if fn is None:
+        return {}
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    out = {}
+    for name, p in params.items():
+        info = _type_info(p.annotation)
+        if info.get("type") == "choice":
+            out[name] = list(info["choices"])
+    return out
+
+
+def _build_params(g: Any) -> Dict[str, Any]:
+    """The values *g* was built with: its inputs given as plain values (a
+    ``@graph`` passes them into its body), not as ``Ref``s or left unset."""
+    out = {}
+    for name, param in (_slot(g, "inputs") or {}).items():
+        value = _slot(param, "value")
+        if value is not None and type(value).__name__ not in (_REF, _SCRATCH_REF):
+            out[name] = value
+    return out
+
+
+def _resource_candidates(g: Any, op: Any, choices: Dict[str, List[Any]]) -> Optional[List[Any]]:
+    """Every resource *op* may use, when its resource is a parameter of *g*
+    typed ``Literal[...]`` (``V2_SYSTEM_PLAN.md`` §9.4): given as a ``Ref`` to
+    it, or as the value *g* was built with."""
+    given = _slot((_slot(op, "inputs") or {}).get("resource"), "value")
+    if type(given).__name__ == _REF and _slot(given, "_source") is g:
+        return choices.get(_slot(given, "var"))
+    resource = _slot(op, "resource")
+    if isinstance(resource, str):
+        for name, value in _build_params(g).items():
+            if value == resource and name in choices:
+                return choices[name]
+    return None
+
+
+def _held(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str, Any]:
+    """A graph held by a node: its inline copy, and ``source``, the
+    ``module:qualname`` of the ``@graph`` that built it (none for a graph the
+    library made, such as a loop, or one written ``with GraphOp(...)``).
+    The nodes of a graph a ``@graph`` built are bound in that function's body,
+    so their ``wired_at`` is read there, not in the body that holds them."""
+    fn = _slot(g, "_built_by")
+    if fn is not None:
+        module, anchors = fn.__module__, {}
+        try:
+            file = inspect.getsourcefile(fn)
+            if file:
+                anchors = _anchors_for_module(Path(file)).get(fn.__name__, {})
+        except TypeError:
+            pass
+    out = _subgraph(g, root, anchors, module)
+    if fn is not None:
+        out["source"] = f"{fn.__module__}:{fn.__qualname__}"
+    return out
 
 
 def _auto_show_keys(node: Dict[str, Any], nodes: List[Dict[str, Any]]) -> List[str]:
@@ -805,8 +920,13 @@ def _expand_branch_edges(
 
 def _subgraph(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str, Any]:
     nodes, loops = [], {}
+    choices = _literal_params(g)
     for name, op in (_slot(g, "_ops") or {}).items():
         nodes.append(_node(op, root, anchors, module))
+        if choices:
+            candidates = _resource_candidates(g, op, choices)
+            if candidates:
+                nodes[-1]["resource_candidates"] = candidates
         loop = _loop_of(op)
         if loop is not None:
             loops[op.full_name] = loop
@@ -819,6 +939,19 @@ def _subgraph(g: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[
             "origin": _edge_origin(edge),
         }
         for edge in (_slot(g, "_edges") or {}).values()
+    ]
+    # An op both after a block and its on_error handler is one edge in `_edges`; the
+    # picture draws both, the error edge as any other.
+    edges += [
+        {
+            "from": edge.from_node,
+            "to": edge.to_node,
+            "type": "error",
+            "soft": False,
+            "origin": _edge_origin(edge),
+        }
+        for edge in (_slot(g, "_edges") or {}).values()
+        if getattr(edge, "also_error", False)
     ]
     edges = _expand_branch_edges(edges, nodes)
     for node in nodes:
@@ -940,11 +1073,20 @@ def extract_graph(
         doc = ""
     if doc.strip():
         out["description"] = " ".join(doc.split())
+    # The build parameters it was drawn with (V2_SYSTEM_PLAN.md §9.2): a
+    # variant's binding, an ExecOp's params=. None: its shape takes none.
+    params = _build_params(instance)
+    if params:
+        out["params"] = _json_safe(params)
     out.update(_subgraph(instance, root, fn_anchors, module))
     return out
 
 
-def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def extract_stores(
+    manifest: Manifest,
+    graphs: List[Dict[str, Any]],
+    used: Sequence[Tuple[Dict[str, str], Any]] = (),
+) -> List[Dict[str, Any]]:
     """The project's stores: every name an op reads or writes, with who
     does, and its description when ``operonx.toml`` gives one::
 
@@ -953,7 +1095,13 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
 
     A store is one name across the project, so a flow that writes it and a
     flow that reads it are seen to work together, though neither calls the
-    other. A store described and used by no op is listed with no users."""
+    other. A store described and used by no op is listed with no users.
+
+    ``used`` is what the project declares it reaches outside any graph
+    (``uses=`` on an entry or on the ``@operon``, :func:`_used`): each named
+    operation counts as a reader or writer of the stores it touches, its caller
+    the entry (``{"entry": path, "op": name}``) or the project
+    (``{"operon": path, "op": name}``)."""
     described: Dict[str, str] = {}
     source = getattr(manifest, "source", None) or Path(manifest.root) / "operonx.toml"
     if source and Path(source).is_file():
@@ -968,13 +1116,19 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
         except Exception:  # noqa: BLE001 — the manifest already parsed; a bad [stores] costs its text only
             described = {}
     # A `Store` declared in the project's code says what it is itself.
-    for d in stores_declared(manifest.root)["stores"]:
+    found = stores_declared(manifest.root)["stores"]
+    for d in found:
         if d["description"] or d["name"] not in described:
             described[d["name"]] = d["description"]
     stores: Dict[str, Dict[str, Any]] = {
         name: {"name": name, "description": text, "readers": [], "writers": []}
         for name, text in described.items()
     }
+    # operonx 2: a store declared with its resource names it, and its tables
+    for d in found:
+        for key in ("resource", "tables", "kind"):
+            if key in d:
+                stores[d["name"]][key] = d[key]
 
     def walk(who: Dict[str, str], nodes: List[Dict[str, Any]]) -> None:
         for node in nodes:
@@ -992,7 +1146,44 @@ def extract_stores(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dic
         walk({"graph": str(g.get("name"))}, g.get("nodes") or [])
     for jobs, runs, nodes in _job_nodes(manifest, {str(g.get("entry")) for g in graphs}):
         walk({"job": jobs[0], "jobs": jobs, "runs": runs}, nodes)
+    # what `uses=` names: read as a node's function is (`touched_by`), the declarer its caller
+    for who, obj in used:
+        try:
+            touched = touched_by(obj, manifest.root)
+        except Exception:  # noqa: BLE001 — a function that cannot be read costs its threads only
+            continue
+        node: Dict[str, Any] = {"id": _use_name(obj)}
+        for _kind, name, how in touched:
+            if how in ("reads", "writes"):
+                node.setdefault(how, []).append(name)
+        walk(who, [node])
     return [stores[name] for name in sorted(stores)]
+
+
+def _use_name(obj: Any) -> str:
+    """A ``uses=`` item by name: an entry's path as given, a function as ``module:qualname``."""
+    if isinstance(obj, str):
+        return obj
+    from operonx.app.declare import ref_name
+
+    return ref_name(obj)
+
+
+def _used(app: Any) -> List[Tuple[Dict[str, str], Any]]:
+    """What a project declares it reaches outside any graph (``uses=``), each with who
+    declares it: ``({"entry": path}, obj)`` for a service's, ``({"operon": path}, obj)``
+    for the ``@operon``'s own (its middleware's). Nothing for a project without a tree."""
+    from operonx.app.manifest import ServeSpec
+
+    tree = getattr(app, "tree", None)
+    if tree is None:
+        return []
+    out: List[Tuple[Dict[str, str], Any]] = []
+    for e in tree.entries:
+        if isinstance(e.obj, ServeSpec):
+            out += [({"entry": e.path}, u) for u in e.obj.options.get("uses") or []]
+    out += [({"operon": tree.root.path}, u) for u in tree.uses or []]
+    return out
 
 
 def extract_zones(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1049,7 +1240,12 @@ def extract_outside(manifest: Manifest, graphs: List[Dict[str, Any]]) -> List[Di
     """What the project reaches outside itself (``Outside``): each with its
     description and the ops that call it, as ``extract_stores`` lists a store's users."""
     things: Dict[str, Dict[str, Any]] = {
-        d["name"]: {"name": d["name"], "description": d["description"], "callers": []}
+        d["name"]: {
+            "name": d["name"],
+            "description": d["description"],
+            "callers": [],
+            **({"resource": d["resource"]} if "resource" in d else {}),
+        }
         for d in stores_declared(manifest.root)["outside"]
     }
 
@@ -1129,15 +1325,24 @@ def _job_nodes(manifest: Manifest, drawn: set) -> List[Tuple[List[str], str, Lis
 
 
 def _scan_env(text: str) -> Tuple[List[str], Dict[str, str]]:
+    from operonx.core.registry.storage.yaml import env_refs
+
     required, optional = set(), {}
-    for m in _ENV_PATTERN.finditer(text):
-        name, default = m.group(1), m.group(2)
-        if default is None:
-            # ``${VAR}`` has no colon: it must be set
-            required.add(name)
-        else:
-            # ``${VAR:}`` has one: an empty default is still a default
-            optional[name] = default
+
+    def scan(part: str) -> None:
+        for ref in env_refs(part):
+            if not _ENV_NAME.fullmatch(ref.name):
+                continue
+            if ref.default is None:
+                # ``${VAR}`` has no colon: it must be set
+                required.add(ref.name)
+            else:
+                # ``${VAR:}`` has one: an empty default is still a default. Its own
+                # references (``${A:${B:x}/y}``) are read by the same rule.
+                optional[ref.name] = ref.default
+                scan(ref.default)
+
+    scan(text)
     return sorted(required), dict(sorted(optional.items()))
 
 
@@ -1146,7 +1351,7 @@ def _parse_resources(text: str) -> Tuple[List[str], str]:
 
     Parsed as YAML rather than scanned line by line. A commented-out block
     looks exactly like a declaration to a scanner — ex16 has both a live
-    ``doc_store:corpus`` and a commented one — and it would equally report
+    ``doc:corpus`` and a commented one — and it would equally report
     the ``${PG_DSN}`` inside that dead block as a required variable. Telling
     someone to set a variable nothing reads is the same class of lie as the
     install hints in S12.
@@ -1185,6 +1390,8 @@ def _resource_fields(entry: Dict[str, Any]) -> Dict[str, Any]:
     """
     fields: Dict[str, Any] = {}
     for key, value in entry.items():
+        if key is True:  # YAML 1.1 reads a bare ``on:`` key as true
+            key = "on"
         if isinstance(value, str):
             secretish = _SECRET_FIELD.search(str(key)) and not _SECRET_EXEMPT.search(str(key))
             if secretish and not _PLACEHOLDER_ONLY.match(value):
@@ -1297,13 +1504,14 @@ def extract_application(manifest: Manifest) -> Dict[str, Any]:
     ``operonx.app.Application.describe()`` is plain data and imports
     nothing from the project, so this is cheap and cannot fail on project
     code. A project on an operonx older than 1.7.1 has no application
-    layer: its ``[[serve]]`` blocks are listed the old way and it has no
-    jobs, which is true.
+    layer: its services are listed the old way and it has no jobs, which is
+    true.
     """
     fallback = {
         "application": False,
         "services": [s.as_dict() for s in manifest.serves],
         "jobs": [],
+        "system": None,
     }
     try:
         from operonx.app import Application
@@ -1333,7 +1541,254 @@ def extract_application(manifest: Manifest) -> Dict[str, Any]:
         if not record_dir.is_absolute():
             record_dir = manifest.root / record_dir
         jobs.append({**entry, "record_dir": str(record_dir)})
-    return {"application": True, "services": described["services"], "jobs": jobs}
+    try:
+        system = extract_system(app)
+    except Exception as exc:  # noqa: BLE001 — reported, never fatal
+        system = {"error": f"{type(exc).__name__}: {exc}"}
+    try:
+        used = _used(app)
+    except Exception:  # noqa: BLE001 — the stores keep their graphs' readers and writers
+        used = []
+    return {
+        "application": True,
+        "services": described["services"],
+        "jobs": jobs,
+        "system": system,
+        # not in the IR: the objects `uses=` names, for the stores' readers and writers
+        "used": used,
+    }
+
+
+def extract_system(app: Any) -> Dict[str, Any]:
+    """The system zoom (``V2_SYSTEM_PLAN.md`` §2.5): the project's entries
+    and zones, each entry with its address, its graph, its steps, its clock,
+    its startup hooks and what it ``uses``. From the tree when the project is
+    an ``@operon``; an ``Application`` is one zone, the project itself."""
+    from operonx.app.declare import ref_name
+    from operonx.app.manifest import ServeSpec
+
+    tree = app.tree
+    if tree is not None:
+        root = tree.root
+        listed = [(e.obj, e.zone.path, e.path) for e in tree.entries]
+        zones: List[Dict[str, Any]] = []
+        todo = list(root.zones)
+        while todo:
+            z = todo.pop(0)
+            zones.append(
+                {
+                    "name": z.name,
+                    "path": z.path,
+                    "parent": z.parent.path if z.parent else None,
+                    "source": z.source,
+                    "description": z.description,
+                }
+            )
+            todo = list(z.zones) + todo
+        name, source = root.path, root.source
+    else:
+        name, source, zones = app.name, None, []
+        listed = [(s, name, f"{name}/{s.name}") for s in app.services if not s.options.get("job")]
+        listed += [(j, name, f"{name}/{j.name}") for j in app._jobs.values()]
+    paths = {id(obj): path for obj, _zone, path in listed}
+
+    def graph_of(value: Any) -> Optional[str]:
+        if value is None or value == "":
+            return None
+        inner = _built_graph(value)
+        if inner is not None:
+            fn = _slot(inner, "_built_by")
+            return f"{fn.__module__}:{fn.__qualname__}" if fn is not None else inner.name
+        return ref_name(value)
+
+    def named(value: Any) -> str:
+        return paths.get(id(value)) or ref_name(value)
+
+    entries = []
+    for obj, zone, path in listed:
+        if isinstance(obj, ServeSpec):
+            entries.append(
+                {
+                    "name": obj.name,
+                    "path": path,
+                    "zone": zone,
+                    "kind": "service",
+                    "trigger": obj.kind,
+                    "graph": graph_of(obj.graph),
+                    "app": ref_name(obj.app) if obj.app is not None else None,
+                    "steps": [],
+                    "schedule": None,
+                    "on_startup": [ref_name(h) for h in obj.on_startup],
+                    "uses": [named(u) for u in obj.options.get("uses") or []],
+                    # its graph's build parameters, one binding per variant
+                    "params": None,
+                    "variants": _json_safe(dict(obj.variants)) if obj.variants else None,
+                }
+            )
+            continue
+        clock = None
+        if obj.schedule is not None:
+            clock = {**obj.schedule.options, "port": obj.schedule.port}
+        entries.append(
+            {
+                "name": obj.name,
+                "path": path,
+                "zone": zone,
+                "kind": "job",
+                "trigger": "schedule" if clock else None,
+                "graph": graph_of(obj.graph) if obj.steps is None else None,
+                "app": None,
+                "steps": [named(s) for s in obj.steps or []],
+                "schedule": clock,
+                "on_startup": [],
+                "uses": [],
+                # the build parameters its ExecOp passes: JobOp(graph=ExecOp(g, params=...))
+                "params": _json_safe(_slot(obj.graph, "_params")) or None
+                if obj.steps is None
+                else None,
+                "variants": None,
+            }
+        )
+    # the threads of the picture its blocks state (§3): a queue's publishers, consumers and
+    # the jobs that drain it
+    built = [(entry, obj, _entry_graph(obj)) for entry, (obj, _z, _p) in zip(entries, listed)]
+    for entry, obj, graph in built:
+        entry["items"] = _items_of(obj)
+        entry["queues"] = _queue_blocks(graph)
+        # and the job records it reads (`runs:<job>`): a step reading the step before it
+        entry["runs"] = _runs_blocks(obj, graph, named)
+    return {
+        "name": name,
+        "source": source,
+        "zones": zones,
+        "entries": entries,
+        "queues": _queues(built),
+        "runs": _runs(entries),
+        # what the project's middleware and hooks reach outside any graph (`@operon(uses=)`)
+        "uses": [named(u) for u in (tree.uses if tree is not None else [])],
+    }
+
+
+def _entry_graph(obj: Any) -> Any:
+    """The ``GraphOp`` an entry runs: as handed over, or its ``@graph`` built with every
+    parameter unset (as a job builds it). ``None`` for steps, an ``asgi`` app, or a graph
+    that cannot be built here."""
+    value = getattr(obj, "graph", None)
+    if value is None or getattr(obj, "steps", None):
+        return None
+    built = _built_graph(value)
+    if built is not None:
+        return built
+    if callable(value) and getattr(value, "_operonx_graph", False):
+        try:
+            params = {p: None for p in inspect.signature(value).parameters}
+            return value.configure(name=value.__name__)(**params)  # `name` may be a parameter
+        except Exception:  # noqa: BLE001 — a graph that cannot be built costs its threads only
+            return None
+    return None
+
+
+def _ops_in(graph: Any) -> List[Any]:
+    """Every op of *graph*, the graphs it holds included, depth first."""
+    out: List[Any] = []
+    todo = list((_slot(graph, "_ops") or {}).values())
+    while todo:
+        op = todo.pop(0)
+        out.append(op)
+        inner = _slot(op, "_ops")
+        if isinstance(inner, dict):
+            todo = list(inner.values()) + todo
+    return out
+
+
+def _queue_blocks(graph: Any) -> List[Dict[str, Any]]:
+    """The ``queue`` blocks of an entry's graph: ``{queue, resource, verb, op}`` each."""
+    if graph is None:
+        return []
+    return [
+        {
+            "queue": op.queue.name,
+            "resource": op.resource,
+            "verb": op.verb,
+            "op": op.full_name,
+        }
+        for op in _ops_in(graph)
+        if _slot(op, "kind") == "queue" and _slot(op, "queue") is not None
+    ]
+
+
+def _runs_blocks(obj: Any, graph: Any, named: Any) -> List[Dict[str, Any]]:
+    """The reads of a job's record (``RunsOp``, ``runs:<job>``) in an entry's graph and in its
+    steps' graphs: ``{job, resource, step, op}`` each, ``step`` naming the step that reads
+    (``None`` for the entry's own graph)."""
+    found = [(None, graph)]
+    found += [(named(s), _entry_graph(s)) for s in getattr(obj, "steps", None) or []]
+    return [
+        {"job": op.job, "resource": op.resource, "step": step, "op": op.full_name}
+        for step, g in found
+        if g is not None
+        for op in _ops_in(g)
+        if type(op).__name__ == "RunsOp" and isinstance(_slot(op, "job"), str)
+    ]
+
+
+def _runs(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Each job record an entry reads, with who reads it: the thread "this step reads the
+    record of that job"."""
+    found: Dict[str, Dict[str, Any]] = {}
+    for entry in entries:
+        for read in entry["runs"]:
+            record = found.setdefault(
+                read["job"], {"job": read["job"], "resource": read["resource"], "read_by": []}
+            )
+            record["read_by"].append(
+                {"entry": entry["path"], "step": read["step"], "op": read["op"]}
+            )
+    return list(found.values())
+
+
+def _items_of(obj: Any) -> Optional[Dict[str, Any]]:
+    """A job's ``items=`` when it is a source the picture draws: a queue (``{queue,
+    resource}``). ``None`` otherwise."""
+    from operonx.stores import Queue
+
+    items = getattr(obj, "items", None)
+    if isinstance(items, Queue):
+        return {"queue": items.name, "resource": items.resource}
+    return None
+
+
+def _queues(built: List[Tuple[Dict[str, Any], Any, Any]]) -> List[Dict[str, Any]]:
+    """Each queue the entries touch: who publishes to it, who consumes from it inside a run,
+    and which jobs drain it. A publisher and a drainer of one queue are the thread
+    "this graph hands work to that job"."""
+    from operonx.stores import Queue
+
+    found: Dict[str, Dict[str, Any]] = {}
+
+    def queue(q: Any) -> Dict[str, Any]:
+        return found.setdefault(
+            q.name,
+            {
+                "name": q.name,
+                "resource": q.resource,
+                "description": q.description,
+                "publishers": [],
+                "consumers": [],
+                "drained_by": [],
+            },
+        )
+
+    for entry, obj, graph in built:
+        for op in _ops_in(graph) if graph is not None else []:
+            if _slot(op, "kind") != "queue" or not isinstance(_slot(op, "queue"), Queue):
+                continue
+            side = "publishers" if op.verb == "publish" else "consumers"
+            queue(op.queue)[side].append({"entry": entry["path"], "op": op.full_name})
+        items = getattr(obj, "items", None)
+        if isinstance(items, Queue):
+            queue(items)["drained_by"].append(entry["path"])
+    return list(found.values())
 
 
 def graph_specs(manifest: Manifest) -> List[GraphSpec]:
@@ -1346,12 +1801,14 @@ def graph_specs(manifest: Manifest) -> List[GraphSpec]:
 
 def _built_graph(obj: Any) -> Any:
     """The GraphOp in *obj* when an application handed over a graph already
-    built (a job may take one, or an Operon around one), else None."""
+    built (a job may take one, or an ExecOp around one), else None."""
     from operonx.core import GraphOp
 
     if isinstance(obj, GraphOp):
         return obj
-    inner = getattr(obj, "graph", None) if type(obj).__name__ == "Operon" else None
+    from operonx.core import ExecOp
+
+    inner = getattr(obj, "graph", None) if isinstance(obj, ExecOp) else None
     return inner if isinstance(inner, GraphOp) else None
 
 
@@ -1387,9 +1844,11 @@ def _specs_with_variants(manifest: Manifest) -> List[Tuple[GraphSpec, List[Tuple
     each copy with one route bound. Drawn that way a project of 14 flows
     shows 67, and the IR carries every copy. Here a door is ONE graph,
     named as its runs are (``pages_flow``), built unbound so its switch
-    shows every route as the condition it is; the variants stay listed,
-    and a bound one is drawn instead only if the unbound build fails."""
-    if not manifest.app:
+    shows every route as the condition it is; the variants stay listed.
+    A parameter some variant binds is a build parameter: the unbound build
+    gives it the graph function's default when it has one (a Python ``if``
+    on it takes that branch); one without a default stays a runtime input."""
+    if not manifest.app and not manifest.program:
         return [(g, []) for g in manifest.graphs]
     from operonx.app import Application
 
@@ -1439,7 +1898,31 @@ def _specs_with_variants(manifest: Manifest) -> List[Tuple[GraphSpec, List[Tuple
         elif ref.name not in seen:
             seen.add(ref.name)
             out.append((bound, []))
-    return out
+    return [
+        (replace(spec, bind=_defaults_of(spec, variants)) if variants else spec, variants)
+        for spec, variants in out
+    ]
+
+
+def _without_default(spec: GraphSpec, variants: List[Tuple[str, GraphSpec]]) -> List[str]:
+    """The parameters some variant binds that the graph function gives no default."""
+    if not variants:
+        return []
+    return sorted({p for _, v in variants for p in v.bind} - set(spec.bind))
+
+
+def _defaults_of(spec: GraphSpec, variants: List[Tuple[str, GraphSpec]]) -> Dict[str, Any]:
+    """The graph function's default of each parameter a variant binds (those that have one)."""
+    try:
+        params = inspect.signature(spec.obj).parameters
+    except (TypeError, ValueError):
+        return {}
+    named = {p for _, v in variants for p in v.bind}
+    return {
+        p: params[p].default
+        for p in params
+        if p in named and params[p].default is not inspect.Parameter.empty
+    }
 
 
 def extract_project(manifest: Manifest) -> Dict[str, Any]:
@@ -1450,22 +1933,15 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
     for spec, variants in _specs_with_variants(manifest):
         try:
             g = extract_graph(spec, manifest.root, anchors)
-        except Exception:  # noqa: BLE001 — an unbound door that cannot build is drawn bound
-            if not variants:
+        except ExtractError as exc:
+            lacking = _without_default(spec, variants)
+            if not lacking:
                 raise
-            first = variants[0][1]
-            g = extract_graph(
-                GraphSpec(
-                    name=spec.name,
-                    entry=first.entry,
-                    bind=first.bind,
-                    inputs={},
-                    src=first.src,
-                    obj=first.obj,
-                ),
-                manifest.root,
-                anchors,
-            )
+            raise ExtractError(
+                f"graph '{spec.name}': it does not build with its variants' parameters left "
+                f"open ({exc}). {', '.join(lacking)} {'has' if len(lacking) == 1 else 'have'} "
+                "no default: give it a default, the value the picture shows"
+            ) from exc
         if variants:
             g["variants"] = [name for name, _ in variants]
         graphs.append(g)
@@ -1484,8 +1960,10 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
         "application": application["application"],
         "services": application["services"],
         "jobs": application["jobs"],
+        # The system zoom (IR 2): entries and zones, from the @operon tree.
+        "system": application["system"],
         "resources": extract_resources(manifest),
-        "stores": extract_stores(manifest, graphs),
+        "stores": extract_stores(manifest, graphs, application.get("used") or ()),
         "outside": extract_outside(manifest, graphs),
         "zones": extract_zones(manifest, graphs),
         "dependencies": extract_dependencies(manifest.root),

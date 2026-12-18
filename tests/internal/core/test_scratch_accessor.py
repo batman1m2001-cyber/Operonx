@@ -14,7 +14,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, SCRATCH, START, GraphOp, Operon, op
+from operonx.core import END, PARENT, SCRATCH, START, ExecOp, GraphOp, op
 from operonx.core.states.scratch_ref import ScratchRef
 
 pytestmark = pytest.mark.unit
@@ -41,7 +41,7 @@ class TestReadSurface:
         def reader(ok: int) -> dict:
             return {"seen": SCRATCH.get("note"), "ok": ok}
 
-        out = await asyncio.wait_for(Operon(_graph(reader)).run(inputs={"n": 7}), timeout=20)
+        out = await asyncio.wait_for(ExecOp(_graph(reader)).run(inputs={"n": 7}), timeout=20)
         assert out["seen"] == "seen 7"
 
     @pytest.mark.asyncio
@@ -49,7 +49,7 @@ class TestReadSurface:
         def reader(ok: int) -> dict:
             return {"seen": SCRATCH.get("absent", "fallback"), "ok": ok}
 
-        out = await asyncio.wait_for(Operon(_graph(reader)).run(inputs={"n": 1}), timeout=20)
+        out = await asyncio.wait_for(ExecOp(_graph(reader)).run(inputs={"n": 1}), timeout=20)
         assert out["seen"] == "fallback"
 
     @pytest.mark.asyncio
@@ -57,7 +57,7 @@ class TestReadSurface:
         def reader(ok: int) -> dict:
             return {"seen": SCRATCH.get("absent"), "ok": ok}
 
-        out = await asyncio.wait_for(Operon(_graph(reader)).run(inputs={"n": 1}), timeout=20)
+        out = await asyncio.wait_for(ExecOp(_graph(reader)).run(inputs={"n": 1}), timeout=20)
         assert out["seen"] is None
 
     @pytest.mark.asyncio
@@ -65,7 +65,7 @@ class TestReadSurface:
         def reader(ok: int) -> dict:
             return {"seen": SCRATCH["note"], "has": "note" in SCRATCH, "ok": ok}
 
-        out = await asyncio.wait_for(Operon(_graph(reader)).run(inputs={"n": 3}), timeout=20)
+        out = await asyncio.wait_for(ExecOp(_graph(reader)).run(inputs={"n": 3}), timeout=20)
         assert out["seen"] == "seen 3"
         assert out["has"] is True
 
@@ -74,7 +74,7 @@ class TestReadSurface:
         def reader(ok: int) -> dict:
             return {"keys": list(SCRATCH.keys()), "items": list(SCRATCH.items()), "ok": ok}
 
-        out = await asyncio.wait_for(Operon(_graph(reader)).run(inputs={"n": 5}), timeout=20)
+        out = await asyncio.wait_for(ExecOp(_graph(reader)).run(inputs={"n": 5}), timeout=20)
         assert "note" in out["keys"]
         assert ("note", "seen 5") in out["items"]
 
@@ -105,7 +105,7 @@ class TestRunIsolation:
         def reader(ok: int) -> dict:
             return {"seen": SCRATCH.get("note"), "ok": ok}
 
-        engine = Operon(_graph(reader))
+        engine = ExecOp(_graph(reader))
         first = await asyncio.wait_for(engine.run(inputs={"n": 1}), timeout=20)
         second = await asyncio.wait_for(engine.run(inputs={"n": 2}), timeout=20)
         assert first["seen"] == "seen 1"
@@ -122,7 +122,7 @@ class TestObserverBus:
             return {"ok": ok}
 
         ck = InMemoryCheckpointer()
-        handle = Operon(_graph(reader)).start(inputs={"n": 4}, checkpointer=ck)
+        handle = ExecOp(_graph(reader)).start(inputs={"n": 4}, checkpointer=ck)
         await asyncio.wait_for(handle.collect(), timeout=20)
 
         recorded = [

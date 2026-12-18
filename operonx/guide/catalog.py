@@ -83,11 +83,11 @@ def _scan(root: Path) -> Iterator[Tuple[str, str, str, str]]:
                     kinds = {_named(d) for d in n.decorator_list} & {"op", "graph"}
                     for kind in kinds:
                         yield kind, f"`{_signature(n)}`", where, _first_line(n)
-                elif isinstance(n, ast.Call) and _named(n.func) in {"Job", "Service"}:
+                elif isinstance(n, ast.Call) and _named(n.func) in _ENTRIES:
                     name = _call_name(n)
                     if name is None:
                         continue
-                    kind = _named(n.func).lower()
+                    kind = _ENTRIES[_named(n.func)]
                     graph = _keyword(n, "graph")
                     yield (
                         kind,
@@ -95,6 +95,10 @@ def _scan(root: Path) -> Iterator[Tuple[str, str, str, str]]:
                         where,
                         _keyword(n, "description"),
                     )
+
+
+#: The entries a project declares, and the catalog's kind for each.
+_ENTRIES = {"JobOp": "job", "ServiceOp": "service"}
 
 
 def render(root: Path) -> str:

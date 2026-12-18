@@ -1,14 +1,10 @@
 """`operonx.toml` — what a project *is*, parsed by operonx itself.
 
 Until now this file was written for other people's tools. `operonx-lint`,
-`operonx-extract` and `operonx-studio` read it; operonx did not. Its
-`[[serve]]` block existed because nothing derived from a graph can say
-what puts work into it — uvicorn calls an ASGI route, which calls
-``engine.start()``, and that hop is not an op — so a human wrote the hop
-down by hand and the studio drew an arrow from it.
-
-Declaring the entry point and then not using it is the gap this module
-closes. The same block becomes what boots.
+`operonx-extract` and `operonx-studio` read it; operonx did not. Nothing
+derived from a graph can say what puts work into it — uvicorn calls an
+ASGI route, which calls ``engine.start()``, and that hop is not an op — so
+it is declared: a ``ServiceOp`` in the ``@operon`` this file points at.
 
 Two files, two jobs, and the split is worth stating because it is the
 question people ask first:
@@ -22,17 +18,10 @@ question people ask first:
 
 Shape
 -----
-``[[serve]]`` is **deprecated** since 1.19 and removed in 2.0: services
-are declared in Python (``Service(...)`` in the application, which
-``[project] app`` points at), and parsing a block warns once per process.
-Until then it names the graph it runs by entry point, directly::
-
-    [[serve]]
-    kind         = "websocket"
-    path         = "/ws/call"
-    graph        = "pipeline.graph:ws_callbot_pipeline"
-    session      = "per_connection"
-    max_inflight = 4000
+Services are declared in Python — ``ServiceOp(...)`` in the ``@operon``
+that ``[project] app`` points at.
+The ``[[serve]]`` block was removed in operonx 2: a file that still has
+one is refused with what to write instead (:data:`SERVE_REMOVED`).
 
 ``[[graph]]`` is for graphs nothing serves — an example, an experiment, a
 subgraph worth linting on its own. A served graph does not need one.
@@ -68,7 +57,6 @@ __all__ = [
     "ManifestError",
     "MANIFEST_FILENAME",
     "STREAM_KINDS",
-    "SESSION_MODES",
     "DOOR_CODECS",
     "door_codec",
 ]
@@ -80,9 +68,14 @@ MANIFEST_FILENAME = "operonx.toml"
 #: stops needs somewhere to push back against.
 STREAM_KINDS = frozenset({"websocket", "file", "queue"})
 
-#: How many runs a connection mints, which decides nearly everything else —
-#: how failures map to a response, and when the run ends.
-SESSION_MODES = frozenset({"per_request", "per_connection", "per_message"})
+#: What a ``[[serve]]`` block (removed in operonx 2) is answered with.
+SERVE_REMOVED = (
+    "[[serve]] was removed in operonx 2. Declare each service in Python — "
+    'ServiceOp("name", http("POST", "/path"), graph=...) in the project\'s @operon in '
+    "app/main.py — and point this file at the function with "
+    '[project] app = "app.main:<function>". [project], [resources], [tracing], [studio] '
+    "and [[graph]] stay."
+)
 
 
 #: How a door reads what its caller sends (``codec =``): ``"json"`` decodes
@@ -104,7 +97,7 @@ def door_codec(spec: "ServeSpec") -> str:
             :data:`DOOR_CODECS`.
     """
     codec = spec.options.get("codec", "json")
-    check_codec(codec, f"[[serve]] {spec.name!r}")
+    check_codec(codec, f"service {spec.name!r}")
     return codec
 
 
@@ -134,8 +127,8 @@ class GraphSpec:
     """A graph the project wants a tool to know about.
 
     For graphs nothing serves — an example, an experiment, a subgraph
-    worth linting on its own. Anything served names its own entry point in
-    its ``[[serve]]`` block, and subgraphs are reachable by walking the
+    worth linting on its own. Anything served names its own graph in its
+    ``ServiceOp``, and subgraphs are reachable by walking the
     root, so a server project usually has none of these.
     """
 
@@ -156,22 +149,9 @@ class ServeSpec:
             path to a transport this project wrote itself. The built-ins
             hold no privileged position — they register the same way.
         graph: ``module:function`` entry point of the graph to run.
-        session: One of :data:`SESSION_MODES`. Decides run cardinality,
-            and with it what an unhandled op failure means: a
-            ``per_request`` run has exactly one caller waiting and maps a
-            failure to 5xx, where a ``per_connection`` run is a phone call
-            that must survive a bad turn.
         max_inflight: Bound on undelivered items. Required for
             :data:`STREAM_KINDS`, because an unbounded queue behind a
             network socket is how this project's Channels came to exist.
-        on_session: ``module:function`` returning a ``RunRequest`` from a
-            connection. Where ``?call_id=&customer_info=`` becomes real
-            inputs — project logic no amount of TOML expresses.
-        on_close: ``module:function(session, handle)`` run after the run
-            ends, however it ended. The symmetric half of ``on_session``:
-            whatever was opened at the door gets closed here — a counter
-            decremented, a record written, a last message sent to a peer
-            that may already be gone.
         app: For ``kind = "asgi"``: the foreign app to mount. Health,
             CRUD and admin routes stay someone else's code.
         resume: For an ``http`` door whose runs can stop for a human (an
@@ -185,17 +165,14 @@ class ServeSpec:
     name: str
     kind: str
     #: A ``module:attr`` string from the manifest, or the object itself
-    #: when the application is declared in Python (`operonx.app.Service`).
-    #: Same for ``on_session``, ``on_close`` and ``app``.
+    #: when the application is declared in Python (`operonx.app.ServiceOp`).
+    #: Same for ``app``.
     graph: Any = ""
     path: str = "/"
     method: str = "POST"
     host: str = "0.0.0.0"
     port: int = 8000
-    session: str = "per_request"
     max_inflight: Optional[int] = None
-    on_session: Any = None
-    on_close: Any = None
     app: Any = None
     resume: Any = None
     description: str = ""
@@ -250,6 +227,14 @@ class ServeSpec:
             description=f"resumes {self.name}'s runs",
         )
 
+    def __rshift__(self, other: Any) -> Any:
+        raise TypeError(
+            f"`{self.name} >> ...`: `>>` is for a @graph, where data flows. A service is "
+            "not wired to anything: it names its graph with graph="
+        )
+
+    __rrshift__ = __rshift__
+
     @property
     def listener(self) -> Tuple[str, int]:
         """Endpoints sharing this pair share one server.
@@ -285,8 +270,8 @@ class Manifest:
     base: Optional[Path] = None
     #: ``[tracing]``: which trace sinks are on (`operonx.app.tracing`).
     tracing: Any = None
-    #: ``[[queue]]``: review queues (`operonx.app.evals.queues.QueueSpec`).
-    queues: Tuple[Any, ...] = ()
+    #: ``[[review]]``: review lists (`operonx.app.evals.reviews.ReviewSpec`).
+    reviews: Tuple[Any, ...] = ()
     #: ``[jobs] dir``: where the application's jobs record their runs,
     #: relative to the root (default ``.operonx/jobs``).
     jobs_dir: Optional[str] = None
@@ -406,12 +391,9 @@ class Manifest:
             if g.inputs:
                 fixtures.setdefault(g.name, dict(g.inputs))
 
-        serves = tuple(
-            _serve_spec(block, where, i) for i, block in enumerate(_as_list(raw.get("serve")))
-        )
-        if serves:
-            _warn_serve_blocks(where)
-        _reject_duplicates(serves, where)
+        if "serve" in raw:
+            raise ManifestError(f"{where}: {SERVE_REMOVED}")
+        serves: Tuple[ServeSpec, ...] = ()
         from .tracing import check_names, parse_tracing, settle_serves
 
         tracing = parse_tracing(raw.get("tracing"), where)
@@ -437,14 +419,19 @@ class Manifest:
 
         if raw.get("job"):
             raise ManifestError(
-                f"{where}: [[job]] blocks are gone (operonx 1.17): declare each Job or Eval "
-                "in Python, in app/main.py, and list it in Application(jobs=[...])"
+                f"{where}: [[job]] blocks are gone (operonx 1.17): declare each one in Python, "
+                "a JobOp(...) or an Eval(...) in the project's @operon in app/main.py"
             )
         if app_entry is None:
             # With `app =` the services are the object's, checked when it is
             # loaded (`load_declared`).
             check_names(tracing, where, serves, [])
-        queues = _queue_specs(_as_list(raw.get("queue")), where)
+        if "queue" in raw:
+            raise ManifestError(
+                f"{where}: [[queue]] was renamed [[review]] in operonx 2 (the word queue is "
+                "the queue kind's); the keys are the same"
+            )
+        reviews = _review_specs(_as_list(raw.get("review")), where)
         jobs_table = raw.get("jobs") or {}
         if not isinstance(jobs_table, dict) or set(jobs_table) - {"dir"}:
             raise ManifestError(f'{where}: [jobs] takes one key, dir = "<folder>"')
@@ -460,7 +447,7 @@ class Manifest:
             middleware=middleware,
             src=src,
             tracing=tracing,
-            queues=queues,
+            reviews=reviews,
             jobs_dir=str(jobs_table["dir"]) if jobs_table.get("dir") else None,
             retry=retry,
             durable=durable,
@@ -536,7 +523,7 @@ class DurableSpec:
 
     ``journal`` is ``"sqlite:<path>"`` (relative to the project) or
     ``"memory"`` (one process, for tests); ``durability`` is when steps are
-    written (``Operon(durability=)``).
+    written (``ExecOp(durability=)``).
     """
 
     journal: str
@@ -657,25 +644,6 @@ def check_resume(resume: Any, kind: str, variants: Any, label: str) -> None:
         raise ManifestError(f"{label} resume {resume!r} is not a `module:attr` entry point")
 
 
-def _variants(raw: Any, where: str, label: str, kind: str) -> Dict[str, Dict[str, Any]]:
-    """`[serve.variants]`: a table of tables, each binding parameters of the `@graph`."""
-    if raw is None:
-        return {}
-    if kind == "asgi":
-        raise ManifestError(f"{where}: {label} is kind 'asgi' and cannot have variants")
-    if not isinstance(raw, dict) or not raw:
-        raise ManifestError(f"{where}: {label} variants must be a non-empty table of tables")
-    out: Dict[str, Dict[str, Any]] = {}
-    for name, bind in raw.items():
-        if not isinstance(bind, dict):
-            raise ManifestError(
-                f"{where}: {label} variant {name!r} must be a table of the graph's "
-                f"parameters, got {type(bind).__name__}"
-            )
-        out[str(name)] = dict(bind)
-    return out
-
-
 def _as_list(value: Any) -> list:
     if value is None:
         return []
@@ -702,216 +670,32 @@ def _graph_spec(block: Any, where: str, index: int) -> GraphSpec:
     )
 
 
-def _serve_spec(block: Any, where: str, index: int) -> ServeSpec:
-    if not isinstance(block, dict):
-        raise ManifestError(f"{where}: [[serve]] #{index} is not a table")
-
-    kind = str(block.get("kind") or "").strip()
-    if not kind:
-        raise ManifestError(f"{where}: [[serve]] #{index} has no `kind`")
-
-    path = str(block.get("path") or "/")
-    name = str(block.get("name") or path.strip("/").replace("/", "_") or kind)
-    label = f"[[serve]] {name!r}"
-
-    graph = str(block.get("graph") or "")
-    app = block.get("app")
-
-    if kind == "asgi":
-        # A mount point, not a graph. This is the seam that lets health,
-        # CRUD and admin routes stay in the project's own code while the
-        # manifest still describes the whole product.
-        if not app:
-            raise ManifestError(f"{where}: {label} is kind 'asgi' but has no `app`")
-        if graph:
-            raise ManifestError(f"{where}: {label} is kind 'asgi' and cannot also name a `graph`")
-    else:
-        if not graph:
-            raise ManifestError(f"{where}: {label} has no `graph`")
-        # An entry point, named outright. `[[graph]]` used to exist to give
-        # entry points names so `[[serve]]` could refer to them; that was a
-        # second place to keep in step for no benefit, and it is gone.
-        if not _ENTRY_RE.match(graph):
-            raise ManifestError(
-                f"{where}: {label} graph {graph!r} is not a `module:function` entry point"
-            )
-
-    session = str(block.get("session") or _default_session(kind))
-    if session not in SESSION_MODES:
-        raise ManifestError(
-            f"{where}: {label} has session {session!r}; expected one of "
-            f"{', '.join(sorted(SESSION_MODES))}"
-        )
-
-    max_inflight = block.get("max_inflight")
-    if max_inflight is not None and (not isinstance(max_inflight, int) or max_inflight < 1):
-        raise ManifestError(
-            f"{where}: {label} has max_inflight={max_inflight!r}; expected a positive integer"
-        )
-    if kind in STREAM_KINDS and max_inflight is None:
-        # Deliberately not defaulted. operonx guards concurrency and, since
-        # transient ports, retention — it does not guard volume, and the
-        # one place that needs it most is a socket nobody can slow down.
-        # A number nobody chose is how an unbounded queue gets shipped.
-        #
-        raise ManifestError(
-            f"{where}: {label} is kind {kind!r} and must set `max_inflight` — "
-            f"a stream transport needs a bound to push back against"
-        )
-
-    port = block.get("port", 8000)
-    try:
-        port = int(port)
-    except (TypeError, ValueError):
-        raise ManifestError(f"{where}: {label} has port {port!r}, which is not a number") from None
-    if not 1 <= port <= 65535:
-        # Caught here rather than at bind, where it surfaces as an OSError
-        # from deep inside the event loop after everything else has already
-        # started.
-        raise ManifestError(f"{where}: {label} has port {port}, outside the range 1-65535")
-
-    variants = _variants(block.get("variants"), where, label, kind)
-    resume = block.get("resume")
-    if resume is not None:
-        resume = str(resume)
-    check_resume(resume, kind, variants, f"{where}: {label}")
-    if "inputs" in block:
-        raise ManifestError(
-            f"{where}: {label} `inputs` is gone — the graph's own runtime parameters are "
-            "the door's contract; on_session's RunRequest.inputs is checked against them"
-        )
-    moved = [k for k in ("ingress", "egress") if k in block]
-    if moved:
-        raise ManifestError(
-            f"{where}: {label} `{'`/`'.join(moved)}` is gone — a door op says what it is "
-            'itself: @op(door="ingress") / @op(door="egress")'
-        )
-    workers = block.get("workers", 1)
-    try:
-        workers = int(workers)
-    except (TypeError, ValueError):
-        raise ManifestError(
-            f"{where}: {label} has workers {workers!r}, which is not a number"
-        ) from None
-    if workers < 1:
-        raise ManifestError(
-            f"{where}: {label} has workers {workers}; a listener needs at least one"
-        )
-    on_startup = _as_list(block.get("on_startup"))
-    for hook in on_startup:
-        if not isinstance(hook, str) or not _ENTRY_RE.match(hook):
-            raise ManifestError(
-                f"{where}: {label} on_startup {hook!r} is not a `module:attr` entry point"
-            )
-
-    known_keys = {
-        "name",
-        "kind",
-        "graph",
-        "variants",
-        "workers",
-        "on_startup",
-        "path",
-        "method",
-        "host",
-        "port",
-        "session",
-        "max_inflight",
-        "on_session",
-        "on_close",
-        "app",
-        "resume",
-        "description",
-    }
-    options = {k: v for k, v in block.items() if k not in known_keys}
-    if "codec" in options:
-        check_codec(options["codec"], f"{where}: {label}")
-    trace_own = None
-    if "trace" in block:
-        trace_own = tuple(_as_list(block["trace"]))
-        options["trace"] = list(trace_own)
-
-    return ServeSpec(
-        name=name,
-        kind=kind,
-        graph=graph,
-        path=path,
-        method=str(block.get("method") or "POST").upper(),
-        host=str(block.get("host") or "0.0.0.0"),
-        port=port,
-        session=session,
-        max_inflight=max_inflight,
-        on_session=(str(block["on_session"]) if block.get("on_session") else None),
-        variants=variants,
-        workers=workers,
-        on_startup=tuple(str(h) for h in on_startup),
-        on_close=(str(block["on_close"]) if block.get("on_close") else None),
-        app=(str(app) if app else None),
-        resume=resume,
-        description=str(block.get("description") or ""),
-        options=options,
-        trace_own=trace_own,
-        trace_from="service" if trace_own is not None else "default",
-    )
-
-
-def _queue_specs(blocks: List[Any], where: str) -> Tuple[Any, ...]:
-    """``[[queue]]`` blocks as QueueSpecs; names unique."""
-    from operonx.app.evals.queues import QueueSpec
+def _review_specs(blocks: List[Any], where: str) -> Tuple[Any, ...]:
+    """``[[review]]`` blocks as ReviewSpecs; names unique."""
+    from operonx.app.evals.reviews import ReviewSpec
 
     out: List[Any] = []
     for i, block in enumerate(blocks):
         if not isinstance(block, dict):
-            raise ManifestError(f"{where}: [[queue]] #{i} is not a table")
+            raise ManifestError(f"{where}: [[review]] #{i} is not a table")
         stray = sorted(set(block) - {"name", "rubric", "reviewers", "description"})
         if stray:
-            raise ManifestError(f"{where}: [[queue]] #{i} has keys a queue does not read: {stray}")
+            raise ManifestError(
+                f"{where}: [[review]] #{i} has keys a review list does not read: {stray}"
+            )
         try:
-            spec = QueueSpec(
+            spec = ReviewSpec(
                 name=str(block.get("name") or ""),
                 rubric=dict(block.get("rubric") or {}),
                 reviewers=block.get("reviewers", 1),
                 description=str(block.get("description") or ""),
             )
         except ValueError as exc:
-            raise ManifestError(f"{where}: [[queue]] #{i}: {exc}") from None
+            raise ManifestError(f"{where}: [[review]] #{i}: {exc}") from None
         if any(q.name == spec.name for q in out):
-            raise ManifestError(f"{where}: two [[queue]] blocks named {spec.name!r}")
+            raise ManifestError(f"{where}: two [[review]] blocks named {spec.name!r}")
         out.append(spec)
     return tuple(out)
-
-
-def _default_session(kind: str) -> str:
-    """The session mode a transport means when it does not say.
-
-    A stream transport holds one connection open and mints one run for it;
-    everything else answers one caller at a time.
-    """
-    return "per_connection" if kind in STREAM_KINDS else "per_request"
-
-
-#: Whether this process has said `[[serve]]` is deprecated (it says it once).
-_SERVE_WARNED = False
-
-
-def _warn_serve_blocks(where: str) -> None:
-    """``[[serve]]`` is deprecated since 1.19 and removed in 2.0: services
-    are declared once, in Python (``Service(...)`` in the application).
-    Said once per process — as a ``DeprecationWarning`` and in the log,
-    because Python hides the warning outside ``__main__`` and tests, and
-    the person who must act on it reads the server's log."""
-    global _SERVE_WARNED
-    if _SERVE_WARNED:
-        return
-    _SERVE_WARNED = True
-    message = (
-        f"{where}: [[serve]] is deprecated and will be removed in operonx 2.0. Declare each "
-        "service in Python — Application(..., services=[Service(name, http(...), graph=...)]) "
-        'in app/main.py — and point operonx.toml at it with [project] app = "app.main:APP". '
-        "[project], [resources], [tracing], [studio] and [[graph]] stay."
-    )
-    warnings.warn(message, DeprecationWarning, stacklevel=3)
-    LOGGER.warning(f"[manifest] {message}")
 
 
 def _reject_duplicates(serves: Tuple[ServeSpec, ...], where: str) -> None:
@@ -919,7 +703,7 @@ def _reject_duplicates(serves: Tuple[ServeSpec, ...], where: str) -> None:
     seen_routes: Dict[Tuple[str, int, str, str], str] = {}
     for spec in serves:
         if spec.name in seen_names:
-            raise ManifestError(f"{where}: two [[serve]] blocks named {spec.name!r}")
+            raise ManifestError(f"{where}: two services named {spec.name!r}")
         seen_names[spec.name] = 1
         route = (
             spec.host,

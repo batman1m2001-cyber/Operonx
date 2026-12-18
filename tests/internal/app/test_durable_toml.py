@@ -1,7 +1,7 @@
 """`[durable]` in operonx.toml: the project's jobs and services journal their
 runs (docs/N8N_LANGGRAPH_GAP_PLAN.md L2).
 
-* a job item retried (`Job(retry=)`) or resumed (`--resume`) continues from
+* a job item retried (`JobOp(retry=)`) or resumed (`--resume`) continues from
   its failed op: what ended before the failure is not done again;
 * a request-response service's run that stops for a person replies with its
   run id and questions, and `POST <path>/resume` answers it;
@@ -57,8 +57,7 @@ def test_one_journal_per_file(tmp_path):
 
 
 MODULE = """
-from operonx.app import Application, Service, http
-from operonx.app.jobs import Job
+from operonx.app import JobOp, ServiceOp, http, operon
 from operonx.core import END, START, InterruptOp, graph, op
 from operonx.core.policy import Retry
 
@@ -106,17 +105,12 @@ def refund(x):
     START >> p >> ask >> a >> END
 
 
-APP = Application(
-    "demo",
-    services=[Service("refund", http("POST", "/refund", port=8475), graph=refund)],
-    jobs=[
-        Job("orders", graph=order, items=[{"order": 7}], key="order",
-            retry=Retry(max_attempts=2, initial=0.001, jitter=False)),
-        Job("once", graph=order, items=[{"order": 8}], key="order"),
-    ],
-    resources=None,
-    src=["."],
-)
+@operon("demo", resources=None, src=["."])
+def demo():
+    ServiceOp("refund", http("POST", "/refund", port=8475), graph=refund)
+    JobOp("orders", graph=order, items=[{"order": 7}], key="order",
+          retry=Retry(max_attempts=2, initial=0.001, jitter=False))
+    JobOp("once", graph=order, items=[{"order": 8}], key="order")
 """
 
 
@@ -125,7 +119,7 @@ def project(tmp_path, monkeypatch):
     name = f"dur_{uuid.uuid4().hex[:8]}"
     (tmp_path / f"{name}.py").write_text(MODULE, encoding="utf-8")
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:APP"\n\n'
+        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:demo"\n\n'
         '[durable]\njournal = "sqlite:.operonx/journal.db"\n',
         encoding="utf-8",
     )
@@ -185,7 +179,7 @@ def test_without_durable_nothing_is_journalled(tmp_path, monkeypatch):
     name = f"dur_{uuid.uuid4().hex[:8]}"
     (tmp_path / f"{name}.py").write_text(MODULE, encoding="utf-8")
     (tmp_path / "operonx.toml").write_text(
-        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:APP"\n', encoding="utf-8"
+        f'[project]\nname = "demo"\nsrc = ["."]\napp = "{name}:demo"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.syspath_prepend(str(tmp_path))

@@ -17,10 +17,34 @@ from .config_registry import REGISTRY
 from .errors import (
     EnvVarUnsetError,
     ResourceCategoryError,
+    ResourceConfigError,
     ResourceHubWarning,
     ResourceUnreachable,
 )
 from .shortcuts.health import HealthCheckResult
+
+
+def _problems(error: Exception) -> List[str]:
+    """One ``"field: why (got value)"`` line per thing wrong in a config that did not
+    parse; pydantic's own text names the field but buries it in its error codes."""
+    errors = getattr(error, "errors", None)
+    if not callable(errors):
+        return [str(error)]
+    lines = []
+    for found in errors():
+        msg = str(found.get("msg", "")).removeprefix("Value error, ")
+        loc = ".".join(str(part) for part in found.get("loc", ()))
+        if not loc:
+            lines.append(msg)  # a check over the whole config names its own field
+            continue
+        given = found.get("input")
+        got = (
+            "" if isinstance(given, dict) or found.get("type") == "missing" else f" (got {given!r})"
+        )
+        lines.append(f"{loc}: {msg}{got}")
+    return lines or [str(error)]
+
+
 from .storage import ConfigStorage, YamlConfigStorage
 
 # Type hints for IDE support
@@ -46,11 +70,11 @@ class CacheEntry:
 #: ``api_key: "<category>:<name>"`` on any other resource is resolved by
 #: fetching a bearer token from the named provider. Adding a category here
 #: plus a ``REGISTRY.register`` is all a new auth scheme needs.
-TOKEN_REF_PREFIXES = ("keycloak", "oauth2")
+TOKEN_REF_PREFIXES = ("auth",)
 
 
 #: The modules that register operonx's own categories when imported:
-#: llm, embedding, reranking, vector_store, doc_store, onnx, keycloak,
+#: llm, embedding, reranking, vector_store, doc_store, decide, keycloak,
 #: oauth2 (providers); langfuse, trace_local, trace_langfuse,
 #: trace_clickhouse, run_store (telemetry).
 _BUILTIN_CATEGORY_MODULES = (
@@ -157,7 +181,7 @@ def _dist_name(ep: metadata.EntryPoint) -> str:
 
 
 def _split_token_ref(api_key: Any) -> Optional[Tuple[str, str]]:
-    """``"oauth2:databricks"`` -> ``("oauth2", "databricks")``, else None.
+    """``"auth:databricks"`` -> ``("auth", "databricks")``, else None.
 
     Returns None for a static key, a non-string, or a prefix that is not a
     registered token provider — so ``"sk-proj:abc"`` stays a literal key
@@ -184,7 +208,7 @@ class ResourceHub:
     Example:
         hub = ResourceHub.from_yaml("configs/resources.yaml")
         llm = hub.get("llm:gpt-4o")
-        index = hub.get("vector_store:docs")
+        index = hub.get("vector:docs")
 
         # Or use global hub
         from operonx.core.registry import ResourceHub
@@ -212,6 +236,9 @@ class ResourceHub:
         self._source_path: Optional[Path] = source_path
         #: In-memory ``alias -> real key`` map. See :meth:`alias`.
         self._aliases: Dict[str, str] = {}
+        #: ``key -> target`` of each resource loaded with ``beside: target`` (see
+        #: :meth:`_beside_folder`); registering or removing the target drops them.
+        self._beside: Dict[str, str] = {}
 
     @property
     def source_path(self) -> Optional[Path]:
@@ -308,7 +335,7 @@ class ResourceHub:
 
     @classmethod
     def set_instance(cls, hub: "ResourceHub") -> None:
-        """Install *hub* as the global singleton (used by ``Operon(...)``)."""
+        """Install *hub* as the global singleton (used by ``ExecOp(...)``)."""
         cls._instance = hub
         ResourceHub.revision += 1
 
@@ -376,6 +403,8 @@ class ResourceHub:
                 rate_limit = RateLimit.parse(data.pop("rate_limit"), key=key)
             except ValueError as e:
                 raise KeyError(f"Resource '{key}' in {self._source_label()}: {e}") from e
+        beside = data.pop("beside", None)  # nor the provider's: the hub reads it
+        folder = self._beside_folder(key, config_class, beside) if beside is not None else None
         try:
             # If config class has create_config, use it to dispatch to subclass
             if hasattr(config_class, "create_config"):
@@ -383,13 +412,43 @@ class ResourceHub:
             else:
                 config = config_class.model_validate(data)
         except Exception as e:
-            raise KeyError(
-                f"Resource '{key}' in {self._source_label()} has an invalid config for "
-                f"{config_class.__name__}: {e}"
+            raise ResourceConfigError(
+                key, self._source_label(), config_class.__name__, _problems(e)
             ) from e
+        config = self._from_its_folder(config, folder)
 
         self._cache[key] = CacheEntry(config=config, rate_limit=rate_limit)
+        if beside is not None:
+            self._beside[key] = self._resolve_alias(str(beside))
         return config
+
+    def _beside_folder(self, key: str, config_class: type, beside: Any) -> Path:
+        """The folder of the file the resource *beside* names (its first file field that is
+        set), for *key*'s relative file fields. Only its config is read, nothing is opened."""
+        where = f"Resource '{key}' in {self._source_label()}: beside"
+        if not isinstance(beside, str) or not beside:
+            raise KeyError(f"{where} names a resource key (`beside: store:main`), not {beside!r}")
+        target = self._resolve_alias(beside)
+        if target == key:
+            raise KeyError(f"{where} names itself: name the resource whose file this one sits by")
+        if not getattr(config_class, "_file_fields", ()):
+            raise KeyError(
+                f"{where} {beside!r}: {config_class.__name__} has no file field to place"
+            )
+        if not self.declares(target):
+            raise KeyError(f"{where} {beside!r}, which is not declared")
+        raw = self._storage.load_one(target) or {}
+        if "beside" in raw:
+            raise KeyError(
+                f"{where} {beside!r}, which is itself beside {raw['beside']!r}: name the "
+                "resource that has the file (one hop)"
+            )
+        config = self._load_config(target)
+        for name in getattr(type(config), "_file_fields", ()):
+            value = getattr(config, name, None)
+            if isinstance(value, str) and value:
+                return Path(value).parent
+        raise KeyError(f"{where} {beside!r}, which has no file field set (a file to sit by)")
 
     def _config_class(self, key: str, category: str, config_data: Dict[str, Any]) -> type:
         """The config class for *key*: by category, else by its ``type:``.
@@ -426,6 +485,21 @@ class ResourceHub:
             "first use, or, in a package, an entry point in "
             f'[project.entry-points."{RESOURCE_ENTRY_POINT_GROUP}"] named {category!r}.'
         )
+
+    def _from_its_folder(self, config: YamlModel, beside: Optional[Path] = None) -> YamlModel:
+        """A config's file fields (its class's ``_file_fields``, a store's ``path``) read from
+        the resources file's folder when they are relative, not from the working directory;
+        from *beside* (the folder of another resource's file, ``beside:``) when that is given."""
+        fields = getattr(type(config), "_file_fields", ())
+        if not fields or (self._source_path is None and beside is None):
+            return config
+        folder = beside if beside is not None else self._source_path.parent  # type: ignore[union-attr]
+        update = {}
+        for name in fields:
+            value = getattr(config, name, None)
+            if isinstance(value, str) and value and not Path(value).is_absolute():
+                update[name] = str(folder / value)
+        return config.model_copy(update=update) if update else config
 
     def _source_label(self) -> str:
         return str(self._source_path) if self._source_path else "<in-memory storage>"
@@ -560,6 +634,8 @@ class ResourceHub:
                 backwards compatibility.
         """
         key = self._resolve_alias(key)
+        if key not in self._cache or self._cache[key].instance is None:
+            key = self._resolve_alias(key)
 
         # Return cached instance if available
         if key in self._cache and self._cache[key].instance is not None:
@@ -576,7 +652,7 @@ class ResourceHub:
             raise KeyError(self._not_found_message(key))
 
         # Resolve a token reference if configured
-        # (api_key: "keycloak:xxx" or "oauth2:xxx")
+        # (api_key: "auth:xxx")
         resolved_config = self._resolve_token_ref(config)
         create_config = resolved_config or config
 
@@ -595,9 +671,6 @@ class ResourceHub:
         if resolved_config is not None and ref is not None:
             provider = self.get(f"{ref[0]}:{ref[1]}")
             instance._token_provider = provider
-            # Back-compat alias: this attribute predates oauth2 and is
-            # asserted on by name, so both point at the same object.
-            instance._keycloak_provider = provider
             instance._original_config = config
 
         limit = self._cache[key].rate_limit
@@ -673,6 +746,8 @@ class ResourceHub:
         # Create instance immediately
         instance = REGISTRY.create(config)
         self._cache[registry_key] = CacheEntry(config=config, instance=instance)
+        self._beside.pop(registry_key, None)  # by hand: not beside anything
+        self._drop_beside(registry_key)
         ResourceHub.revision += 1
 
         # Persist to storage (no type field needed - category is in the key)
@@ -694,14 +769,23 @@ class ResourceHub:
         """
         if not self.declares(key):
             return False
+        key = self._resolve_alias(key)
 
         if key in self._cache:
             del self._cache[key]
             ResourceHub.revision += 1
+        self._beside.pop(key, None)
+        self._drop_beside(key)
 
         self._storage.remove(key)
         LOGGER.debug("Removed: %s", key)
         return True
+
+    def _drop_beside(self, target: str) -> None:
+        """Forget what was loaded beside *target*: each is read again on its next ``get``."""
+        for key in [k for k, t in self._beside.items() if t == target]:
+            self._cache.pop(key, None)
+            del self._beside[key]
 
     def clear(self):
         """Clear all resources from registry and storage."""
@@ -725,9 +809,6 @@ class ResourceHub:
         """Refresh the bearer token on a cached instance — :func:`refresh_token`."""
         refresh_token(instance)
 
-    #: Deprecated alias kept because the name was public in practice.
-    _refresh_keycloak = _refresh_token
-
     def _resolve_token_ref(self, config: YamlModel) -> Optional[YamlModel]:
         """Swap an ``api_key: "<provider>:<name>"`` for a live token.
 
@@ -748,20 +829,6 @@ class ResourceHub:
         config_dict = config.model_dump()
         config_dict["api_key"] = resolved_token
         return type(config).model_validate(config_dict)
-
-    #: Deprecated alias — the method was keycloak-only before oauth2.
-    _resolve_keycloak = _resolve_token_ref
-
-    def keycloak(self, key: str) -> "KeycloakTokenProvider":
-        """Get KeycloakTokenProvider by key.
-
-        Args:
-            key: Keycloak config identifier (e.g., 'myapp')
-
-        Returns:
-            KeycloakTokenProvider instance with get_token() method
-        """
-        return self.get(f"keycloak:{key}")
 
     # ========================================================================
     # API Key Resolution (for keycloak references)
@@ -786,10 +853,10 @@ class ResourceHub:
             _resolve_api_key("sk-xxx") -> "sk-xxx"
 
             # Keycloak reference - fetches token
-            _resolve_api_key("keycloak:myapp") -> "eyJ..." (actual token)
+            _resolve_api_key("auth:myapp") -> "eyJ..." (actual token)
 
             # OAuth2 client_credentials reference - fetches token
-            _resolve_api_key("oauth2:databricks") -> "eyJ..." (actual token)
+            _resolve_api_key("auth:databricks") -> "eyJ..." (actual token)
         """
         ref = _split_token_ref(api_key)
         if ref is None:
@@ -797,17 +864,6 @@ class ResourceHub:
         category, name = ref
         provider = self.get(f"{category}:{name}")
         return provider.get_token()
-
-    def oauth2(self, key: str) -> "OAuth2TokenProvider":  # noqa: F821
-        """Get an OAuth2TokenProvider by key.
-
-        Args:
-            key: OAuth2 config identifier (e.g. ``'databricks'``).
-
-        Returns:
-            OAuth2TokenProvider instance with a ``get_token()`` method.
-        """
-        return self.get(f"oauth2:{key}")
 
     # ========================================================================
     # Warmup
@@ -935,7 +991,7 @@ class ResourceHub:
         No arguments checks every configured resource::
 
             hub.require_reachable()                       # all of them
-            hub.require_reachable("llm:scorer", "embedding:corpus")
+            hub.require_reachable("llm:scorer", "embed:corpus")
 
         Every failure is collected before raising, so one run names
         everything that is missing rather than the first thing.
@@ -955,16 +1011,13 @@ class ResourceHub:
 
 
 def _token_provider(instance) -> Any:
-    provider = getattr(instance, "_token_provider", None)
-    # Pre-oauth2 instances (and anything built by hand) may carry only the
-    # old attribute.
-    return provider if provider is not None else getattr(instance, "_keycloak_provider", None)
+    return getattr(instance, "_token_provider", None)
 
 
 def refresh_token(instance) -> None:
     """Put the token provider's current token on *instance*, if it has one.
 
-    A resource whose ``api_key`` is ``"oauth2:<name>"`` or ``"keycloak:<name>"``
+    A resource whose ``api_key`` is ``"auth:<name>"``
     gets the token minted when it was built. The provider renews in the
     background, but the renewed token reaches the instance only through this
     — so anything that keeps an instance across requests (``LLMOp`` does, for

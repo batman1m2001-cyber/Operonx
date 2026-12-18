@@ -280,7 +280,7 @@ class LocalConsumer(Consumer):
         self, job: str, job_run: str, origin: str = "job", started_at: Optional[float] = None
     ) -> int:
         """Remove the trace folders of *job*'s runs older than *job_run* —
-        what ``Job(keep_runs=)`` asks for when it removes those runs'
+        what ``JobOp(keep_runs=)`` asks for when it removes those runs'
         records, so a job on a short clock keeps as many traces as runs.
         A job run's id sorts by when it started, and its traces are
         ``<origin>s/<job>/<job_run>/``; another layout is left alone.
@@ -456,7 +456,7 @@ class LocalConsumer(Consumer):
 #     from operonx.core.registry import ResourceHub
 #     consumer = ResourceHub.instance().get("trace_local:default")
 #
-# Or hand the key to ``Operon(pipeline, trace="trace_local:default")``.
+# Or hand the key to ``ExecOp(pipeline, trace="trace_local:default")``.
 
 
 class LocalConsumerConfig(YamlModel):

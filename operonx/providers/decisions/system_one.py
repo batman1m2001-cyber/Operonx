@@ -23,7 +23,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import httpx
 
-from operonx.core.exceptions import DecisionError
+from operonx.core.exceptions import DecisionError, ParserError
 from operonx.core.policy import resource_retry, retry_call
 from operonx.providers._utils.http import create_http_client
 from operonx.providers.decisions.base import (
@@ -120,7 +120,7 @@ class SystemOneDecider(BaseDecider):
         data = await retry_call(
             once,
             self.retry,
-            label=f"decision:{self.name}" if self.name else "decision",
+            label=f"decide:{self.name}" if self.name else "decide",
         )
         usage = data.get("usage") if isinstance(data.get("usage"), Mapping) else {}
         tokens_in = _int(usage.get("input_tokens"))
@@ -158,19 +158,18 @@ class SystemOneDecider(BaseDecider):
                 status=status,
                 response=response,
             )
+        # a reply that is not an answer raises from a ParserError: type `invalid`
         try:
             data = response.json()
         except ValueError as e:
+            why = f"{self.url} answered {status} with no JSON; check the resource's base_url"
             raise DecisionError(
-                f"{self.url} answered {status} with no JSON; check the resource's base_url",
-                resource=self.name,
-                questions=list(questions),
-                original_error=e,
-            ) from e
+                why, resource=self.name, questions=list(questions), original_error=e
+            ) from ParserError(why, response.text[:500], "json", e)
         if not isinstance(data, dict):
-            raise DecisionError(
-                f"{self.url} answered a {type(data).__name__}, not an object; check base_url",
-                resource=self.name,
+            why = f"{self.url} answered a {type(data).__name__}, not an object; check base_url"
+            raise DecisionError(why, resource=self.name) from ParserError(
+                why, str(data)[:500], "json"
             )
         return data
 

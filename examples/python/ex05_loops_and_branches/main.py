@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, PARENT, START, Operon, graph, op
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 
 # ── Generator ops (yield-based iteration) ───────────────────────────────
@@ -202,7 +202,7 @@ async def main() -> None:
         ("branch", branch(score=PARENT["score"]), {"score": 95}),
     ]
     for label, g, inputs in runs:
-        result = await Operon(g).run(inputs=inputs)
+        result = await ExecOp(g).run(inputs=inputs)
         content = {k: v for k, v in result.items() if k != "$state"}
         print(f"[{label}] {content}")
 
@@ -242,3 +242,19 @@ def main_flow():
     out = egress(item=graded["message"])
     START >> request >> fields >> sequential >> mapped >> collected >> END
     collected >> halved >> agent >> graded >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex05_loops_and_branches"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex05-loops-and-branches")
+def ex05_loops_and_branches():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )

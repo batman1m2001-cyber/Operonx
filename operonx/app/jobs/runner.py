@@ -23,12 +23,13 @@ import uuid
 from contextvars import ContextVar
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 from operonx.app.doors import plain as _plain
 from operonx.app.serve.protocol import RunRequest
-from operonx.app.serve.runner import RunTimeout, serve_session
+from operonx.app.serve.runner import RunTimeout, serve_connection
 from operonx.core.loggings import LOGGER
+from operonx.core.policy import TRIED_AGAIN
 from operonx.core.workflow_trace import STATUS_ERROR, unhandled
 
 from .items import iter_items
@@ -47,8 +48,9 @@ from .record import (
     done_keys,
     last_run,
     load_results,
+    run_cost,
 )
-from .session import JobSession
+from .session import JobConnection
 
 if TYPE_CHECKING:
     from .job import Job
@@ -62,6 +64,10 @@ _RETRIABLE = (ITEM_FAILED, ITEM_TIMEOUT)
 #: a schedule's ``{"by": "schedule", "slot": ..., "at": ...}``. Kept in the
 #: run's record (``run.json`` ``trigger``), and passed to its steps.
 TRIGGER: ContextVar[Optional[Dict[str, Any]]] = ContextVar("operonx_job_trigger", default=None)
+
+#: The job run its items (and ``reduce``) run in: the job's name and the run's folder, where a
+#: ``runs:<job>`` ``put`` keeps its files.
+RUN: ContextVar[Optional[Tuple[str, Path]]] = ContextVar("operonx_job_run", default=None)
 
 
 def _run_meta(job: "Job") -> Dict[str, Any]:
@@ -81,7 +87,7 @@ def _first_error(trace: Any, handle: Any = None) -> Optional[str]:
     without the second look its item was recorded ``empty``.
     """
     errors = getattr(handle, "errors", None) or getattr(trace, "errors", None) or {}
-    # a failure the graph handled (on_failure="error", an error edge) is in
+    # a failure the graph handled (an error edge took it) is in
     # the record and the trace, but it is not the item's failure
     handled = set(errors) - set(unhandled(errors))
     for node in getattr(trace, "nodes", None) or ():
@@ -93,9 +99,9 @@ def _first_error(trace: Any, handle: Any = None) -> Optional[str]:
 
 
 def _as_item_error(op_name: str, error: Optional[str]) -> str:
-    text = (error or "").strip()
-    last = text.splitlines()[-1] if text else "error"
-    return f"{op_name}: {last}"
+    from operonx.core.policy import error_line
+
+    return f"{op_name}: {error_line(error or '') or 'error'}"
 
 
 def _trace_metadata(job: "Job", run_id: str, key: Optional[str]) -> dict:
@@ -181,7 +187,7 @@ async def _attempt(
     """One run for one item. With a journal (``[durable]``) the run is
     ``journal_run``; ``resume`` continues that run instead
     (``engine.resume(journal_run, **resume)``)."""
-    session = JobSession(key, meta={"job": job.name, "job_run": run_id})
+    session = JobConnection(key, meta={"job": job.name, "job_run": run_id})
     doorless = not job.has_doors()
     item = job.item_of(raw)
     try:
@@ -196,7 +202,7 @@ async def _attempt(
 
     started = perf_counter()
     try:
-        handle = await serve_session(
+        handle = await serve_connection(
             engine,
             session,
             RunRequest(inputs=inputs, trace_id=journal_run),
@@ -224,11 +230,24 @@ async def _attempt(
     await _settle(handle)
     trace = getattr(handle, "trace", None)
     trace_id = getattr(trace, "trace_id", None)
+    spent = run_cost(trace)  # what the run spent on models, ok or not
+
+    def spending(item: ItemResult) -> ItemResult:
+        item.spend(spent)
+        return item
 
     error = _first_error(trace, handle)
     if error:
-        return ItemResult(
-            key, ITEM_FAILED, error=error, trace_id=trace_id, ms=ms, sent=session.sent, trace=trace
+        return spending(
+            ItemResult(
+                key,
+                ITEM_FAILED,
+                error=error,
+                trace_id=trace_id,
+                ms=ms,
+                sent=session.sent,
+                trace=trace,
+            )
         )
 
     if doorless:
@@ -237,13 +256,15 @@ async def _attempt(
         try:
             result = _plain(await handle.result())
         except Exception as exc:  # noqa: BLE001
-            return ItemResult(
-                key,
-                ITEM_FAILED,
-                error=f"{type(exc).__name__}: {exc}",
-                trace_id=trace_id,
-                ms=ms,
-                trace=trace,
+            return spending(
+                ItemResult(
+                    key,
+                    ITEM_FAILED,
+                    error=f"{type(exc).__name__}: {exc}",
+                    trace_id=trace_id,
+                    ms=ms,
+                    trace=trace,
+                )
             )
         sent = 1 if result else 0
     else:
@@ -251,19 +272,21 @@ async def _attempt(
         result = session.sent_items[0] if sent == 1 else (session.sent_items or None)
 
     status = ITEM_OK if sent else ITEM_EMPTY
-    return ItemResult(
-        key,
-        status,
-        trace_id=trace_id,
-        ms=ms,
-        sent=sent,
-        trace=trace,
-        result=result if sent else None,
+    return spending(
+        ItemResult(
+            key,
+            status,
+            trace_id=trace_id,
+            ms=ms,
+            sent=sent,
+            trace=trace,
+            result=result if sent else None,
+        )
     )
 
 
 class _Output:
-    """``Job(output=...)``: a ``.jsonl`` file (fresh per run, appended on
+    """``JobOp(output=...)``: a ``.jsonl`` file (fresh per run, appended on
     ``--resume``) or a function ``(key, result)``."""
 
     def __init__(self, target: Any, resume: bool):
@@ -308,9 +331,9 @@ async def _reduce(job: "Job", run_id: str, results: Dict[str, Any]) -> Any:
     engine = job.reducer()
     inputs = {k: v for k, v in job.inputs.items() if k in engine.graph.inputs}
     inputs["results"] = [results[k] for k in sorted(results)]
-    session = JobSession("reduce", meta={"job": job.name, "job_run": run_id})
+    session = JobConnection("reduce", meta={"job": job.name, "job_run": run_id})
     session.end_input()
-    handle = await serve_session(
+    handle = await serve_connection(
         engine, session, RunRequest(inputs=inputs), metadata=_trace_metadata(job, run_id, "reduce")
     )
     out = await handle.result()
@@ -323,12 +346,23 @@ async def _reduce(job: "Job", run_id: str, results: Dict[str, Any]) -> Any:
 
 async def run_job(job: "Job", *, resume: bool = False) -> JobRun:
     """Run *job* once, one run per item (then ``reduce``), and return its record."""
+    token = RUN.set(RUN.get())  # the run sets its own; the caller's comes back after it
+    try:
+        return await _run_job(job, resume)
+    finally:
+        RUN.reset(token)
+
+
+async def _run_job(job: "Job", resume: bool) -> JobRun:
     engine = job.engine()
     if job.reduce is not None:
         job.reducer()  # a reduce graph that cannot compile fails before any item
     root = job.records()
 
-    unreachable = preflight_error(job.preflight)
+    preflight = job.preflight
+    if callable(preflight):  # the keys this run reaches, from its inputs
+        preflight = list(preflight(dict(job.inputs)) or [])
+    unreachable = preflight_error(preflight)
     if unreachable:
         LOGGER.error(f"[job:{job.name}] {unreachable}")
         return RunRecord(root, job.name, meta=_run_meta(job)).finish(RUN_FAILED, error=unreachable)
@@ -351,6 +385,7 @@ async def run_job(job: "Job", *, resume: bool = False) -> JobRun:
         resume_from=previous.run_id if previous else None,
         keep_results=job.keep_results,
     )
+    RUN.set((job.name, record.path))
     # A resumed run starts with the results its predecessor kept for the keys
     # it skips, so this run's results.jsonl — and `reduce` — has all of them.
     if previous is not None and job.keep_results:
@@ -386,9 +421,21 @@ async def run_job(job: "Job", *, resume: bool = False) -> JobRun:
                 resume = await _resume_mode(journal, before)
                 if resume is not None:
                     run = before
+            earlier: Dict[str, Any] = {}  # what the attempts before this one spent
             for attempt in range(1, attempts + 1):
-                result = await _attempt(job, engine, raw, key, record.run_id, run, resume)
+                # an attempt the job tries again if it fails logs its failure in one line
+                again = TRIED_AGAIN.set(
+                    f"the job tries {key!r} again (attempt {attempt} of {attempts})"
+                    if attempt < attempts
+                    else None
+                )
+                try:
+                    result = await _attempt(job, engine, raw, key, record.run_id, run, resume)
+                finally:
+                    TRIED_AGAIN.reset(again)
                 result.attempts = attempt
+                result.spend(earlier)
+                earlier = result.spent()
                 if result.status not in _RETRIABLE or attempt == attempts:
                     break
                 delay = job.retry.delay(attempt)

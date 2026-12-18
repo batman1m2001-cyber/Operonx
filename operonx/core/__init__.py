@@ -1,26 +1,26 @@
 """Operon core — workflow engine, ops, state, tracing, registry.
 
 Public surface re-exported from the submodules below. For top-level
-convenience imports (``from operonx import Operon``), see
+convenience imports (``from operonx import ExecOp``), see
 :mod:`operonx.__init__`.
 
 Example::
 
-    from operonx.core import Operon, GraphOp, START, END, PARENT
+    from operonx.core import ExecOp, GraphOp, START, END, PARENT
     from operonx.core.ops import FuncOp
 
     with GraphOp(name="workflow") as graph:
         node = FuncOp(name="processor", ...)
         START >> node >> END
 
-    engine = Operon(graph)
+    engine = ExecOp(graph)
     result = await engine.run(inputs={"key": "value"})
     print(result["output"])   # workflow output
     print(result["$state"])   # MemoryState for debugging
 """
 
 from operonx.core.configs import EdgeConfig, EdgeType
-from operonx.core.engine import ExecutionHandle, Operon
+from operonx.core.engine import ExecOp, ExecutionHandle
 from operonx.core.invoke import invoke
 from operonx.core.loggings import LOGGER
 from operonx.core.media import Media
@@ -39,10 +39,22 @@ from operonx.core.ops import (
     Interrupt,
     InterruptOp,
     ScratchAccessor,
+    Verdict,
+    check,
     graph,
+    map_,
     op,
 )
-from operonx.core.policy import TRANSIENT, OpFailed, Retry, Timeout, retry_call
+from operonx.core.ops.transform.func_op import reply, transform, trigger
+from operonx.core.policy import (
+    FAILURE_TYPES,
+    TRANSIENT,
+    Failed,
+    OpFailed,
+    Retry,
+    Timeout,
+    retry_call,
+)
 from operonx.core.registry import (
     REGISTRY,
     CacheEntry,
@@ -69,7 +81,7 @@ from operonx.core.utils import Param
 
 __all__ = [
     # Engine
-    "Operon",
+    "ExecOp",
     "ExecutionHandle",
     # Op base / markers
     "BaseOp",
@@ -87,6 +99,8 @@ __all__ = [
     "Timeout",
     "TRANSIENT",
     "OpFailed",
+    "Failed",
+    "FAILURE_TYPES",
     "retry_call",
     # What an op body can know about its run
     "RunContext",
@@ -108,6 +122,12 @@ __all__ = [
     # Decorators
     "op",
     "graph",
+    "check",
+    "Verdict",
+    "map_",
+    "transform",
+    "trigger",
+    "reply",
     # State
     "StateSchema",
     "MemoryState",

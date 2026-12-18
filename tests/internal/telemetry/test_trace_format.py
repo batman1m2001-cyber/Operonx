@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from operonx import END, START, Operon, Retry, child, graph, op
+from operonx import END, START, ExecOp, Retry, child, graph, op
 from operonx.core.workflow_trace import OpExecution, UpstreamRef, WorkflowTrace
 from operonx.telemetry.consumers.langfuse import LangfuseConsumer, build_tree
 from operonx.telemetry.consumers.local import LocalConsumer
@@ -66,7 +66,7 @@ def flow(prompt):
 
 async def _run(trace=None, trace_id="r2-format"):
     TRIES.clear()
-    engine = Operon(flow, params={"prompt": None}, trace=trace)
+    engine = ExecOp(flow, params={"prompt": None}, trace=trace)
     handle = engine.start({"prompt": PROMPT}, trace_id=trace_id)
     await handle.collect()  # returns once the run's consumers have run
     return handle
@@ -105,7 +105,7 @@ def broken(prompt):
 
 @pytest.mark.asyncio
 async def test_failure_record_of_a_generator_references_inputs():
-    handle = Operon(broken, params={"prompt": None}).start({"prompt": PROMPT})
+    handle = ExecOp(broken, params={"prompt": None}).start({"prompt": PROMPT})
     await handle.result()
     first, failed = [n for n in handle.trace.nodes if n.op_name == "b"]
     assert failed.status == "error" and failed.inputs_from == first.op_id
@@ -262,7 +262,7 @@ def keyed(prompt):
 
 
 async def _keyed(trace=None, trace_id="redact"):
-    handle = Operon(keyed, params={"prompt": None}, trace=trace).start(
+    handle = ExecOp(keyed, params={"prompt": None}, trace=trace).start(
         {"prompt": "hi"}, trace_id=trace_id
     )
     await handle.collect()

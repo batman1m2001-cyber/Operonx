@@ -9,7 +9,7 @@ import json
 import time
 
 import pytest
-from operonx import END, START, Operon, graph
+from operonx import END, START, ExecOp, graph
 from pydantic import BaseModel
 
 from operonx_agents import Choice, Model, ModelSettings, llm_step
@@ -111,7 +111,7 @@ def extracted(messages):
 
 
 def engine(graph_):
-    return Operon(
+    return ExecOp(
         graph_,
         params={"analyzer_system_prompt": None, "intent_prompt": None, "allowed_intents": None},
     )
@@ -218,7 +218,7 @@ async def test_cancelled_step_writes_nothing(hub):
 
 async def test_typed_model_output_and_messages_input(hub):
     hub(m=ScriptedLLM(completion(json.dumps({"hour": 17})), structured_output="native"))
-    out = await Operon(extracted, params={"messages": None}).run(
+    out = await ExecOp(extracted, params={"messages": None}).run(
         {"messages": [{"role": "user", "content": "call me at 5pm"}]}
     )
     assert out["value"] == Callback(hour=17)

@@ -24,6 +24,7 @@ class AzureSDKModel(OpenAISDKModel):
             api_key=config.api_key,
             api_version=config.api_version,
             http_client=self.http_client,
+            max_retries=0,  # the resource's `retry:` is the only retry
         )
 
     def _prepare_params(

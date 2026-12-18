@@ -8,8 +8,8 @@ namespace gave up the name to avoid a permanent clash with
 There is one command, ``operonx`` (:mod:`operonx.cli.main`), with a
 subcommand each:
 
-- ``operonx init`` — a project laid out the way
-  ``operonx/guide/05-project-layout.md`` says (:mod:`operonx.cli.init`);
+- ``operonx init`` — a starter ``gen.yaml``, then ``operonx gen`` writes the
+  project from it (:mod:`operonx.cli.init`);
 - ``operonx guide`` — print or sync the guide for coding assistants;
 - ``operonx serve`` / ``operonx run`` — serve the application's services,
   run its jobs (:mod:`operonx.cli.serve`, :mod:`operonx.cli.run`);
@@ -19,9 +19,7 @@ subcommand each:
   (:mod:`operonx.cli.eval`).
 
 ``run``, ``serve`` and ``play`` are each their module's own
-``main(argv)``. The ``operonx-run`` / ``-serve`` / ``-play`` scripts are
-deprecated aliases of them, kept for one release
-(:mod:`operonx.cli.aliases`). ``operonx pack``, which serialised graphs
+``main(argv)``. ``operonx pack``, which serialised graphs
 for the dropped Rust runtime, was removed in 1.15.
 
 (An ``operonx = "operonx.cli:main"`` entry existed from the April 2026

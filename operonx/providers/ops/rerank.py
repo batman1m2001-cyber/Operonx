@@ -8,7 +8,7 @@ from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, split_shorthand_kwargs
 from operonx.core.utils.common import Param
 from operonx.providers.ops._runtime_resource import RESOURCE_PARAM, per_call, take_resource
-from operonx.providers.ops._utils import resolve_hub
+from operonx.providers.ops._utils import resolve_hub, resource_key
 
 
 class RerankOp(BaseOp):
@@ -42,6 +42,22 @@ class RerankOp(BaseOp):
     __slots__ = ["resource", "backend", "_initialized", "_dynamic", "_bound"]
 
     type: OpType = "rerank"
+    kind_default = "rerank"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """The ports every RerankOp has (``resource`` too when it is an input)."""
+        return {
+            "in": {
+                "query": Param(type=str, required=True),
+                "documents": Param(type=list, required=True),
+                "top_k": Param(type=int, default=-1),
+                "threshold": Param(type=float, default=0.0),
+            },
+            "out": {
+                "reranks": Param(type=list, required=True),
+            },
+        }
 
     def __init__(
         self,
@@ -66,17 +82,8 @@ class RerankOp(BaseOp):
         self._bound = {}
         self.resource = resource
 
-        # Define input/output schema
-        input_schema = {
-            "query": Param(type=str, required=True),
-            "documents": Param(type=list, required=True),
-            "top_k": Param(type=int, default=-1),
-            "threshold": Param(type=float, default=0.0),
-        }
-
-        output_schema = {
-            "reranks": Param(type=list, required=True),
-        }
+        ports = self.static_ports()
+        input_schema, output_schema = ports["in"], ports["out"]
 
         # Merge with user-provided
         if self._dynamic:
@@ -101,7 +108,7 @@ class RerankOp(BaseOp):
         if self._initialized:
             return
         hub = resolve_hub()
-        self.backend = hub.get(f"reranking:{self.resource}")
+        self.backend = hub.get(resource_key(self.resource, "rerank"))
         self._initialized = True
 
     async def _process(

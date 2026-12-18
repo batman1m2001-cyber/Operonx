@@ -15,7 +15,7 @@ import time
 import uuid
 
 import pytest
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 
 from operonx_agents import (
     Agent,
@@ -102,7 +102,7 @@ async def test_a_three_tool_agent_on_qwen(live_hub):
         "tier, and how many days do they have to ask for a refund?"
     )
     started = time.perf_counter()
-    handle = Operon(chat, params={"question": None}).start({"question": question})
+    handle = ExecOp(chat, params={"question": None}).start({"question": question})
     out = await handle.result()
     took = time.perf_counter() - started
     result = events[-1].result

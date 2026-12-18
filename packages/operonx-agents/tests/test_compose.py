@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import pytest
-from operonx import END, START, EmitOp, Operon, graph, op
+from operonx import END, START, EmitOp, ExecOp, graph, op
 from operonx.checkpoint import CustomEvent
 from operonx.telemetry.consumers.langfuse import build_tree
 
@@ -167,7 +167,7 @@ class TestAgentAsTool:
             [asks(("balance", {"account": "7"})), says("1200")],
         )
         inputs = {"agent": support, "question": "hi"}
-        handle = Operon(flow, params={"agent": None, "question": None}).start(inputs)
+        handle = ExecOp(flow, params={"agent": None, "question": None}).start(inputs)
         assert (await handle.result())["answer"] == "1200"
         records = {n.op_id: n for n in handle.trace.nodes}
         tree = build_tree(handle.trace)
@@ -216,14 +216,14 @@ class TestAgentOp:
 
     async def test_outputs_bind_downstream(self, hub):
         hub(m=ScriptedLLM(asks(("balance", {"account": "9"})), says("1200")))
-        out = await Operon(told, params={"question": None}).run({"question": "balance?"})
+        out = await ExecOp(told, params={"question": None}).run({"question": "balance?"})
         assert out["loud"] == "completed: 1200!"
         assert RAN == ["balance:9"]
 
     async def test_deps_reach_the_run(self, hub):
         SEEN_DEPS.clear()
         hub(m=ScriptedLLM(says("hello")))
-        engine = Operon(greeted, params={"question": None, "notes": None})
+        engine = ExecOp(greeted, params={"question": None, "notes": None})
         out = await engine.run({"question": "hi", "notes": ["vip"]})
         assert out["loud"] == "completed: HELLO!"
         assert SEEN_DEPS == [["vip"]]
@@ -272,14 +272,14 @@ def streamed(question):
 class TestAgentAsOp:
     async def test_outputs_bind_downstream(self, hub):
         hub(m=ScriptedLLM(asks(("balance", {"account": "9"})), says("1200")))
-        out = await Operon(told_by_factory, params={"question": None}).run({"question": "balance?"})
+        out = await ExecOp(told_by_factory, params={"question": None}).run({"question": "balance?"})
         assert out["loud"] == "completed: 1200!"
 
     async def test_the_conversation_is_an_output(self, hub):
         """A step after the agent can check its answer against what the
         tools returned: the run's messages, tool messages included."""
         hub(m=ScriptedLLM(asks(("balance", {"account": "9"})), says("1200")))
-        out = await Operon(refund_free, params={"question": None}).run({"question": "balance?"})
+        out = await ExecOp(refund_free, params={"question": None}).run({"question": "balance?"})
         roles = [m["role"] for m in out["messages"]]
         assert roles == ["user", "assistant", "tool", "assistant"]
         tool_msg = out["messages"][2]
@@ -287,7 +287,7 @@ class TestAgentAsOp:
 
     async def test_an_interrupted_run_is_resumed_from_its_state_id(self, hub):
         hub(m=ScriptedLLM(asks(("refund", {"order_id": "A1", "amount": 5})), says("refunded")))
-        out = await Operon(refund_asked, params={"question": None}).run({"question": "refund"})
+        out = await ExecOp(refund_asked, params={"question": None}).run({"question": "refund"})
         assert out["status"] == "interrupted" and RAN == []
         (asked,) = out["interruptions"]
         assert asked["tool"] == "refund" and asked["path"] == ["teller"]
@@ -299,7 +299,7 @@ class TestAgentAsOp:
     async def test_streamed_events_reach_the_custom_stream(self, hub):
         hub(m=ScriptedLLM(asks(("balance", {"account": "9"})), says("It is 1200")))
         got = []
-        async for chunk in Operon(streamed, params={"question": None}).stream(
+        async for chunk in ExecOp(streamed, params={"question": None}).stream(
             {"question": "balance?"}, mode="custom"
         ):
             got.append(chunk)
@@ -315,7 +315,7 @@ class TestAgentAsOp:
         """The op and the EmitOp are transient: one record for the stream,
         none per event; the trace stays agent → turn → model / tool."""
         hub(m=ScriptedLLM(asks(("balance", {"account": "9"})), says("It is 1200 and more")))
-        handle = Operon(streamed, params={"question": None}).start({"question": "q"})
+        handle = ExecOp(streamed, params={"question": None}).start({"question": "q"})
         await handle.result()
         assert sorted(n.op_name for n in handle.trace.nodes) == [
             "balance", "model", "model", "t", "turn", "turn",

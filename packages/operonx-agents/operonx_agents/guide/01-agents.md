@@ -147,52 +147,81 @@ A session is what was said; a memory item is what is kept of it — a
 preference, a goal, a fact, a constraint — short, sourced, and listed to
 the person it is about so they can correct or delete it.
 
-```python
-import asyncio
-import time
+A memory is a store the library writes: the `store:` resource (sqlite or
+postgres) says where, `Memory(...)` says what, and its three operations
+`recall`, `keep` and `forget` run on the store's handle, in the same
+transaction as any other store on that resource.
 
-from operonx.agents import SQLiteMemoryStore, memory_tools
-from operonx.agents.memory import search
-
-
-async def main():
-    store = SQLiteMemoryStore("memory.db")  # beside the sessions: one shared connection
-    a = await store.add("ann", "preference", "Prefers short reports", source={"conversation": "c1"})
-    again = await store.add("ann", "preference", "prefers  SHORT reports")
-    assert again.id == a.id  # the same thing twice is one item, refreshed
-    await store.add("ann", "fact", "Renting until June", expires=time.time() + 180 * 86400)
-    await store.add("bob", "goal", "Buy a car")
-    assert [i.text for i in await search(store, "ann", "short report")] == ["Prefers short reports"]
-    assert len(await store.items("ann")) == 2 and await store.get("bob", a.id) is None
-
-    tools = memory_tools(
-        store,
-        owner=lambda ctx: ctx.deps,  # the run's person: never an argument the model fills
-        check=lambda text: "an amount" if any(c.isdigit() for c in text) else None,
-        confirm=True,  # remember / forget wait for the person's approval
-    )
-    assert [t.spec.name for t in tools] == ["recall", "remember", "forget"]
-
-
-asyncio.run(main())
+```yaml
+store:main:
+  api_type: sqlite
+  path: data/app.db
 ```
 
-- Every store call names its owner; an id is not a key to another owner's
-  item. `memory_tools` takes the owner from the run (`owner(ctx)`), so a
-  model cannot ask for someone else's.
+```python norun
+import time
+
+from operonx_agents.memory import Memory, memory_tools
+
+MEMORY = Memory("assistant", "What the assistant keeps about each person.",
+                resource="store:main")  # kinds=, id_length=, refresh_expires= if not the defaults
+
+a = MEMORY.keep(owner="ann", item={"kind": "preference", "text": "Prefers short reports",
+                                   "source": {"conversation": "c1"}})["item"]
+again = MEMORY.keep(owner="ann", item={"kind": "preference", "text": "prefers  SHORT reports"})
+assert again["item"]["id"] == a["id"]  # the same thing twice is one item, refreshed
+MEMORY.keep(owner="ann", item={"kind": "fact", "text": "Renting until June",
+                               "expires": time.time() + 180 * 86400})
+MEMORY.keep(owner="bob", item={"kind": "goal", "text": "Buy a car"})
+assert [i["text"] for i in MEMORY.recall(owner="ann", query="short report")["items"]] == [
+    "Prefers short reports"]
+assert len(MEMORY.recall(limit=None)["items"]) == 3  # owner=None: every owner
+
+tools = memory_tools(
+    MEMORY,
+    owner=lambda ctx: ctx.deps,  # the run's person: never an argument the model fills
+    check=lambda text: "an amount" if any(c.isdigit() for c in text) else None,
+    confirm=True,  # remember / forget wait for the person's approval
+)
+assert [t.spec.name for t in tools] == ["recall", "remember", "forget"]
+```
+
+- `owner=` is a scope: given, an operation sees only that owner's items;
+  `memory_tools` always passes the run's owner (`owner(ctx)`), so a model
+  cannot ask for someone else's. With no owner, `recall` lists every owner
+  and `keep(key=...)` may move an item to another owner.
+- `keep` gives the item back, with its id; `forget` gives `done`.
 - `check(text)` is your rule on what may be kept; `remember` refuses with
   its reason. `remember` and `forget` read their effect back (`verify`).
-- `expires` stops an item counting; `store.purge()` deletes the expired
-  ones (run it on a schedule). A `codec=` (`encode/decode(text, place)`)
-  seals the text at rest.
+- `expires` stops an item counting. A `codec=` (`encode/decode(text,
+  place)`) seals the text at rest.
+- A project operation that reads the memory with other stores marks it as
+  any store: `@MEMORY.reads @LEDGER.reads def household(db): ...`; inside
+  it, `MEMORY.recall(...)` runs on that handle.
+
+**As a block of a graph.** Called in a `@graph`, an operation is a node of
+kind `memory` (`MemoryOp`): `recall` (`owner`, `query` or `key`, `limit` →
+`items`), `keep` (`item`, `owner`, `key` → `item`), `forget` (`key`,
+`owner` → `done`).
+
+```python norun
+@graph
+def answer(person: str, question: str):
+    known = MEMORY.recall(owner=person, query=question)
+    replied = AgentOp.of(agent=assistant, input=question, deps=known["items"])
+    START >> known >> replied >> END
+```
+
+It fails as a `store` block (`conflict`, `timeout`, `denied`); a `keep` is
+never retried. Recall by meaning is not built.
 
 ## Serve it: `agent_service`
 
-`agent_service(agent, listener, store=...)` is an operonx `Service`:
-list it in the `Application` like any other, and `operonx serve` runs it.
+`agent_service(agent, listener, store=...)` is an operonx `ServiceOp`:
+make it in the project's `@operon` like any other, and `operonx serve` runs it.
 
 ```python file=shop.py
-from operonx.app import Application, http
+from operonx.app import http, operon
 from operonx.agents import Agent, InMemoryStateStore, Model, agent_service, tool
 
 
@@ -204,23 +233,24 @@ def refund(order_id: str, amount: int) -> str:
 
 cashier = Agent(name="cashier", model=Model("assistant"), tools=[refund])
 
-APP = Application(
-    "shop",
-    services=[agent_service(cashier, http("POST", "/cashier"), store=InMemoryStateStore())],
-)
+
+@operon
+def shop():
+    agent_service(cashier, http("POST", "/cashier"), store=InMemoryStateStore())
+```
+
+```toml file=operonx.toml
+[project]
+app = "shop:shop"
 ```
 
 ```python
 import json
 
-import operonx
-from operonx.app.serve.app import build_app
+from operonx.app import Application
 from starlette.testclient import TestClient
 
-from shop import APP
-
-operonx.bootstrap(resources="resources.yaml")
-with TestClient(build_app(APP.services)) as client:
+with TestClient(Application.find(".").asgi()) as client:
     parked = client.post("/cashier", json={"input": "Refund 900 on A1"}).json()
     assert parked["status"] == "interrupted"
     (asked,) = parked["interruptions"]
@@ -241,7 +271,7 @@ with TestClient(build_app(APP.services)) as client:
 - A run is `{"input": "...", "session_id"?: "..."}` (or a bare string); a
   resume is `{"run_id": ..., "approvals": {"<id>": "approve" | "deny" |
   {"deny": "<reason>"}}}`, sent to `POST <path>/resume` — the route
-  `Service(resume=)` adds to an http door.
+  `ServiceOp(resume=)` adds to an http door.
 - A JSON caller gets the result: `status`, `output`, `run_id`,
   `interruptions`, `usage`, `turns`, `error`. A caller sending `Accept:
   text/event-stream`, and every `websocket(...)` door, gets each event as
@@ -258,7 +288,7 @@ with TestClient(build_app(APP.services)) as client:
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.agents import AgentOp
 
 from orders import support
@@ -278,7 +308,7 @@ def flow(question):
 
 async def main():
     operonx.bootstrap(resources="resources.yaml")
-    out = await Operon(flow, params={"question": None}).run(
+    out = await ExecOp(flow, params={"question": None}).run(
         {"question": "What is the status of order A2?"}
     )
     assert out["loud"] == "DONE: A2 IS PROCESSING"
@@ -306,7 +336,7 @@ trace under that tool call, and the studio opens the call onto the graph.
 import asyncio
 
 import operonx
-from operonx import END, START, Operon, graph, op
+from operonx import END, START, ExecOp, graph, op
 from operonx.agents import Agent, AgentOp, Model, tool
 
 
@@ -348,7 +378,7 @@ def desk(question):
 
 async def main():
     operonx.bootstrap(resources="resources.yaml")
-    handle = Operon(desk, params={"question": None}).start(
+    handle = ExecOp(desk, params={"question": None}).start(
         {"question": "Give me the order report for A1"}
     )
     out = await handle.result()

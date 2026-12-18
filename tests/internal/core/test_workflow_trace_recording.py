@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from operonx.core import END, PARENT, START, Operon, graph
+from operonx.core import END, PARENT, START, ExecOp, graph
 from operonx.core.ops import op
 from operonx.core.workflow_trace import (
     STATUS_ERROR,
@@ -79,7 +79,7 @@ def one_op(x: int):
 
 class TestBatchOps:
     async def test_two_op_linear_chain(self):
-        engine = Operon(chain, params={"x": 0})
+        engine = ExecOp(chain, params={"x": 0})
         handle = engine.start(inputs={"x": 5})
         await handle.collect()
 
@@ -91,7 +91,7 @@ class TestBatchOps:
         assert all(n.status == STATUS_OK for n in trace.nodes)
 
     async def test_inputs_outputs_captured(self):
-        engine = Operon(one_op, params={"x": 0})
+        engine = ExecOp(one_op, params={"x": 0})
         handle = engine.start(inputs={"x": 7})
         await handle.collect()
 
@@ -104,7 +104,7 @@ class TestBatchOps:
         """`double` has one upstream: `add_one.y → double.y`. The
         upstream's `from_op_id` matches `add_one`'s `OpExecution.op_id`."""
 
-        engine = Operon(chain, params={"x": 0})
+        engine = ExecOp(chain, params={"x": 0})
         handle = engine.start(inputs={"x": 3})
         await handle.collect()
 
@@ -130,7 +130,7 @@ def stream(n: int):
 
 class TestStreamingOps:
     async def test_yields_produce_n_executions(self):
-        engine = Operon(stream, params={"n": 0})
+        engine = ExecOp(stream, params={"n": 0})
         handle = engine.start(inputs={"n": 3})
         await handle.collect()
 
@@ -138,7 +138,7 @@ class TestStreamingOps:
         assert len(streams) == 3
 
     async def test_yields_have_nested_ctx(self):
-        engine = Operon(stream, params={"n": 0})
+        engine = ExecOp(stream, params={"n": 0})
         handle = engine.start(inputs={"n": 3})
         await handle.collect()
 
@@ -172,7 +172,7 @@ def fan_in(x: int, y: int):
 
 class TestMultiUpstream:
     async def test_two_upstreams_captured(self):
-        engine = Operon(fan_in, params={"x": 0, "y": 0})
+        engine = ExecOp(fan_in, params={"x": 0, "y": 0})
         handle = engine.start(inputs={"x": 3, "y": 4})
         await handle.collect()
 
@@ -199,7 +199,7 @@ def failing(x: int):
 
 class TestErrorRecording:
     async def test_error_captured_with_status_and_traceback(self):
-        engine = Operon(failing, params={"x": 0})
+        engine = ExecOp(failing, params={"x": 0})
         handle = engine.start(inputs={"x": 99})
         try:
             await handle.collect()
@@ -220,7 +220,7 @@ class TestErrorRecording:
 
 class TestConcurrentIsolation:
     async def test_two_engines_get_own_traces(self):
-        engine = Operon(one_op, params={"x": 0})
+        engine = ExecOp(one_op, params={"x": 0})
 
         # Fire two runs concurrently — each MUST get its own WorkflowTrace.
         h1 = engine.start(inputs={"x": 10})
@@ -242,7 +242,7 @@ class TestConcurrentIsolation:
 
 class TestTraceMetadata:
     async def test_metadata_populated(self):
-        engine = Operon(one_op, params={"x": 0})
+        engine = ExecOp(one_op, params={"x": 0})
         handle = engine.start(
             inputs={"x": 1},
             user_id="u-1",
@@ -259,7 +259,7 @@ class TestTraceMetadata:
         assert handle.trace.trace_id == "req-1"
 
     async def test_ended_at_set_after_collect(self):
-        engine = Operon(one_op, params={"x": 0})
+        engine = ExecOp(one_op, params={"x": 0})
         handle = engine.start(inputs={"x": 1})
         assert handle.trace.ended_at == 0.0  # not yet finished
         await handle.collect()

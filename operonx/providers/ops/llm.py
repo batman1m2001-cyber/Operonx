@@ -9,18 +9,17 @@ streaming, load balancing, fallback chains, and OpenAI Batch API mode.
 import asyncio
 import random
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
 from operonx.core import LOGGER
 from operonx.core.configs import OpType
-from operonx.core.exceptions import LLMRefusalError, PromptError
+from operonx.core.exceptions import LLMRefusalError, ParserError, PromptError, ValidatorError
 from operonx.core.media import Media
 from operonx.core.ops import BaseOp
 from operonx.core.ops.base import shorthand, should_emit_for_channel, split_shorthand_kwargs
 from operonx.core.policy import _http_status, resource_retry, retry_call
 from operonx.core.registry.resource_hub import ResourceHub, invalidate_token, refresh_token
-from operonx.core.runtime import _current_ctx
-from operonx.core.states._scratch_var import _current_state_var
 from operonx.core.utils.common import Param
 from operonx.providers.llms.base import normalize_tool_call
 from operonx.providers.ops._runtime_resource import RESOURCE_PARAM, per_call, take_resource
@@ -58,6 +57,13 @@ _LLM_PARAM_KEYS = (
 RESERVED_KEYS = frozenset(_LLM_PARAM_KEYS)
 
 
+_NO_ON_FAILURE = (
+    "LLMOp(on_failure=...) and the llm's `error` output were removed in operonx 2: a hard, "
+    "parse or validator failure is a failure of the op. Wire a handler with "
+    "llm.on_error(handler) and read its `failed`, or let the run's errors= setting take it."
+)
+
+
 def _mime_from_data_url(url: str) -> Optional[str]:
     """Extract the mime type from a ``data:image/png;base64,...`` header."""
     if not url.startswith("data:"):
@@ -86,10 +92,8 @@ def _content_to_text(content: Any) -> str:
 
     The failure is worth describing because it looks like nothing. The
     model answers correctly, the call returns 200, and parsing dies on
-    `'list' object has no attribute 'strip'`. That error becomes the
-    op's `error` field while `result` goes None, so a graph downstream
-    sees a well-formed "nothing found" and carries on. A scanner that
-    flagged a violation reads as a clean call.
+    `'list' object has no attribute 'strip'`, so a correct answer fails
+    the op as a reply that does not parse.
 
     Blocks without text — reasoning signatures, refusals, tool
     payloads — are dropped rather than stringified: they are not the
@@ -150,6 +154,147 @@ def _is_empty_completion(result: Any) -> bool:
     if content is None:
         return True
     return not _content_to_text(content).strip() if _textlike(content) else False
+
+
+#: The keys of an llm block's ``usage``, besides ``requests`` (the answers counted).
+USAGE_KEYS = (
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+)
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _tokens(value: Any) -> int:
+    return int(value) if _number(value) else 0
+
+
+def _usage_dump(completion: Any) -> Dict[str, Any]:
+    """An answer's raw usage as a dict (the SDK's model, extras included)."""
+    usage = getattr(completion, "usage", None)
+    if not usage:
+        return {}
+    if isinstance(usage, dict):
+        return usage
+    dump = getattr(usage, "model_dump", None)
+    out = dump() if callable(dump) else None
+    return out if isinstance(out, dict) else {}
+
+
+def price(llm: Any, usage: Optional[Dict[str, Any]]) -> Optional[float]:
+    """USD for one answer of *llm* with this normalized *usage*; ``None``
+    when its resource sets neither an input nor an output price.
+
+    ::
+
+        uncached = max(0, prompt - cached - (written if prompt_has_cache_writes else 0))
+        cost = uncached * in + cached * cached_rate + written * write_rate
+             + (completion + (0 if completion_has_reasoning else reasoning)) * out
+
+    ``cost_per_cached_token`` and ``cost_per_cache_write_token`` unset are the
+    input rate. What the numbers count is the client class's
+    (``BaseLLM.prompt_has_cache_writes``, ``completion_has_reasoning``), not
+    the resource's. Never raises: a price that is not a number is ``None``.
+    """
+    try:
+        config = getattr(llm, "config", None)
+        if config is None:
+            return None
+        cost_in = getattr(config, "cost_per_input_token", None)
+        cost_out = getattr(config, "cost_per_output_token", None)
+        if cost_in is None and cost_out is None:
+            return None
+        rate_in = 0.0 if cost_in is None else cost_in
+        rate_out = 0.0 if cost_out is None else cost_out
+        cached_rate = getattr(config, "cost_per_cached_token", None)
+        write_rate = getattr(config, "cost_per_cache_write_token", None)
+        cached_rate = rate_in if cached_rate is None else cached_rate
+        write_rate = rate_in if write_rate is None else write_rate
+        if not all(_number(r) for r in (rate_in, rate_out, cached_rate, write_rate)):
+            return None
+        u = usage if isinstance(usage, dict) else {}
+        prompt, completion = _tokens(u.get("prompt_tokens")), _tokens(u.get("completion_tokens"))
+        cached, written = _tokens(u.get("cached_tokens")), _tokens(u.get("cache_write_tokens"))
+        reasoning = _tokens(u.get("reasoning_tokens"))
+        writes_inside = getattr(llm, "prompt_has_cache_writes", False) is True
+        reasoning_inside = getattr(llm, "completion_has_reasoning", True) is not False
+        uncached = max(0, prompt - cached - (written if writes_inside else 0))
+        out = completion + (0 if reasoning_inside else reasoning)
+        return float(
+            uncached * rate_in + cached * cached_rate + written * write_rate + out * rate_out
+        )
+    except Exception:  # pragma: no cover - annotation must never fail a call
+        LOGGER.debug("cost computation failed for %s", type(llm).__name__, exc_info=True)
+        return None
+
+
+class _Spend:
+    """What one run of an llm block spent: every answer it got back, summed, and the
+    same per model (``by_model``: the resource that answered, ``flash`` for
+    ``llm:flash``; a fallback's answers under the fallback's name)."""
+
+    __slots__ = ("usage", "cost", "requests", "models", "name_of")
+
+    def __init__(self, name_of: Optional[Callable[[Any], str]] = None) -> None:
+        self.usage: Dict[str, int] = {k: 0 for k in USAGE_KEYS}
+        self.cost: Optional[float] = None
+        self.requests = 0
+        self.models: Dict[str, "_Spend"] = {}
+        self.name_of = name_of
+
+    def add(
+        self, usage: Dict[str, Any], cost: Optional[float], model: Optional[str] = None
+    ) -> None:
+        self.requests += 1
+        for key, value in usage.items():
+            if _number(value):
+                self.usage[key] = self.usage.get(key, 0) + value
+        if cost is not None:
+            self.cost = (self.cost or 0.0) + cost
+        if model is not None:
+            self.models.setdefault(model, _Spend()).add(usage, cost)
+
+    def outputs(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {
+            "usage": {**self.usage, "requests": self.requests},
+            "cost_usd": self.cost,
+        }
+        if self.models:
+            out["by_model"] = {
+                name: {"usage": {**m.usage, "requests": m.requests}, "cost_usd": m.cost}
+                for name, m in self.models.items()
+            }
+        return out
+
+
+def model_name(resource: Any) -> str:
+    """The name a model's spending is kept under (``by_model``): an llm resource's
+    name, ``flash`` for ``llm:flash`` and for ``flash``."""
+    key = str(resource)
+    return key.split(":", 1)[1] if key.startswith("llm:") else key
+
+
+#: The tally of the block run in progress (``LLMOp._generate_core``); None outside one.
+_SPEND: "ContextVar[Optional[_Spend]]" = ContextVar("operonx_llm_spend", default=None)
+
+
+def _count(completion: Any, llm: Any) -> None:
+    """Add one answer to the block run's tally, at *llm*'s own price."""
+    spend = _SPEND.get()
+    if spend is None:
+        return
+    try:
+        usage = LLMOp._normalize_usage(_usage_dump(completion))
+        name = spend.name_of(llm) if spend.name_of is not None else None
+        spend.add(usage, price(llm, usage), name)
+    except Exception:  # pragma: no cover - counting must never fail a call
+        LOGGER.debug("usage count failed for %s", type(llm).__name__, exc_info=True)
 
 
 def _note_rendered_prompts(inputs: Dict[str, Any]) -> None:
@@ -253,7 +398,15 @@ class LLMOp(BaseOp):
             absent), whichever provider answered. ``args`` is a dict, or the model's text when
             it is not a JSON object. Sent back in an assistant message, the backends turn it
             into their own wire form.
-        usage (dict): Flat token-cost metrics.
+        usage (dict): Tokens of every answer this run got (re-asks, a refused
+            primary, retried empty answers included), summed: ``prompt_tokens``,
+            ``completion_tokens``, ``total_tokens``, ``cached_tokens``,
+            ``cache_write_tokens``, ``reasoning_tokens``, and ``requests``, how many.
+        cost_usd (float): Their price (:func:`price`), each answer at its own
+            resource's rates; None when no resource is priced.
+        by_model (dict): The same two per model that answered, by resource name
+            (``{"flash": {"usage": {...}, "cost_usd": ...}}``): a fallback's answers under
+            its own name. A job's record sums it (``JobRun.by_model``).
         extras (dict): Bag of uncommon fields (``thinking_content``, ``refusal``, ``logprobs``,
             ``citations`` — a provider's native citations as spans of ``content``;
             Anthropic only for now, None elsewhere).
@@ -288,13 +441,59 @@ class LLMOp(BaseOp):
         "validators",
         "max_retries",
         "retry_hint",
-        "on_failure",
         "_extract_fields",
         "_dynamic",
         "_bound",
     ]
 
     type: OpType = "llm"
+    kind_default = "llm"
+
+    @classmethod
+    def static_ports(cls, verb: Optional[str] = None) -> Dict[str, Dict[str, Param]]:
+        """The ports every LLMOp has: the sampling knobs in, the answer out.
+        An instance adds its template variables, one output per ``fields=``
+        entry, and ``resource`` when it is an input."""
+        return {
+            "in": {
+                "prompt": Param(type=(str, dict), default=None),
+                "messages": Param(type=list, default=None),
+                "temperature": Param(type=float, default=0.0),
+                "max_tokens": Param(type=int, default=None),
+                "tools": Param(type=list, default=None),
+                "tool_choice": Param(type=(str, dict), default=None),
+                "response_format": Param(type=dict, default=None),
+                "top_p": Param(type=float, default=None),
+                "stop": Param(type=(str, list), default=None),
+                "frequency_penalty": Param(type=float, default=None),
+                "presence_penalty": Param(type=float, default=None),
+                "seed": Param(type=int, default=None),
+                "logprobs": Param(type=bool, default=None),
+                "top_logprobs": Param(type=int, default=None),
+                "n": Param(type=int, default=None),
+                "user": Param(type=str, default=None),
+            },
+            "out": {
+                "role": Param(type=str, default="assistant"),
+                # What this frame adds: a token delta while streaming, ""
+                # on the closing frame, the whole answer for a batch call.
+                "content": Param(type=str, required=True),
+                # The whole answer. Set on the closing frame of a stream and on
+                # a batch call; None on a delta. See ``_stream_final``.
+                "full_content": Param(type=str, default=None),
+                # Streaming only: False on a token delta, True on the closing
+                # frame. Batch calls are always final.
+                "final": Param(type=bool, default=True),
+                "finish_reason": Param(type=str, default=None),
+                "model_used": Param(type=str, required=True),
+                "tool_calls": Param(type=list, default=[]),
+                "usage": Param(type=dict, default={}),
+                "cost_usd": Param(type=float, default=None),
+                # the same two per model that answered (`_Spend`): a re-ask, a fallback
+                "by_model": Param(type=dict, default={}),
+                "extras": Param(type=dict, default={}),
+            },
+        }
 
     def __init__(
         self,
@@ -309,7 +508,6 @@ class LLMOp(BaseOp):
         validators: Optional["Validators"] = None,
         max_retries: int = 0,
         retry_hint: bool = True,
-        on_failure: str = "raise",
         inputs: Dict[str, Any] = None,
         outputs: Dict[str, Any] = None,
         **kwargs: Any,
@@ -353,23 +551,19 @@ class LLMOp(BaseOp):
                 cannot state. A callable that raises counts as a rejection,
                 not a crash.
             max_retries: Max **semantic** retries when the parser or validators
-                report an error. Default 0 (no retry — first parse failure
-                surfaces as ``error`` in the output). Transport failures are
+                report an error. Default 0 (no retry — the first parse failure
+                fails the op). Transport failures are
                 handled separately by ``_call_with_retry``, driven by the
                 resource's own ``max_retries``, and are NOT counted here.
             retry_hint: When True (default) and retrying, append the previous
                 LLM response and a "that failed — <error>, try again" user turn
                 so the model sees what went wrong.
-            on_failure: What a **hard** failure does once retries and
-                ``fallback`` are spent — a timeout, a transport error, a
-                refusal. ``"raise"`` (default) fails the op. ``"error"``
-                returns what a parse failure returns: every field ``None``
-                and ``error`` set — for a step whose output is optional, so
-                a downstream op can carry on without it. Requires ``fields``.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp.
         """
+        if "on_failure" in kwargs:
+            raise TypeError(_NO_ON_FAILURE)
         kwargs.setdefault("bound", "io")
         super().__init__(**kwargs)
 
@@ -428,14 +622,6 @@ class LLMOp(BaseOp):
                 f"to {resource[0]!r} and the rest of the list and ratios= would be "
                 f"ignored. Pass resource={resource[0]!r}, or one batch op per resource."
             )
-        if on_failure not in ("raise", "error"):
-            raise ValueError(f"on_failure is 'raise' or 'error', got {on_failure!r}")
-        if on_failure == "error" and not fields:
-            raise TypeError(
-                "LLMOp(on_failure='error') requires fields=[...] — the failure is "
-                "reported in the `error` output, which only structured mode has."
-            )
-        self.on_failure = on_failure
         self.fields = fields
         self.parser = parser
         self.validators = validators
@@ -462,60 +648,27 @@ class LLMOp(BaseOp):
             self.resource = resource
             self.ratios = [1.0] if resource else None
 
-        # Fixed LLM knobs
-        input_schema = {
-            "prompt": Param(type=(str, dict), default=None),
-            "messages": Param(type=list, default=None),
-            "temperature": Param(type=float, default=0.0),
-            "max_tokens": Param(type=int, default=None),
-            "tools": Param(type=list, default=None),
-            "tool_choice": Param(type=(str, dict), default=None),
-            "response_format": Param(type=dict, default=None),
-            "top_p": Param(type=float, default=None),
-            "stop": Param(type=(str, list), default=None),
-            "frequency_penalty": Param(type=float, default=None),
-            "presence_penalty": Param(type=float, default=None),
-            "seed": Param(type=int, default=None),
-            "logprobs": Param(type=bool, default=None),
-            "top_logprobs": Param(type=int, default=None),
-            "n": Param(type=int, default=None),
-            "user": Param(type=str, default=None),
-        }
+        # Fixed LLM knobs and outputs
+        ports = self.static_ports()
+        input_schema = ports["in"]
         if self._dynamic:
             input_schema["resource"] = RESOURCE_PARAM
 
-        output_schema = {
-            "role": Param(type=str, default="assistant"),
-            # What this frame adds: a token delta while streaming, ""
-            # on the closing frame, the whole answer for a batch call.
-            "content": Param(type=str, required=True),
-            # The whole answer. Set on the closing frame of a stream and on
-            # a batch call; None on a delta. See ``_stream_final``.
-            "full_content": Param(type=str, default=None),
-            # Streaming only: False on a token delta, True on the closing
-            # frame. Batch calls are always final.
-            "final": Param(type=bool, default=True),
-            "finish_reason": Param(type=str, default=None),
-            "model_used": Param(type=str, required=True),
-            "tool_calls": Param(type=list, default=[]),
-            "usage": Param(type=dict, default={}),
-            "cost_usd": Param(type=float, default=None),
-            "extras": Param(type=dict, default={}),
-        }
+        output_schema = ports["out"]
         # When fields=[...] is set, extend the output schema with one Param
-        # per extracted field and an ``error`` field (parse/validate error
-        # string, or None on success). Callers wire the individual fields
-        # through refs the same way they used to wire ParserOp outputs.
+        # per extracted field. Callers wire the individual fields through
+        # refs the same way they used to wire ParserOp outputs. A reply that
+        # does not parse fails the op (``ParserError`` / ``ValidatorError``).
         if self._extract_fields:
             # Each field is one output key. Two sharing a key, or one
             # shadowing the op's own outputs, would lose a value at merge
             # time with nothing reported — so it is refused here.
+            # ``error`` is every op's own cell (OP_META_VARS): a field may not take it.
             collision = check_output_keys(self._extract_fields, reserved=(*output_schema, "error"))
             if collision is not None:
                 raise ValueError(collision)
             for f in self._extract_fields:
                 output_schema[f.output_key] = Param(default=None)
-            output_schema["error"] = Param(type=str, default=None)
 
         # Checked on the *raw* mapping: _normalize_params wraps each value
         # in a Param, so a literal list is no longer a list by then.
@@ -741,6 +894,20 @@ class LLMOp(BaseOp):
             return self.resource[self._llms.index(llm)]
         return self.resource
 
+    def _model_of(self, llm: "BaseLLM") -> str:
+        """The name *llm*'s answers are counted under (:func:`model_name`): the key it was
+        declared by, among the resources and the fallbacks."""
+        declared = getattr(self, "resource", None)
+        keys = declared if isinstance(declared, list) else [declared]
+        pairs = list(zip(keys, getattr(self, "_llms", None) or []))
+        pairs += list(
+            zip(getattr(self, "fallback", None) or [], getattr(self, "_fallback_llms", None) or [])
+        )
+        for key, one in pairs:
+            if one is llm:
+                return model_name(key)
+        return type(llm).__name__
+
     def _llm_for_resource(self, resource: str) -> Optional["BaseLLM"]:
         """Inverse of `_get_resource_key` — the LLM a key resolved to.
 
@@ -770,22 +937,10 @@ class LLMOp(BaseOp):
         a zero would sum into a batch total as though the call were free —
         the difference between "we did not measure" and "it cost nothing".
 
-        Cached prompt tokens bill at the input rate: `prompt_tokens` already
-        includes them and operonx has no cached-rate field, so a cache-heavy
-        workload reads high. `usage` carries `cached_tokens` separately, so a
-        consumer that knows its cache price can recompute.
+        The formula, cached and cache-write tokens included, is :func:`price`.
         """
         try:
-            config = getattr(self._llm_for_resource(resource), "config", None)
-            if config is None:
-                return None
-            cost_in = getattr(config, "cost_per_input_token", None)
-            cost_out = getattr(config, "cost_per_output_token", None)
-            if cost_in is None and cost_out is None:
-                return None
-            prompt = (usage or {}).get("prompt_tokens") or 0
-            completion = (usage or {}).get("completion_tokens") or 0
-            return prompt * (cost_in or 0.0) + completion * (cost_out or 0.0)
+            return price(self._llm_for_resource(resource), usage)
         except Exception:  # pragma: no cover - annotation must never fail a call
             LOGGER.debug("cost computation failed for %s", resource, exc_info=True)
             return None
@@ -814,12 +969,35 @@ class LLMOp(BaseOp):
 
         ``batch_mode`` changes only how one call is made (see
         :meth:`_call_once`); the structured layer sits on top either way.
+
+        Every answer this run gets back is counted (:func:`_count`): a
+        re-ask, a refused primary, an empty answer retried, each at the price
+        of the resource that gave it. ``usage`` is their sum with
+        ``requests`` (how many), ``cost_usd`` its price. A run that fails
+        after spending carries ``{usage, cost_usd}`` on its error
+        (``op_outputs``), which the trace keeps as the failed row's outputs.
         """
         llm_params = self._build_llm_params(kwargs)
 
-        if self._extract_fields is None:
-            return await self._call_once(llm_params)
-        return await self._structured_generate(llm_params)
+        spend = _Spend(self._model_of)
+        token = _SPEND.set(spend)
+        try:
+            if self._extract_fields is None:
+                result = await self._call_once(llm_params)
+            else:
+                result = await self._structured_generate(llm_params)
+        except Exception as exc:
+            if spend.requests:
+                try:
+                    exc.op_outputs = spend.outputs()
+                except Exception:  # pragma: no cover - an error that takes no attribute
+                    pass
+            raise
+        finally:
+            _SPEND.reset(token)
+        if spend.requests:
+            result = {**result, **spend.outputs()}
+        return result
 
     async def _call_once(self, llm_params: Dict[str, Any]):
         """One model answer: a batch submission, or a live call with fallback.
@@ -837,6 +1015,7 @@ class LLMOp(BaseOp):
             if not self._batch_coordinator:
                 raise RuntimeError("Batch coordinator not initialized")
             completion = await self._batch_coordinator.submit(**llm_params)
+            _count(completion, self._llms[0])
             # The key, not ``self.resource``: a one-element list reported the
             # list itself as ``model_used`` and could not be priced.
             return self._extract_completion(completion, self._get_resource_key(self._llms[0]))
@@ -858,7 +1037,7 @@ class LLMOp(BaseOp):
             if not self._fallback_llms:
                 raise
             LOGGER.error(f"Primary {resource} failed: {e}")
-            return await self._fallback_generate(llm_params)
+            return await self._fallback_generate(llm_params, last_error=e)
 
         if self._is_refusal(result):
             reason = result.get("finish_reason")
@@ -873,14 +1052,25 @@ class LLMOp(BaseOp):
             LOGGER.warning(
                 f"Primary {resource} refused (finish_reason={reason!r}); trying fallback"
             )
-            return await self._fallback_generate(llm_params)
+            return await self._fallback_generate(llm_params, last_refusal_reason=reason)
 
         return result
 
-    async def _fallback_generate(self, llm_params):
+    async def _fallback_generate(
+        self,
+        llm_params,
+        *,
+        last_error: Optional[BaseException] = None,
+        last_refusal_reason: Optional[str] = None,
+    ):
         """Try fallback LLMs in order. Skips refusers + hard-failers; raises
-        when the list is exhausted."""
-        last_refusal_reason: Optional[str] = None
+        when the list is exhausted.
+
+        *last_error* is the primary's error when it raised, else it refused.
+        Exhausted: ``LLMRefusalError`` when every model refused, else an
+        error raised ``from`` the last model's error, so its type (a
+        timeout, a 429) is what the op's ``failed`` reads.
+        """
         for idx, fallback_llm in enumerate(self._fallback_llms):
             fallback_key = self.fallback[idx]
             try:
@@ -902,9 +1092,13 @@ class LLMOp(BaseOp):
                 return result
             except Exception as fallback_error:
                 LOGGER.error(f"Fallback {fallback_key} failed: {fallback_error}")
-        raise RuntimeError(
+                last_error = fallback_error
+        message = (
             f"All fallback models failed or refused (last_refusal_reason={last_refusal_reason!r})"
         )
+        if last_error is None:
+            raise LLMRefusalError(message=message, reason=last_refusal_reason)
+        raise RuntimeError(message) from last_error
 
     # =========================================================================
     # Transport retry + per-resource generation knobs
@@ -983,23 +1177,28 @@ class LLMOp(BaseOp):
         """One request with the token provider's current token.
 
         The op keeps its LLM instances for its whole life, and a renewed
-        ``oauth2:`` / ``keycloak:`` token reached a kept instance only through
+        ``auth:`` token reached a kept instance only through
         a later ``hub.get()`` that never came — an hour in, every request went
         out with an expired token. A 401 gets one more try with a token
         fetched now (operonx retries 429 / 5xx only); a literal key, or a
         second 401, propagates.
+
+        Every answer that comes back is counted into the block run's tally
+        (:func:`_count`), at *llm*'s price, whatever the caller does with it.
         """
         if llm is not None:
             refresh_token(llm)
         try:
-            return await coro_fn(**kwargs)
+            answer = await coro_fn(**kwargs)
         except Exception as e:
             if _http_status(e) != 401 or llm is None or not invalidate_token(llm):
                 raise
             LOGGER.warning(
                 "401 from %s; retrying once with a token fetched now", type(llm).__name__
             )
-            return await coro_fn(**kwargs)
+            answer = await coro_fn(**kwargs)
+        _count(answer, llm)
+        return answer
 
     def _is_refusal(self, result: Dict[str, Any]) -> bool:
         """Return True when the response looks like a provider-signalled refusal.
@@ -1020,10 +1219,11 @@ class LLMOp(BaseOp):
         """LLM call → parse+validate → error-guided semantic retry on failure.
 
         Retries do NOT trigger fallback — parse/validator errors are semantic.
-        Uses the SAME LLM selection each attempt. On the final attempt, if
-        parsing still fails, returns the last LLM result with all extracted
-        fields set to ``None`` and ``error`` set to the last failure message —
-        downstream ops branch on ``error``.
+        Uses the SAME LLM selection each attempt. When the last attempt still
+        does not parse, the op fails like any other: ``ValidatorError`` when
+        the validators rejected it, else ``ParserError`` (both ``invalid``).
+        A handler wired with ``op.on_error(handler)`` takes it; with none,
+        the run's ``errors=`` setting does.
         """
         messages_base = list(llm_params.get("messages", []))
         last_error: Optional[str] = None
@@ -1046,15 +1246,7 @@ class LLMOp(BaseOp):
                 messages = messages_base
 
             attempt_params = dict(llm_params, messages=messages)
-            try:
-                last_result = await self._call_once(attempt_params)
-            except Exception as e:
-                if self.on_failure != "error":
-                    raise
-                LOGGER.warning("LLMOp hard failure, reported as error: %s", e)
-                self._record_failure(e, handled=True)
-                field_nones = {f.output_key: None for f in self._extract_fields}
-                return {**field_nones, "error": f"{type(e).__name__}: {e}"}
+            last_result = await self._call_once(attempt_params)
 
             parsed = parse_and_extract(
                 text=last_result.get("content", ""),
@@ -1063,10 +1255,10 @@ class LLMOp(BaseOp):
                 validators=self.validators,
             )
 
-            if parsed.get("error") is None:
+            last_error = parsed.pop("error", None)
+            if last_error is None:
                 return {**last_result, **parsed}
 
-            last_error = parsed["error"]
             last_content = last_result.get("content")
             LOGGER.warning(
                 "LLMOp semantic failure on attempt %d/%d: %s",
@@ -1075,26 +1267,11 @@ class LLMOp(BaseOp):
                 last_error,
             )
 
-        self._record_failure(f"ParserError: {last_error}")
-        field_nones = {f.output_key: None for f in self._extract_fields}
-        return {**last_result, **field_nones, "error": last_error}
-
-    def _record_failure(self, error: Union[BaseException, str], *, handled: bool = False) -> None:
-        """Put a failure this op returns as ``error`` in the run's ``"$errors"``.
-
-        The op does not raise — a downstream op branches on ``error`` — so
-        ``BaseOp.run`` never sees a failure. Without this record the run
-        reported only what failed *because* of it: the next templated
-        step's ``PromptError`` on the ``None`` fields, with the parse
-        failure that caused it sitting unread in this op's ``error`` cell.
-
-        *handled*: an ``on_failure="error"`` hard failure — the author
-        declared the output optional, so it is seen but fails nothing. A
-        parse failure is not handled: unchecked, it reads as "no".
-        """
-        state = _current_state_var.get(None)
-        if state is not None:
-            state.record_op_error(self.full_name, error, _current_ctx(), handled=handled)
+        if last_error.startswith("Validation failed"):  # apply_validators' text
+            raise ValidatorError(message=last_error, field="", value=None, allowed=[])
+        raise ParserError(
+            message=last_error, input_text=last_content or "", format_type=self.parser
+        )
 
     # =========================================================================
     # Core: stream
@@ -1139,13 +1316,13 @@ class LLMOp(BaseOp):
                 )
                 raise
             LOGGER.error(f"Streaming from {resource} failed: {e}")
-            async for result in self._fallback_stream(llm_params):
+            async for result in self._fallback_stream(llm_params, e):
                 yield result
             return
 
         yield self._stream_final(acc, resource)
 
-    async def _fallback_stream(self, llm_params):
+    async def _fallback_stream(self, llm_params, last_error: Optional[BaseException] = None):
         """Try fallback LLMs for streaming. Yields chunks, final yield has metadata.
 
         Same rule as the primary (see :meth:`_stream_core`): a fallback that
@@ -1171,7 +1348,8 @@ class LLMOp(BaseOp):
                 if emitted:
                     raise
                 LOGGER.error(f"Streaming fallback {fallback_key} failed: {fallback_error}")
-        raise RuntimeError("All streaming fallback models failed")
+                last_error = fallback_error
+        raise RuntimeError("All streaming fallback models failed") from last_error
 
     def _stream_final(self, acc, resource):
         """Build the final metadata yield for a stream.
@@ -1184,6 +1362,8 @@ class LLMOp(BaseOp):
         now gives the answer once, and ``full_content`` reads it whole.
         """
         usage = self._normalize_usage(acc["usage_raw"])
+        spend = _Spend()  # the stream's one answer, counted as a batch call's
+        spend.add(usage, self._cost_usd(resource, usage), model_name(resource))
         return {
             "role": "assistant",
             "final": True,
@@ -1192,8 +1372,7 @@ class LLMOp(BaseOp):
             "finish_reason": acc["finish_reason"],
             "model_used": resource,
             "tool_calls": [normalize_tool_call(tc) for tc in acc["tool_calls"]],
-            "usage": usage,
-            "cost_usd": self._cost_usd(resource, usage),
+            **spend.outputs(),
             "extras": self._build_extras(
                 thinking_content=acc["thinking_content"] or None,
                 refusal=acc["refusal"],
@@ -1275,7 +1454,7 @@ class LLMOp(BaseOp):
         if hasattr(message, "reasoning_content"):
             thinking_content = message.reasoning_content or ""
 
-        usage_raw = completion.usage.model_dump() if completion.usage else {}
+        usage_raw = _usage_dump(completion)
 
         tool_calls = [normalize_tool_call(tc) for tc in message.tool_calls or ()]
 
@@ -1419,26 +1598,40 @@ class LLMOp(BaseOp):
 
     @staticmethod
     def _normalize_usage(raw: Dict[str, Any]) -> Dict[str, int]:
-        """Flatten a Pydantic CompletionUsage dump into named cost metrics."""
-        if not raw:
-            return {
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-                "cached_tokens": 0,
-                "cache_write_tokens": 0,
-                "reasoning_tokens": 0,
-            }
-        prompt_details = raw.get("prompt_tokens_details") or {}
-        completion_details = raw.get("completion_tokens_details") or {}
+        """Flatten a Pydantic CompletionUsage dump into named cost metrics.
+
+        Reads both shapes the gateways give. ``cached_tokens`` from
+        ``prompt_tokens_details.cached_tokens``, else the flat
+        ``cache_read_input_tokens``; ``cache_write_tokens`` from the flat
+        ``cache_write_tokens`` (the library's Anthropic client), else
+        ``cache_creation_input_tokens``; ``reasoning_tokens`` from
+        ``completion_tokens_details``, else flat.
+        """
+        if not isinstance(raw, dict) or not raw:
+            return {k: 0 for k in USAGE_KEYS}
+        prompt_details = raw.get("prompt_tokens_details")
+        prompt_details = prompt_details if isinstance(prompt_details, dict) else {}
+        completion_details = raw.get("completion_tokens_details")
+        completion_details = completion_details if isinstance(completion_details, dict) else {}
+
+        def first(*values: Any) -> int:
+            for value in values:
+                if _tokens(value):
+                    return _tokens(value)
+            return 0
+
         return {
-            "prompt_tokens": raw.get("prompt_tokens") or 0,
-            "completion_tokens": raw.get("completion_tokens") or 0,
-            "total_tokens": raw.get("total_tokens") or 0,
-            "cached_tokens": (prompt_details.get("cached_tokens") if prompt_details else 0) or 0,
-            "cache_write_tokens": raw.get("cache_write_tokens") or 0,
-            "reasoning_tokens": (
-                (completion_details.get("reasoning_tokens") if completion_details else 0) or 0
+            "prompt_tokens": _tokens(raw.get("prompt_tokens")),
+            "completion_tokens": _tokens(raw.get("completion_tokens")),
+            "total_tokens": _tokens(raw.get("total_tokens")),
+            "cached_tokens": first(
+                prompt_details.get("cached_tokens"), raw.get("cache_read_input_tokens")
+            ),
+            "cache_write_tokens": first(
+                raw.get("cache_write_tokens"), raw.get("cache_creation_input_tokens")
+            ),
+            "reasoning_tokens": first(
+                completion_details.get("reasoning_tokens"), raw.get("reasoning_tokens")
             ),
         }
 
@@ -1596,7 +1789,6 @@ class LLMOp(BaseOp):
         validators: Optional["Validators"] = None,
         max_retries=0,
         retry_hint=True,
-        on_failure="raise",
         **kwargs,
     ) -> "LLMOp":
         """Create an LLMOp with flat kwargs.
@@ -1621,6 +1813,8 @@ class LLMOp(BaseOp):
                 speech=PARENT["speech"],
             )
         """
+        if "on_failure" in kwargs:
+            raise TypeError(_NO_ON_FAILURE)
         input_mappings, init_kwargs = split_shorthand_kwargs(kwargs)
         if prompt is not None:
             input_mappings["prompt"] = prompt
@@ -1637,7 +1831,6 @@ class LLMOp(BaseOp):
             validators=validators,
             max_retries=max_retries,
             retry_hint=retry_hint,
-            on_failure=on_failure,
             inputs=input_mappings or None,
             **init_kwargs,
         )

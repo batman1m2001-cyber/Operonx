@@ -16,6 +16,7 @@ from operonx.core.registry import (
     ResourceHub,
     ResourceHubWarning,
 )
+from operonx.core.registry.storage.yaml import YamlConfigStorage, _interpolate_env_vars, env_refs
 from operonx.core.utils.yaml_model import YamlModel
 
 # ============================================================================
@@ -169,7 +170,7 @@ class TestConfigRegistry:
             value: str = "a"
 
         class ConfigB(YamlModel):
-            _category: ClassVar[str] = "embedding"
+            _category: ClassVar[str] = "embed"
             value: str = "b"
 
         registry.register(ConfigA, lambda c: c)
@@ -177,7 +178,7 @@ class TestConfigRegistry:
 
         # Should resolve to different classes based on category
         assert registry.get_class("llm") == ConfigA
-        assert registry.get_class("embedding") == ConfigB
+        assert registry.get_class("embed") == ConfigB
 
     def test_categories_list(self, registry):
         """Test listing all categories."""
@@ -450,7 +451,7 @@ class MockLLMConfig(YamlModel):
 class MockEmbeddingConfig(YamlModel):
     """Mock embedding config for testing."""
 
-    _category: ClassVar[str] = "embedding"
+    _category: ClassVar[str] = "embed"
 
     name: str = "default"
     dimensions: int = 1024
@@ -552,7 +553,7 @@ llm:my-llm:
   name: llm-test
   model: gpt-4
 
-embedding:my-embedding:
+embed:my-embedding:
   name: embed-test
   dimensions: 768
 """)
@@ -565,7 +566,7 @@ embedding:my-embedding:
         assert llm_service.model == "gpt-4"
 
         # Embedding should use MockEmbeddingConfig
-        embed_service = hub.get("embedding:my-embedding")
+        embed_service = hub.get("embed:my-embedding")
         assert isinstance(embed_service, MockEmbeddingService)
         assert embed_service.dimensions == 768
 
@@ -704,15 +705,15 @@ class TestGracefulErrorHandling:
         hub.close()
 
     def test_llm_keycloak_network_failure_raises_keyerror(self, tmp_path):
-        """llm() should raise KeyError when keycloak token resolution fails."""
+        """llm() should raise KeyError when the auth token resolution fails."""
         registry = self._fresh_registry()
         registry.register(MockLLMWithKeyConfig, lambda c: c)
 
         config_file = tmp_path / "resources.yaml"
-        config_file.write_text("llm:my-model:\n  model: gpt-4\n  api_key: keycloak:nonexistent\n")
+        config_file.write_text("llm:my-model:\n  model: gpt-4\n  api_key: auth:nonexistent\n")
         hub = ResourceHub.from_yaml(config_file)
 
-        with pytest.raises(KeyError, match="keycloak.*failed"):
+        with pytest.raises(KeyError, match="auth.*failed"):
             hub.get("llm:my-model")
 
         hub.close()
@@ -726,7 +727,7 @@ class TestGracefulErrorHandling:
         config_file.write_text(
             "llm:keycloak-model:\n"
             "  model: gpt-4\n"
-            "  api_key: keycloak:nonexistent\n"
+            "  api_key: auth:nonexistent\n"
             "\n"
             "llm:static-model:\n"
             "  model: gpt-4o\n"
@@ -735,7 +736,7 @@ class TestGracefulErrorHandling:
         hub = ResourceHub.from_yaml(config_file)
 
         # Keycloak model fails
-        with pytest.raises(KeyError, match="keycloak.*failed"):
+        with pytest.raises(KeyError, match="auth.*failed"):
             hub.get("llm:keycloak-model")
 
         # Static model still works
@@ -849,6 +850,103 @@ class TestUnsetEnvVarWarning:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             ResourceHub.from_yaml(cfg)
+
+    def test_a_reference_inside_a_default_warns_only_when_the_default_is_used(
+        self, tmp_path, monkeypatch
+    ):
+        """``${OUTER:${INNER}}``: INNER is read only with OUTER unset, and only then warns."""
+        cfg = tmp_path / "resources.yaml"
+        cfg.write_text("service:a:\n  host: ${NEST_OUTER_FOR_TEST:${NEST_INNER_FOR_TEST}}\n")
+        monkeypatch.delenv("NEST_INNER_FOR_TEST", raising=False)
+
+        monkeypatch.setenv("NEST_OUTER_FOR_TEST", "set")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ResourceHub.from_yaml(cfg)
+
+        monkeypatch.delenv("NEST_OUTER_FOR_TEST")
+        with pytest.warns(ResourceHubWarning) as records:
+            ResourceHub.from_yaml(cfg)
+        joined = "\n".join(str(r.message) for r in records)
+        assert "NEST_INNER_FOR_TEST" in joined
+        assert "NEST_OUTER_FOR_TEST" not in joined
+
+
+# ============================================================================
+# Tests: a default that holds references of its own
+# ============================================================================
+
+
+class TestNestedDefaults:
+    """``${A:${B:x}/y}``: a default is expanded when it is used, its own references too."""
+
+    TEXT = "${NEST_A:${NEST_B:data}/state.db}"
+
+    @pytest.fixture(autouse=True)
+    def _clean(self, monkeypatch):
+        for var in ("NEST_A", "NEST_B", "NEST_C"):
+            monkeypatch.delenv(var, raising=False)
+
+    def test_every_combination_of_the_outer_and_the_inner(self, monkeypatch):
+        assert _interpolate_env_vars(self.TEXT) == "data/state.db"
+        monkeypatch.setenv("NEST_B", "/srv/mf")
+        assert _interpolate_env_vars(self.TEXT) == "/srv/mf/state.db"
+        monkeypatch.setenv("NEST_A", "/elsewhere/s.db")
+        assert _interpolate_env_vars(self.TEXT) == "/elsewhere/s.db"
+        monkeypatch.delenv("NEST_B")
+        assert _interpolate_env_vars(self.TEXT) == "/elsewhere/s.db"
+
+    def test_three_levels_and_text_around(self, monkeypatch):
+        text = "a ${NEST_A:${NEST_B:${NEST_C:c}-b}-a} z"
+        assert _interpolate_env_vars(text) == "a c-b-a z"
+        monkeypatch.setenv("NEST_C", "C")
+        assert _interpolate_env_vars(text) == "a C-b-a z"
+        monkeypatch.setenv("NEST_B", "B")
+        assert _interpolate_env_vars(text) == "a B-a z"
+
+    def test_a_value_is_never_expanded_again(self, monkeypatch):
+        """A variable's value is used as it is: ``${...}`` in it stays text, so nothing loops."""
+        monkeypatch.setenv("NEST_A", "${NEST_A}")
+        monkeypatch.setenv("NEST_B", "${NEST_C:x}")
+        assert _interpolate_env_vars("${NEST_A}") == "${NEST_A}"
+        assert _interpolate_env_vars("${NEST_C:${NEST_B}}") == "${NEST_C:x}"
+
+    def test_a_missing_inner_variable_counts_only_when_its_default_is_used(self, monkeypatch):
+        missing = []
+        assert _interpolate_env_vars("${NEST_A:${NEST_B}}", missing, "k") == "${NEST_B}"
+        assert missing == [("NEST_B", "k")]
+        monkeypatch.setenv("NEST_A", "a")
+        missing = []
+        assert _interpolate_env_vars("${NEST_A:${NEST_B}}", missing, "k") == "a"
+        assert missing == []
+
+    def test_a_default_without_a_reference_reads_as_before(self):
+        """A lone ``{`` or ``}`` is text; the first ``}`` that closes the reference ends it."""
+        assert _interpolate_env_vars("${NEST_A:{x}}") == "{x}"
+        assert _interpolate_env_vars("${NEST_A:}") == ""
+        assert _interpolate_env_vars("${NEST_A:a:b}") == "a:b"
+        assert _interpolate_env_vars("pre ${NEST_A:x} mid ${NEST_B:y} post") == "pre x mid y post"
+
+    def test_a_reference_never_closed_stays_as_written(self):
+        """``${A:${B:x}`` has no ``}`` of its own: it is text, the reference inside it is still read."""
+        assert _interpolate_env_vars("${NEST_A:${NEST_B:x}") == "${NEST_A:x"
+        assert _interpolate_env_vars("${NEST_A") == "${NEST_A"
+
+    def test_env_refs_gives_the_outermost_references(self):
+        refs = list(env_refs("x ${NEST_A:${NEST_B:d}/s} ${NEST_C}"))
+        assert [(r.name, r.default) for r in refs] == [
+            ("NEST_A", "${NEST_B:d}/s"),
+            ("NEST_C", None),
+        ]
+        assert refs[0].start == 2 and refs[1].end == len("x ${NEST_A:${NEST_B:d}/s} ${NEST_C}")
+
+    def test_a_resources_file_with_a_nested_default(self, tmp_path, monkeypatch):
+        cfg = tmp_path / "resources.yaml"
+        cfg.write_text("service:a:\n  host: ${NEST_A:${NEST_B:data}/state.db}\n")
+        storage = YamlConfigStorage(cfg)
+        assert storage.load_one("service:a")["host"] == "data/state.db"
+        monkeypatch.setenv("NEST_B", "/srv")
+        assert storage.load_one("service:a")["host"] == "/srv/state.db"
 
 
 # ============================================================================
@@ -973,7 +1071,7 @@ def test_bootstrap_then_get_resolves_a_builtin_category_in_a_fresh_process(tmp_p
 
     (tmp_path / "resources.yaml").write_text(
         textwrap.dedent("""\
-            embedding:bge:
+            embed:bge:
               api_type: vllm
               base_url: http://127.0.0.1:1/v1/embeddings
               model: BAAI/bge-m3
@@ -988,7 +1086,7 @@ def test_bootstrap_then_get_resolves_a_builtin_category_in_a_fresh_process(tmp_p
         import operonx
         assert "operonx.providers" not in sys.modules
         hub = operonx.bootstrap(resources="resources.yaml", env=False)
-        print(type(hub.get("embedding:bge")).__name__)
+        print(type(hub.get("embed:bge")).__name__)
         try:
             hub.get("widget:thing")
         except KeyError as e:
@@ -1001,3 +1099,21 @@ def test_bootstrap_then_get_resolves_a_builtin_category_in_a_fresh_process(tmp_p
     lines = out.stdout.strip().splitlines()
     assert lines[0] == "VLLMEmbedding"
     assert "no package registers category 'widget'" in lines[-1]
+
+
+@pytest.mark.parametrize("suffix", ["yaml", "json"])
+def test_a_resources_file_is_read_and_written_as_utf8(tmp_path, suffix):
+    """Text that is not ASCII (a Vietnamese description) reads back as written, also where
+    the locale's encoding is not UTF-8 (Windows), and is written back as UTF-8."""
+    from operonx.core.registry.storage import JsonConfigStorage, YamlConfigStorage
+
+    path = tmp_path / f"resources.{suffix}"
+    if suffix == "yaml":
+        path.write_text('service:ong:\n  name: "Ong nhớ gì"\n', encoding="utf-8")
+        storage = YamlConfigStorage(path)
+    else:
+        path.write_text('{"service:ong": {"name": "Ong nhớ gì"}}', encoding="utf-8")
+        storage = JsonConfigStorage(path)
+    assert storage.load_one("service:ong") == {"name": "Ong nhớ gì"}
+    storage._save_file({"service:ong": {"name": "Đà Nẵng"}})
+    assert storage._load_file()["service:ong"]["name"] == "Đà Nẵng"

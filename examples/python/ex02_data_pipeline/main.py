@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, START, Operon, graph, op
+from operonx.core import END, START, ExecOp, graph, op
 
 SAMPLE_TEXT = (
     "        Trí tuệ nhân tạo   đang thay đổi   cách chúng ta sống\n"
@@ -102,7 +102,7 @@ async def main() -> None:
         ("text", text_pipeline(text=SAMPLE_TEXT)),
     ]
     for label, g in runs:
-        result = await Operon(g).run(inputs={})
+        result = await ExecOp(g).run(inputs={})
         print(f"[{label}] {result}")
 
 
@@ -131,3 +131,19 @@ def main_flow():
     words = text_pipeline(text=fields["text"])
     out = egress(item=words["report"])
     START >> request >> fields >> numbers >> words >> out >> END
+
+
+# ── the application ───────────────────────────────────────────────────
+# What puts work into this project: `operonx serve` boots it, and
+# operonx.toml points at it with `[project] app = "main:ex02_data_pipeline"`.
+from operonx.app import ServiceOp, http, operon  # noqa: E402
+
+
+@operon("ex02-data-pipeline")
+def ex02_data_pipeline():
+    ServiceOp(
+        "run",
+        http("POST", "/run"),
+        graph=main_flow,
+        description="The one main flow: payload in at ingress, answer out at egress.",
+    )
