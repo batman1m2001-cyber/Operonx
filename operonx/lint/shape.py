@@ -1,4 +1,4 @@
-"""The project's shape: six checks over the whole project, not one module.
+"""The project's shape: seven checks over the whole project, not one module.
 
 - **C13** code in ``src/`` reaches another feature only through its
   top-level names (a split feature's ``__init__`` names) or its ``graph``:
@@ -19,6 +19,10 @@
   ``JobOp``, ``http``, ``asgi``, ``websocket`` (``operonx.app``) or
   ``agent_service`` (``operonx.agents``), and a call through the module
   (``app.ServiceOp(...)``). Helpers such as ``last_run`` stay allowed.
+
+- **C24** a file of the project's own code holds at most :data:`FILE_LINES`
+  lines: a longer feature is a folder, one file per stage (a file read to
+  change one stage is then that stage, not the whole feature).
 
 A feature is a module of ``src/`` whose name does not start with ``_``: one
 file, ``src/billing.py`` (the default), or a folder, ``src/billing/``. Tests
@@ -55,6 +59,9 @@ ROOT_ALLOWED = {
     "Dockerfile", "docker-compose.yml", "compose.yaml", "Procfile",
     *SKIP_DIRS,
 }  # fmt: skip
+
+#: The most lines a file of the project's own code holds (C24).
+FILE_LINES = 250
 
 _ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "route", "websocket", "api_route"}
 _ROUTE_CALLS = {"Route", "WebSocketRoute", "add_api_route", "add_route", "add_websocket_route"}
@@ -287,6 +294,18 @@ def lint_shape(root: Path, files: Iterable[Path]) -> List[Finding]:
         except (SyntaxError, UnicodeDecodeError):
             continue  # E00 is reported by the module rules
         found = [*_c13(tree, rel, path, features), *_c14(tree, path)]
+        lines = source.count("\n") + 1
+        if lines > FILE_LINES:
+            found.append(
+                Finding(
+                    "C24",
+                    path,
+                    1,
+                    f"{lines} lines (the most is {FILE_LINES}): split it. A feature becomes a "
+                    "folder, src/<feature>/, one file per stage and the graph in __init__.py; "
+                    "an entry keeps its commands and moves the rest to src/",
+                )
+            )
         if rel.parts[0] == "src":
             found += _c20(tree, path)
         if rel != _CONFIG:

@@ -257,3 +257,17 @@ def test_a_command_line_programs_root_file_is_allowed_and_may_print(tmp_path):
 def test_a_main_guard_inside_src_is_no_entry_script(tmp_path):
     root = _write(tmp_path / "qc", {"operonx.toml": "", "src/tool.py": CLI})
     assert ("C8", "tool.py") in {(f.rule, f.file.name) for f in lint_path(root)}
+
+
+def test_c24_a_file_over_250_lines_is_split(tmp_path):
+    from operonx.lint.shape import FILE_LINES, lint_shape
+
+    src = tmp_path / "src"
+    src.mkdir()
+    long = src / "scoring.py"
+    long.write_text("x = 1\n" * (FILE_LINES + 5), encoding="utf-8")
+    short = src / "ingest.py"
+    short.write_text("x = 1\n" * 40, encoding="utf-8")
+    found = [f for f in lint_shape(tmp_path, [long, short]) if f.rule == "C24"]
+    assert [f.file.name for f in found] == ["scoring.py"]
+    assert "split it" in found[0].message and "src/<feature>/" in found[0].message
