@@ -1,6 +1,6 @@
 # operonx {{version}}: the sheet
 
-Enough for ordinary work; anything else: `operonx know <name>`. Signatures are read from
+Anything else: `operonx know <name>`. Signatures are read from
 the code: `T?` may be None (its default); `*` in yaml: required.
 
 {{imports graph,transform,check,Verdict,START,END,ExecOp,bootstrap,Store,Outside,Retry,Timeout,map_,JobOp,ServiceOp,operon,http,LLMOp,EmbeddingOp,DecisionOp,StoreConfig,fake_model,fake_embed,fake_decide,fake_http,operonx.core.ops.if_}}
@@ -23,11 +23,11 @@ Other kinds ({{rare}}): `operonx know <kind>`.
 
 ## Run, entries, tests
 
-- `ExecOp{{sig ExecOp keep=graph,params,errors,max_concurrency}}`; `await e.run(inputs)` -> outputs dict; `errors="raise"` raises `OpFailed` when a block failed
+- `ExecOp{{sig ExecOp keep=graph,params,errors,max_concurrency}}`; `await e.run(inputs)` -> outputs dict; `errors="raise"`: `OpFailed` on a failed block
 - `JobOp{{sig JobOp keep=name,graph,items,inputs,key,output,concurrency,on_error,retry,timeout,fail_run}}`
 - `job.run_sync(resume=False)` -> `JobRun`: {{attrs operonx.app.jobs.record.JobRun skip=job,run_id,path,started,ended,meta,resume_from,counts}}
 - `@operon{{sig operon}}` holds the project's `JobOp`s and `ServiceOp{{sig ServiceOp}}`s; `http{{sig http}}`
-- `bootstrap{{sig bootstrap}}` -> hub; `hub.register(StoreConfig(path=...), "store:main", persist=False)`: a store path from an option
+- `bootstrap{{sig bootstrap}}` -> hub; `hub.register(StoreConfig(path=...), "store:main", persist=False)`: the store's path from an option
 - `Retry{{sig Retry}}`; `Timeout{{sig Timeout}}`
 - `fake_model{{sig fake_model}}`, `fake_embed{{sig fake_embed}}`, `fake_decide{{sig fake_decide}}`, `fake_http{{sig fake_http}}`: a `with` in a test
 
@@ -44,14 +44,14 @@ Other kinds ({{rare}}): `operonx know <kind>`.
 
 1. A check's yes names its outputs in the call, `Verdict(True, result={"words": n})`; a no with `result=` ends the graph, and every end gives `result` in one shape.
 2. An `on_error` handler's value is read through an edge: `h >> nxt`, and `nxt` gives that parameter a default. Never a cell: after a failed block nothing runs.
-3. Retry and timeout are declared on the resource (`retry:`, `timeout:`), never a loop in code.
-4. Usage and cost are counted by the library: read `run.usage`, `run.by_model`; never thread them by hand.
+3. Retry and timeout: on the resource (`retry:`, `timeout:`), never a loop in code.
+4. Usage and cost: read `run.usage`, `run.by_model`; never thread them by hand.
 5. Settings come from `${VAR:default}` in resources.yaml; never `os.environ` in code. `bootstrap()` after argparse.
 6. A transform or check does no I/O; files are read and written by the entry around the run.
 7. A job's results are its last block's outputs; never name a graph parameter `name`.
 8. `operonx check` runs by itself after each edit; run it yourself only for the full verdict.
-9. Never read the library's source: `operonx know <Name>` answers from the code.
-10. An unparsed model answer is asked again `max_retries` times, then fails as `invalid` to `on_error`. Never parse by hand.
+9. Never read the library's source: `operonx know <Name>`.
+10. A model answer unparsed, or rejected by `validators=` (`{field: [allowed, ...]}`, or a function of the parsed dict giving a bool), is asked again `max_retries` times, then fails as `invalid` to `on_error`.
 
 ## Example: `python notes.py tag --input data/notes.txt`, one note per line
 
