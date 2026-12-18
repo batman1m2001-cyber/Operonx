@@ -65,15 +65,23 @@ def test_registering_the_target_again_moves_the_blob_and_a_warmed_op_follows(hub
     asyncio.run(engine.run(inputs={"data": b"one"}))
     assert (tmp_path / "state" / "proofs" / "a.txt").read_bytes() == b"one"
     moved = tmp_path / "s2"
-    hub.register(StoreConfig(api_type="sqlite", path=str(moved / "state.db")), "store:main", persist=False)
+    hub.register(
+        StoreConfig(api_type="sqlite", path=str(moved / "state.db")), "store:main", persist=False
+    )
     asyncio.run(engine.run(inputs={"data": b"two"}))
     assert (moved / "proofs" / "a.txt").read_bytes() == b"two"
     assert (tmp_path / "state" / "proofs" / "a.txt").read_bytes() == b"one"
 
 
 def test_a_resource_registered_by_hand_is_never_dropped(hub, tmp_path):
-    hub.register(BlobConfig(api_type="local", root=str(tmp_path / "mine")), "blob:proofs", persist=False)
-    hub.register(StoreConfig(api_type="sqlite", path=str(tmp_path / "x" / "state.db")), "store:main", persist=False)
+    hub.register(
+        BlobConfig(api_type="local", root=str(tmp_path / "mine")), "blob:proofs", persist=False
+    )
+    hub.register(
+        StoreConfig(api_type="sqlite", path=str(tmp_path / "x" / "state.db")),
+        "store:main",
+        persist=False,
+    )
     assert hub._load_config("blob:proofs").root == str(tmp_path / "mine")
 
 
@@ -102,8 +110,7 @@ def test_remove_of_the_target_drops_what_sits_beside_it(hub):
             "no file field set",
         ),
         (
-            "store:a: {api_type: sqlite, path: a.db}\n"
-            "llm:m: {api_type: fake, beside: store:a}",
+            "store:a: {api_type: sqlite, path: a.db}\nllm:m: {api_type: fake, beside: store:a}",
             "no file field",
         ),
     ],

@@ -98,9 +98,7 @@ def memory_tools(
 
     async def forgotten(ctx: RunContext, args: Dict[str, Any], result: Any):
         return (
-            True
-            if await one(ctx, args.get("item_id", "")) is None
-            else "the item is still there"
+            True if await one(ctx, args.get("item_id", "")) is None else "the item is still there"
         )
 
     @tool(

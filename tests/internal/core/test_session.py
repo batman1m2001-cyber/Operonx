@@ -145,6 +145,7 @@ async def test_a_block_class_given_the_session_as_an_input_holds_it_by_reference
 
     class Peek(BaseOp):
         type = "code"
+
         def __init__(self, inputs=None, **kwargs):
             super().__init__(**kwargs)
             self.inputs = self._merge_params({"session": Param()}, self._normalize_params(inputs))

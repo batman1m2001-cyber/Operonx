@@ -114,7 +114,7 @@ def dense_hits(
     """Vector keys to chunk hits of this collection; with a post-filter (FAISS), only
     chunks whose document passes the filter in the catalog. At most ``k`` hits."""
     cat = catalog_of(catalog)
-    chunk_of = cat.chunks_for_keys(full_key(store, "vector_store"), vcollection, collection, ids)
+    chunk_of = cat.chunks_for_keys(full_key(store, "vector"), vcollection, collection, ids)
     hits = _hits(ids, scores, chunk_of, "dense")
     foreign = len(ids) - len(chunk_of)
     dropped = 0
@@ -260,7 +260,7 @@ def pick_hits(first: Optional[list] = None, second: Optional[list] = None,
 
 @op(show_keys="yes")
 def wants_rerank(reranker: Optional[str] = None) -> dict:
-    """Whether a search is reranked: ``reranker`` names a ``reranking:`` resource."""
+    """Whether a search is reranked: ``reranker`` names a ``rerank:`` resource."""
     return {"yes": bool(reranker)}
 
 

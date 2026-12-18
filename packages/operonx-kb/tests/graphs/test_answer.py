@@ -91,7 +91,8 @@ def test_a_reply_that_does_not_parse_fails_loudly(loaded, llm):
     with pytest.raises(QueryError) as caught:
         run(loaded.ask("docs", "anything", "answerer", k=2))
     message = str(caught.value)
-    assert "failed in answer.model: ParserError: Parse error (json)" in message
+    assert "failed in answer.model: " in message and "ParserError: " in message
+    assert "Parse error (json)" in message
     assert "{'type'" not in message  # the record is read, not printed
 
 

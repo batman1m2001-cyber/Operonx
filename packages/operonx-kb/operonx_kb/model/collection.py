@@ -1,6 +1,6 @@
 """Collections and their spec: data, not code (track5 §7.9).
 
-A spec names *resources* (``embedding:…``, ``vector_store:…``) by key and *pure
+A spec names *resources* (``embed:…``, ``vector:…``) by key and *pure
 algorithms* (chunker, layout) by kind and parameters. It is stored in the
 catalog and is round-trippable to YAML.
 """
@@ -89,7 +89,7 @@ class OcrSpec(_Spec):
 class DenseIndexSpec(_Spec):
     """A dense (vector) index derived from the collection's chunks.
 
-    The index is an operonx vector store (``vector_store:`` resource: FAISS,
+    The index is an operonx vector store (``vector:`` resource: FAISS,
     pgvector, Qdrant), written with ``VectorUpsertOp`` and ``VectorDeleteOp``.
     It holds chunk vectors under int64 keys (:func:`operonx_kb.model.ids.vector_id`)
     and nothing else; the catalog records every key written
@@ -98,9 +98,9 @@ class DenseIndexSpec(_Spec):
 
     Attributes:
         embedder: Resource key of the embedder. A bare name means
-            ``embedding:<name>``; a key with ``:`` is used as is.
+            ``embed:<name>``; a key with ``:`` is used as is.
         store: Resource key of the vector store. A bare name means
-            ``vector_store:<name>``.
+            ``vector:<name>``.
         collection: The vector store's collection (FAISS collection, pgvector
             table, Qdrant collection); ``None`` uses the resource's default.
         batch_size: Texts per embedder call.

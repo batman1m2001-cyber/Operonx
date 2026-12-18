@@ -14,7 +14,7 @@ import operonx
 from operonx_kb import CollectionSpec, DenseIndexSpec, KnowledgeBase
 from operonx_kb.model.collection import LexicalIndexSpec
 
-operonx.bootstrap(resources="resources.yaml")  # kb_catalog:, kb_blob:, kb_lexical:, embedding:, vector_store:, llm:
+operonx.bootstrap(resources="resources.yaml")  # kb_catalog:, kb_blob:, kb_lexical:, embed:, vector:, llm:
 kb = KnowledgeBase()
 kb.create_collection("handbook", CollectionSpec(
     dense=DenseIndexSpec(embedder="e5", store="vector:kb",

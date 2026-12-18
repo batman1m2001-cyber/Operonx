@@ -157,7 +157,11 @@ class Memory(Store):
             raise TypeError(f'{owner}: resource= is the store it stands on, "store:<name>"')
         if isinstance(kinds, str) or not kinds or not all(isinstance(k, str) and k for k in kinds):
             raise TypeError(f"{owner}: kinds= is a list of kind names, got {kinds!r}")
-        if isinstance(id_length, bool) or not isinstance(id_length, int) or not 8 <= id_length <= 32:
+        if (
+            isinstance(id_length, bool)
+            or not isinstance(id_length, int)
+            or not 8 <= id_length <= 32
+        ):
             raise TypeError(f"{owner}: id_length= is 8 to 32 hex digits, got {id_length!r}")
         super().__init__(name, description, resource=resource, tables=[TABLE], schema=SCHEMA)
         self.file = sys._getframe(1).f_code.co_filename  # the project's file, not this one

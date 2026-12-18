@@ -220,7 +220,7 @@ def search(query, collection, filter, k, mode, catalog):
 @graph
 def rerank_search(query, collection, filter, k, mode, reranker, rerank_depth, catalog):
     """``max(k, rerank_depth)`` hydrated hits re-ordered by ``RerankOp`` (``reranker``,
-    a ``reranking:`` resource) and cut to ``k``."""
+    a ``rerank:`` resource) and cut to ``k``."""
     size = rerank_size(k=k, depth=rerank_depth)
     found = search(query=query, collection=collection, filter=filter, k=size["depth"],
                    mode=mode, catalog=catalog)  # fmt: skip

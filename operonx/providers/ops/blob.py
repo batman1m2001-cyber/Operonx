@@ -49,7 +49,15 @@ class BlobOp(BaseOp):
     verb.
     """
 
-    __slots__ = ["resource", "backend", "verb", "_initialized", "_dynamic", "_bound", "_hub_revision"]
+    __slots__ = [
+        "resource",
+        "backend",
+        "verb",
+        "_initialized",
+        "_dynamic",
+        "_bound",
+        "_hub_revision",
+    ]
 
     type: OpType = "blob"
     kind_default = "blob"

@@ -801,7 +801,9 @@ def _stack(top, bottom):
 def test_marks_that_cannot_stack_are_refused_at_the_line_of_the_function():
     line = _stack.__code__.co_firstlineno + 1  # `def two`
     where = rf"test_store_op\.py:{line}: store operation two\(\)"
-    with pytest.raises(TypeError, match=where + r" .*store:t5a and @t5b_events\.reads on store:t5b"):
+    with pytest.raises(
+        TypeError, match=where + r" .*store:t5a and @t5b_events\.reads on store:t5b"
+    ):
         _stack(EVENTS.reads, NOTES.reads)
     with pytest.raises(TypeError, match=where + r" .*one verb"):
         _stack(NOTES.writes, TAGS.reads)
@@ -860,4 +862,3 @@ def test_the_ir_draws_a_thread_to_each_store_of_a_stacked_operation(tmp_path):
 def test_where_a_sqlite_store_is_is_its_file(hub):
     assert NOTES.where == TAGS.where == str(hub)  # the resource's path, from its file's folder
     assert not hub.exists()  # nothing opened
-

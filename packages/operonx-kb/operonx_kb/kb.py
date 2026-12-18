@@ -269,7 +269,7 @@ class KnowledgeBase:
             filter: A :class:`~operonx_kb.model.filter.KBFilter` or its dict.
             mode: ``dense``, ``lexical``, ``hybrid``, ``tree`` or ``graph`` (default
                 :meth:`default_mode`).
-            reranker: A ``reranking:`` resource name to rerank with.
+            reranker: A ``rerank:`` resource name to rerank with.
             trace_id: The run's trace id (default: a new one), for a caller that links
                 to the run's trace.
 
@@ -440,7 +440,7 @@ class KnowledgeBase:
             self.catalog,
             self.blobs,
             collection_id,
-            full_key(dense.store, "vector_store") if dense else None,
+            full_key(dense.store, "vector") if dense else None,
             (dense.collection or "") if dense else "",
             full_key(lexical.index, "kb_lexical") if lexical else None,
             (lexical.collection or "") if lexical else "",

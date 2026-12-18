@@ -12,7 +12,7 @@ share of the query's words it contains; :class:`ScriptedLLM` is an operonx
 messages), the scripted model the operonx guide recommends for tests.
 
 They are resources like any other, registered when this module is imported.
-operonx's provider ops resolve ``embedding:``, ``reranking:`` and ``llm:`` keys,
+operonx's provider ops resolve ``embed:``, ``rerank:`` and ``llm:`` keys,
 so a test points one of those at a fake with ``ResourceHub.alias``::
 
     fake_embedding:hash:

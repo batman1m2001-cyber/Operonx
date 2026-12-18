@@ -1,4 +1,5 @@
-"""MemoryOp — one ``recall``, ``keep`` or ``forget`` of a :class:`Memory`, as a node (kind ``memory``).
+"""MemoryOp — one ``recall``, ``keep`` or ``forget`` of a :class:`Memory`, as a node (kind
+``memory``).
 
 operonx's ``docs/V2_BLOCK_CONTRACTS.md``, ``memory``: a composite on a ``store``. It is made
 by calling one of a memory's operations in a ``@graph``, never by hand::
@@ -84,7 +85,10 @@ class MemoryOp(StoreOp):
                 },
             }
         return {
-            "in": {"key": Param(type=str, required=True, description="The item's id"), "owner": owner},
+            "in": {
+                "key": Param(type=str, required=True, description="The item's id"),
+                "owner": owner,
+            },
             "out": {"done": Param(type=bool, required=True, description="It was there")},
         }
 

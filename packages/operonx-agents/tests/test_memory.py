@@ -94,8 +94,9 @@ def test_a_read_on_a_new_file_is_empty(files):
 
 
 def test_keep_gives_the_item_and_the_same_text_twice_is_one_item(files):
-    a = MEM.keep(owner="ann", item={"kind": "preference", "text": "Thích  báo cáo ngắn",
-                                    "source": {"conversation": "c1"}, "expires": time.time() + 99})["item"]  # fmt: skip
+    item = {"kind": "preference", "text": "Thích  báo cáo ngắn"}
+    item |= {"source": {"conversation": "c1"}, "expires": time.time() + 99}
+    a = MEM.keep(owner="ann", item=item)["item"]
     assert len(a["id"]) == 32 and a["owner"] == "ann" and a["text"] == "Thích báo cáo ngắn"
     b = MEM.keep(owner="ann", item={"kind": "preference", "text": "THÍCH BÁO CÁO NGẮN",
                                     "confidence": 0.5, "expires": None})["item"]  # fmt: skip
@@ -108,7 +109,9 @@ def test_short_ids_and_a_refresh_takes_the_new_expiry(files):
     a = ONG.keep(item={"owner": "em", "kind": "context", "text": "Đi Đà Nẵng",
                        "expires": time.time() + 99})["item"]  # fmt: skip
     assert len(a["id"]) == 12 and int(a["id"], 16) >= 0
-    b = ONG.keep(owner="em", item={"kind": "context", "text": "đi đà nẵng", "expires": None})["item"]
+    b = ONG.keep(owner="em", item={"kind": "context", "text": "đi đà nẵng", "expires": None})[
+        "item"
+    ]
     assert b["id"] == a["id"] and b["expires"] is None
 
 
@@ -138,7 +141,11 @@ def test_keep_with_a_key_changes_the_item_and_its_owner(files):
     a = MEM.keep(owner="ann", item={"kind": "goal", "text": "Mua nhà"})["item"]
     assert MEM.keep(owner="bob", key=a["id"], item={"text": "x"})["item"] is None  # not bob's
     b = MEM.keep(key=a["id"], item={"owner": "chung", "text": "Mua nhà chung", "confidence": 1})
-    assert (b["item"]["id"], b["item"]["owner"], b["item"]["text"]) == (a["id"], "chung", "Mua nhà chung")
+    assert (b["item"]["id"], b["item"]["owner"], b["item"]["text"]) == (
+        a["id"],
+        "chung",
+        "Mua nhà chung",
+    )
     assert items("ann") == [] and [i["owner"] for i in items()] == ["chung"]
     assert MEM.keep(key="nope", item={"text": "x"})["item"] is None
 
@@ -165,7 +172,7 @@ def test_rows_of_the_old_table_are_read_and_written_as_they_are(files):
         "not null, text text not null, source text not null, confidence real not null, created "
         "real not null, updated real not null, expires real);"
         "insert into operonx_agents_memory values ('0123456789ab', 'em', 'alias', 'Thẻ đen', "
-        "'{\"said\": \"told\", \"refers_to\": \"tcb_em\"}', 1.0, 1.0, 1.0, null);"
+        '\'{"said": "told", "refers_to": "tcb_em"}\', 1.0, 1.0, 1.0, null);'
     )
     con.commit()
     con.close()
@@ -188,7 +195,9 @@ def test_a_codec_seals_the_text_at_rest(files):
 
     sealed = Memory("t17_sealed", resource="store:t17b", codec=B64())
     a = sealed.keep(owner="ann", item={"kind": "fact", "text": "Bí mật"})["item"]
-    assert sealed.keep(owner="ann", item={"kind": "fact", "text": "bí mật"})["item"]["id"] == a["id"]
+    assert (
+        sealed.keep(owner="ann", item={"kind": "fact", "text": "bí mật"})["item"]["id"] == a["id"]
+    )
     con = sqlite3.connect(files[1] / "ong.db")
     (raw,) = con.execute("select text from operonx_agents_memory").fetchone()
     con.close()
@@ -199,7 +208,9 @@ def test_the_sql_on_a_postgres_handle_and_any_other_handle_refused():
     from operonx_agents.memory.store import _sql
 
     Pg = type("Connection", (), {"__module__": "psycopg.connection"})
-    assert _sql(Pg(), "select 1 where id = ? and owner = ?") == "select 1 where id = %s and owner = %s"
+    assert (
+        _sql(Pg(), "select 1 where id = ? and owner = ?") == "select 1 where id = %s and owner = %s"
+    )
     with pytest.raises(TypeError, match="sqlite or postgres"):
         _sql(object(), "select 1")
 
@@ -227,7 +238,9 @@ class TestTools:
     def test_the_tools_as_the_model_sees_them_are_as_before(self):
         recall, remember, forget = self.tools()
         assert [t.name for t in (recall, remember, forget)] == ["recall", "remember", "forget"]
-        assert "kind is preference, goal, fact or constraint; text is one" in remember.spec.description
+        assert (
+            "kind is preference, goal, fact or constraint; text is one" in remember.spec.description
+        )
         _, seven, _ = self.tools(ONG)
         assert "kind is alias, habit, preference, plan, constraint, voice or context" in (
             seven.spec.description

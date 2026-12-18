@@ -55,7 +55,7 @@ def kb_admin_app(
         catalog: ``kb_catalog`` resource key.
         blobs: ``kb_blob`` resource key.
         llm: The ``llm:`` resource name answers use; without it a query searches only.
-        reranker: A ``reranking:`` resource name; without it a query cannot rerank.
+        reranker: A ``rerank:`` resource name; without it a query cannot rerank.
         trace: Where query runs are traced (``ExecOp(trace=...)``). The default,
             ``"project"``, is the project's own ``[tracing]`` sinks, so a run's
             ``trace_id`` opens in Studio's Traces tab.

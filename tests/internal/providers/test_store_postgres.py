@@ -213,8 +213,14 @@ async def test_in_a_graph_a_plain_node_and_an_async_node_each_take_their_handle(
     "dsn, where",
     [
         ("postgresql://qc:s3cret@db.lan:6543/corpus", "db.lan:6543/corpus"),
-        ("postgres://qc:s3cret@db.lan/corpus?sslmode=require&connect_timeout=5", "db.lan:5432/corpus"),
-        ("postgresql:///corpus?host=db.lan&port=6543&user=qc&password=s3cret", "db.lan:6543/corpus"),
+        (
+            "postgres://qc:s3cret@db.lan/corpus?sslmode=require&connect_timeout=5",
+            "db.lan:5432/corpus",
+        ),
+        (
+            "postgresql:///corpus?host=db.lan&port=6543&user=qc&password=s3cret",
+            "db.lan:6543/corpus",
+        ),
         ("host=db.lan port=6543 dbname=corpus user=qc password=s3cret", "db.lan:6543/corpus"),
         ("host='db.lan' dbname = corpus password='s3 cret'", "db.lan:5432/corpus"),
         ("postgresql://qc:s3cret@h1:5433,h2:5434/corpus", "h1:5433,h2:5434/corpus"),

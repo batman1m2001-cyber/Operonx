@@ -211,7 +211,8 @@ def test_an_unparsable_table_of_contents_fails_the_ingest(hub, model, tmp_path):
     with pytest.raises(IngestError) as failed:
         run(kb.add("docs", str(path)))
     assert "toc requests got no answer" in str(failed.value) or "ParserError" in str(failed.value)
-    assert "toc.kept" in str(failed.value)  # keep_answer refused the unparsed answer
+    # operonx 2: the model call itself fails on an answer that does not parse
+    assert "toc.call" in str(failed.value)
     assert kb.documents("docs") == []
 
 

@@ -34,12 +34,12 @@ MODES = ("dense", "lexical", "hybrid", "tree", "graph", "auto")
 
 
 def embedding_name(key: str) -> str:
-    """The name ``EmbeddingOp`` takes for an embedder key (it resolves ``embedding:<name>`` only)."""
+    """The name ``EmbeddingOp`` takes for an embedder key (it resolves ``embed:<name>`` only)."""
     category, _, name = key.rpartition(":")
-    if category in ("", "embedding"):
+    if category in ("", "embed"):
         return name
     raise KBError(
-        f"the query side embeds with operonx's EmbeddingOp, which reaches embedding: resources "
+        f"the query side embeds with operonx's EmbeddingOp, which reaches embed: resources "
         f"only, and {key!r} is in {category!r}. Alias it, e.g. "
         f"ResourceHub.instance().alias('embed:{name}', '{key}'), and name the embedder "
         f"{name!r} in the collection's DenseIndexSpec."

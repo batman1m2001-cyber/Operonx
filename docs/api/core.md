@@ -6,7 +6,7 @@ and run a workflow without touching providers or telemetry.
 
 ## Engine
 
-::: operonx.core.engine.Operon
+::: operonx.core.engine.ExecOp
 
 ## Decorators
 

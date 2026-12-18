@@ -124,7 +124,11 @@ async def test_keep_recall_change_and_forget_in_a_graph(memory_hub):
     out = await _run(kept_and_recalled, owner="ann", text="Thích báo cáo ngắn", query="báo cáo")
     (item,) = out["items"]  # the same text twice is one item, refreshed
     assert out["kept"]["id"] == item["id"]
-    assert (item["owner"], item["kind"], item["text"]) == ("ann", "preference", "Thích báo cáo ngắn")
+    assert (item["owner"], item["kind"], item["text"]) == (
+        "ann",
+        "preference",
+        "Thích báo cáo ngắn",
+    )
     # the same rows, read outside the graph
     assert [i["id"] for i in ASSISTANT.recall(owner="ann")["items"]] == [item["id"]]
     assert ASSISTANT.recall(owner="bob")["items"] == []
