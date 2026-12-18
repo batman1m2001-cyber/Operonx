@@ -80,7 +80,7 @@ def _run_meta(job: "Job") -> Dict[str, Any]:
 
 
 def _first_error(trace: Any, handle: Any = None) -> Optional[str]:
-    """The first op that errored, as ``op: last line of its error``.
+    """The first op that errored, as ``op: the line of its error`` (``error_line``).
 
     The trace first, then the run's own record (``handle.errors``): a
     subgraph failing around its children leaves no errored trace node, and
