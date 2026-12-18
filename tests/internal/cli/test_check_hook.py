@@ -306,3 +306,36 @@ def test_the_same_problem_again_and_again_is_said_once_with_advice_then_in_one_l
     assert third.returncode == 2 and "The same problem 3 times in a row" in third.stderr
     assert fourth.returncode == 2
     assert fourth.stderr == "operonx check: the same 1 problem(s) as before (x4)\n"
+
+
+def _read_hook(event):
+    return subprocess.run(
+        [sys.executable, "-m", "operonx.cli.main", "check", "--read-hook"],
+        input=json.dumps(event),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def test_a_large_file_is_not_read_whole_but_a_range_or_a_small_file_is(tmp_path):
+    big = tmp_path / "qc.py"
+    big.write_text("x = 1\n" * 3000)
+    doc = tmp_path / "BRD.md"
+    doc.write_text("# title\n" + "words here\n" * 2000)
+    small = tmp_path / "NOTES.md"
+    small.write_text("a note\n")
+    got = _read_hook({"tool_name": "Read", "tool_input": {"file_path": str(big)}})
+    assert got.returncode == 2 and got.stdout == ""
+    assert "qc.py is 3000 lines" in got.stderr and "operonx map" in got.stderr
+    got = _read_hook({"tool_name": "Read", "tool_input": {"file_path": str(doc)}})
+    assert got.returncode == 2 and "Grep its headings" in got.stderr
+    for ok in (
+        {"file_path": str(big), "offset": 100, "limit": 50},
+        {"file_path": str(big), "limit": 200},
+        {"file_path": str(small)},
+        {"file_path": str(tmp_path / "missing.py")},
+        {},
+    ):
+        got = _read_hook({"tool_name": "Read", "tool_input": ok})
+        assert (got.returncode, got.stderr) == (0, ""), ok

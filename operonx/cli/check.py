@@ -512,6 +512,8 @@ def guide_note(root: Path) -> str:
 
 #: the most lines ``--hook`` writes: the count, the problems, then "… N more"
 HOOK_LINES = 12
+#: a file larger than this is not read whole (``--read-hook``)
+READ_CHARS = 12000
 #: the same problems this many times in a row: said once more with advice, then one line only
 HOOK_REPEATS = 3
 #: lint rules about the project's layout, not about the code just edited
@@ -689,6 +691,36 @@ def _hook(timeout: float) -> int:
     return 2
 
 
+def read_hook() -> int:
+    """``operonx check --read-hook``: the command of a ``PreToolUse`` hook on ``Read``. A
+    whole file of more than :data:`READ_CHARS` characters, asked for without ``offset`` or
+    ``limit``, is refused (exit 2) with its size and how to find the part wanted: what is
+    read stays in the context and is paid again by every later step. Never raises."""
+    try:
+        given = _hook_event().get("tool_input")
+        given = given if isinstance(given, dict) else {}
+        raw = given.get("file_path")
+        if not isinstance(raw, str) or given.get("offset") or given.get("limit"):
+            return 0
+        path = Path(raw)
+        if not path.is_file() or path.stat().st_size <= READ_CHARS:
+            return 0
+        with path.open("rb") as fh:
+            lines = sum(chunk.count(b"\n") for chunk in iter(lambda: fh.read(1 << 16), b""))
+        how = (
+            "`operonx map` lists every graph, op and function with its line range"
+            if path.suffix == ".py"
+            else "Grep its headings or the words you need (with line numbers)"
+        )
+        sys.stderr.write(
+            f"{path.name} is {lines} lines ({path.stat().st_size} characters): do not read it "
+            f"whole. {how}; then Read only that range with `offset` and `limit`.\n"
+        )
+        return 2
+    except BaseException:  # noqa: BLE001 — a broken hook must not stop the agent
+        return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="operonx check",
@@ -709,6 +741,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "of the edited project; silent when fine, else the problems on stderr and exit 2",
     )
     parser.add_argument(
+        "--read-hook",
+        action="store_true",
+        help="a PreToolUse hook's command for Read: a large file asked for whole is refused "
+        "(exit 2) with how to find the part wanted",
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         default=20.0,
@@ -716,6 +754,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="with --hook: say nothing past this (default 20)",
     )
     args = parser.parse_args(argv)
+    if args.read_hook:
+        return read_hook()
     if args.hook:
         return hook(args.timeout)
 
