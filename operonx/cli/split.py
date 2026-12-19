@@ -507,8 +507,10 @@ class _Program:
         self.docs[f"{folder}/common.py"] = f"What two or more stages of the {name} flow use."
         for i, s in inside.items():
             only = reached[i][0] if len(reached[i]) == 1 else None
-            s.where = file_of.get(only, f"{folder}/common.py") if only is not None else (
-                f"{folder}/common.py"
+            s.where = (
+                file_of.get(only, f"{folder}/common.py")
+                if only is not None
+                else (f"{folder}/common.py")
             )
 
     def _count(self, rel: str) -> int:
@@ -604,10 +606,14 @@ class _Program:
             if header:
                 blocks.append((0, header))
         else:
-            doc = _DOCS.get(rel) or self.docs.get(rel) or (
-                f"Shared code the {Path(rel).stem[: -len('_common')]} flow uses first."
-                if rel.endswith("_common.py")
-                else f"The {Path(rel).stem} flow: its graph, and the blocks and helpers only it uses."
+            doc = (
+                _DOCS.get(rel)
+                or self.docs.get(rel)
+                or (
+                    f"Shared code the {Path(rel).stem[: -len('_common')]} flow uses first."
+                    if rel.endswith("_common.py")
+                    else f"The {Path(rel).stem} flow: its graph, and the blocks and helpers only it uses."
+                )
             )
             blocks.append((0, [f'"""{doc}"""']))
         prev: Optional[_Stmt] = None

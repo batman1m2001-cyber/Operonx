@@ -217,6 +217,10 @@ def test_the_failure_line_is_the_errors_own_with_its_cause():
     assert error_line(message) == "[EMBEDDING] Embedding backend failed: 503 Service Unavailable"
     assert error_line("ValueError: one line") == "ValueError: one line"
     # another error's message of several lines: what failed, then its last line (the remedy)
-    said = "RuntimeError: db has no corpus seeded.\n  It is empty.\n  Fix: run ingest --set seed=true"
-    assert error_line(said) == "RuntimeError: db has no corpus seeded. Fix: run ingest --set seed=true"
+    said = (
+        "RuntimeError: db has no corpus seeded.\n  It is empty.\n  Fix: run ingest --set seed=true"
+    )
+    assert (
+        error_line(said) == "RuntimeError: db has no corpus seeded. Fix: run ingest --set seed=true"
+    )
     assert str(OpFailed("g.embed", recorded)).endswith("failed: " + error_line(recorded))
