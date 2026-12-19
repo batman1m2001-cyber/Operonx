@@ -74,7 +74,7 @@ def _extract(name: str, root: Path = None) -> dict:
 #: the IR before it is compared, so the copy shows that nothing else changed:
 #: ``block_kind`` (step 1) wherever it is; the system zoom, ``system``, and
 #: ``source`` on a held graph (step 3, IR 2), where they are. ``ir_version`` is
-#: the one value that changed (1 to 2).
+#: the one value that changed (1 to 3; ``system`` holds IR 3's one change).
 ADDED = ("block_kind",)
 
 
@@ -99,7 +99,7 @@ def _held_without_source(value):
 
 def _old(ir: dict) -> dict:
     """The IR as version 1 printed it: the added keys removed."""
-    assert ir["ir_version"] == 2
+    assert ir["ir_version"] == 3
     ir = {k: v for k, v in ir.items() if k != "system"}
     return {**_held_without_source(_without(ir, ADDED)), "ir_version": 1}
 
@@ -138,7 +138,10 @@ def test_ex17_s_system_zoom_shows_its_operon():
         ("ex17-jobs/nightly", "job"),
     ]
     nightly = system["entries"][-1]
-    assert nightly["steps"] == ["ex17-jobs/score_recent", "ex17-jobs/score_calls"]
+    assert [(s["label"], s["kind"], s["entry"]) for s in nightly["steps"]] == [
+        ("ex17-jobs/score_recent", "entry", "ex17-jobs/score_recent"),
+        ("ex17-jobs/score_calls", "entry", "ex17-jobs/score_calls"),
+    ]
     assert system["entries"][0]["graph"] == "main:score_call"
 
 

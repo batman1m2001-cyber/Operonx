@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0rc2] - 2026-12-19
+
+### Added
+
+- **`operonx split`**: a graph's file past 250 lines becomes a folder by stage.
+
+### Changed
+
+- **Jobs**: an item's error keeps a several-line message's first and last line (what
+  failed, then what to do).
+
+- **IR 3**: each of `system.entries[*].steps` is an object `{label, kind, entry, graph,
+  graph_name}` instead of a string (`label` is the old string), so a reader sees which
+  graph an inline `JobOp` or `Eval` step runs. `ir_version` is 3; nothing else changes.
+
 ## [2.0.0rc1] - 2026-12-18
 
 The first release candidate of operonx 2 (`docs/V2_SYSTEM_PLAN.md`, `MIGRATION.md`). With it:

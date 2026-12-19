@@ -28,6 +28,11 @@ deterministically, by ``ast`` and text only:
    through another graph or a store): that graph's file. A name two graphs reach, or a
    graph and the commands: ``src/_shared/common.py``; past 250 lines, split by the
    first graph (in source order) that reaches each name: ``src/_shared/<graph>_common.py``.
+   A graph's file past 250 lines becomes a folder, by stage: the graph in
+   ``src/<graph>/__init__.py``; the blocks it wires, in the order it first names them, in
+   runs of at most 150 lines, each run a file named after its first block
+   (``src/<graph>/<block>.py``) with what that run alone reaches; what two runs reach in
+   ``src/<graph>/common.py``. A graph that wires one run only stays one file.
    A name nothing reaches stays in the entry and is reported. ``_shared`` never imports a
    flow, ``src/`` never imports the entry, and no import cycle: else refused.
 5. Each definition's source text is copied by line range (decorators, the comments above
@@ -40,8 +45,8 @@ deterministically, by ``ast`` and text only:
    file parses, the top-level names are those of the original, each defined once, and
    the same graphs build. Otherwise the original is restored, the files written removed,
    exit 1.
-7. One line per file with its line count, ``over 250 lines: <file> (N)`` for any past the
-   limit (not split further). ``--dry-run`` prints the same and writes nothing.
+7. One line per file with its line count, ``over 250 lines: <file> (N)`` for any still
+   past the limit. ``--dry-run`` prints the same and writes nothing.
 """
 
 from __future__ import annotations
@@ -72,6 +77,8 @@ STORES = f"{SHARED}/stores.py"
 COMMON = f"{SHARED}/common.py"
 #: where the original entry is kept, under the project
 ORIG_DIR = Path(".operonx") / "split"
+#: the most lines of blocks one stage file of a large graph takes (the file adds its imports)
+STAGE_LINES = 150
 #: a from-import longer than this is written one name a line
 WIDTH = 88
 _KNOWN = set(dir(builtins)) | {"__name__", "__file__", "__doc__", "__spec__", "__loader__"}
@@ -430,12 +437,81 @@ class _Program:
                     "file once moved: build the path from the project root"
                 )
         self.owner = owner
+        self.docs: Dict[str, str] = {}
+        for g in graphs:
+            if self._count(f"src/{g.names[0]}.py") > FILE_LINES:
+                self._stage(g, deps)
         if self._count(COMMON) > FILE_LINES:
             for s in self.stmts:
                 if s.where == COMMON:
                     s.where = f"{SHARED}/{s.graphs[0]}_common.py"
         self._check_layers()
         return unused
+
+    def _stage(self, g: _Stmt, deps: Dict[int, List[_Stmt]]) -> None:
+        """A large graph's file as a folder: the graph, its blocks by stage, what stages share."""
+        name = g.names[0]
+        rel = f"src/{name}.py"
+        inside = {s.index: s for s in self.stmts if s.where == rel and s is not g}
+        first: Dict[str, Tuple[int, int]] = {}
+        for x in ast.walk(g.node):
+            if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load):
+                at = (x.lineno, x.col_offset)
+                if x.id not in first or at < first[x.id]:
+                    first[x.id] = at
+        roots: List[_Stmt] = []
+        for n in sorted(first, key=lambda n: first[n]):
+            s = self.owner.get(n)
+            if s is not None and s.index in inside and s not in roots:
+                roots.append(s)
+        reached: Dict[int, List[int]] = {i: [] for i in inside}
+        for r in roots:
+            todo, seen = [r], set()
+            while todo:
+                s = todo.pop()
+                if s.index in seen or s.index not in inside:
+                    continue
+                seen.add(s.index)
+                reached[s.index].append(r.index)
+                todo += deps[s.index]
+        size = {i: s.last - s.head + 3 for i, s in inside.items()}
+        runs: List[List[_Stmt]] = []
+        lines = 0
+        for r in roots:
+            if len(reached[r.index]) != 1:
+                continue  # another block uses it: shared
+            unit = sum(size[i] for i in inside if reached[i] == [r.index])
+            if not runs or lines + unit > STAGE_LINES:
+                runs.append([])
+                lines = 0
+            runs[-1].append(r)
+            lines += unit
+        if len(runs) < 2:
+            return
+        folder = f"src/{name}"
+        taken = {"__init__", "common"}
+        file_of: Dict[int, str] = {}
+        for run in runs:
+            stem = run[0].names[0]
+            while stem in taken:
+                stem += "_stage"
+            taken.add(stem)
+            for r in run:
+                file_of[r.index] = f"{folder}/{stem}.py"
+            self.docs[f"{folder}/{stem}.py"] = (
+                f"The {name} flow from {run[0].names[0]} on: {len(run)} block(s) it wires, and what"
+                " they alone use."
+            )
+        g.where = f"{folder}/__init__.py"
+        self.docs[g.where] = f"The {name} flow: its graph. Its blocks are the files beside it."
+        self.docs[f"{folder}/common.py"] = f"What two or more stages of the {name} flow use."
+        for i, s in inside.items():
+            only = reached[i][0] if len(reached[i]) == 1 else None
+            s.where = (
+                file_of.get(only, f"{folder}/common.py")
+                if only is not None
+                else (f"{folder}/common.py")
+            )
 
     def _count(self, rel: str) -> int:
         if not any(s.where == rel for s in self.stmts):
@@ -530,10 +606,14 @@ class _Program:
             if header:
                 blocks.append((0, header))
         else:
-            doc = _DOCS.get(rel) or (
-                f"Shared code the {Path(rel).stem[: -len('_common')]} flow uses first."
-                if rel.endswith("_common.py")
-                else f"The {Path(rel).stem} flow: its graph, and the blocks and helpers only it uses."
+            doc = (
+                _DOCS.get(rel)
+                or self.docs.get(rel)
+                or (
+                    f"Shared code the {Path(rel).stem[: -len('_common')]} flow uses first."
+                    if rel.endswith("_common.py")
+                    else f"The {Path(rel).stem} flow: its graph, and the blocks and helpers only it uses."
+                )
             )
             blocks.append((0, [f'"""{doc}"""']))
         prev: Optional[_Stmt] = None
@@ -560,6 +640,8 @@ class _Program:
             out: List[str] = []
             for where in sorted(local):
                 module = where[:-3].replace("/", ".")
+                if module.endswith(".__init__"):
+                    module = module[: -len(".__init__")]
                 out += _from_line(module, sorted(local[where], key=_order))
             blocks.append((1, out))
         prev = None

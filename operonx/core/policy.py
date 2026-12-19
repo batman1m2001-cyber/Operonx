@@ -982,12 +982,19 @@ def handled_how(op: Any) -> Optional[str]:
     return TRIED_AGAIN.get()
 
 
+#: An op error's own line: ``[EMBEDDING] ...``, bare or after ``Type: ``.
+_OP_ERROR_HEAD = re.compile(r"(?:^|: )\[[A-Z][A-Z_ ]*\] ")
+
+
 def error_line(text: str) -> str:
     """The one line that says what failed, from a recorded error (a traceback, or an
     error's message): the last exception's own line, ``Type: message``, and when that
     error's message names its cause on an indented ``Error:`` line (an op error's
     ``[EMBEDDING] Embedding backend failed`` / ``  Error: ...``), the cause after it.
-    Never a context line (``  text_count: 1``) nor a traceback frame."""
+    Never an op error's context line (``  text_count: 1``) nor a traceback frame. Another
+    error's message of several lines gives its first and its last: what failed, then what
+    the author put last, which is where a message says what to do
+    (``... is empty.`` / ``  Fix: operonx run ingest --set seed=true``)."""
     lines = (text or "").strip().splitlines()
     if not lines:
         return ""
@@ -1005,7 +1012,10 @@ def error_line(text: str) -> str:
         said = line.strip()
         if said.startswith("Error: "):
             return f"{head}: {said[len('Error: ') :]}"
-    return head
+    if _OP_ERROR_HEAD.search(head):
+        return head
+    rest = [line.strip() for line in lines[at + 1 :] if line.strip()]
+    return f"{head} {rest[-1]}" if rest else head
 
 
 def one_line(error: Any) -> str:
