@@ -65,7 +65,9 @@ __all__ = [
 
 #: 2 (operonx 2, step 3): the system zoom, ``system``, and ``source`` on a
 #: held graph. Every key of version 1 is there with its value.
-IR_VERSION = 2
+#: 3: ``system.entries[*].steps`` are objects ``{label, kind, entry, graph,
+#: graph_name}``, no longer strings (the label is the string version 2 gave).
+IR_VERSION = 3
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -1604,6 +1606,26 @@ def extract_system(app: Any) -> Dict[str, Any]:
     def named(value: Any) -> str:
         return paths.get(id(value)) or ref_name(value)
 
+    def step_of(value: Any) -> Dict[str, Any]:
+        """A job's step: its label, what it is, the entry it names (a step that is an
+        entry of its own) and the graph it runs (``graph_name`` is filled by
+        :func:`extract_project`, which holds the graphs)."""
+        from operonx.app.evals.job import Eval
+
+        entry = paths.get(id(value))
+        if entry is not None:
+            kind = "entry"
+        else:
+            kind = "eval" if isinstance(value, Eval) else "job"
+        runs = getattr(value, "graph", None) if getattr(value, "steps", None) is None else None
+        return {
+            "label": named(value),
+            "kind": kind,
+            "entry": entry,
+            "graph": graph_of(runs),
+            "graph_name": None,
+        }
+
     entries = []
     for obj, zone, path in listed:
         if isinstance(obj, ServeSpec):
@@ -1638,7 +1660,7 @@ def extract_system(app: Any) -> Dict[str, Any]:
                 "trigger": "schedule" if clock else None,
                 "graph": graph_of(obj.graph) if obj.steps is None else None,
                 "app": None,
-                "steps": [named(s) for s in obj.steps or []],
+                "steps": [step_of(s) for s in obj.steps or []],
                 "schedule": clock,
                 "on_startup": [],
                 "uses": [],
@@ -1925,6 +1947,19 @@ def _defaults_of(spec: GraphSpec, variants: List[Tuple[str, GraphSpec]]) -> Dict
     }
 
 
+def _name_step_graphs(system: Optional[Dict[str, Any]], graphs: List[Dict[str, Any]]) -> None:
+    """Each step's ``graph_name``: the name of the drawn graph its ``graph`` is, the
+    ``entry`` of one of *graphs*; ``None`` when no drawn graph is it."""
+    if not system:
+        return
+    by_entry: Dict[str, str] = {}
+    for g in graphs:
+        by_entry.setdefault(str(g.get("entry")), str(g.get("name")))
+    for entry in system.get("entries") or []:
+        for step in entry.get("steps") or []:
+            step["graph_name"] = by_entry.get(step["graph"]) if step["graph"] else None
+
+
 def extract_project(manifest: Manifest) -> Dict[str, Any]:
     """The whole project as one IR document."""
     anchors = collect_anchors(manifest.root, manifest.src)
@@ -1945,6 +1980,7 @@ def extract_project(manifest: Manifest) -> Dict[str, Any]:
         if variants:
             g["variants"] = [name for name, _ in variants]
         graphs.append(g)
+    _name_step_graphs(application["system"], graphs)
     return {
         "ir_version": IR_VERSION,
         "project": manifest.name,

@@ -6,7 +6,7 @@ commands and read the JSON it prints. This page is what they may rely on.
 
 | Command | Prints | Version key |
 |---|---|---|
-| `operonx extract [DIR]` | the IR, one JSON document | `ir_version` (now **2**) |
+| `operonx extract [DIR]` | the IR, one JSON document | `ir_version` (now **3**) |
 | `operonx edit [DIR] [--apply]` | the answer to one edit read from stdin | shape below, unversioned while additive |
 | `operonx doctor [DIR] --json` | one check per line of the answer | `doctor_version` (now **1**) |
 
@@ -28,9 +28,12 @@ to upgrade.
 - The test `tests/internal/ir/test_ir_shape.py` holds the IR of four small projects;
   a change to extraction fails it until the saved copy is updated on purpose.
 
-## `operonx extract`: the IR, version 2
+## `operonx extract`: the IR, version 3
 
 Exit 0 and the document on stdout, or exit 1 and the reason on stderr.
+
+Version 3 changes one key: each of `system.entries[*].steps` is an object (below), no
+longer a string; its `label` is the string version 2 gave. Every other key is as in 2.
 
 Version 2 (operonx 2, step 3) adds the system zoom, `system`, and `source` on a held
 graph. Every key of version 1 is there with the value it had: a reader of version 1
@@ -39,7 +42,7 @@ graph and the store lists on both sides go only once the studio reads the new on
 
 | Key | What it holds |
 |---|---|
-| `ir_version` | `2` (`1` until operonx 2, step 3) |
+| `ir_version` | `3` (`2` until a step became an object, `1` until operonx 2, step 3) |
 | `project`, `description` | from `operonx.toml` `[project]` |
 | `graphs` | one per graph: `name`, `entry` (`module:attr`), `description` (the docstring's first paragraph), `inputs`, `nodes`, `edges`, `entries`, `exits`, `finals`, `exports`, `variants` |
 | `serves` | always empty since operonx 2 (`[[serve]]` was removed; see `services`) |
@@ -60,8 +63,13 @@ graph and the store lists on both sides go only once the studio reads the new on
 (`service` or `job`), `trigger` (a service's listener kind: `http`, `websocket`,
 `webhook`, `asgi`…; `schedule` for a job with a clock, else `null`), `graph`
 (`module:qualname` of the `@graph` it runs, `null` for a job of steps or an `asgi`
-service), `app` (an `asgi` service's app, `module:qualname`), `steps` (a job's steps,
-each by its `path`), `schedule` (`{every or at, port}` or `null`), `on_startup` (a
+service), `app` (an `asgi` service's app, `module:qualname`), `steps` (a job's steps in
+order, each `{label, kind, entry, graph, graph_name}`: `label` the step's `path` when it
+is an entry of its own, else `Type('name')`; `kind` `entry` for such a step, `eval` for an
+`Eval`, else `job`; `entry` that entry's `path`, else `null`; `graph` the
+`module:qualname` of the `@graph` the step runs, `null` for a step of steps; `graph_name`
+the `name` of the top-level `graphs` record whose `entry` is that `graph`, `null` when no
+record is), `schedule` (`{every or at, port}` or `null`), `on_startup` (a
 service's hooks, `module:qualname`), `uses` (what a service reaches outside its graph:
 an entry by its `path`, anything else `module:qualname`). A scheduled job's clock is
 the job's `schedule`, not an entry of its own.

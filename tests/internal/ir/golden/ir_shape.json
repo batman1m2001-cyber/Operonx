@@ -265,7 +265,7 @@
     }
    }
   ],
-  "ir_version": 2,
+  "ir_version": 3,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -414,7 +414,7 @@
     ]
    }
   ],
-  "ir_version": 2,
+  "ir_version": 3,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -701,7 +701,7 @@
     ]
    }
   ],
-  "ir_version": 2,
+  "ir_version": 3,
   "jobs": [],
   "outside": [],
   "project": "d",
@@ -891,7 +891,7 @@
     ]
    }
   ],
-  "ir_version": 2,
+  "ir_version": 3,
   "jobs": [],
   "outside": [],
   "project": "d",

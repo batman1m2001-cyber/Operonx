@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **IR 3**: each of `system.entries[*].steps` is an object `{label, kind, entry, graph,
+  graph_name}` instead of a string (`label` is the old string), so a reader sees which
+  graph an inline `JobOp` or `Eval` step runs. `ir_version` is 3; nothing else changes.
+
 ## [2.0.0rc1] - 2026-12-18
 
 The first release candidate of operonx 2 (`docs/V2_SYSTEM_PLAN.md`, `MIGRATION.md`). With it:
