@@ -351,8 +351,16 @@ def flow(v, has_key=True):
         found = [f for f in lint_source(src, HERE) if f.rule == "C10"]
         assert len(found) == 1 and "never true of a runtime input" in found[0].message
         assert "if not has_key" in found[0].message
-        assert [f for f in lint_source(src.replace("has_key is False", "has_key is not None"), HERE) if f.rule == "C10"]
-        assert [f for f in lint_source(src.replace("has_key is False", "not has_key"), HERE) if f.rule == "C10"] == []
+        assert [
+            f
+            for f in lint_source(src.replace("has_key is False", "has_key is not None"), HERE)
+            if f.rule == "C10"
+        ]
+        assert [
+            f
+            for f in lint_source(src.replace("has_key is False", "not has_key"), HERE)
+            if f.rule == "C10"
+        ] == []
 
     def test_a_helper_function_in_graph_py_warns(self):
         found = lint_source("def helper(x):\n    return x\n", Path("src/f/graph.py"))

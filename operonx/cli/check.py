@@ -579,8 +579,7 @@ def _fast_problems(root: Path, edited: str = "") -> List[str]:
     out += [
         x
         for x in _lint_errors(root)[0]
-        if not any(f"[{c}]" in x for c in HOOK_QUIET)
-        and (not edited or x.startswith(edited + ":"))
+        if not any(f"[{c}]" in x for c in HOOK_QUIET) and (not edited or x.startswith(edited + ":"))
     ]
     build, _ = _build(root, program=not _has_app(root))
     if build.state == "FAIL":

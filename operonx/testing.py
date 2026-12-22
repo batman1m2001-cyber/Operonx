@@ -194,7 +194,11 @@ def fake_http(key: str, answers: Mapping[str, Any]) -> Iterator[FakeHttp]:
 
     def configs(hub: Any) -> Dict[str, Any]:
         config = hub._load_config(key) if hub.declares(key) else None
-        return {key: config if isinstance(config, HttpConfig) else HttpConfig(base_url="http://fake.test")}
+        return {
+            key: config
+            if isinstance(config, HttpConfig)
+            else HttpConfig(base_url="http://fake.test")
+        }
 
     with _swapped(configs) as hub:
         hub.get(key).transport = httpx.MockTransport(fake.handle)
@@ -203,7 +207,9 @@ def fake_http(key: str, answers: Mapping[str, Any]) -> Iterator[FakeHttp]:
 
 @contextmanager
 def fresh_app(
-    start: Any = ".", *, env: Optional[Mapping[str, Optional[str]]] = None,
+    start: Any = ".",
+    *,
+    env: Optional[Mapping[str, Optional[str]]] = None,
     resources: Optional[Mapping[str, Mapping[str, Any]]] = None,
 ) -> Iterator[Any]:
     """Build the project's ``Application`` anew inside the block, as a test needs it.
@@ -245,11 +251,15 @@ def fresh_app(
         for key, fields in wanted.items():
             config = hub._load_config(key) if hub.declares(key) else None
             if config is None:
-                raise KeyError(f"fresh_app: resource {key!r} is not declared in {hub._source_label()}")
+                raise KeyError(
+                    f"fresh_app: resource {key!r} is not declared in {hub._source_label()}"
+                )
             cls = type(config)
             unknown = sorted(set(fields) - set(cls.model_fields))
             if unknown:
-                raise ValueError(f"fresh_app: {key!r} ({cls.__name__}) has no field {', '.join(unknown)}")
+                raise ValueError(
+                    f"fresh_app: {key!r} ({cls.__name__}) has no field {', '.join(unknown)}"
+                )
             made[key] = cls.model_validate({**config.model_dump(), **dict(fields)})
         return made
 
@@ -257,7 +267,7 @@ def fresh_app(
     if not manifest.app_entry:
         from operonx.app.manifest import ManifestError
 
-        raise ManifestError(f"{manifest.source}: no [project] app = \"module:function\" to build")
+        raise ManifestError(f'{manifest.source}: no [project] app = "module:function" to build')
     saved = {k: os.environ.get(k) for k in (env or {})}
     try:
         for k, v in (env or {}).items():

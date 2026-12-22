@@ -160,8 +160,13 @@ import asyncio
 
 from operonx import END, START, ExecOp, ResourceHub, Store, graph
 
-NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"],
-              schema="create table if not exists notes (text text primary key);")
+NOTES = Store(
+    "notes",
+    "What we were told.",
+    resource="store:main",
+    tables=["notes"],
+    schema="create table if not exists notes (text text primary key);",
+)
 
 
 @NOTES.writes(idempotent=True)  # the same call twice is one change: it may be retried
@@ -454,8 +459,9 @@ STREAM = Session("stream", "One audio stream.", fields={"vad": VadState})
 @graph
 def listen(frame: bytes):
     # hot (one block for each packet): its state is in the session, not in the op
-    turn = SpeechOp.of(resource="speech:vad", verb="vad", session=STREAM, frame=frame,
-                       transient=True)
+    turn = SpeechOp.of(
+        resource="speech:vad", verb="vad", session=STREAM, frame=frame, transient=True
+    )
     heard = SpeechOp.of(resource="speech:stt", verb="stt", audio=turn["utterance"])
     START >> turn >> heard >> END
 

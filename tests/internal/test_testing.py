@@ -205,7 +205,7 @@ def test_fake_decide_answers_from_its_script(hub):
 
 # -- fresh_app (V2_SYSTEM_PLAN.md 15.5, W4) ------------------------------
 
-_PROJECT = '''
+_PROJECT = """
 from operonx import END, START, graph
 from operonx.app import ServiceOp, http, operon
 from operonx.app.serve import egress, ingress
@@ -221,7 +221,7 @@ def door(label):
 def fresh():
     key = ResourceHub._instance._load_config("auth:binance").key
     ServiceOp("sync", http("POST", "/sync", port=8131), graph=door, variants={key or "none": dict(label="x")})
-'''
+"""
 
 
 @pytest.fixture
@@ -236,7 +236,9 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "operonx.toml").write_text(
         f'[project]\nname = "fresh"\napp = "{name}:fresh"\n', encoding="utf-8"
     )
-    (tmp_path / "resources.yaml").write_text("auth:binance:\n  api_type: hmac\n  key: old\n  secret: s\n")
+    (tmp_path / "resources.yaml").write_text(
+        "auth:binance:\n  api_type: hmac\n  key: old\n  secret: s\n"
+    )
     before = operonx.ResourceHub._instance
     operonx.ResourceHub.set_instance(operonx.ResourceHub.from_yaml(tmp_path / "resources.yaml"))
     monkeypatch.chdir(tmp_path)
@@ -269,7 +271,9 @@ def test_fresh_app_puts_env_and_resources_back_when_the_block_raises(project, mo
     monkeypatch.delenv("FRESH_B", raising=False)
     rev = operonx.ResourceHub.revision
     with pytest.raises(RuntimeError):
-        with fresh_app(root, env={"FRESH_A": None, "FRESH_B": "2"}, resources={"auth:binance": {"key": "k"}}):
+        with fresh_app(
+            root, env={"FRESH_A": None, "FRESH_B": "2"}, resources={"auth:binance": {"key": "k"}}
+        ):
             assert "FRESH_A" not in os.environ and os.environ["FRESH_B"] == "2"
             raise RuntimeError("boom")
     assert os.environ["FRESH_A"] == "1" and "FRESH_B" not in os.environ

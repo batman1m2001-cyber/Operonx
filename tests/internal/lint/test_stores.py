@@ -327,4 +327,3 @@ def test_a_redis_client_made_by_the_project_is_flagged(tmp_path):
         "cluster() opens a database connection (redis.asyncio.cluster.RedisCluster)",
         "from_url() opens a database connection (redis.asyncio.from_url)",
     ]
-
