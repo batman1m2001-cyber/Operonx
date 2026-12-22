@@ -41,7 +41,7 @@ from operonx_kb.model.document import (
     VersionChunk,
 )
 
-__version__ = "0.3.0rc1"
+__version__ = "0.3.0"
 
 __all__ = [
     "Chunk",

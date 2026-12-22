@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-22
+
+operonx 2. The code is 2.0.0rc2's; what changed since 1.57 is under the two release
+candidates below. A 1.x project moves with `operonx migrate` (`MIGRATION.md`); to stay on
+1.x, pin `operonx<2`. With it: `operonx-agents` 0.5.0 and `operonx-kb` 0.3.0, which need
+it. `operonx-kb` before 0.3 does not import on operonx 2.
+
 ## [2.0.0rc2] - 2026-12-19
 
 ### Added

@@ -94,7 +94,7 @@ from operonx_agents.tools import (
     tool_message,
 )
 
-__version__ = "0.5.0rc1"
+__version__ = "0.5.0"
 
 
 def __getattr__(name: str):
