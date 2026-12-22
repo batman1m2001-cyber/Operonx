@@ -30,11 +30,13 @@ from operonx.app import ServiceOp, http, operon
 from operonx.app.serve import egress
 from operonx.providers.ops import LLMOp
 
+
 @graph
 def story():
     s = LLMOp.of(resource="assistant", prompt="A story", stream=True)
     out = egress(item=s["content"])
     START >> s >> out >> END
+
 
 @operon
 def demo():

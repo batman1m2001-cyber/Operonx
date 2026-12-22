@@ -54,12 +54,23 @@ def finish(state: dict, soft: str = None, err: str = None) -> dict:
 
 @graph
 def score(text):
-    scan = LLMOp.of(resource="flash", prompt={"system": "Judge.", "user": "{text}"}, text=text,
-                    fields=["result.violation as violation: bool", "result.reason? as reason: str"],
-                    parser="json", max_retries=1, retry_hint=False)
+    scan = LLMOp.of(
+        resource="flash",
+        prompt={"system": "Judge.", "user": "{text}"},
+        text=text,
+        fields=["result.violation as violation: bool", "result.reason? as reason: str"],
+        parser="json",
+        max_retries=1,
+        retry_hint=False,
+    )
     ok = flagged(violation=scan["violation"], reason=scan["reason"])
-    soften = LLMOp.of(resource="flash", prompt={"system": "Soften.", "user": "{state}"},
-                      state=ok["state"], fields=["result.reason as soft: str"], parser="json")
+    soften = LLMOp.of(
+        resource="flash",
+        prompt={"system": "Soften.", "user": "{state}"},
+        state=ok["state"],
+        fields=["result.reason as soft: str"],
+        parser="json",
+    )
     h = told()
     soften.on_error(h)
     fin = finish(state=ok["state"], soft=soften["soft"], err=h["err"])

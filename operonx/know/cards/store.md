@@ -23,8 +23,13 @@ import asyncio
 
 from operonx import END, START, ExecOp, Store, bootstrap, graph
 
-NOTES = Store("notes", "Notes.", resource="store:main", tables=["notes"],
-              schema="create table if not exists notes (text text primary key);")
+NOTES = Store(
+    "notes",
+    "Notes.",
+    resource="store:main",
+    tables=["notes"],
+    schema="create table if not exists notes (text text primary key);",
+)
 
 
 @NOTES.writes(idempotent=True)

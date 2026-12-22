@@ -33,7 +33,15 @@ from operonx.core.ops._params import (
     parts_of,
     resolve_value,
 )
-from operonx.core.policy import _Deadline, _FailFast, _handed_off, backoff, fail_fast, failed_of, op_policy
+from operonx.core.policy import (
+    _Deadline,
+    _FailFast,
+    _handed_off,
+    backoff,
+    fail_fast,
+    failed_of,
+    op_policy,
+)
 from operonx.core.runtime import (
     TaskFailed,
     TaskFinished,
@@ -1360,7 +1368,9 @@ class BaseOp(ABC):
                         yield _wrap(result)
                 else:
                     yield _wrap(core_fn(**inputs))
-            elif self.bound == "cpu" and not self.is_gen and not inspect.iscoroutinefunction(core_fn):
+            elif (
+                self.bound == "cpu" and not self.is_gen and not inspect.iscoroutinefunction(core_fn)
+            ):
                 yield _wrap(await asyncio.to_thread(core_fn, **inputs))
             elif self.is_gen:
                 async for result in core_fn(**inputs):
