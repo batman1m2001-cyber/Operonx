@@ -41,7 +41,7 @@ import pydantic
 from operonx import child
 from operonx.providers.llms.base import normalize_tool_call
 
-from operonx_agents.errors import Interrupted, ModelRetry
+from operonx_agents.errors import Interrupted, ModelRetry, _StepRaised
 from operonx_agents.run.context import RunContext
 from operonx_agents.run.interruption import Deny
 from operonx_agents.safety.hooks import Ask, HookSet, ToolCall
@@ -66,6 +66,10 @@ OnStart = Callable[[Dict[str, Any]], None]
 
 #: ``await on_message(message)``: a call's one tool message is ready.
 OnMessage = Callable[[dict], Awaitable[None]]
+
+#: ``on_result(call id, result)``: a call's tool returned ``result``, before
+#: it is rendered as text (a skill hands it to its later steps).
+OnResult = Callable[[str, Any], None]
 
 # The wording the model reads. Kept from operonx.agents' dispatch, where
 # each was tuned against a live model: a named error beats a silent absence.
@@ -183,17 +187,20 @@ async def run_calls(
     redact: Any = None,
     on_start: Optional[OnStart] = None,
     on_message: Optional[OnMessage] = None,
+    on_result: Optional[OnResult] = None,
+    attrs: Optional[Dict[str, Any]] = None,
 ) -> List[Union[dict, Paused, None]]:
     """:func:`dispatch` for a run that can park a turn: per call, its
     message, a :class:`Paused`, or ``None`` for a sequential call that did
     not start because one before it paused. ``gate`` decides the calls
-    that need approval (default: refuse them)."""
+    that need approval (default: refuse them). ``attrs`` go on every call's
+    trace step."""
     policy = policy or DEFAULT_POLICY
     gate = gate or _approver_gate(None)
     base_ctx = ctx if ctx is not None else RunContext()
     normal = [normalize_tool_call(c) for c in calls]
     out: List[Union[dict, Paused, None]] = [None] * len(normal)
-    common = (toolset, base_ctx, policy, gate, hooks, redact, on_start)
+    common = (toolset, base_ctx, policy, gate, hooks, redact, on_start, on_result, attrs)
 
     async def run(index: int) -> None:
         out[index] = await _one(normal[index], *common)
@@ -243,7 +250,19 @@ def _sequential(t: Optional[Tool]) -> bool:
     return t is not None and t.spec.sequential
 
 
-async def _one(call, toolset, ctx, policy, gate, hooks, redact, on_start) -> Union[dict, Paused]:
+async def _run_steps(calls: Sequence[Any], toolset: Toolset, **options: Any) -> list:
+    """:func:`run_calls` for a skill's steps. What escapes it (a hook's
+    ``Tripwire``, a hook that is broken) is not a step's failure: it ends
+    the run, as it does around the model's own calls."""
+    try:
+        return await run_calls(calls, toolset, **options)
+    except Exception as exc:
+        raise _StepRaised(exc) from exc
+
+
+async def _one(
+    call, toolset, ctx, policy, gate, hooks, redact, on_start, on_result=None, attrs=None
+) -> Union[dict, Paused]:
     call_id, name, raw = call["id"], call["name"], call["args"]
     found = toolset.get(name)
     async with child(_label(name), inputs={"args": raw}, op_type="tool") as rec:
@@ -255,8 +274,15 @@ async def _one(call, toolset, ctx, policy, gate, hooks, redact, on_start) -> Uni
                 "gen_ai.tool.call.id": call_id,
             }
         )
+        rec.attrs.update(attrs or {})
+        if found is not None and found.kind == "skill" and isinstance(raw, dict):
+            rec.attrs.update(found.target.trace_attrs(raw))
         seen: Dict[str, Any] = {}
-        outcome = await _answer(call, found, toolset, ctx, policy, gate, hooks, on_start, seen)
+        outcome = await _answer(
+            call, found, toolset, ctx, policy, gate, hooks, on_start, seen, redact
+        )
+        if on_result is not None and "result" in seen:
+            on_result(call_id, seen["result"])
         if "verified" in seen:
             rec.attrs["operonx.tool.verified"] = seen["verified"]
         if isinstance(outcome, Paused):
@@ -276,6 +302,7 @@ async def _answer(
     hooks: Optional[HookSet],
     on_start: Optional[OnStart],
     seen: Optional[Dict[str, Any]] = None,
+    redact: Any = None,
 ) -> Union[dict, Paused]:
     call_id, name, raw = call["id"], call["name"], call["args"]
     seen = {} if seen is None else seen
@@ -337,12 +364,17 @@ async def _answer(
 
     if on_start is not None:
         on_start({"id": call_id, "name": name, "args": args})
+    if found.kind == "skill" and found.takes_context:
+        # Its steps run as calls of their own, by the same rules.
+        steps = dict(ctx=ctx, policy=policy, gate=gate, hooks=hooks, redact=redact)
+        call_ctx.run_steps = functools.partial(_run_steps, **steps)
     error = True
     try:
         result = found.function(call_ctx, **args) if found.takes_context else found.function(**args)
         if inspect.isawaitable(result):
             timeout = found.spec.timeout
             result = await (asyncio.wait_for(result, timeout) if timeout else result)
+        seen["result"] = result
         content, error = _render(result), False
         if found.spec.verify is not None:
             reason = await _verify(found.spec, call_ctx, args, result)
@@ -359,6 +391,8 @@ async def _answer(
     except Interrupted as pause:
         # A tool that runs another agent: that agent's call waits on a human.
         return Paused(call, pause.interruptions)
+    except _StepRaised as raised:
+        raise raised.error
     except Exception as exc:  # noqa: BLE001 - every failure must reach the model
         content = EXEC_ERROR.format(name=name, error=f"{type(exc).__name__}: {exc}")
     if hooks is not None and hooks.after_tool:

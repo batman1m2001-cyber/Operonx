@@ -398,7 +398,10 @@ class _Run:
         self.redact = RunRedaction(agent.redact) if agent.redact is not None else None
         # The interruptions the parked turn waits on, by id.
         self.waiting: Dict[str, Interruption] = {}
+        # The approvals given earlier in the parked turn, by id.
+        self.approved: set = set()
         if state.pending is not None:
+            self.approved.update(state.pending.approved)
             for data in state.pending.interruptions:
                 waiting = Interruption.from_json(data)
                 self.waiting[waiting.id] = waiting
@@ -535,6 +538,15 @@ class _Run:
         return calling
 
     def _prompt(self) -> Tuple[str, Optional[Shape], Optional[str]]:
+        agent = self.agent
+        system, shape, strategy = self._instructions()
+        # Last, whatever comes before it: the same bytes on every turn.
+        index = agent.skills_index
+        if index:
+            system = f"{system}\n\n{index}" if system.strip() else index
+        return system, shape, strategy
+
+    def _instructions(self) -> Tuple[str, Optional[Shape], Optional[str]]:
         agent = self.agent
         system = agent.system_prompt(self.ctx)
         if self.calling == "schema" and len(agent.tools) > 0:
@@ -899,11 +911,14 @@ class _Run:
         """A call that needs a human: its answer, or park it."""
         s, agent = self.state, self.agent
         key = interruption_id(s.run_id, agent.name, call.name, s.turn + 1, call.id)
+        if key in self.approved:
+            return None  # given earlier in this turn; the call then waited on something inside
         asked = self.waiting.get(key)
         if asked is not None and asked.expired:
             return EXPIRED.format(name=call.name)  # a late answer does not count
         decision = self.decisions.get(key)
         if isinstance(decision, Approve):
+            self.approved.add(key)
             return None
         if isinstance(decision, Deny):
             text = DENIED.format(name=call.name)
@@ -941,6 +956,7 @@ class _Run:
             inflight=[],
             results=results,
             interruptions=[i.to_json() for i in waiting],
+            approved=sorted(self.approved),
         )
         self.waiting = {i.id: i for i in waiting}
         if self.emit is not None:
@@ -1031,6 +1047,7 @@ class _Run:
             raise end
         ordered = [results[c["id"]] for c in pending.calls]
         self.waiting = {}
+        self.approved.clear()
         await self._commit(pending.items + ordered, pending.messages + ordered, None)
 
     # ── writes ─────────────────────────────────────────────────────────

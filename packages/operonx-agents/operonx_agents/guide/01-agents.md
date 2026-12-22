@@ -398,8 +398,114 @@ asyncio.run(main())
 - An op or a graph runs on its arguments alone, so it cannot take a `RunContext`. A tool that
   needs `ctx.deps` is a `@tool` function that reads them and `await invoke(...)`s the op.
 - `agent.describe()` is the agent as JSON: model, instructions, limits, context and each tool's
-  kind (`function`, `op`, `graph`, `agent`, `mcp`) with what the policy decides for it. The studio
-  draws the agent card from it.
+  kind (`function`, `op`, `graph`, `agent`, `mcp`) with what the policy decides for it, and its
+  skills. The studio draws the agent card from it.
+
+## Skills: ways of doing things
+
+A tool is one action; a skill is how to do a kind of task. Each is a folder with a `SKILL.md`
+(Claude Code's format), and `skills=` gives an agent the ones in a folder.
+
+- A **guide** is words. The system prompt ends with one line per guide, and the model reads the
+  rest with a `load_skill` tool when a task needs it, the other files of the folder too.
+- A **procedure** has a `## Steps` section whose lines name targets. The agent gets it as one
+  tool, whose arguments are `inputs:`, and its steps run in order.
+
+```markdown file=skills/late_delivery/SKILL.md
+---
+name: late_delivery
+description: Answer a customer whose parcel is late.
+---
+
+Say where the parcel is and give the new date. Over 7 days late, offer a refund.
+```
+
+```markdown file=skills/refund_order/SKILL.md
+---
+name: refund_order
+description: Refund an order when the customer asks and the order qualifies.
+tools: [find_order, pay_back]
+inputs: {order_id: str, reason: str?}
+---
+
+Refund only paid orders. Say what was refunded.
+
+## Steps
+1. `find_order` as order — fetch the order
+2. `check_rules` — the order qualifies, or the reason it does not
+3. `pay_back` — pay the money back
+```
+
+```python
+import asyncio
+
+import operonx
+from operonx import op
+from operonx.agents import Agent, Approve, InMemoryStateStore, Model, Runner, Skills, tool
+
+RAN = []
+
+
+@tool(readonly=True)
+def find_order(order_id: str) -> dict:
+    """Fetch an order."""
+    RAN.append("find_order")
+    return {"order_id": order_id, "amount": 900, "paid": True}
+
+
+@op
+def check_rules(order: dict) -> dict:
+    if not order["paid"]:
+        raise ValueError("the order is not paid")
+    return {"qualifies": True}
+
+
+@tool(idempotent=False, approval="always")
+def pay_back(order_id: str, amount: int) -> str:
+    """Pay an order back."""
+    RAN.append("pay_back")
+    return f"refunded {amount} on {order_id}"
+
+
+clerk = Agent(
+    name="clerk",
+    model=Model("assistant"),
+    tools=[find_order, pay_back],
+    skills=Skills("skills", ops=[check_rules]),
+)
+
+
+async def main():
+    operonx.bootstrap(resources="resources.yaml")
+    store = InMemoryStateStore()
+    res = await Runner.run(clerk, "Please refund order A1", store=store)
+    (asked,) = res.interruptions  # the third step waits, with its real arguments
+    assert (asked.tool, asked.args) == ("pay_back", {"order_id": "A1", "amount": 900})
+
+    done = await Runner.resume(clerk, res.run_id, store=store, approvals={asked.id: Approve()})
+    assert done.output == "Done: refunded 900 on A1"
+    assert RAN == ["find_order", "pay_back"]  # the finished steps did not run again
+
+
+asyncio.run(main())
+```
+
+- A step is ``1. `target` — what it does``. The target is a tool the agent owns, or an `@op` /
+  `@graph` in `Skills(ops=[...])`; `as name` names its result. A type in `inputs:` is `str`, `int`,
+  `float`, `bool`, `list` or `dict`; `?` makes it optional.
+- Steps are wired by name: a parameter takes the input, or the key of an earlier step's result,
+  with its name, the latest winning. The whole result is there too, under the `as` name or the
+  target's. Steps hand each other plain JSON data: annotate a parameter to get its type back.
+- A step is a call like any other: the policy, hooks, approvals and `verify` apply, and it has its
+  own step in the trace. The first one that fails or is refused ends the procedure, and the model
+  reads which one, why, and what already ran. The answer of the last step is the skill's.
+- Mark a tool or an op that must not run twice `idempotent=False` (`ops=[tool(charge,
+  idempotent=False)]`): after a crash it is reported as unknown, never run again.
+- A path is from the current directory; `only=["refund_order"]` takes some of the folder. A skill
+  that cannot work raises `SkillError` when the agent is made, with the file, line, rule and fix.
+- `operonx skills list`, `show NAME` and `lint` read the project's skills. `lint` checks: S1 the
+  frontmatter, S2 a one-line description, S3 a target that names nothing, S4 a tool the agent does
+  not own or `tools:` does not list, S5 a step whose value nobody gives, S6 a name that is taken.
 
 ## Check the path: trajectory evals
 

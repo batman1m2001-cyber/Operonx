@@ -76,6 +76,16 @@ class Interrupted(AgentsError):
         self.interruptions = list(interruptions)
 
 
+class _StepRaised(AgentsError):
+    """Internal: a hook raised around a step of a procedure skill. It ends
+    the run as it would around the model's own call, so it passes through
+    the skill's call, which reports only what its steps answer."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
 class ToolDefinitionError(AgentsError, TypeError):
     """A function cannot be a tool as written (raised by ``@tool``)."""
 

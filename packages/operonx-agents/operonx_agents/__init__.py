@@ -78,6 +78,7 @@ from operonx_agents.safety import (
     RedactToolOutput,
     ToolCall,
 )
+from operonx_agents.skills import Skill, SkillError, Skills
 from operonx_agents.step import LLMStepOp, llm_step
 from operonx_agents.tools import (
     DEFAULT_POLICY,
@@ -94,7 +95,7 @@ from operonx_agents.tools import (
     tool_message,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 
 def __getattr__(name: str):
@@ -163,6 +164,9 @@ __all__ = [
     "SQLiteSession",
     "SQLiteStateStore",
     "Session",
+    "Skill",
+    "SkillError",
+    "Skills",
     "StateStore",
     "TextDelta",
     "Tool",

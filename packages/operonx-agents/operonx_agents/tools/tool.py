@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import inspect
 import typing
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Literal, Optional, Union
 
@@ -112,8 +113,14 @@ class ToolSpec:
 
 #: What a tool is, for a viewer: a plain function, an operonx ``@op`` or
 #: ``@graph`` (run as a step of the agent's run, its ops in the trace),
-#: another agent (``as_tool``), or an MCP server's tool.
-KINDS = ("function", "op", "graph", "agent", "mcp")
+#: another agent (``as_tool``), an MCP server's tool, or what the agent's
+#: ``skills=`` made (``load_skill`` and one tool per procedure skill).
+KINDS = ("function", "op", "graph", "agent", "mcp", "skill")
+
+#: A list the caller set to get an op's or a graph's outputs by name: a
+#: tool's result does not keep the name of a lone output, and the steps of a
+#: skill are wired by name.
+NAMED_OUTPUTS: ContextVar[Optional[list]] = ContextVar("operonx_named_outputs", default=None)
 
 
 @dataclass(frozen=True)
@@ -169,6 +176,9 @@ def _invoker(target: Any) -> Callable[..., Any]:
         from operonx import invoke
 
         out = await invoke(target, **args)
+        named = NAMED_OUTPUTS.get()
+        if named is not None:
+            named[:] = [out]
         return next(iter(out.values())) if len(out) == 1 else out
 
     return run

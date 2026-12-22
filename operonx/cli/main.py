@@ -17,10 +17,11 @@
     operonx doctor [DIR] [--json]   # what this machine lacks to run the project (operonx.cli.doctor)
     operonx blocks [--json]         # the kinds of block, their classes and ports (operonx.cli.blocks)
     operonx map [DIR] [--json]      # each file's definitions and their lines, read not run (operonx.cli.map)
+    operonx skills list|show|lint   # the agents' skills: list them, show one, check them (operonx.cli.skills)
     operonx split [DIR] [--dry-run] # a one-file program laid out by flow into src/ (operonx.cli.split)
 
 ``run``, ``serve``, ``play``, ``eval``, ``lint``, ``gen``, ``check``, ``prompt``, ``claude``,
-``extract``, ``edit``, ``doctor``, ``blocks`` and ``map`` are handed the rest of the
+``extract``, ``edit``, ``doctor``, ``blocks``, ``map`` and ``skills`` are handed the rest of the
 command line untouched: each is its module's own ``main(argv)``, so there
 is one parser per command.
 
@@ -91,6 +92,10 @@ DELEGATED = {
     "map": (
         "operonx.cli.map",
         "where everything is: each file's definitions and their lines, from the source",
+    ),
+    "skills": (
+        "operonx.cli.skills",
+        "the skills of the project's agents: list them, show one, check them (lint)",
     ),
     "split": (
         "operonx.cli.split",

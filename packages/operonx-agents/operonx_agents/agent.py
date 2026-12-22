@@ -21,6 +21,7 @@ dataclass, so it can be shared between concurrent runs, and changed with
 from __future__ import annotations
 
 import dataclasses
+import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional, Sequence, Union
 
@@ -30,6 +31,8 @@ from operonx_agents.run.context import RunContext
 from operonx_agents.run.limits import UsageLimits
 from operonx_agents.safety.hooks import Hooks, HookSet
 from operonx_agents.safety.redact import Redactor
+from operonx_agents.skills.bind import bind
+from operonx_agents.skills.skills import Skills
 from operonx_agents.tools.policy import ToolPolicy
 from operonx_agents.tools.toolset import Toolset
 
@@ -70,6 +73,11 @@ class Agent:
             ``RedactToolOutput`` hook is added.
         approval_ttl: Seconds an approval request stays answerable; past
             it the call is refused. ``None``: no expiry.
+        skills: The :class:`~operonx_agents.Skills` it has, or the path of
+            their folder. Each guide is a line at the end of the system
+            prompt, read in full through a ``load_skill`` tool; each
+            procedure is a tool of its own. They are added to ``tools``
+            with the kind ``"skill"``.
     """
 
     name: str
@@ -85,6 +93,7 @@ class Agent:
     hooks: Union[HookSet, Sequence[Hooks]] = ()
     redact: Optional[Redactor] = field(default_factory=Redactor, repr=False)
     approval_ttl: Optional[float] = None
+    skills: Union[Skills, str, "os.PathLike[str]", None] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -96,6 +105,7 @@ class Agent:
             )
         if not isinstance(self.tools, Toolset):
             object.__setattr__(self, "tools", Toolset(self.tools))
+        self._add_skills()
         if self.output_retries < 0:
             raise ValueError(f"Agent {self.name!r}: output_retries must be 0 or more.")
         if not isinstance(self.hooks, HookSet):
@@ -105,6 +115,30 @@ class Agent:
                 f"Agent {self.name!r}: approval_ttl must be positive seconds, or None for no "
                 "expiry."
             )
+
+    def _add_skills(self) -> None:
+        """Merge the skills' tools into ``tools``. The ones already there go
+        first (a clone comes with them), so nothing is added twice."""
+        if any(t.kind == "skill" for t in self.tools):
+            own = Toolset([t for t in self.tools if t.kind != "skill"])
+            object.__setattr__(self, "tools", own)
+        if self.skills is not None and not isinstance(self.skills, Skills):
+            if not isinstance(self.skills, (str, os.PathLike)):
+                raise TypeError(
+                    f"Agent {self.name!r}: skills= takes Skills(...) or the path of a skills "
+                    f"folder, got {type(self.skills).__name__}."
+                )
+            object.__setattr__(self, "skills", Skills(self.skills))
+        bound = bind(self.name, self.skills, self.tools) if self.skills is not None else None
+        if bound is not None and bound.tools:
+            object.__setattr__(self, "tools", Toolset([*self.tools, *bound.tools]))
+        object.__setattr__(self, "_bound", bound)
+
+    @property
+    def skills_index(self) -> str:
+        """What the system prompt ends with: the guide skills, a line each.
+        Empty when there are none."""
+        return self._bound.index if self._bound is not None else ""
 
     def clone(self, **changes: Any) -> "Agent":
         """A copy with ``changes`` applied."""
@@ -135,7 +169,8 @@ class Agent:
     def describe(self) -> Dict[str, Any]:
         """What the agent is, as JSON values, for a viewer (the studio's
         agent card): its model, instructions, output, limits, context and
-        tools, each tool with its kind and what the policy decides for it.
+        tools, each tool with its kind and what the policy decides for it,
+        and its skills with their steps (a skill's tool is not in ``tools``).
         Nothing here runs the agent or builds its prompt."""
         from operonx_agents.tools.policy import DEFAULT_POLICY
 
@@ -143,6 +178,8 @@ class Agent:
         dynamic = callable(self.instructions)
         tools = []
         for t in self.tools:
+            if t.kind == "skill":
+                continue
             spec = t.spec
             meta = {"readonly": spec.readonly, "destructive": spec.destructive}
             entry: Dict[str, Any] = {
@@ -198,6 +235,7 @@ class Agent:
             "redact": self.redact is not None,
             "approval_ttl": self.approval_ttl,
             "tools": tools,
+            "skills": self._bound.describe() if self._bound is not None else [],
         }
 
     def system_prompt(self, ctx: RunContext) -> str:
