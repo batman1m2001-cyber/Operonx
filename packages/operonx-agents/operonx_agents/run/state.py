@@ -48,6 +48,9 @@ class PendingTurn:
         interruptions: What the turn waits on (``Interruption.to_json()``),
             its sub-agents' included; a call with no result that is not in
             flight waits.
+        approved: Ids of the approvals a human already gave in this turn. A
+            call can wait more than once (its own approval, then one inside
+            it), and what was approved is not asked again.
     """
 
     items: List[Dict[str, Any]]
@@ -56,6 +59,7 @@ class PendingTurn:
     inflight: List[str]
     results: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     interruptions: List[Dict[str, Any]] = field(default_factory=list)
+    approved: List[str] = field(default_factory=list)
 
 
 @dataclass(kw_only=True)

@@ -59,6 +59,9 @@ class RunContext(Generic[Deps]):
     meter: Optional["Meter"] = field(default=None, repr=False, compare=False)
     store: Any = field(default=None, repr=False, compare=False)
     approvals: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    # How a procedure skill runs its steps: dispatch's own path, with the run's
+    # policy, gate, hooks and redaction. Set by dispatch for that call only.
+    run_steps: Any = field(default=None, repr=False, compare=False)
 
     @property
     def usage(self) -> Usage:

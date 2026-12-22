@@ -122,6 +122,27 @@ class TestAgentAsTool:
         assert (await store.load(child_id)).status == "completed"
         assert (parent.calls, child.calls) == (2, 2), "nobody asked the model twice"
 
+    async def test_an_approval_given_holds_while_the_child_waits_for_its_own(self, hub):
+        hub(
+            p=ScriptedLLM(asks(("billing", {"task": "refund 900 on A1"})), says("Refunded.")),
+            b=ScriptedLLM(asks(("refund", {"order_id": "A1", "amount": 900})), says("Done")),
+        )
+        billing = Agent(name="billing", model=Model("b"), tools=[refund])
+        support = Agent(
+            name="support", model=Model("p"), tools=[billing.as_tool(approval="always")]
+        )
+        store = InMemoryStateStore()
+        res = await Runner.run(support, "refund A1", store=store)
+        waited = []
+        while res.status == "interrupted" and len(waited) < 5:
+            (asked,) = res.interruptions
+            waited.append(asked.tool)
+            res = await Runner.resume(
+                support, res.run_id, store=store, approvals={asked.id: Approve()}
+            )
+        assert (waited, res.status) == (["billing", "refund"], "completed")
+        assert RAN == ["refund:A1:900"]
+
     async def test_a_child_without_a_store_refuses_and_the_parent_reads_why(self, hub):
         support, _, _, _ = billing_and_support(
             hub,

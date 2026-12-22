@@ -28,9 +28,10 @@ import inspect
 import inspect as _insp
 import json
 import re
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, ContextManager, Dict, List, Optional, Sequence, Tuple
 
 try:  # tomllib is stdlib from 3.11
     import tomllib
@@ -453,6 +454,8 @@ def _agent_parts(
         name = getattr(t, "name", None)
         if not name:
             continue
+        if getattr(t, "kind", None) == "skill":
+            continue  # made from the agent's skills, not a tool it was given
         tinfo = dict(by_name.get(name) or {"name": name})
         kind = getattr(t, "kind", None) or tinfo.get("kind") or "function"
         tinfo["kind"] = kind
@@ -1960,8 +1963,45 @@ def _name_step_graphs(system: Optional[Dict[str, Any]], graphs: List[Dict[str, A
             step["graph_name"] = by_entry.get(step["graph"]) if step["graph"] else None
 
 
+def _collecting_skills() -> ContextManager[Any]:
+    """While the project is imported, an agent with a broken skill is built
+    all the same and says what is wrong in the skill's ``problems``."""
+    try:
+        from operonx_agents.skills import collecting
+    except ImportError:  # no operonx-agents, or one from before skills
+        return nullcontext()
+    return collecting()
+
+
 def extract_project(manifest: Manifest) -> Dict[str, Any]:
     """The whole project as one IR document."""
+    with _collecting_skills():
+        ir = _extract_project(manifest)
+    _place_skills(ir["graphs"], manifest.root.resolve().as_posix() + "/")
+    return ir
+
+
+def _place_skills(value: Any, root: str) -> None:
+    """Say where each skill's file is from the project, as every other source
+    is: the same document wherever the project is checked out."""
+    if isinstance(value, list):
+        for v in value:
+            _place_skills(v, root)
+    elif isinstance(value, dict):
+        for skill in _agent_skills(value):
+            for at in (skill, *(skill.get("problems") or ())):
+                at["file"] = str(at.get("file") or "").removeprefix(root)
+        for v in value.values():
+            _place_skills(v, root)
+
+
+def _agent_skills(node: Dict[str, Any]) -> List[Dict[str, Any]]:
+    agent = node.get("agent")
+    skills = agent.get("skills") if isinstance(agent, dict) else None
+    return [s for s in skills if isinstance(s, dict)] if isinstance(skills, list) else []
+
+
+def _extract_project(manifest: Manifest) -> Dict[str, Any]:
     anchors = collect_anchors(manifest.root, manifest.src)
     application = extract_application(manifest)
     graphs = []

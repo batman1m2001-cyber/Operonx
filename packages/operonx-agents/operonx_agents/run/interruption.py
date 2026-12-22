@@ -27,7 +27,15 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 from operonx.core.runtime import invocation_key
 
-__all__ = ["Approve", "Deny", "Decision", "Interruption", "child_run_id", "interruption_id"]
+__all__ = [
+    "Approve",
+    "Deny",
+    "Decision",
+    "Interruption",
+    "child_run_id",
+    "interruption_id",
+    "skill_run_id",
+]
 
 
 def interruption_id(run_id: str, agent: str, tool: str, turn: int, call_id: str) -> str:
@@ -42,6 +50,13 @@ def child_run_id(run_id: str, agent: str, tool: str, turn: int, call_id: str) ->
     resumed in another process finds its child's run, and the id is not
     the call's own interruption id."""
     return invocation_key(run_id, f"{agent}.{tool}", (f"turn[{turn}]", call_id, "agent"))
+
+
+def skill_run_id(run_id: str, agent: str, skill: str, turn: int, call_id: str) -> str:
+    """Where a procedure skill keeps the steps a call of it finished, in the
+    run's store: the call's key extended by ``"skill"``, so a resume in
+    another process finds them."""
+    return invocation_key(run_id, f"{agent}.{skill}", (f"turn[{turn}]", call_id, "skill"))
 
 
 @dataclass(frozen=True)
