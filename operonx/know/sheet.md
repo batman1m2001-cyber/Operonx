@@ -77,60 +77,35 @@ import argparse, json, sys
 from operonx import END, START, Store, Verdict, bootstrap, check, graph, transform
 from operonx.app import JobOp
 from operonx.providers.ops import LLMOp
-
-NOTES = Store(
-    "notes",
-    "Each note's tag.",
-    resource="store:main",
-    tables=["tags"],
-    schema="create table if not exists tags (id text primary key, tag text);",
-)
-
-
+NOTES = Store("notes", "Each note's tag.", resource="store:main", tables=["tags"],
+              schema="create table if not exists tags (id text primary key, tag text);")
 @NOTES.writes(idempotent=True)
 def save(db, id: str, tag: str = None) -> int:
     db.execute("insert or replace into tags values (?, ?)", (id, tag))
     return 1
-
-
 @check
 def long_enough(id: str, text: str) -> Verdict:
     if len(text.split()) < 3:  # no: the graph ends with this result
         return Verdict(False, "too short", result={"id": id, "tag": None, "error": None})
     return Verdict(True, result={"words": len(text.split())})
-
-
 @transform
 def ask_failed(failed: dict) -> dict:  # runs only when `ask` failed for good
     return {"error": failed["type"]}
-
-
 @transform
 def finish(id: str, tag: str = None, error: str = None) -> dict:
     return {"result": {"id": id, "tag": tag, "error": error}}
-
-
 @graph
 def tag_note(id, text):
     ok = long_enough(id=id, text=text)
-    ask = LLMOp.of(
-        resource="fast",
-        fallback=["big"],
-        text=text,
-        fields=["tag: str"],
-        prompt={"system": "Tag the note. Answer JSON with a key tag.", "user": "{text}"},
-        parser="json",
-        max_retries=1,
-        retry_hint=False,
-    )  # unparsed: asked again
+    ask = LLMOp.of(resource="fast", fallback=["big"], text=text, fields=["tag: str"],
+                   prompt={"system": "Tag the note. Answer JSON with a key tag.", "user": "{text}"},
+                   parser="json", max_retries=1, retry_hint=False)  # unparsed: asked again
     failed = ask_failed()
     ask.on_error(failed)
     kept = save(id=id, tag=ask["tag"])
     end = finish(id=id, tag=ask["tag"], error=failed["error"])
     START >> ok >> ask >> kept >> end >> END
     failed >> kept
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="notes.py")
     ap.add_argument("command", choices=["tag"])
@@ -142,8 +117,6 @@ def main(argv=None) -> int:
     run = JobOp("tag", graph=tag_note, items=items, key="id").run_sync()
     print(json.dumps({"tags": [r["result"] for r in run.results.values()], "usage": run.usage}))
     return 1 if run.failed else 0
-
-
 if __name__ == "__main__":
     sys.exit(main())
 ```

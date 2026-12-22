@@ -41,13 +41,8 @@ store:main:
 ```python file=src/notes/store.py
 from operonx import Store
 
-NOTES = Store(
-    "notes",
-    "What we were told.",
-    resource="store:main",
-    tables=["notes"],
-    schema="create table if not exists notes (text text primary key);",
-)
+NOTES = Store("notes", "What we were told.", resource="store:main", tables=["notes"],
+              schema="create table if not exists notes (text text primary key);")
 
 
 @NOTES.writes(idempotent=True)

@@ -237,6 +237,10 @@ include = ["/operonx"]
 line-length = 100
 target-version = "py310"
 
+[tool.ruff.format]
+# Kept short by hand: each page has a token budget (tests/internal/know).
+exclude = ["operonx/know/**/*.md"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]
 extend-ignore = [

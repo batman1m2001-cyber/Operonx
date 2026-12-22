@@ -34,8 +34,7 @@ def intent(message):
         resource="assistant",
         prompt={"system": "Name the intent.", "user": "{message}, as <intent>x</intent>"},
         fields=["intent: str"],  # out["intent"]
-        max_retries=1,
-        retry_hint=False,  # unparsed: asked again
+        max_retries=1, retry_hint=False,  # unparsed: asked again
         message=message,
     )
     START >> ask >> END
