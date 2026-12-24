@@ -51,6 +51,8 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, List, Optional
 
+from operonx.core.media import Clip
+from operonx.core.recording_store import LocalRecordingStore
 from operonx.core.utils.yaml_model import YamlModel
 from operonx.core.workflow_trace import OpExecution, WorkflowTrace, format_ctx
 from operonx.telemetry.consumer import Consumer
@@ -227,6 +229,12 @@ class LocalConsumer(Consumer):
         "arrow_formatters": {},
     }
 
+    @property
+    def recordings(self) -> LocalRecordingStore:
+        """The recordings its runs' ``$clip`` references name, under
+        ``<root>/.recordings``."""
+        return LocalRecordingStore(resolve_root(self.config.get("root", "")) / ".recordings")
+
     def consume(self, trace: WorkflowTrace) -> Path:
         cfg = {**self.DEFAULT_CONFIG, **self.config}
         root = resolve_root(cfg["root"])
@@ -375,6 +383,8 @@ class LocalConsumer(Consumer):
         unserializable handles) collapses to a short tag showing enough
         to identify what it was without dumping the payload.
         """
+        if isinstance(v, Clip):
+            v = v.ref()
         if v is None or isinstance(v, bool):
             return str(v)
         if isinstance(v, (int, float)):
@@ -388,6 +398,8 @@ class LocalConsumer(Consumer):
                 # keep just the leaf filename, drop "media/" prefix
                 name = ref.rsplit("/", 1)[-1] if isinstance(ref, str) else "?"
                 return f"<media {name[:12]}… {v.get('size', '?')}B>"
+            if "$clip" in v:
+                return f"<clip {v.get('part')} of {v['$clip']}>"
             # sanitize marker
             if "$unserializable" in v:
                 return f"<{v['$unserializable']}>"

@@ -150,6 +150,7 @@ e.g. `operonx[serve,openai]`, then `uv sync` (with pip, `pip install -e ".[test]
 | `onnx`, `triton`, `huggingface` | local inference (`huggingface` brings torch, ~2.5 GB) |
 | `pgvector`, `qdrant`, `faiss`, `postgres`, `mongo`, `clickhouse` | stores |
 | `langfuse` | Langfuse tracing |
+| `audio` | reading clips out of recordings (FLAC, WAV) |
 | `serve` | the HTTP and WebSocket services |
 | `mcp` | MCP tools |
 | `standard` | OpenAI, Langfuse and serve |

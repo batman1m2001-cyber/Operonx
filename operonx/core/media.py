@@ -18,9 +18,9 @@ flushing to a tracer backend.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Union
+from typing import Any, Dict, Mapping, Optional, Union
 
-__all__ = ["Media", "MediaRef"]
+__all__ = ["Clip", "Media", "MediaRef"]
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,54 @@ class Media:
 
     mime_type: str
     """MIME type like ``image/png``, ``audio/mp3``, ``video/webm``."""
+
+
+@dataclass(frozen=True)
+class Clip:
+    """Marker naming a part of a longer recording, in place of its audio::
+
+        return {"heard": Clip("call-1", "turn-3", duration_s=1.5)}
+
+    It carries names only, so an op may return it before the recording
+    exists; where the part lies is looked up when it is read
+    (:mod:`operonx.core.recording_store`). An op that takes a ``Clip`` gets
+    the ``Clip``: there is no audio to unwrap, as a :class:`Media` has.
+    """
+
+    recording: str
+    """The recording's id."""
+
+    part: str
+    """The part's name in that recording."""
+
+    mime_type: str = "audio/wav"
+    """What the part reads back as."""
+
+    duration_s: Optional[float] = None
+    """How long the part is, when the op knows."""
+
+    def __post_init__(self) -> None:
+        for name in ("recording", "part"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"Clip {name} is {value!r}; must be a non-empty string")
+
+    def ref(self) -> Dict[str, Any]:
+        """The reference a trace keeps."""
+        out: Dict[str, Any] = {"$clip": self.recording, "part": self.part, "mime": self.mime_type}
+        if self.duration_s is not None:
+            out["duration_s"] = round(float(self.duration_s), 6)
+        return out
+
+    @classmethod
+    def from_ref(cls, ref: Mapping[str, Any]) -> "Clip":
+        """Back from :meth:`ref`; ``ValueError`` when it names no part."""
+        return cls(
+            ref.get("$clip"),
+            ref.get("part"),
+            ref.get("mime") or "audio/wav",
+            ref.get("duration_s"),
+        )
 
 
 @dataclass

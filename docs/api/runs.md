@@ -54,6 +54,17 @@ alerts](../guide/11-runs.md).
 ::: operonx.telemetry.media.offload_to_store
 ::: operonx.telemetry.media.json_default
 
+## Recordings
+
+::: operonx.core.media.Clip
+::: operonx.core.recording_store.RecordingStore
+::: operonx.core.recording_store.LocalRecordingStore
+::: operonx.core.recording_store.Part
+::: operonx.core.recording_store.Recording
+::: operonx.core.recording_store.RecordingNotFound
+::: operonx.core.recording_store.PartNotFound
+::: operonx.core.recording_store.RecordingCorrupt
+
 ## The background writer
 
 ::: operonx.telemetry.writer.BackgroundWriter

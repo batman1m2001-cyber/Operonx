@@ -92,6 +92,7 @@ import json
 import math
 import os
 import random
+import re
 import struct
 import sys
 import threading
@@ -99,9 +100,11 @@ import time
 import uuid
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, get_args
 
 from operonx.core.loggings import LOGGER
+from operonx.core.media import Clip, Media
+from operonx.core.recording_store import RecordingNotFound
 
 from .origin import ORIGIN_PLAYGROUND, origin_metadata
 from .serve.protocol import BoundedConnection, RunRequest
@@ -535,9 +538,90 @@ def _jsonable(value: Any) -> Any:
     return json.loads(
         json.dumps(
             value,
-            default=lambda v: f"<{len(v)} bytes>" if isinstance(v, (bytes, bytearray)) else repr(v),
+            default=lambda v: (
+                f"<{len(v)} bytes>"
+                if isinstance(v, (bytes, bytearray))
+                else v.ref()
+                if isinstance(v, Clip)
+                else repr(v)
+            ),
         )
     )
+
+
+# ── a rerun's clips ───────────────────────────────────────────────────────
+
+
+class _ClipUnavailable(Exception):
+    """A recorded input is a ``$clip``, and its audio cannot be had."""
+
+
+def _takes_clip(annotation: Any) -> bool:
+    """Whether an op's parameter is declared a ``Clip`` (or ``Optional[Clip]``,
+    or either as a string): it gets the marker, as it did when it ran."""
+    if isinstance(annotation, str):
+        return re.search(r"\bClip\b", annotation) is not None
+    return annotation is Clip or Clip in get_args(annotation)
+
+
+def _read_clip(clip: Clip, consumers: List[Any]) -> bytes:
+    """*clip*'s audio as WAV, from the first of *consumers* that has its
+    recording."""
+    stores = [s for s in (getattr(c, "recordings", None) for c in consumers) if s is not None]
+    where = f"clip {clip.part!r} of recording {clip.recording!r}"
+    if not stores:
+        raise _ClipUnavailable(f"{where}: rerun is not supported, no trace store here keeps them")
+    for store in stores:
+        try:
+            return store.read(clip.recording, clip.part)
+        except RecordingNotFound:
+            continue
+        except Exception as exc:  # noqa: BLE001 — a missing part, a down store: said, not run
+            raise _ClipUnavailable(f"{where}: {type(exc).__name__}: {exc}") from exc
+    raise _ClipUnavailable(f"{where}: not saved yet, or expired")
+
+
+def _with_clips(inputs: Dict[str, Any], op: Any, consumers: List[Any]) -> Tuple[Dict, Dict]:
+    """A rerun's *inputs* with every ``$clip`` reference as what the op can
+    use: the marker where it declares a ``Clip``, else the part's audio
+    (WAV bytes). Also the audio read, by ``id``, for :func:`_clips_back`."""
+    read: Dict[int, Tuple[bytes, Clip]] = {}
+
+    def walk(value: Any, marker: bool, top: bool = False) -> Any:
+        if isinstance(value, dict):
+            if "$clip" not in value:
+                return {k: walk(v, marker) for k, v in value.items()}
+            try:
+                clip = Clip.from_ref(value)
+            except ValueError as exc:
+                raise _ClipUnavailable(str(exc)) from exc
+            if marker:
+                return clip
+            wav = _read_clip(clip, consumers)
+            read[id(wav)] = (wav, clip)
+            return Media(wav, "audio/wav") if top else wav
+        if isinstance(value, list):
+            return [walk(v, marker) for v in value]
+        return value
+
+    declared = getattr(op, "inputs", None) or {}
+    out = {
+        name: walk(value, _takes_clip(getattr(declared.get(name), "type", None)), top=True)
+        for name, value in inputs.items()
+    }
+    return out, read
+
+
+def _clips_back(value: Any, read: Dict[int, Tuple[bytes, Clip]]) -> Any:
+    """What a rerun's trace records: the clips again, not the audio read for them."""
+    held = value.data if isinstance(value, Media) else value
+    if id(held) in read:
+        return read[id(held)][1]
+    if isinstance(value, dict):
+        return {k: _clips_back(v, read) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clips_back(v, read) for v in value]
+    return value
 
 
 # ── the bridge ────────────────────────────────────────────────────────────
@@ -1063,6 +1147,13 @@ class Bridge:
         op = _find_op(engine.graph, name)
         if op is None:
             return {"t": "rerun", "error": f"no op {name!r} in {where}", "status": "error"}
+        consumers = list(getattr(engine, "_trace_consumers", None) or [])
+        try:
+            inputs, clips = await asyncio.to_thread(
+                _with_clips, dict(msg.get("inputs") or {}), op, consumers
+            )
+        except _ClipUnavailable as exc:
+            return {"t": "rerun", "op": op.name, "error": str(exc), "status": "error"}
         trace = WorkflowTrace(
             trace_id=str(uuid.uuid4()),
             workflow_name=engine.name,
@@ -1080,7 +1171,7 @@ class Bridge:
         token = _current_trace.set(trace)
         t0 = perf_counter()
         try:
-            state = MemoryState(StateSchema(op=op), inputs=dict(msg.get("inputs") or {}))
+            state = MemoryState(StateSchema(op=op), inputs=inputs)
             async for _ctx, result in op.run(state):
                 outputs.append(result)
         except Exception as exc:  # noqa: BLE001 — the op's own failure is recorded on its node
@@ -1089,7 +1180,11 @@ class Bridge:
             _current_trace.reset(token)
             trace.ended_at = perf_counter()
         ms = (perf_counter() - t0) * 1000
-        for consumer in getattr(engine, "_trace_consumers", None) or []:
+        if clips:
+            for node in trace.nodes:
+                node.inputs = _clips_back(node.inputs, clips)
+                node.outputs = _clips_back(node.outputs, clips)
+        for consumer in consumers:
             try:
                 await asyncio.to_thread(consumer.consume, trace)
             except Exception:  # noqa: BLE001
