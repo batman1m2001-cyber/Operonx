@@ -84,6 +84,8 @@ class RunStoreConfig(YamlModel):
     timeout: float = 10.0  # clickhouse: connect timeout, seconds
     media: str = "local"  # clickhouse: where blobs go — local (media_dir) | clickhouse
     live: bool = True  # sqlite, postgres, clickhouse: write each run while it goes
+    unsent_dir: str = ""  # clickhouse: where refused runs wait (in a container, a volume)
+    unsent_max_mb: float = 4096  # clickhouse: at most this much of them; 0 keeps none
 
 
 def open_run_store(spec: Optional[Dict[str, Any]] = None) -> RunStore:
@@ -150,6 +152,8 @@ def open_run_store(spec: Optional[Dict[str, Any]] = None) -> RunStore:
             timeout=float(spec.get("timeout") or 10.0),
             media=str(spec.get("media") or "local"),
             live=_flag(spec.get("live", True)),
+            unsent_dir=spec.get("unsent_dir") or "",
+            unsent_max_mb=float(spec.get("unsent_max_mb", 4096)),
         )
     raise ValueError(f"unknown run_store backend {backend!r}; one of {', '.join(BACKENDS)}")
 
@@ -188,5 +192,7 @@ def create_run_store(cfg: RunStoreConfig) -> RunStore:
             "timeout": cfg.timeout,
             "media": cfg.media,
             "live": cfg.live,
+            "unsent_dir": cfg.unsent_dir,
+            "unsent_max_mb": cfg.unsent_max_mb,
         }
     )

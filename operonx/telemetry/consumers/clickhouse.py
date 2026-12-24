@@ -51,6 +51,8 @@ class ClickHouseConsumerConfig(YamlModel):
     timeout: float = 10.0
     media: str = "local"  # local (media_dir) | clickhouse (the media table)
     live: bool = True  # write each run while it goes (status "running")
+    unsent_dir: str = ""  # where refused runs wait; in a container, a volume
+    unsent_max_mb: float = 4096  # at most this much of them; 0 keeps none
 
 
 def _create_clickhouse_consumer(cfg: ClickHouseConsumerConfig) -> Any:
@@ -72,4 +74,6 @@ def _create_clickhouse_consumer(cfg: ClickHouseConsumerConfig) -> Any:
         timeout=cfg.timeout,
         media=cfg.media or "local",
         live=cfg.live,
+        unsent_dir=cfg.unsent_dir,
+        unsent_max_mb=cfg.unsent_max_mb,
     )
