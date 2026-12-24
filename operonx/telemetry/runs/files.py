@@ -38,6 +38,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from operonx.core.recording_store import LocalRecordingStore
 from operonx.telemetry.consumers.local import CHANGES, LocalConsumer, resolve_root
 
 from .base import RunStore
@@ -130,6 +131,11 @@ class FilesRunStore(RunStore):
             cur.execute(
                 "INSERT OR REPLACE INTO files_meta (key, value) VALUES (?, ?)", (key, str(value))
             )
+
+    @property
+    def recordings(self) -> LocalRecordingStore:
+        """Under ``<root>/.recordings`` (a dot folder: never read as runs)."""
+        return self._writer.recordings
 
     # -- write -------------------------------------------------------------
 

@@ -106,11 +106,12 @@ does not change. Runs back to back with no idle time slow each other.
 **Tables.** `runs` (one row per run, the summary columns), `nodes` (one
 row per execution, inputs and outputs as JSON text), `op_rollups` (one
 row per op per run), `media` (one row per blob, used with
-`media: clickhouse`) and `schema_version`. A database an older operonx
+`media: clickhouse`), `recordings` (one row per recording, see
+[below](#clips-of-a-recording)) and `schema_version`. A database an older operonx
 created is upgraded on first use: version 2 adds `media` and touches
 nothing else. When the database exists, the user needs no `CREATE
 DATABASE` grant. The tables are `ReplacingMergeTree`, so a retried
-batch never duplicates a run; all but `media` are partitioned by month,
+batch never duplicates a run; all but `media` and `recordings` are partitioned by month,
 and they are
 ordered for the queries above: runs by `(origin, name, started_at,
 trace_id)`, nodes by `(trace_id, seq)`. Every method of the contract is
@@ -153,9 +154,78 @@ its size. `store.media.get(sha)` reads a blob back, from either place;
 `"store"` in the reference says which (`local` or `clickhouse`).
 Switching `media` does not move blobs already written. Deleting a run
 keeps its blobs, which other runs may share; `store.prune_media()` removes
-the ones nothing references. `operonx.core.media_store` (`detect_media`,
+the ones no run and no recording references. `operonx.core.media_store` (`detect_media`,
 `MediaStore`, `LocalMediaStore`) is not specific to traces: any other
 store can use it. `operonx.telemetry.media` still exports those names.
+
+## Clips of a recording
+
+When the audio of a run ends up in one long file (a call's two-channel
+FLAC, made after the call by another process), the trace can name a part of
+that file instead of keeping the audio again. The op returns a `Clip`:
+
+```python
+from operonx.core import Clip, op
+
+
+@op
+def heard(call_id: str, turn: int, seconds: float):
+    return {"clip": Clip(call_id, f"turn-{turn}", duration_s=seconds)}
+```
+
+```json
+{"$clip": "call-1", "part": "turn-3", "mime": "audio/wav", "duration_s": 1.5}
+```
+
+The reference holds names only, so the recording need not exist yet. An op
+that receives a `Clip` receives the `Clip`, not audio: pass the samples
+beside it and keep them out of the trace with `@op(exclude=...)`. The process
+that makes the file saves it, with no run open:
+
+```python
+from operonx.core.recording_store import Part
+from operonx.telemetry.runs import open_run_store
+
+store = open_run_store({"backend": "clickhouse", "host": "localhost", "media": "clickhouse"})
+store.recordings.save(
+    "call-1",
+    flac_bytes,  # FLAC or WAV
+    {
+        "turn-3": Part(
+            channel=0, segments=[(16000, 8000), (32000, 4000)]
+        ),  # (first sample, how many)
+        "reply-3": wav_bytes,  # kept whole: a part that must keep its own audio
+    },
+    origin="service",
+)
+wav = store.recordings.read("call-1", "turn-3")
+```
+
+`save` checks everything, writes the blobs, then the index, and returns
+once they are stored. Any failure raises: keep the file and call again.
+Saving an id again replaces its index and keeps one copy of the same audio.
+A FLAC written to a pipe does not say its length, so its segments cannot be
+checked against it until they are read.
+
+`read` returns the exact samples as WAV, or raises `RecordingNotFound` (not
+saved yet, or expired), `PartNotFound` or `RecordingCorrupt` (a blob missing
+or altered, or an index that does not fit it). It needs the `audio` extra;
+`save` does not.
+
+In ClickHouse, a recording and its blobs expire by the rule above, counted
+from the save: `ttl_days`, or, when that is unset, the default of the
+`origin` given. With `ttl_days: 0`, or unset and no `origin`, they are kept
+forever. `prune_media` keeps what a recording needs, but an operonx older than the
+`recordings` table does not know of it: do not run its `prune_media` on the
+same database. The `files` store and `trace_local` keep recordings under
+`<root>/.recordings`, where nothing expires; `LocalRecordingStore(dir)` is
+the same on any directory. The other stores keep the references, and their
+`recordings` is `None`. Another backend is a `RecordingStore` with `put`,
+`get` and `blobs`.
+
+In the playground, re-running an op whose recorded input is a `$clip` gives
+it the part's WAV bytes, or the `Clip` where the op declares one. When the
+part cannot be read, the rerun says why and the op does not run.
 
 ## Reading a project's own sinks
 

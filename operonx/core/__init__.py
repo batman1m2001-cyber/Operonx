@@ -23,7 +23,7 @@ from operonx.core.configs import EdgeConfig, EdgeType
 from operonx.core.engine import ExecOp, ExecutionHandle
 from operonx.core.invoke import invoke
 from operonx.core.loggings import LOGGER
-from operonx.core.media import Media
+from operonx.core.media import Clip, Media
 from operonx.core.ops import (
     END,
     PARENT,
@@ -139,6 +139,7 @@ __all__ = [
     "EdgeType",
     "Param",
     # Multimodal
+    "Clip",
     "Media",
     # Logging
     "LOGGER",

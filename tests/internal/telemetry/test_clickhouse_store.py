@@ -268,7 +268,7 @@ def test_schema_is_created_once_and_versioned(tmp_path):
     creates = [c for c in client.commands if c.startswith("CREATE TABLE")]
     assert [c.split()[5] for c in creates] == [
         "ox.schema_version", "ox.runs", "ox.nodes", "ox.op_rollups", "ox.media",
-        "ox.experiments", "ox.experiment_items", "ox.scores", "ox.judge_cache",
+        "ox.experiments", "ox.experiment_items", "ox.scores", "ox.judge_cache", "ox.recordings",
     ]  # fmt: skip
     assert client.commands[0] == "CREATE DATABASE IF NOT EXISTS ox"
     assert client.versions == ALL_VERSIONS
@@ -481,6 +481,7 @@ def test_a_v2_database_upgrades_to_v3_by_creating_only_the_score_tables(tmp_path
     creates = [c.split()[5] for c in client.commands if c.startswith("CREATE TABLE")]
     assert creates == [
         "ox.schema_version", "ox.experiments", "ox.experiment_items", "ox.scores", "ox.judge_cache",
+        "ox.recordings",
     ]  # fmt: skip
     assert not [c for c in client.commands if c.startswith("CREATE DATABASE")]
     assert client.versions == ALL_VERSIONS
@@ -488,7 +489,7 @@ def test_a_v2_database_upgrades_to_v3_by_creating_only_the_score_tables(tmp_path
     runs = _ch(tmp_path, client=client)
     runs.put_trace(_trace())
     creates = [c.split()[5] for c in client.commands if c.startswith("CREATE TABLE")]
-    assert creates[5:] == ["ox.schema_version"]  # only the version table's IF NOT EXISTS
+    assert creates[6:] == ["ox.schema_version"]  # only the version table's IF NOT EXISTS
     assert client.versions == ALL_VERSIONS
 
 

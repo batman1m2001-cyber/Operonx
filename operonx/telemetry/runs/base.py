@@ -20,6 +20,7 @@ from __future__ import annotations
 from abc import abstractmethod
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from operonx.core.recording_store import RecordingStore
 from operonx.telemetry.consumer import Consumer
 
 from .model import OpRollup, OpStats, Page, RunFilter, RunRecord, RunSummary, percentile
@@ -57,6 +58,13 @@ class RunStore(Consumer):
 
     #: False for a store that only reads (a remote tracer's API).
     writable: bool = True
+
+    @property
+    def recordings(self) -> Optional[RecordingStore]:
+        """The recordings a run's ``$clip`` references name, kept beside the
+        runs (:mod:`operonx.core.recording_store`); ``None`` for a store
+        that keeps none."""
+        return None
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         super().__init__(config=config or {})

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Clips of a recording**: an op returns `Clip("call-1", "turn-3")` and the trace keeps
+  `{"$clip", "part", "mime", "duration_s"}`, a part of one long FLAC or WAV, instead of the
+  audio again. `store.recordings.save` / `.read` keep the recording and cut the part;
+  ClickHouse gains the table `recordings` (schema version 8, no other table changes).
+  Reading needs the new extra `operonx[audio]`. Do not run an older operonx's
+  `prune_media` on a database that holds recordings.
+
 ## [2.1.0] - 2026-12-22
 
 With it: `operonx-agents` 0.6.0.

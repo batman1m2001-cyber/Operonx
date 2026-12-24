@@ -131,6 +131,7 @@ its `pyproject.toml` (`init --http` writes `operonx[serve]`); add one there, e.g
 | `onnx`, `triton`, `huggingface` | local inference (`huggingface` brings torch, ~2.5 GB) |
 | `pgvector`, `qdrant`, `faiss`, `postgres`, `mongo`, `clickhouse` | stores |
 | `langfuse` | Langfuse tracing |
+| `audio` | reading clips out of recordings (FLAC, WAV) |
 | `serve` | the HTTP and WebSocket services |
 | `mcp` | MCP tools |
 | `standard` | OpenAI, Langfuse and serve |

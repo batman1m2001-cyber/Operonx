@@ -51,6 +51,7 @@ dependencies = [
 #   Tier 3 — feature extras (additive on top of tier 1 or 2):
 #     pip install operonx[langfuse]    # Langfuse tracing
 #     pip install operonx[clickhouse]  # ClickHouse traces + run store
+#     pip install operonx[audio]       # Read clips out of recordings (FLAC)
 #     pip install operonx[serve]       # FastAPI HTTP server
 #     pip install operonx[onnx]        # Local ONNX embedding/reranker
 #     pip install operonx[huggingface] # Local HF embedding/reranker
@@ -132,6 +133,10 @@ qdrant = [
 langfuse = [
     "langfuse>=2.6.0,<3.0.0",
 ]
+audio = [
+    "soundfile>=0.12",    # reading a part of a recording (FLAC, WAV)
+    "numpy>=2.2.6",
+]
 serve = [
     "fastapi>=0.100",
     "uvicorn[standard]>=0.20",
@@ -185,6 +190,7 @@ all = [
     "fastapi>=0.100",
     "uvicorn[standard]>=0.20",
     "websockets>=11.0",
+    "soundfile>=0.12",
 ]
 dev = [
     "pytest>=9.0.2",

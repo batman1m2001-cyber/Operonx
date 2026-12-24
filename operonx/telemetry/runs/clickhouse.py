@@ -30,10 +30,12 @@ Tables (in ``database``, created on first use, versioned in
 * ``op_rollups``: one row per op per run, ordered by ``(origin, name,
   run_started, trace_id, op)``;
 * ``media`` (schema version 2): one row per blob, ordered by ``sha``,
-  used only with ``media="clickhouse"``.
+  used only with ``media="clickhouse"``;
+* ``recordings`` (schema version 8): one row per recording, the newest
+  save, ordered by ``recording_id``: see :class:`ClickHouseRecordingStore`.
 
 All are ``ReplacingMergeTree`` (a retried batch collapses to one row),
-partitioned by month (``media`` is not: one blob, one place), and expire
+partitioned by month (``media`` and ``recordings`` are not: one key, one place), and expire
 on their own through ``TTL expires_at``. ``ttl_days`` unset means
 operonx's per-origin retention, a number means that many days for every
 origin, and ``0`` means keep forever.
@@ -64,7 +66,7 @@ from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from operonx.core.loggings import LOGGER
 from operonx.core.media_store import (
@@ -74,6 +76,7 @@ from operonx.core.media_store import (
     MediaStore,
     detect_media,
 )
+from operonx.core.recording_store import LocalRecordingStore, Recording, RecordingStore
 from operonx.telemetry.consumers.local import resolve_root
 from operonx.telemetry.media import json_default
 from operonx.telemetry.writer import BackgroundWriter
@@ -98,6 +101,7 @@ __all__ = [
     "MIGRATIONS",
     "ClickHouseConnection",
     "ClickHouseMediaStore",
+    "ClickHouseRecordingStore",
     "ClickHouseRunStore",
     "expires_at",
     "migrate",
@@ -360,6 +364,22 @@ ORDER BY key
 TTL expires_at
 """
 
+# Schema version 8: one row per recording a run's $clip references name. The
+# version column is written_at, so the newest save wins; not partitioned, as
+# ``media`` is not, so saves of one id a month apart still collapse.
+_DDL_RECORDINGS = """
+CREATE TABLE IF NOT EXISTS {db}.recordings (
+  recording_id String,
+  sha String,
+  blobs Array(String),
+  parts String CODEC(ZSTD(3)),
+  expires_at DateTime,
+  written_at DateTime64(3) DEFAULT now64(3)
+) ENGINE = ReplacingMergeTree(written_at)
+ORDER BY recording_id
+TTL expires_at
+"""
+
 #: ``(version, note, statements)``, applied in order on first use. A new
 #: version appends here and must be idempotent (``ADD COLUMN IF NOT
 #: EXISTS``): two processes may migrate at once.
@@ -406,6 +426,7 @@ MIGRATIONS: List[Tuple[int, str, List[str]]] = [
             "ALTER TABLE {db}.nodes ADD COLUMN IF NOT EXISTS failed LowCardinality(String) DEFAULT ''",
         ],
     ),
+    (8, "recordings", [_DDL_RECORDINGS]),
 ]
 
 
@@ -454,6 +475,7 @@ ROLLUP_COLUMNS: Tuple[str, ...] = (
     "tokens_out", "samples", "exact", "expires_at",
 )  # fmt: skip
 MEDIA_COLUMNS: Tuple[str, ...] = ("sha", "mime", "size", "data", "expires_at")
+RECORDING_COLUMNS: Tuple[str, ...] = ("recording_id", "sha", "blobs", "parts", "expires_at")
 _ROLLUP_READ = (
     "trace_id", "op", "op_type", "count", "total_ms", "max_ms", "errors",
     "cost_usd", "unpriced", "tokens_in", "tokens_out", "samples", "exact",
@@ -789,6 +811,24 @@ class ClickHouseMediaStore(MediaStore):
         b.rows[sha] = [sha, mime, len(data), data, expiry]
         b.bytes += len(data)
 
+    def keep(self, data: bytes, info: Optional[MediaInfo], expires: int) -> str:
+        """:meth:`put` for a blob that must be there afterwards, until
+        *expires*, whichever process wrote it or pruned it: the table is
+        asked, not this process's memory of it. Inserts at once."""
+        data = bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        have = self._owner._query(
+            f"SELECT toUnixTimestamp(max(expires_at)) FROM {self._table} WHERE sha = {{s:String}}",
+            {"s": sha},
+        )
+        if have and int(have[0][0] or 0) >= expires:
+            return sha
+        expiry = FOREVER if expires >= FOREVER else min(FOREVER, expires + _MEDIA_SLACK)
+        one = _MediaBatch(expiry)
+        self._add(one, sha, data, info, expiry)
+        self._write(one)
+        return sha
+
     def get(self, sha: str) -> Optional[bytes]:
         if not isinstance(sha, str) or not _HEX64.match(sha):
             return None
@@ -841,6 +881,54 @@ class ClickHouseMediaStore(MediaStore):
         )
         for sha, written in rows:
             yield sha, float(written)
+
+
+class ClickHouseRecordingStore(RecordingStore):
+    """Recordings in the ``recordings`` table of a
+    :class:`ClickHouseRunStore`'s database, their audio in that store's
+    ``media`` — what its ``recordings`` gives.
+
+    A row expires by the rule its runs and blobs do: ``ttl_days`` from the
+    save, ``0`` never, unset the *origin*'s default (none named: never).
+    Every write is made before the call returns, and a failed one raises:
+    nothing here goes through the run store's queues."""
+
+    def __init__(self, owner: "ClickHouseRunStore"):
+        self._owner = owner
+        self.media = owner.media
+
+    @property
+    def _table(self) -> str:
+        return f"{self._owner.database}.recordings"
+
+    def _expiry(self, origin: str) -> int:
+        return expires_at(time.time(), origin, self._owner.ttl_days)
+
+    def _put_blob(self, data: bytes, info: MediaInfo, origin: str) -> str:
+        if isinstance(self.media, ClickHouseMediaStore):
+            return self.media.keep(data, info, self._expiry(origin))
+        return self.media.put(data, info)
+
+    def put(self, recording: Recording, origin: str = "") -> None:
+        row = [
+            recording.id,
+            recording.sha,
+            recording.blobs(),
+            recording.index(),
+            self._expiry(origin),
+        ]
+        self._owner._insert("recordings", [row], RECORDING_COLUMNS)
+
+    def get(self, recording_id: str) -> Optional[Recording]:
+        rows = self._owner._query(
+            f"SELECT sha, parts FROM {self._table} FINAL WHERE recording_id = {{r:String}} LIMIT 1",
+            {"r": recording_id},
+        )
+        return Recording.from_index(recording_id, rows[0][0], rows[0][1]) if rows else None
+
+    def blobs(self) -> Set[str]:
+        rows = self._owner._query(f"SELECT DISTINCT arrayJoin(blobs) FROM {self._table} FINAL")
+        return {r[0] for r in rows}
 
 
 # ── the connection ──────────────────────────────────────────────────────
@@ -1030,6 +1118,7 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         elif not isinstance(media, MediaStore):
             raise ValueError(f"media is {media!r}; one of 'local', 'clickhouse', or a MediaStore")
         self.media: MediaStore = media
+        self._recordings = ClickHouseRecordingStore(self)
         # The two writer threads take turns: a blob both a live row and the
         # final write reference is then put once (the second sees it in the
         # media store's `seen`), and inserts never interleave on the client.
@@ -1051,6 +1140,11 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
                 batch_size=batch_size,
                 flush_interval=flush_interval,
             )
+
+    @property
+    def recordings(self) -> ClickHouseRecordingStore:
+        """The recordings its runs' ``$clip`` references name."""
+        return self._recordings
 
     # -- write -------------------------------------------------------------------
 
@@ -1421,7 +1515,7 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         return len(ids)
 
     def prune_media(self, older_than_s: float = 86400.0) -> int:
-        """Delete blobs no stored execution references any more, written
+        """Delete blobs no stored execution or recording references any more, written
         more than *older_than_s* ago (younger ones may belong to runs still
         on their way in). Returns how many were deleted. With
         ``media="clickhouse"`` blobs also expire on their own, with the
@@ -1432,7 +1526,9 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
             f"FROM {self.database}.nodes",
             {"pat": r'"\$media":\s*"([0-9a-f]{64})"'},
         )
-        keep = {r[0] for r in rows}
+        keep = {r[0] for r in rows} | self.recordings.blobs()
+        if isinstance(self.media, LocalMediaStore):  # one saved without this store
+            keep |= LocalRecordingStore(self.media).blobs()
         cutoff = time.time() - float(older_than_s)
         orphans = [
             sha for sha, written in self.media.keys() if sha not in keep and written < cutoff

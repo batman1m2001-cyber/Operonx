@@ -10,6 +10,10 @@ and the bytes live in a :class:`~operonx.core.media_store.MediaStore`,
 addressed by their SHA-256, so the same audio is kept once however many
 runs carry it.
 
+A :class:`~operonx.core.media.Clip` becomes a ``$clip`` reference, which
+names a part of a recording and moves no bytes
+(:mod:`operonx.core.recording_store`).
+
 * :func:`offload_to_store` walks a sanitised value and swaps blobs for
   references; any run store can use it.
 * :func:`json_default` does the same while ``orjson`` serialises.
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from operonx.core.media import Clip
 from operonx.core.media_store import (
     _BYTES,
     OCTET,
@@ -53,9 +58,12 @@ __all__ = [
 def fields_of(v: Any) -> Optional[Dict[str, Any]]:
     """A dataclass or pydantic model as its fields, named by ``$type`` —
     what a trace shows of an op's state object instead of a placeholder.
-    ``None`` for anything else (a Media is not a record)."""
+    ``None`` for anything else (a Media is not a record). A
+    :class:`~operonx.core.media.Clip` is its ``$clip`` reference."""
     import dataclasses
 
+    if isinstance(v, Clip):
+        return v.ref()
     if dataclasses.is_dataclass(v) and not isinstance(v, type) and not _is_media(v):
         return {
             "$type": type(v).__name__,
@@ -96,6 +104,8 @@ def offload_to_store(payload: Any, store: MediaStore, threshold: int = 1024) -> 
         if isinstance(data, _BYTES):
             return _put(bytes(data), store, mime)
         return {"$media_url": str(data), "mime": mime}
+    if isinstance(payload, Clip):
+        return payload.ref()
     if isinstance(payload, _BYTES):
         if len(payload) >= threshold:
             return _put(bytes(payload), store, None)

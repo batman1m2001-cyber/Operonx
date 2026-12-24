@@ -26,10 +26,10 @@ store fails that test until the copy is updated on purpose.
 
 | Store (`[tracing] sinks` / run store `backend`) | Runs | Scores |
 |---|---|---|
-| `files` (the default) | one directory per run under `<project>/.operonx/runs/`, filed by origin; `<root>/.index.sqlite` holds the summaries; `<root>/.changes` lists the directories written since | `scores.sqlite` under the runs root |
+| `files` (the default) | one directory per run under `<project>/.operonx/runs/`, filed by origin; `<root>/.index.sqlite` holds the summaries; `<root>/.changes` lists the directories written since; `<root>/.recordings/` holds recordings | `scores.sqlite` under the runs root |
 | `sqlite` | `runs.sqlite` (and `runs.media/` for large values) | `scores.sqlite` |
 | `postgres` | tables with the prefix `operonx_` (configurable) | not offered |
-| `clickhouse` | one database (`runs`, `nodes`, `op_rollups`, `media`) | the same database (`experiments`, `experiment_items`, `scores`, `judge_cache`) |
+| `clickhouse` | one database (`runs`, `nodes`, `op_rollups`, `media`, `recordings`) | the same database (`experiments`, `experiment_items`, `scores`, `judge_cache`) |
 
 ## Tables
 
@@ -52,7 +52,21 @@ ClickHouse uses the same column names with its own types (`LowCardinality`,
 `expires_at`. Its migrations, in order: 1 runs, nodes and op_rollups; 2 media;
 3 experiments, experiment_items, scores, judge_cache; 4 nodes: attempt, attrs,
 inputs_from; 5 runs: input, output; 6 runs: environment; 7 nodes: failed (the
-failure's type, `''` on a node that did not fail and on a row an older writer inserts).
+failure's type, `''` on a node that did not fail and on a row an older writer inserts); 8 recordings.
+
+## References inside values
+
+An op's `inputs` and `outputs` hold a reference in place of a large value:
+
+- `{"$media": sha, "mime", "size", ...}` (ClickHouse) or `{"$media_ref": path, "size"}`
+  (the other stores): the value's bytes, kept by the store.
+- `{"$clip": recording id, "part": name, "mime"[, "duration_s"]}` (every store): a named
+  part of a recording. It holds names only, and the recording may not exist yet.
+
+`recordings` has one row per recording, the newest `written_at` winning: `recording_id`,
+`sha` (the audio file's row in `media`), `blobs` (every `media` sha it needs) and `parts`,
+JSON text: `{"parts": {name: {"channel": 0, "segments": [[first sample, count], ...]}}}`,
+or `{name: {"sha": ...}}` for a part kept as a blob of its own.
 
 ## A run directory (the files store)
 

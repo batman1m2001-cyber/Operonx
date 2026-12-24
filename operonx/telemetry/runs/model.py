@@ -564,6 +564,10 @@ def _describe(value: Any) -> Any:
             elif value.get("size"):
                 parts.append(f"{int(value['size'])} bytes")
             return f"[{' '.join(parts)}]"
+        if "$clip" in value:
+            seconds = value.get("duration_s")
+            length = f" {float(seconds):.1f} s" if seconds else ""
+            return f"[clip {value.get('part')} of {value['$clip']}{length}]"
         return {str(k): _describe(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_describe(v) for v in value]
