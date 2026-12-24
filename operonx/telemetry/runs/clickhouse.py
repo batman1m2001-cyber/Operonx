@@ -4,9 +4,11 @@ Built for many runs (a call centre's month of calls) written by many
 processes, and read by the studio. It is a trace consumer whose
 :meth:`~ClickHouseRunStore.consume` only **enqueues**: a background
 thread builds the rows, moves blobs into a :class:`MediaStore`, and
-inserts in batches. A slow or down ClickHouse costs a run nothing. Past
-the queue's bound, runs are dropped and counted (see
-:mod:`operonx.telemetry.writer`).
+inserts in batches. A slow or down ClickHouse costs a run nothing, and
+does not lose it either: a batch that is refused after its retries goes to
+files in ``unsent_dir`` and is sent once ClickHouse takes writes again
+(see :mod:`operonx.telemetry.runs.unsent`). Only past the queue's bound
+are runs dropped and counted (see :mod:`operonx.telemetry.writer`).
 
 It is also *live* (``live=False`` turns it off):
 :meth:`~ClickHouseRunStore.on_start` queues a ``runs`` row with status
@@ -95,6 +97,7 @@ from .model import (
 )
 from .retention import DEFAULT_RETENTION
 from .sql import SUMMARY_COLUMNS
+from .unsent import Rows, Unsent
 
 __all__ = [
     "FOREVER",
@@ -763,17 +766,18 @@ class ClickHouseMediaStore(MediaStore):
 
     def _write(self, b: _MediaBatch) -> None:
         rows = list(b.rows.values())
-        self._owner._insert("media", rows, MEDIA_COLUMNS)
+        sent = self._owner._insert("media", rows, MEDIA_COLUMNS)
         with self._lock:
-            for row in rows:
+            for row in rows if sent else ():
                 sha, written = row[0], row[4]
                 if self._seen.get(sha, -1) < written:
                     self._seen[sha] = written
                 self._seen.move_to_end(sha)
             while len(self._seen) > self.seen_max:
                 self._seen.popitem(last=False)
-            self.stats["written"] += len(rows)
-            self.stats["bytes"] += b.bytes
+            if sent:
+                self.stats["written"] += len(rows)
+                self.stats["bytes"] += b.bytes
         b.rows.clear()
         b.bytes = 0
 
@@ -1013,7 +1017,8 @@ class ClickHouseConnection:
     def _command(self, sql: str, params: Optional[Dict[str, Any]] = None) -> Any:
         return self._client().command(sql, parameters=params or None)
 
-    def _insert(self, table: str, rows: List[List[Any]], columns: Sequence[str]) -> None:
+    def _insert(self, table: str, rows: List[List[Any]], columns: Sequence[str]) -> bool:
+        """Insert *rows*; ``True`` once the server has them."""
         if rows:
             self._client().insert(
                 f"{self.database}.{table}",
@@ -1021,6 +1026,7 @@ class ClickHouseConnection:
                 column_names=list(columns),
                 settings={"async_insert": 1, "wait_for_async_insert": 1},
             )
+        return True
 
     def _close_client(self) -> None:
         ch, self._ch = self._ch, None
@@ -1068,6 +1074,13 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
     ``live`` (the default) writes a run while it goes, on ``live_writer``
     (bounded at :attr:`live_queue_size` items; past it, live rows are
     dropped and counted, and the final write still has them all).
+
+    ``unsent_dir`` is where finished runs wait when ClickHouse refuses
+    them, a directory per database in it (default: ``.unsent`` beside the
+    project's local runs). In a container, put it on a volume: files on
+    the container's own disk go with it. ``unsent_max_mb`` bounds each;
+    ``0`` keeps nothing, and refused runs are dropped. Live rows are not
+    kept, the final write has them.
     """
 
     #: Live items (a run's start, one execution) waiting at most.
@@ -1093,6 +1106,8 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         client: Any = None,
         media_batch_bytes: int = 32 << 20,
         live: bool = True,
+        unsent_dir: Any = "",
+        unsent_max_mb: float = 4096,
     ):
         if ttl_days is not None and float(ttl_days) < 0:
             raise ValueError(f"ttl_days is {ttl_days}; must be >= 0, or unset")
@@ -1123,6 +1138,18 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         # final write reference is then put once (the second sees it in the
         # media store's `seen`), and inserts never interleave on the client.
         self._write_lock = threading.Lock()
+        self._aside = threading.local()  # .blocks: where this thread's inserts go instead
+        self.unsent: Optional[Unsent] = None
+        if float(unsent_max_mb) > 0:
+            root = resolve_root(unsent_dir) if unsent_dir else resolve_root("") / ".unsent"
+            self.unsent = Unsent(
+                root / re.sub(r"[^\w.-]", "_", f"{self.host}-{self.port}-{database}"),
+                self._send_unsent,
+                name=f"clickhouse:{self.host}/{database}",
+                max_bytes=int(float(unsent_max_mb) * (1 << 20)),
+                group_rows=batch_size,
+                group_bytes=media_batch_bytes,
+            )
         self.writer = BackgroundWriter(
             self._write_batch,
             name=f"clickhouse:{self.host}/{database}",
@@ -1130,6 +1157,7 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
             batch_size=batch_size,
             flush_interval=flush_interval,
             weight=lambda trace: len(getattr(trace, "nodes", ()) or ()) + 1,
+            keep=None if self.unsent is None else self._keep,
         )
         self.live_writer: Optional[BackgroundWriter] = None
         if live:
@@ -1270,12 +1298,46 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
             self._insert("nodes", nodes, NODE_COLUMNS)
             self._insert("runs", runs, RUN_COLUMNS + ("written_at",))
 
+    def _insert(self, table: str, rows: List[List[Any]], columns: Sequence[str]) -> bool:
+        blocks = getattr(self._aside, "blocks", None)
+        if blocks is None:
+            return super()._insert(table, rows, columns)
+        if rows:
+            blocks.append((table, tuple(columns), rows))
+        return False
+
+    def _keep(self, traces: List[Any]) -> bool:
+        """The writer gave *traces* up: the rows they would have been
+        inserted as go to :attr:`unsent`. Takes no write lock, which a hung
+        insert may hold."""
+        self._aside.blocks = blocks = []
+        try:
+            self._build_batch(traces)
+        finally:
+            self._aside.blocks = None
+        kept = self.unsent.keep(blocks, runs=len(traces))
+        self.unsent.wake()
+        return kept
+
+    def _send_unsent(self, blocks: List[Rows]) -> None:
+        """Kept rows to their tables: blobs, executions, rollups, then runs."""
+        order = ("media", "nodes", "op_rollups", "runs")
+        with self._write_lock:
+            for table, columns, rows in sorted(blocks, key=lambda b: order.index(b[0])):
+                self._insert(table, rows, columns)
+
     def _write_batch(self, traces: List[Any]) -> None:
         """The writer thread's sink: build every trace, insert once per table."""
+        with self._write_lock:
+            self._build_batch(traces)
+        if self.unsent is not None:
+            self.unsent.wake()  # what an outage, or a process before this one, left
+
+    def _build_batch(self, traces: List[Any]) -> None:
         runs: List[List[Any]] = []
         nodes: List[List[Any]] = []
         rollups: List[List[Any]] = []
-        with self._write_lock, self._media_batch():
+        with self._media_batch():
             for trace in traces:
                 try:
                     _, run, n, r = self.build(trace)
@@ -1541,4 +1603,6 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         if self.live_writer is not None:
             self.live_writer.close()
         self.writer.close()
+        if self.unsent is not None:
+            self.unsent.close()
         self._close_client()

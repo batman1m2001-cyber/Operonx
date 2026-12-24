@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.2] - 2026-12-24
+
+### Fixed
+
+- **An outage of ClickHouse no longer loses runs.** A batch refused after its retries was
+  dropped. It is now written to `unsent_dir`, blobs included, and sent once ClickHouse takes
+  writes again, by this process or the next one. New on `trace_clickhouse` and `run_store`:
+  `unsent_dir` (default: `.unsent` beside the project's local runs; in a container, put it on
+  a volume) and `unsent_max_mb` (4096; `0` drops as before). `store.writer.stats` counts `kept`.
+
 ## [2.1.1] - 2026-12-24
 
 ### Added

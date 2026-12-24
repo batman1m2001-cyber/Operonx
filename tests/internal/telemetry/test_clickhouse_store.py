@@ -119,6 +119,7 @@ class FakeClient:
 
 def _store(tmp_path, client=None, **kw):
     kw.setdefault("flush_interval", 0.02)
+    kw.setdefault("unsent_dir", tmp_path / "unsent")
     return ClickHouseRunStore(
         database="ox", media_dir=tmp_path / "media", client=client or FakeClient(), **kw
     )
@@ -176,7 +177,9 @@ def _trace(trace_id="t-1", *, wall=1790467200.0, nodes=None, **meta):
 
 def test_the_store_constructs_and_consumes_without_the_driver(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "clickhouse_connect", None)  # import fails
-    store = ClickHouseRunStore(host="127.0.0.1", port=1, media_dir=tmp_path, flush_interval=0.01)
+    store = ClickHouseRunStore(
+        host="127.0.0.1", port=1, media_dir=tmp_path, flush_interval=0.01, unsent_max_mb=0
+    )
     store.writer.retry_backoff = (0.001, 0.001)
     assert store.consume(_trace()) is True  # queued; nothing raised
     assert store.flush(timeout=5)
@@ -367,15 +370,16 @@ def test_a_failing_clickhouse_never_fails_a_run(tmp_path):
     engine = ExecOp(stream_flow, params={"n": None}, trace=[store])
     _timed_run(engine, 20, "f-1")
     assert store.flush(timeout=5)
-    assert store.writer.stats["dropped_failed"] == 1
-    store.writer.close(timeout=0.1)
+    assert store.writer.stats["kept"] == 1 and store.writer.stats["dropped_failed"] == 0
+    store.close()
 
 
 def test_an_unreachable_server_costs_the_run_nothing(tmp_path):
     pytest.importorskip("clickhouse_connect")
     store = ClickHouseRunStore(
-        host="127.0.0.1", port=1, media_dir=tmp_path, timeout=0.5, flush_interval=0.01
-    )
+        host="127.0.0.1", port=1, media_dir=tmp_path, timeout=0.5, flush_interval=0.01,
+        unsent_dir=tmp_path / "unsent",
+    )  # fmt: skip
     engine = ExecOp(stream_flow, params={"n": None}, trace=[store])
     t = time.perf_counter()
     _timed_run(engine, 50, "u-1")

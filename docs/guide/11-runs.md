@@ -77,6 +77,8 @@ trace_clickhouse:
     batch_size: 10000          # executions per insert
     flush_interval: 1.0        # seconds a batch waits to fill
     queue_size: 1000           # runs waiting; past it, dropped and counted
+    unsent_dir: /data/unsent   # where runs ClickHouse refused wait; in a container, a volume
+    unsent_max_mb: 4096        # at most this much of them; 0: refused runs are dropped
 
 run_store:
   default:                     # what the studio reads: the same database
@@ -92,9 +94,18 @@ engine = ExecOp(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default
 finished trace on a bounded queue and returns, in about 50 µs. A
 background thread builds the rows, stores the blobs and inserts in
 batches (`async_insert`). While ClickHouse is slow or down, runs past
-`queue_size` are dropped, not queued without end. A failing batch is
-retried three times, then dropped. Each outage logs one warning, and its
-recovery logs one more line. The counts are in `store.writer.stats`.
+`queue_size` are dropped, not queued without end. Each outage logs one
+warning, and its recovery logs one more line. The counts are in
+`store.writer.stats`.
+
+**An outage delays runs, it does not lose them.** A batch refused after
+three retries is written to a file in `unsent_dir` (default: `.unsent`
+beside the project's local runs), audio included, and so is what still
+waits when the process exits. A thread sends the files again, oldest
+first, until none is left; a file is deleted only after ClickHouse has its
+rows. Files left by a process that ended are sent by the next one that
+records there. In a container, point `unsent_dir` at a volume, or a
+redeploy takes them with it. The files hold what the runs hold.
 `store.flush()` waits for the queue, which a short script wants before it
 exits; an exit hook also gives it 5 s. Reads in the same process wait for
 its own queue first, so a run it just recorded is listed.
