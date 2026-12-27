@@ -241,3 +241,35 @@ class TestGoldenView:
             f"{GOLDEN} and rerun to regenerate.\n"
             f"--- ACTUAL ---\n{actual}\n--- EXPECTED ---\n{expected}"
         )
+
+
+def test_a_nested_graph_that_streamed_several_items_is_written(tmp_path):
+    """Its later items name the first one's inputs: the view must not need them."""
+    import asyncio
+
+    from operonx import END, PARENT, START, ExecOp, graph, op
+
+    @op
+    async def parts(text: str):
+        for part in text.split():
+            yield {"part": part}
+
+    @graph
+    def inner(text):
+        p = parts(text=text)
+        p["part"] >> PARENT["part"]
+        START >> p >> END
+
+    @graph
+    def outer():
+        i = inner(text="a b c")
+        START >> i >> END
+
+    async def go():
+        handle = ExecOp(outer).start(inputs={})
+        await handle.result()
+        return handle.trace
+
+    out = LocalConsumer(config={"root": tmp_path, "layout": "flat"}).consume(asyncio.run(go()))
+    rows = [json.loads(line) for line in (out / "nodes.jsonl").read_text("utf-8").splitlines()]
+    assert sum(r["op_name"] == "i" for r in rows) == 3

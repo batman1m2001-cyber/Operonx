@@ -37,6 +37,8 @@ With it: `operonx-agents` 0.6.1, which needs it (0.6.0's service does not import
 - **A graph that streams hands on what an op before the stream wrote.** Each item of such a
   graph now carries that output. It was missing or, when named like an input of the graph,
   silently the value that came in.
+- **The local trace of a nested graph that streamed two items or more is written.** The run was
+  lost, with a `TypeError` in the log.
 
 ## [2.1.2] - 2026-12-24
 
