@@ -1803,6 +1803,7 @@ class Scheduler:
                         cell = cells[i]
                         if not cell.is_shared and final_ctx in cell.contexts:
                             state._write_cell(i, base, cell.contexts[final_ctx])
+                            state.carry_origin(i, final_ctx, base)
 
         def _is_descendant_or_equal(child: tuple, parent: tuple) -> bool:
             """True if `child` is `parent` itself or a deeper context."""
