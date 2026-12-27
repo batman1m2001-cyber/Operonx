@@ -27,6 +27,7 @@ OpType = Literal[
     "branch",
     "interrupt",
     "emit",
+    "lane",
     # Node xử lý
     "code",
     "lambda",

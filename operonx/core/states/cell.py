@@ -2,6 +2,8 @@
 
 from typing import Any, Dict, Optional
 
+from operonx.core.states._lane_var import current_turn
+
 DEFAULT_CONTEXT = ("main",)
 
 
@@ -52,6 +54,12 @@ class Cell:
         Returns:
             Context value, parent context value, or default_value
         """
+        if self.is_shared:
+            turn = current_turn.get()
+            while turn is not None:  # inside a lane: its own uncommitted write first
+                if self in turn.values:
+                    return turn.values[self]
+                turn = turn.parent
         ctx = DEFAULT_CONTEXT if (self.is_shared or context_id is None) else context_id
         while ctx:
             if ctx in self.contexts:

@@ -295,6 +295,8 @@ KINDS: Tuple[Kind, ...] = (
             KindClass(f"{_CORE}.flow.branch_op.BranchOp"),
             # the join of a branch (`BranchOp.join`), part of it on the picture
             KindClass(f"{_CORE}.flow.branch_op._BranchJoin", hidden=True),
+            # `reply.stop` / `.hold` / `.resume` of a lane: made by the lane, never by hand
+            KindClass(f"{_CORE}.flow.lane_op.LaneOp", hidden=True),
         ),
     ),
     Kind(

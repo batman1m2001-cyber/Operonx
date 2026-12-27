@@ -38,6 +38,7 @@ from operonx.core.ops.graph.validation import (  # noqa: E402, F401
 from operonx.core.ops.transform.check import ended_result, wire_ends
 from operonx.core.policy import Failed, _Deadline, fail_fast, failed_of
 from operonx.core.states import MemoryState, Ref
+from operonx.core.states._lane_var import Turn, current_turn
 from operonx.core.states.cell import DEFAULT_CONTEXT
 from operonx.core.utils.common import Param
 from operonx.core.utils.context import _current_graph
@@ -137,6 +138,9 @@ class GraphOp(BaseOp):
         # True when a check of this graph can end it (`@check ... -> Verdict`):
         # the graph then gives `decided` (operonx 2, step 4)
         "_ends",
+        # `@graph(lane=True)`: one run alive at a time; its stop/hold/resume nodes
+        "_lane",
+        "_lane_ops",
     ]
 
     type: OpType = "graph"
@@ -151,9 +155,17 @@ class GraphOp(BaseOp):
         concurrency: int = 64,
         auto_soft: bool = True,
         strict_dag: bool = False,
+        lane: bool = False,
         **kwargs,
     ):
+        if lane:
+            # Replacing a run cancels its task, so a lane always has one.
+            if kwargs.get("bound") == "sync":
+                raise ValueError("a lane cannot be bound='sync': its run must be stoppable")
+            kwargs["bound"] = kwargs.get("bound") or "io"
         super().__init__(**kwargs)
+        self._lane = lane
+        self._lane_ops: Dict[str, BaseOp] = {}
         if self._policy is not None:
             self._check_graph_policy(*self._policy)
         if self._retry_off:
@@ -206,6 +218,36 @@ class GraphOp(BaseOp):
         self._exit_edges: list = []
         self._rewritten_from = None  # audit dict populated by rewrite_cycles_to_loops
         self._ends = False
+
+    def _lane_node(self, action: str) -> BaseOp:
+        """The node beside this lane that does *action*, made on first use."""
+        if not self._lane:
+            raise AttributeError(
+                f"graph '{self.name}' is not a lane, so it has no .{action}: only "
+                f"@graph(lane=True) keeps one run to {action}."
+            )
+        node = self._lane_ops.get(action)
+        if node is None:
+            from operonx.core.ops.flow.lane_op import LaneOp
+
+            node = LaneOp(self.name, action, name=f"{self.name}_{action}")
+            self._lane_ops[action] = node
+        return node
+
+    @property
+    def stop(self) -> BaseOp:
+        """Node that ends the lane's live run."""
+        return self._lane_node("stop")
+
+    @property
+    def hold(self) -> BaseOp:
+        """Node that pauses the lane's live run at its ops' next yield."""
+        return self._lane_node("hold")
+
+    @property
+    def resume(self) -> BaseOp:
+        """Node that lets a held run go on."""
+        return self._lane_node("resume")
 
     def _check_graph_policy(self, retry, timeout) -> None:
         """A graph used as an op takes ``timeout=Timeout(run=...)``, and nothing else.
@@ -1060,7 +1102,18 @@ class GraphOp(BaseOp):
             _inputs = self.get_inputs(state, context_id=context_id)
             if _wf_trace is not None:
                 _upstreams = self._v3_infer_upstreams(state, context_id)
-            self._seed_declared_inputs(state, context_id)
+            if self._lane:
+                # Opened here, closed by the scheduler run that takes it. What
+                # the turn's inputs put in a declared cell is a draft as well.
+                turn = Turn(current_turn.get())
+                state._lane_turns[(self.full_name, context_id)] = turn
+                _token = current_turn.set(turn)
+                try:
+                    self._seed_declared_inputs(state, context_id)
+                finally:
+                    current_turn.reset(_token)
+            else:
+                self._seed_declared_inputs(state, context_id)
 
             if self._is_building:
                 self.build()

@@ -12,8 +12,17 @@ from time import perf_counter
 from typing import Dict, List, Optional, Tuple
 
 from operonx.core.loggings import LOGGER
-from operonx.core.ops._events import EOF, SELF_CTX, Failure, Frame, HandOff, Interrupt
+from operonx.core.ops._events import (
+    EOF,
+    SELF_CTX,
+    Failure,
+    Frame,
+    HandOff,
+    Interrupt,
+    LaneEnded,
+)
 from operonx.core.policy import _SLOTS, _FailFast, _Slots, fail_fast
+from operonx.core.states._lane_var import Turn, current_turn
 from operonx.core.states._scratch_var import _reset_state, _set_state
 from operonx.core.states.ref import Ref
 
@@ -31,6 +40,9 @@ class LoopConfig:
 
     max_iterations: int = 1000
 
+
+#: Name of the END node, as a branch reports it for a target.
+END_NAME = "__END__"
 
 # Route policy of an edge nothing was declared on: sequential.
 _SEQUENTIAL = (False, 1)
@@ -239,6 +251,8 @@ class Scheduler:
         "_sibling_edges",
         "_release_cells",
         "_ending",
+        "_lanes",
+        "_lane_ctl",
     )
 
     def __init__(self, graph):
@@ -283,6 +297,25 @@ class Scheduler:
             for name, child in graph._ops.items()
             if getattr(child, "_policy", None) is not None
         )
+        # Children that are lanes (`@graph(lane=True)`), and the nodes that act
+        # on one: {node: (lane, action)}. Both empty for most graphs.
+        self._lanes: frozenset = frozenset(
+            name for name, child in graph._ops.items() if getattr(child, "_lane", False)
+        )
+        self._lane_ctl: Dict[str, Tuple[str, str]] = {
+            name: (child.lane, child.action)
+            for name, child in graph._ops.items()
+            if getattr(child, "type", None) == "lane"
+        }
+        for (src, dst), policy in self._route_policy.items():
+            if dst in self._lanes and (
+                policy != _SEQUENTIAL or _edge_policy(graph, src, dst)[2] is not None
+            ):
+                raise ValueError(
+                    f"{dst} is a lane and reads {src} with a stream policy (.parallel(), "
+                    f".collect() or max_pending): a lane keeps only its newest item, so "
+                    f"no other policy applies. Drop it, or drop lane=True."
+                )
         # Ops with `retry=`: a run of this graph lets their backoff give its
         # slots back while it waits (`policy._Slots`).
         self._retry_ops: frozenset = frozenset(
@@ -662,6 +695,19 @@ class Scheduler:
         # below — concurrent runs see independent values.
         _state_var_token = _set_state(state)
 
+        # This graph is a lane's run: bind its turn. Taken off the state here,
+        # so the map only holds runs about to start and runs being acted on.
+        turn: Optional[Turn] = None
+        if getattr(g, "_lane", False):
+            turn = state._lane_turns.get((g.full_name, context_id)) or Turn(current_turn.get())
+            _turn_token = current_turn.set(turn)
+        # The turn whose hold this run's ops obey: its own, or that of a lane
+        # this graph is nested in.
+        held_by: Optional[Turn] = current_turn.get()
+        lanes = self._lanes
+        lane_ctl = self._lane_ctl
+        lane_live: Dict[str, tuple] = {}  # lane -> ctx of its latest run
+
         # All Frame/EOF events flow through here — the main event loop dequeues them.
         queue: asyncio.Queue = asyncio.Queue()
 
@@ -888,6 +934,8 @@ class Scheduler:
                 # A durable run (`journal=`) records — or, on resume,
                 # replays — each execution; otherwise one `is None` test.
                 durable = state._durable
+                if held_by is not None:
+                    await held_by.wait()
                 # Not bound to a name: a cancelled pump's traceback keeps its
                 # frame — and its locals — alive, and a generator held there
                 # is never finalized, so its `finally` never runs. (`source`,
@@ -936,6 +984,8 @@ class Scheduler:
                         if bp is not None:
                             bp_unrouted[op_name] = bp_unrouted.get(op_name, 0) + 1
                     inflight += 1
+                    if held_by is not None:
+                        await held_by.wait()
                     # The await point of backpressure: the generator is
                     # suspended at its yield, so not resuming it here is
                     # what keeps it from reading its next input.
@@ -1216,6 +1266,15 @@ class Scheduler:
                     if filtered:
                         output_queue.put_nowait((event.op, event.ctx, filtered))
 
+            if lane_ctl and event.op in lane_ctl:
+                _act_on_lane(*lane_ctl[event.op])
+
+            if turn is not None and event.op in g.exits and event.op not in loop_ops:
+                # The first result leaves the lane: the run counts from here.
+                target = event.result.get("__branch_target__", "__end__")
+                if target == "__end__" or target == END_NAME:
+                    turn.commit(state)
+
             if event.op in loop_ops:
                 # One frame per iteration, each at its own context. Routing
                 # them ran the loop's successors on every iteration, whichever
@@ -1397,6 +1456,12 @@ class Scheduler:
             if getattr(g._ops.get(src), "transient", False):
                 transient_ctxs[ctx] = src
 
+            if lanes and dst in lanes:
+                _stop_lane(dst)  # the newer item replaces the run still going
+                lane_live[dst] = ctx
+                dispatch(dst, ctx)
+                return
+
             collect, limit = route_policy.get((src, dst), _SEQUENTIAL)
 
             if collect:
@@ -1437,6 +1502,45 @@ class Scheduler:
                         backlog[key] = seen = [0, 0.0]
                     if len(q) > seen[0]:
                         seen[0] = len(q)
+
+        def _stop_lane(name: str) -> None:
+            """Cancel the live run of a lane. Only its own task: the other ops of
+            that item (what records it, say) go on."""
+            nonlocal inflight
+            ctx = lane_live.pop(name, None)
+            task = tasks_by_ctx.get(ctx, {}).get(name) if ctx is not None else None
+            if task is None or task.done():
+                return  # none, or it has finished: its result stands
+            # The main loop must wake when the task is gone, or it could wait
+            # on the queue with nothing left to come. The event is counted now.
+            inflight += 1
+
+            def gone(_task) -> None:
+                nonlocal inflight
+                bucket = tasks_by_ctx.get(ctx)
+                if bucket is not None and bucket.get(name) is _task:
+                    # Cancelled before it started: `_pump`'s finally never ran.
+                    del bucket[name]
+                    if not bucket:
+                        tasks_by_ctx.pop(ctx, None)
+                    inflight -= 1
+                turn_ = state._lane_turns.pop((g._ops[name].full_name, ctx), None)
+                if turn_ is not None:
+                    turn_.drop()
+                queue.put_nowait(LaneEnded(name, ctx))
+
+            task.add_done_callback(gone)
+            task.cancel()
+
+        def _act_on_lane(name: str, action: str) -> None:
+            """``reply.stop`` / ``.hold`` / ``.resume`` ran: act on the live run."""
+            if action == "stop":
+                _stop_lane(name)
+                return
+            ctx = lane_live.get(name)
+            live = state._lane_turns.get((g._ops[name].full_name, ctx)) if ctx else None
+            if live is not None:
+                getattr(live, action)()
 
         def _flush_collect(key: tuple) -> None:
             """Hand one collect group to its consumer as lists, in yield order."""
@@ -1857,7 +1961,7 @@ class Scheduler:
                     _report_interrupt(event, event.ctx)
                 elif isinstance(event, Failure):
                     _on_failure(event)
-                else:
+                elif not isinstance(event, LaneEnded):
                     _on_eof(event)
                 # Drain any inline ops triggered by the queue event.
                 await _settle()
@@ -1871,7 +1975,13 @@ class Scheduler:
                 # registered, so this is the first moment its context can
                 # honestly be called finished.
                 _release_if_done(getattr(event, "ctx", ()))
+        except BaseException:
+            if turn is not None:
+                turn.drop()
+            raise
         finally:
+            if turn is not None:
+                state._lane_turns.pop((g.full_name, context_id), None)
             if backlog:
                 _report_backlog(g, state, backlog)
             # Cancelling the scheduler must also stop the op tasks it
@@ -1926,6 +2036,11 @@ class Scheduler:
 
         # Collect final outputs at root context.
         outputs = g.get_outputs(state, context_id)
+
+        if turn is not None:
+            # Nothing left the lane on the way: the run ending is its result.
+            turn.drop() if root_interrupted else turn.commit(state)
+            current_turn.reset(_turn_token)
 
         _reset_state(_state_var_token)
 
