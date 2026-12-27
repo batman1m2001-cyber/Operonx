@@ -22,7 +22,7 @@ from operonx.core.ops._events import (
     LaneEnded,
 )
 from operonx.core.policy import _SLOTS, _FailFast, _Slots, fail_fast
-from operonx.core.states._lane_var import Turn, current_turn
+from operonx.core.states._lane_var import Turn, current_turn, live_results
 from operonx.core.states._scratch_var import _reset_state, _set_state
 from operonx.core.states.ref import Ref
 
@@ -843,6 +843,10 @@ class Scheduler:
         # e.g. [("main","[0]"), ("main","[1]"), ...]
         # Returned to GraphOp.run() so it can yield per-item outputs to the caller.
         item_ctxs: List[tuple] = []
+        # A lane hands an item to its caller as it leaves, not when the run
+        # ends: item contexts whose exit op has yielded, until they are quiet.
+        turn_results = live_results.get() if turn is not None else None
+        leaving: List[tuple] = []
 
         inline_pending: list = []
 
@@ -923,6 +927,8 @@ class Scheduler:
             # With `concurrency=1` a producer holding it would starve the
             # very consumer that has to drain the edge. `held` says whether
             # this pump owns a slot to release when it ends.
+            if held_by is not None:
+                await held_by.wait()
             await _sem.acquire()
             held = True
             shared = limiter if limiter is not None and op_name not in graph_ops else None
@@ -934,8 +940,6 @@ class Scheduler:
                 # A durable run (`journal=`) records — or, on resume,
                 # replays — each execution; otherwise one `is None` test.
                 durable = state._durable
-                if held_by is not None:
-                    await held_by.wait()
                 # Not bound to a name: a cancelled pump's traceback keeps its
                 # frame — and its locals — alive, and a generator held there
                 # is never finalized, so its `finally` never runs. (`source`,
@@ -979,13 +983,32 @@ class Scheduler:
                         queue.put_nowait(result)
                         _note_event(result.ctx, 1)
                     else:
-                        queue.put_nowait(Frame(op_name, item_ctx, result))
+                        frame = Frame(op_name, item_ctx, result)
+                        if turn is not None and _leaves(frame):
+                            # The first result leaves the lane: the run counts
+                            # from here, not from when the main loop gets to
+                            # the frame. What was said in between is said, and
+                            # a run replaced there must have it written.
+                            turn.commit(state)
+                        queue.put_nowait(frame)
                         _note_event(item_ctx, 1)
                         if bp is not None:
                             bp_unrouted[op_name] = bp_unrouted.get(op_name, 0) + 1
                     inflight += 1
-                    if held_by is not None:
+                    if held_by is not None and held_by.paused():
+                        # Its slots go back while it is on hold, as below: a
+                        # held run must not starve the ones that are not.
+                        _sem.release()
+                        held = False
+                        if shared_held:
+                            shared.release()
+                            shared_held = False
                         await held_by.wait()
+                        await _sem.acquire()
+                        held = True
+                        if shared is not None:
+                            await shared.acquire()
+                            shared_held = True
                     # The await point of backpressure: the generator is
                     # suspended at its yield, so not resuming it here is
                     # what keeps it from reading its next input.
@@ -1215,7 +1238,10 @@ class Scheduler:
                                 break
                             _on_failure(result)
                         else:
-                            _on_frame(Frame(op_name, item_ctx, result))
+                            frame = Frame(op_name, item_ctx, result)
+                            if turn is not None and _leaves(frame):
+                                turn.commit(state)
+                            _on_frame(frame)
                     if moved is None:
                         _on_eof(EOF(op_name, ctx))
                         _release_if_done(ctx)
@@ -1256,6 +1282,12 @@ class Scheduler:
             if queue_ is not None:
                 queue_.put_nowait(("__interrupt__", ctx, {"__interrupt__": event}))
 
+        def _leaves(event: Frame) -> bool:
+            """Is this a result of the graph: an exit op's, and not a branch going elsewhere?"""
+            if event.op not in g.exits or event.op in loop_ops:
+                return False
+            return event.result.get("__branch_target__", END_NAME) == END_NAME
+
         def _on_frame(event: Frame) -> None:
             """Handle one Frame: forward PARENT-bound vars, then advance successors."""
             # Forward PARENT-bound vars to output_queue (root graph only).
@@ -1269,11 +1301,8 @@ class Scheduler:
             if lane_ctl and event.op in lane_ctl:
                 _act_on_lane(*lane_ctl[event.op])
 
-            if turn is not None and event.op in g.exits and event.op not in loop_ops:
-                # The first result leaves the lane: the run counts from here.
-                target = event.result.get("__branch_target__", "__end__")
-                if target == "__end__" or target == END_NAME:
-                    turn.commit(state)
+            if turn_results is not None and event.ctx != context_id and _leaves(event):
+                leaving.append(event.ctx)
 
             if event.op in loop_ops:
                 # One frame per iteration, each at its own context. Routing
@@ -1457,7 +1486,7 @@ class Scheduler:
                 transient_ctxs[ctx] = src
 
             if lanes and dst in lanes:
-                _stop_lane(dst)  # the newer item replaces the run still going
+                _stop_lane(dst, ctx)  # the newer item replaces the run still going
                 lane_live[dst] = ctx
                 dispatch(dst, ctx)
                 return
@@ -1503,9 +1532,9 @@ class Scheduler:
                     if len(q) > seen[0]:
                         seen[0] = len(q)
 
-        def _stop_lane(name: str) -> None:
+        def _stop_lane(name: str, by: Optional[tuple] = None) -> None:
             """Cancel the live run of a lane. Only its own task: the other ops of
-            that item (what records it, say) go on."""
+            that item (what records it, say) go on. ``by``: the item replacing it."""
             nonlocal inflight
             ctx = lane_live.pop(name, None)
             task = tasks_by_ctx.get(ctx, {}).get(name) if ctx is not None else None
@@ -1514,6 +1543,9 @@ class Scheduler:
             # The main loop must wake when the task is gone, or it could wait
             # on the queue with nothing left to come. The event is counted now.
             inflight += 1
+            live = state._lane_turns.get((g._ops[name].full_name, ctx))
+            if live is not None:
+                live.replaced_by = by
 
             def gone(_task) -> None:
                 nonlocal inflight
@@ -1634,6 +1666,17 @@ class Scheduler:
             await _drain_inline()
             while deferred and not fatal and _flush_ended_streams():
                 await _drain_inline()
+            if leaving:
+                for ctx in list(dict.fromkeys(leaving)):
+                    # Quiet: every op of this item has run, so its outputs are whole.
+                    if not (
+                        tasks_by_ctx.get(ctx)
+                        or pending_events.get(ctx)
+                        or ctx in queued_n
+                        or _busy_below(ctx)
+                    ):
+                        leaving[:] = [c for c in leaving if c != ctx]
+                        turn_results(ctx)
 
         def _on_eof(event: EOF) -> None:
             """Handle op completion: flush collect, advance seq queue, check loop."""

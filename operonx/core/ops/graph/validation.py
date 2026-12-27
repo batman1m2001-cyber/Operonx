@@ -355,6 +355,7 @@ def _validate_reachability(
             op_name not in reachable_to_end
             and op_name in reachable_from_start
             and not ops[op_name].end
+            and ops[op_name].type != "lane"  # `reply.hold`: it acts on the lane, and is done
         ):
             issues.append(
                 ValidationIssue(

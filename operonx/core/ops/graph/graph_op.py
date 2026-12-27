@@ -38,7 +38,7 @@ from operonx.core.ops.graph.validation import (  # noqa: E402, F401
 from operonx.core.ops.transform.check import ended_result, wire_ends
 from operonx.core.policy import Failed, _Deadline, fail_fast, failed_of
 from operonx.core.states import MemoryState, Ref
-from operonx.core.states._lane_var import Turn, current_turn
+from operonx.core.states._lane_var import COMMITTED, Turn, current_turn, live_results
 from operonx.core.states.cell import DEFAULT_CONTEXT
 from operonx.core.utils.common import Param
 from operonx.core.utils.context import _current_graph
@@ -49,6 +49,7 @@ from operonx.core.workflow_trace import (
     SUBGRAPH,
     OpExecution,
     _current_trace,
+    format_ctx,
     make_op_id,
 )
 
@@ -69,6 +70,15 @@ def _child_var(owner: Any, child: Any, var: str) -> Optional[str]:
         if owner_var == var:
             return child_var
     return None
+
+
+def _lane_attrs(turn: Turn) -> Dict[str, Any]:
+    """What a lane's record says of its run: that another item took its place,
+    and whether what it wrote was kept (its first result had left by then)."""
+    out: Dict[str, Any] = {"lane": "kept" if turn.status == COMMITTED else "dropped"}
+    if turn.replaced_by is not None:
+        out["replaced_by"] = format_ctx(turn.replaced_by)
+    return out
 
 
 class GraphOp(BaseOp):
@@ -1095,43 +1105,53 @@ class GraphOp(BaseOp):
         _upstreams: list = []
         _yielded: list = []
         _cancelled = False
+        turn: Optional[Turn] = None  # a lane's
         # This run's failure typed (`operonx.Failed`), when it failed.
         failure = None
 
         try:
-            _inputs = self.get_inputs(state, context_id=context_id)
-            if _wf_trace is not None:
-                _upstreams = self._v3_infer_upstreams(state, context_id)
             if self._lane:
-                # Opened here, closed by the scheduler run that takes it. What
-                # the turn's inputs put in a declared cell is a draft as well.
+                # Opened here, closed by the scheduler run that takes it. Bound
+                # while the inputs are read as well: one that comes from a
+                # declared cell is this run's copy, and what the inputs put in
+                # a cell is part of its draft.
                 turn = Turn(current_turn.get())
                 state._lane_turns[(self.full_name, context_id)] = turn
                 _token = current_turn.set(turn)
                 try:
+                    _inputs = self.get_inputs(state, context_id=context_id)
                     self._seed_declared_inputs(state, context_id)
                 finally:
                     current_turn.reset(_token)
+                if _wf_trace is not None:
+                    _upstreams = self._v3_infer_upstreams(state, context_id)
             else:
+                _inputs = self.get_inputs(state, context_id=context_id)
+                if _wf_trace is not None:
+                    _upstreams = self._v3_infer_upstreams(state, context_id)
                 self._seed_declared_inputs(state, context_id)
 
             if self._is_building:
                 self.build()
 
-            if self._policy is None:
-                _outputs, stream_ctxs, _interrupted = await self._scheduler.run(state, context_id)
+            handed: set = set()  # a lane's items already given to the caller
+            if self._lane:
+                _ran = None
+                async for sctx, _ran in self._run_live(state, context_id):
+                    if sctx is None:
+                        break
+                    item = self.get_outputs(state, context_id=sctx)
+                    if state._op_errors:
+                        self._drop_unwritten(state, sctx, item)
+                    if any(v is not None for v in item.values()):
+                        handed.add(sctx)
+                        self.store_result(state, item, sctx)
+                        if _wf_trace is not None:
+                            _yielded.append((sctx, item, perf_counter()))
+                        yield sctx, item
+                _outputs, stream_ctxs, _interrupted = _ran
             else:
-                # The deadline cancels the nested scheduler, whose `finally`
-                # cancels the op tasks it started; the TimeoutError is then
-                # this graph's failure, recorded below like any other.
-                run_s = self._policy.timeout.run
-                async with _Deadline(
-                    asyncio.get_running_loop().time() + run_s,
-                    f"{self.full_name} ran past Timeout(run={run_s:g}) and was cancelled",
-                ):
-                    _outputs, stream_ctxs, _interrupted = await self._scheduler.run(
-                        state, context_id
-                    )
+                _outputs, stream_ctxs, _interrupted = await self._run_scheduler(state, context_id)
 
             # A graph with a generator hands its parent one output per stream
             # context. A run in which no stream ran — a branch went around it —
@@ -1150,7 +1170,7 @@ class GraphOp(BaseOp):
                 # The streaming branch below already skips all-`None` items;
                 # this is the batch equivalent.
                 _outputs = {}
-            elif not _streamed:
+            elif not _streamed and not handed:
                 if state._op_errors:
                     self._drop_unwritten(state, context_id, _outputs)
                 failed = (
@@ -1203,6 +1223,8 @@ class GraphOp(BaseOp):
                     yield context_id, _outputs
             else:
                 for sctx in stream_ctxs:
+                    if sctx in handed:
+                        continue
                     item = self.get_outputs(state, context_id=sctx)
                     if state._op_errors:
                         self._drop_unwritten(state, sctx, item)
@@ -1277,6 +1299,12 @@ class GraphOp(BaseOp):
             )
             if error_msg is not None:
                 state[self.full_name, "error", context_id] = error_msg
+            if self._lane:
+                # The scheduler's turn is gone from the state by now; this one is ours.
+                if turn is None:
+                    turn = Turn()  # it failed before it began
+                turn.drop()
+                state._lane_turns.pop((self.full_name, context_id), None)
             if _wf_trace is not None:
                 self._record_step(
                     _wf_trace,
@@ -1290,7 +1318,48 @@ class GraphOp(BaseOp):
                     error_msg,
                     _cancelled,
                     failure["type"] if failure is not None else None,
+                    _lane_attrs(turn) if self._lane else None,
                 )
+
+    async def _run_scheduler(self, state: "MemoryState", context_id: tuple) -> tuple:
+        """One run of the graph's scheduler, under the graph's own deadline if it has one."""
+        if self._policy is None:
+            return await self._scheduler.run(state, context_id)
+        # The deadline cancels the nested scheduler, whose `finally` cancels the
+        # op tasks it started; the TimeoutError is then this graph's failure,
+        # recorded like any other.
+        run_s = self._policy.timeout.run
+        async with _Deadline(
+            asyncio.get_running_loop().time() + run_s,
+            f"{self.full_name} ran past Timeout(run={run_s:g}) and was cancelled",
+        ):
+            return await self._scheduler.run(state, context_id)
+
+    async def _run_live(self, state: "MemoryState", context_id: tuple):
+        """A lane's run: ``(item ctx, None)`` as each item leaves, then ``(None, result)``.
+
+        Another graph hands its items over once its run has ended. A lane's may
+        be a sentence being spoken: whoever reads it must not wait for the last
+        word, and a run replaced midway has still said what it said.
+        """
+        items: asyncio.Queue = asyncio.Queue()
+        token = live_results.set(items.put_nowait)
+        try:
+            run = asyncio.ensure_future(self._run_scheduler(state, context_id))
+        finally:
+            live_results.reset(token)
+        run.add_done_callback(lambda _: items.put_nowait(None))
+        try:
+            while True:
+                sctx = await items.get()
+                if sctx is None:
+                    break
+                yield sctx, None
+            yield None, await run
+        finally:
+            if not run.done():
+                run.cancel()
+                await asyncio.gather(run, return_exceptions=True)
 
     def _record_step(
         self,
@@ -1305,6 +1374,7 @@ class GraphOp(BaseOp):
         error_msg,
         cancelled,
         failed_type=None,
+        attrs=None,
     ) -> None:
         """This run of a nested graph as one ``SUBGRAPH`` record — one per
         item when it streamed, like a generator op's yields."""
@@ -1312,7 +1382,10 @@ class GraphOp(BaseOp):
             STATUS_CANCELLED if cancelled else STATUS_ERROR if error_msg is not None else STATUS_OK
         )
         traced_in = self._trace_inputs(inputs)
-        if yielded and status == STATUS_OK:
+        attrs = attrs or {}
+        # A lane's run stopped midway has handed items over: they are recorded
+        # as such, and its end after them.
+        if yielded and (status == STATUS_OK or self._lane):
             first = make_op_id(self.full_name, yielded[0][0])
             for i, (sctx, item, at) in enumerate(yielded):
                 trace.record(
@@ -1330,9 +1403,11 @@ class GraphOp(BaseOp):
                         status=STATUS_OK,
                         op_type=SUBGRAPH,
                         is_yield=True,
+                        attrs=attrs,
                     )
                 )
-            return
+            if status == STATUS_OK:
+                return
         trace.record(
             OpExecution(
                 op_id=make_op_id(self.full_name, context_id),
@@ -1348,6 +1423,7 @@ class GraphOp(BaseOp):
                 error=error_msg,
                 failed=failed_type,
                 op_type=SUBGRAPH,
+                attrs=attrs,
             )
         )
 

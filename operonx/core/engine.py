@@ -109,6 +109,13 @@ def _ingress_of(graph: Any) -> Optional[str]:
     return None
 
 
+def _has_lane(graph: Any) -> bool:
+    """Is *graph* a lane, or is there one anywhere in it?"""
+    return getattr(graph, "_lane", False) or any(
+        _has_lane(node) for node in (getattr(graph, "_ops", None) or {}).values()
+    )
+
+
 def _close_nested(nest: Any, graph: Any, state: Any, trace: Any, outcome: str) -> None:
     """A nested run ended: its own record, with the graph's outputs, into
     the caller's trace. Never raises: a trace record must not fail a run."""
@@ -759,6 +766,12 @@ class ExecOp:
                 )
             if on_resume not in ON_RESUME:
                 raise ValueError(f"on_resume= is one of {', '.join(ON_RESUME)}, got {on_resume!r}")
+        if journal is not None and _has_lane(graph):
+            raise ValueError(
+                f"journal= on {graph.name!r}, which has a lane (@graph(lane=True)): which "
+                "run a newer item replaced depends on when it came, and a resume cannot repeat "
+                "that. Drop journal=, or lane=True."
+            )
         self._journal = journal
         self._durability = durability
         self._on_resume = on_resume
@@ -1109,12 +1122,13 @@ class ExecOp:
     ) -> None:
         """An entry's project settings (trace consumers, op retry, journal), for each this
         engine was not given itself: ``JobOp(graph=ExecOp(g, params={...}))`` passes build
-        parameters and keeps the project's settings. A graph with a door takes no journal."""
+        parameters and keeps the project's settings. A graph with a door or a lane takes no
+        journal."""
         if not self._trace_consumers and trace:
             self._trace_consumers = self._resolve_trace_consumers(trace)
         if self._retry is None:
             self._retry = retry
-        if self._journal is None and journal is not None and _ingress_of(self.graph) is None:
+        if self._journal is None and journal is not None and _ingress_of(self.graph) is None and not _has_lane(self.graph):
             self._journal = journal
             self._durability = durability
 
