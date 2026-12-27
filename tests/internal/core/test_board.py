@@ -359,40 +359,6 @@ def test_a_journal_is_refused(tmp_path):
         ExecOp(counted, params={"a": None, "b": None}, journal=SqliteJournal(tmp_path / "j.db"))
 
 
-# ─── in a lane ──────────────────────────────────────────────────────────
-
-
-async def test_a_replaced_run_of_a_lane_keeps_what_it_wrote_on_the_board():
-    """A cell is a draft until the run says something; a board is written at once."""
-
-    @op
-    async def events():
-        for n in range(2):
-            yield {"n": n}
-            await asyncio.sleep(0.02)
-
-    @op
-    async def think(n: int, call: Call) -> dict:
-        call.keys.append(n)
-        await asyncio.sleep(0.05)
-        return {"n": n}
-
-    @graph(lane=True)
-    def answer(n):
-        t = think(n=n)
-        START >> t >> END
-
-    @graph
-    def g():
-        e = events()
-        a = answer(n=e["n"])
-        START >> e >> a >> END
-
-    mine = Call()
-    await ExecOp(g).run({}, boards=[mine])
-    assert mine.keys == [0, 1]
-
-
 # ─── the run's connection ───────────────────────────────────────────────
 
 

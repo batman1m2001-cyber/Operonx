@@ -11,11 +11,6 @@ With it: `operonx-agents` 0.6.1, which needs it (0.6.0's service does not import
 
 ### Added
 
-- **Lanes**: `@graph(lane=True)`, a graph of which one run lives at a time. A newer item
-  replaces the run still going: a spoken answer cut by the caller, a search as you type. What a
-  run writes to declared cells is a draft until its first result leaves the lane. `g.stop`,
-  `g.hold` and `g.resume` are nodes to branch to. The trace marks each run `kept` or `dropped`,
-  and by which item. Lint B11: a store write, a queue or a notify inside a lane.
 - **`@board`**: a class with typed fields that the blocks of one run share. A block asks for it
   by the type of a parameter (`board: CallBoard`); nothing is wired. `run(inputs, boards=[...])`
   gives a run its own. The IR names the fields each block touches. New kind `board`.
@@ -37,6 +32,9 @@ With it: `operonx-agents` 0.6.1, which needs it (0.6.0's service does not import
 - **A graph that streams hands on what an op before the stream wrote.** Each item of such a
   graph now carries that output. It was missing or, when named like an input of the graph,
   silently the value that came in.
+- **A subgraph writes a declared cell once for each value it wrote.** An output it left unset
+  put `None` in the cell, and one it only read put the old value back over what another block
+  had written since.
 - **The local trace of a nested graph that streamed two items or more is written.** The run was
   lost, with a `TypeError` in the log.
 

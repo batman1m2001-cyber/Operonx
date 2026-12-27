@@ -60,15 +60,6 @@ class EOF:
 
 
 @dataclass
-class LaneEnded:
-    """The cancelled run of a lane is gone (``Scheduler._stop_lane``). Carries
-    nothing: it wakes the main loop, which may have nothing else to wait for."""
-
-    op: str
-    ctx: tuple
-
-
-@dataclass
 class Interrupt:
     """In-band scheduler cancellation event.
 

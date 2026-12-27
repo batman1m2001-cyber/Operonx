@@ -50,25 +50,16 @@ def last(cell):
     return {}
 
 
-def _reply(lane: bool, writes: bool):
-    @graph(lane=lane)
-    def reply(w, history):
-        m = mark(history=history, w=w) if writes else look(history=history)
-        p = speak(n=1)
-        if writes:
-            m["history"] >> PARENT["history"]
-        else:
-            kept = if_(p["said"] == 99, x := mark(name="never", history=history, w=w)).else_(END)
-            x["history"] >> PARENT["history"]
-        p["said"] >> PARENT["said"]
-        START >> m >> p
-        if writes:
-            p >> END
-        else:
-            p >> kept
-            x >> END
-
-    return reply
+@graph
+def reply(w, history):
+    """Reads the cell and, on the path these items take, never writes it."""
+    n = look(history=history)
+    p = speak(n=n["n"])
+    never = mark(history=history, w=w)
+    never["history"] >> PARENT["history"]
+    p["said"] >> PARENT["said"]
+    START >> n >> p >> if_(p["said"] == 99, never).else_(END)
+    never >> END
 
 
 def _wrap(inner):
@@ -103,17 +94,11 @@ def _flow(reply):
 
 
 @pytest.mark.parametrize("deeper", [False, True])
-@pytest.mark.parametrize("lane", [False, True])
-@pytest.mark.parametrize("writes, end", [(True, ["question", "um"]), (False, ["um"])])
-def test_a_later_result_does_not_undo_a_newer_write(lane, deeper, writes, end):
-    reply = _reply(lane, writes)
-    if writes and (deeper or not lane):
-        # A graph that is not a lane hands its results on when it ends: it
-        # writes the cell last, over what came meanwhile. That takes a reducer.
-        end = ["question"]
+def test_a_value_only_read_is_not_written_back(deeper):
+    """ "um" was written while the subgraph ran: it stays."""
     flow = _flow(_wrap(reply) if deeper else reply)
     asyncio.run(ExecOp(flow, errors="raise").run(inputs={}))
-    assert END_VALUE.pop() == end
+    assert END_VALUE.pop() == ["um"]
 
 
 @op
@@ -127,8 +112,8 @@ async def thrice(n: int):
         yield {"i": i, "each": 1}
 
 
-def _count(var: str, lane: bool, deeper: bool):
-    @graph(lane=lane)
+def _count(var: str, deeper: bool):
+    @graph
     def inner():
         a = one()
         s = thrice(n=a["n"])
@@ -156,10 +141,9 @@ def _count(var: str, lane: bool, deeper: bool):
 
 
 @pytest.mark.parametrize("deeper", [False, True])
-@pytest.mark.parametrize("lane", [False, True])
 @pytest.mark.parametrize("var, total", [("once", 1), ("each", 3)])
-def test_a_reducer_gets_each_value_once(var, total, lane, deeper):
-    asyncio.run(ExecOp(_count(var, lane, deeper), errors="raise").run(inputs={}))
+def test_a_reducer_gets_each_value_once(var, total, deeper):
+    asyncio.run(ExecOp(_count(var, deeper), errors="raise").run(inputs={}))
     assert END_VALUE.pop() == total
 
 

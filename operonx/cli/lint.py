@@ -63,7 +63,6 @@ RULES = {
     "B8": "an agent's tool is a block of a known kind, a flow, or a tool; a composite names what it is built on (warnings)",
     "B9": "a one-shot flow has no door node; a stream flow has a reply (warnings; with --build)",
     "B10": "no node sits on an edge between two hot blocks (transient=True; the library's ingress) (warnings; with --build)",
-    "B11": "a lane holds no block that changes something outside the run: a store write, a queue, a notify (warnings; with --build)",
 }
 
 _BASELINE_LINE = re.compile(r"^baseline\s*=.*$\n?", re.M)
@@ -194,7 +193,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--build",
         action="store_true",
         help="load the application and build every graph with the network blocked (C1, C2), "
-        "and check the built graphs (B1, B2, B3's blocks, B9, B10, B11); "
+        "and check the built graphs (B1, B2, B3's blocks, B9, B10); "
         "runs the project's code, so use the project's environment",
     )
     parser.add_argument(

@@ -871,37 +871,3 @@ def test_a_flow_says_what_it_is_for_and_ops_say_their_stores(tmp_path):
 
 def test_a_project_with_no_stores_has_an_empty_list(tmp_path):
     assert extract_project(project(tmp_path, LINEAR, LINEAR_MANIFEST))["stores"] == []
-
-
-LANE = """
-from operonx.core import END, START, graph, op
-from operonx.core.ops import if_
-
-@op
-async def hear():
-    yield {"kind": "new"}
-
-@op
-def think(kind):
-    return {"out": kind}
-
-@graph(lane=True)
-def answer(kind):
-    t = think(kind=kind)
-    START >> t >> END
-
-@graph
-def flow():
-    h = hear()
-    said = answer(kind=h["kind"])
-    START >> h >> if_(h["kind"] == "new", said).else_(said.hold)
-    said >> END
-"""
-
-
-def test_a_lane_and_what_acts_on_it(tmp_path):
-    (g,) = extract_project(project(tmp_path, LANE, LINEAR_MANIFEST))["graphs"]
-    nodes = {n["name"]: n for n in g["nodes"]}
-    assert nodes["said"]["lane"] is True and "lane" not in nodes["h"]
-    (acts,) = [n for n in nodes.values() if "acts_on" in n]
-    assert (acts["acts_on"], acts["action"], acts["block_kind"]) == ("said", "hold", "branch")

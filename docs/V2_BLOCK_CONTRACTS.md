@@ -469,7 +469,7 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 
 ### `board` · plain, on the run
 
-Since 2.2 (`docs/LANES_PLAN.md`). It replaced `session`, whose operations and `session=`
+Since 2.2. It replaced `session`, whose operations and `session=`
 parameter gave a block the same object in two spellings.
 
 | | |

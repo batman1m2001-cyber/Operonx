@@ -24,8 +24,8 @@ def see(history: list, audio: str):
     return {"seen": [*history, audio]}
 
 
-def _flow(lane: bool, out: str):
-    @graph(lane=lane)
+def _flow(out: str):
+    @graph
     def answer(text, history):
         t = think(text=text, history=history)
         s = speak(answer=t["answer"])
@@ -42,10 +42,9 @@ def _flow(lane: bool, out: str):
     return flow
 
 
-@pytest.mark.parametrize("lane", [False, True])
 @pytest.mark.parametrize("out", ["history", "after"])  # named like an input, or not
-def test_an_output_written_before_the_stream_is_in_every_item(lane, out):
-    got = asyncio.run(ExecOp(_flow(lane, out)).run(inputs={}))
+def test_an_output_written_before_the_stream_is_in_every_item(out):
+    got = asyncio.run(ExecOp(_flow(out)).run(inputs={}))
     assert got["seen"] == [["old", "x", "re"], ["old", "x", "x"]]
 
 

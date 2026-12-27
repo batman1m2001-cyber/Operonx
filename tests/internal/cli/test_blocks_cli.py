@@ -157,7 +157,6 @@ def test_a_hidden_part_has_its_kind_in_the_registry_and_is_not_listed(data):
     hidden = {c.name: k.name for k in KINDS for c in k.classes if c.hidden}
     assert hidden == {
         "operonx.core.ops.flow.branch_op._BranchJoin": "branch",
-        "operonx.core.ops.flow.lane_op.LaneOp": "branch",
         "operonx.core.ops.transform.check._GraphEnd": "check",
     }
     assert (_BranchJoin.kind_default, _GraphEnd.kind_default) == ("branch", "check")

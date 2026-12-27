@@ -3,7 +3,6 @@
 import uuid
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
 
-from operonx.core.states._lane_var import DROPPED, writing_turn
 from operonx.core.states.cell import DEFAULT_CONTEXT, Cell
 from operonx.core.states.schema import StateSchema
 from operonx.core.utils.tracebacks import user_traceback
@@ -135,7 +134,6 @@ class MemoryState:
         # {"src -> dst": n} items dropped by a full `on_full="drop_oldest"`
         # edge. Written by the scheduler; read as `handle.drops`.
         "_edge_drops",
-        "_lane_turns",
         # {ctx: {cell idx: where the value came from}} for the values a
         # subgraph hands on without having written them there. See `origin`.
         "_origins",
@@ -230,8 +228,6 @@ class MemoryState:
         # Ops that failed, one record each. See `record_op_error`.
         self._op_errors: Dict[str, Dict[str, Any]] = {}
         self._edge_drops: Dict[str, int] = {}
-        # (lane, ctx) -> its live run, `_lane_var.Turn`
-        self._lane_turns: Dict[tuple, Any] = {}
         self._origins: Dict[tuple, Dict[int, Any]] = {}
         self._edge_backlog: Dict[str, Dict[str, Any]] = {}
         self._run_policy = None
@@ -495,7 +491,6 @@ class MemoryState:
             # A resumed op repeating a yield the journal already holds: the
             # cell was restored with what that yield wrote (RUNTIME_R3_PLAN §2).
             return
-        incoming = value
         reducer = self.schema._reducers.get(idx)
         if reducer is not None:
             cell = self._cells[idx]
@@ -507,15 +502,6 @@ class MemoryState:
                 value = reducer(old, value)
             except Exception as e:  # noqa: BLE001 — re-raise wrapped
                 raise ReducerError(idx=idx, old=old, new=value, cause=e) from e
-        if self._cells[idx].is_shared:
-            turn = writing_turn()
-            if turn is not None:
-                # A lane's run whose first result has not left it yet: kept
-                # with the run, written here again if it commits.
-                if turn.status is not DROPPED:
-                    turn.log.append((idx, ctx_key, incoming))
-                    turn.values[self._cells[idx]] = value
-                return
         self._cells[idx][ctx_key] = value
 
         # Notify observers post-commit. Fast path when nothing subscribed.

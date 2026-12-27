@@ -62,7 +62,7 @@ def _build_fn_args(input_mappings, param_names):
     return args
 
 
-def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False, lane: bool = False):
+def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False):
     """Decorator to turn a builder function into a reusable GraphOp factory.
 
     Can be used bare or with keyword arguments::
@@ -87,12 +87,6 @@ def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False, lane
             in the graph body are left as-is (and hit the classic cycle
             warning path). Use when you want fail-fast behavior on accidental
             cycles.
-        lane: One run of the graph is alive at a time. A new item replaces the
-            run still going instead of waiting behind it, and what a run
-            writes to declared cells is kept only once its first result has
-            left the graph. ``g.stop``, ``g.hold`` and ``g.resume`` are nodes
-            to branch to. For work a newer item makes pointless (a spoken
-            answer, a search as you type), never for work that must finish.
     """
 
     def _refuse_boards(fn):
@@ -104,7 +98,7 @@ def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False, lane
                 f"pass one on: each @op that needs it asks for it by the same type"
             )
 
-    def _make_graph_wrapper(fn, graph_bound, graph_strict_dag, graph_lane):
+    def _make_graph_wrapper(fn, graph_bound, graph_strict_dag):
         import inspect
 
         from operonx.core.ops.graph.graph_op import GraphOp
@@ -128,8 +122,6 @@ def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False, lane
             # Inject decorator-level strict_dag if not overridden at call time
             if graph_strict_dag and "strict_dag" not in init_kwargs:
                 init_kwargs["strict_dag"] = True
-            if graph_lane:
-                init_kwargs["lane"] = True
 
             # Not assigned to a variable (`self._engine = ExecOp(flow)`,
             # `out = await ExecOp(flow).run()`), a graph is named after its
@@ -154,6 +146,6 @@ def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False, lane
 
     if fn is not None:
         # @graph without parentheses
-        return _make_graph_wrapper(fn, bound, strict_dag, lane)
+        return _make_graph_wrapper(fn, bound, strict_dag)
     # @graph(bound="io", strict_dag=True) with parentheses
-    return lambda f: _make_graph_wrapper(f, bound, strict_dag, lane)
+    return lambda f: _make_graph_wrapper(f, bound, strict_dag)

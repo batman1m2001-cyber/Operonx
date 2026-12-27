@@ -52,7 +52,6 @@ assert out["text"] == "= 10"
 ## Pitfalls
 - Every `@graph` at module level. Wiring only: no logic, no I/O, no Python `if`.
 - A setting is a graph input; a different shape is another graph (B6).
-- A newer item should replace the run still going: `@graph(lane=True)` (`operonx know lane`).
 - The answer is the outputs of the blocks wired to `END`.
 
 <!-- neighbours: agent, map, branch -->

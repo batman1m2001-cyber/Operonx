@@ -29,7 +29,6 @@ RECIPES = [
     "add a store and its operations", "call an outside API", "open an http endpoint",
     "open a websocket stream", "add a job over a list", "add a job that drains a queue",
     "run a job on a clock", "handle a failure", "share state in a run",
-    "let a newer item replace the older run",
     "declare the project", "move a 1.57 project", "write a command-line program",
     "run a case through model stages", "start a project from a spec",
 ]  # fmt: skip

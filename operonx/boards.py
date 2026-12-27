@@ -21,9 +21,7 @@ A block asks for it by the type of a parameter, whatever the parameter's name::
 
 The run makes one board of each class, the first time a block of it runs, and drops it when
 the run ends; every item of a job is a run of its own. A write is seen at once by every block
-of the run, in a lane too: a run of a lane that is replaced keeps nothing it drafted, and what
-it wrote on a board stays. That is the difference from ``PARENT.declare``, so a board is for
-what a running block must see *now* (a stop flag, a clock, a live connection), and a cell for
+of the run. A board is for what a running block must see *now* (a stop flag, a clock, a live connection), and a cell for
 what the next item needs.
 
 ``@op``, ``@trigger`` and ``@reply`` take boards. A ``@transform`` or a ``@check`` does not

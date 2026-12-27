@@ -140,9 +140,6 @@ Added in operonx 2, step 5 (each a new key or value: the version stays 2):
   <name>}`: an edge to the board, not to a node. A plain `@op` that takes one has
   `block_kind` `board`. An input the run gives (`now`, `seed`) has `{"kind": "run",
   "name": ...}`. Until 2.2 these were `session` and an opaque value.
-- A graph marked `@graph(lane=True)` (operonx ≥ 2.2) carries `lane: true`; a node that
-  acts on its live run (`kind` `LaneOp`) carries `acts_on`, the lane's name, and `action`:
-  `stop`, `hold` or `resume`.
 - `system.entries`: each entry carries `items` (`{queue, resource}` when a job drains a
   queue, else `null`), `queues` (its graph's queue nodes, each `{queue, resource, verb,
   op}`) and `runs` (the `runs:` reads in its graph and its steps' graphs, each `{job,

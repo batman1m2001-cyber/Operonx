@@ -7,8 +7,7 @@ Two sources of facts, one per question:
 * **The built graph, the IR** (:func:`lint_ir`, run by ``operonx lint --build``,
   which imports the project): the facts about nodes. Every node's kind (B1), the
   transforms and checks (B2), each block's resource (B3), a flow's doors and what
-  streams in it (B9), the hot blocks and the edges between them (B10), what a lane
-  cannot take back (B11). A finding is
+  streams in it (B9), the hot blocks and the edges between them (B10). A finding is
   placed by the node's ``source`` in the IR.
 * **The project's source** (:func:`lint_blocks`, run by every ``operonx lint``): what
   only source shows. How a body is written: B2's I/O calls, a store operation that
@@ -1447,42 +1446,10 @@ def _ir_b10(built: _Built) -> Iterator[Finding]:
                         )
 
 
-#: What a cut run cannot take back: a kind's verbs that change something outside the run.
-_KEPT = {
-    "store": ("write",),
-    "queue": ("publish",),
-    "blob": ("put", "drop"),
-    "cache": ("set", "drop"),
-    "memory": ("keep", "forget"),
-    "notify": ("send",),
-}
-
-
-def _ir_b11(built: _Built) -> Iterator[Finding]:
-    """B11: a block inside a lane that changes something outside the run. A newer item cuts
-    the run at any moment: what the block wrote stays, or was never written."""
-    for lane in [n for n in _nodes(built) if n.get("lane") is True]:
-        for _name, level in _levels(lane.get("graph") or {}, lane["name"]):
-            for node in level.get("nodes") or []:
-                kind = str(node.get("block_kind"))
-                if node.get("verb", "send") not in _KEPT.get(kind, ()):
-                    continue
-                where = built.at(node, "wired_at")
-                if where is not None:
-                    yield Finding(
-                        "B11",
-                        *where,
-                        f"{node['name']} ({kind}) is inside the lane {lane['name']}: a newer item "
-                        "cuts the run there at any moment, and what it did is not taken back. Put "
-                        "it after the lane",
-                        severity="warning",
-                    )
-
-
 # ── the rules, over the project ─────────────────────────────────────────────
 
 _RULES = (_b1, _b3, _b4, _b5, _b6, _b7, _b8)
-_IR_RULES = (_ir_b1, _ir_b2, _ir_b3, _ir_b9, _ir_b10, _ir_b11)
+_IR_RULES = (_ir_b1, _ir_b2, _ir_b3, _ir_b9, _ir_b10)
 
 
 def _unless_allowed(ix: _Index, found: List[Finding]) -> List[Finding]:

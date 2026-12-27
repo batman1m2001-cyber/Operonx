@@ -778,12 +778,6 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
             node["routes"] = routes
     if _slot(op, "_ops"):
         node["graph"] = _held(op, root, anchors, module)
-    # A lane (`@graph(lane=True)`): one run of it lives at a time. What acts on that run
-    # (`reply.stop`, `.hold`, `.resume`) is a node of its own, which names the lane.
-    if _slot(op, "_lane") is True:
-        node["lane"] = True
-    elif _slot(op, "type") == "lane":
-        node["acts_on"], node["action"] = _slot(op, "lane"), _slot(op, "action")
     # A node the library added when the graph was built (operonx 2, step 4):
     # the join of a branch, the exit of a check that ends its graph. On the
     # picture it is part of the block it belongs to, `of`.
