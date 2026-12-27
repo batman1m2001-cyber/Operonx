@@ -1045,6 +1045,44 @@ class GraphOp(BaseOp):
             if not any(wrote(w, _child_var(self, w, var)) for w in writers):
                 outputs[var] = None
 
+    def _fill_item(
+        self, state: "MemoryState", sctx: tuple, item: Dict[str, Any], context_id: tuple
+    ) -> None:
+        """Give a streamed *item* the outputs written once for the whole run.
+
+        An op before the generator writes its output at the run's context,
+        and the item is read at the stream's. Read there alone, the output
+        was ``None`` — or, named like an input, the value that came in.
+        """
+        if len(sctx) <= len(context_id):
+            return
+        schema = state.schema
+        cells = state._cells
+        above: Dict[tuple, Dict[str, Any]] = {}
+        for var in item:
+            if var in self._shared_vars or var not in self._output_writers:
+                continue
+            cell = cells[schema.get_index(self.full_name, var)]
+            own = cell.contexts.get(sctx)
+            if own is not None and not self._came_in(state, var, sctx, own):
+                continue
+            for n in range(len(sctx) - 1, len(context_id) - 1, -1):
+                value = cell.contexts.get(sctx[:n])
+                if value is not None:
+                    above.setdefault(sctx[:n], {})[var] = value
+                    break
+        for ctx, values in above.items():
+            if state._op_errors:
+                self._drop_unwritten(state, ctx, values)
+            item.update(values)
+
+    def _came_in(self, state: "MemoryState", var: str, sctx: tuple, value: Any) -> bool:
+        """Is *value* at *sctx* the graph's input, cached there by reading it?"""
+        ref = state.schema._pull_refs[state.schema.get_index(self.full_name, var)]
+        if ref is None or ref.is_output or ref.idx < 0:
+            return False
+        return ref._fn(state._cells[ref.idx][sctx]) is value
+
     @staticmethod
     def _subgraph_error(failed: List[str]) -> str:
         """The ``$errors`` text of a subgraph whose ops raised."""
@@ -1144,6 +1182,7 @@ class GraphOp(BaseOp):
                     if state._op_errors:
                         self._drop_unwritten(state, sctx, item)
                     if any(v is not None for v in item.values()):
+                        self._fill_item(state, sctx, item, context_id)
                         handed.add(sctx)
                         self.store_result(state, item, sctx)
                         if _wf_trace is not None:
@@ -1229,6 +1268,7 @@ class GraphOp(BaseOp):
                     if state._op_errors:
                         self._drop_unwritten(state, sctx, item)
                     if any(v is not None for v in item.values()):
+                        self._fill_item(state, sctx, item, context_id)
                         self.store_result(state, item, sctx)
                         if _wf_trace is not None:
                             _yielded.append((sctx, item, perf_counter()))

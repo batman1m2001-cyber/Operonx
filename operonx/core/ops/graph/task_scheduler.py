@@ -1546,6 +1546,7 @@ class Scheduler:
             live = state._lane_turns.get((g._ops[name].full_name, ctx))
             if live is not None:
                 live.replaced_by = by
+                live.cut = True
 
             def gone(_task) -> None:
                 nonlocal inflight

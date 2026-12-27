@@ -32,6 +32,12 @@ With it: `operonx-agents` 0.6.1, which needs it (0.6.0's service does not import
 
 `operonx migrate` reports each with what to write; `MIGRATION.md` has the table.
 
+### Fixed
+
+- **A graph that streams hands on what an op before the stream wrote.** Each item of such a
+  graph now carries that output. It was missing or, when named like an input of the graph,
+  silently the value that came in.
+
 ## [2.1.2] - 2026-12-24
 
 ### Fixed

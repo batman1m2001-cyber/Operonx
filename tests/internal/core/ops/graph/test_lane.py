@@ -585,6 +585,30 @@ async def test_the_trace_says_who_replaced_a_run_and_whether_it_counted():
 
 
 @pytest.mark.asyncio
+async def test_a_run_whose_lane_stopped_something_has_not_failed():
+    """A caller who speaks again is not an error: the run is ok, and counts none."""
+    from dataclasses import asdict
+
+    from operonx.telemetry.runs.model import summarize
+
+    g = _speaking([], said=(0.3, 0.6))
+    handle = ExecOp(g(plan=PARENT["plan"])).start(
+        inputs={"plan": [(0, "a"), (0.02, "b"), (0.6, "c")]}
+    )
+    await asyncio.wait_for(handle.result(), 5)
+    rows = [asdict(r) for r in handle.trace.nodes]
+    cut = [r for r in rows if r["status"] == "cancelled" and r["op_type"] != "subgraph"]
+    assert cut and all(r["attrs"]["lane"] == "cut" for r in cut)
+    summary = summarize("t", rows, {"status": "ok"})[0]
+    assert (summary.status, summary.errors, summary.first_error) == ("ok", 0, None)
+    # cancelled by anything else is still counted
+    for r in cut:
+        r["attrs"] = {}
+    summary = summarize("t", rows, {"status": "ok"})[0]
+    assert (summary.status, summary.errors) == ("error", len(cut))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("seed", range(20))
 async def test_whatever_the_order_of_events_what_was_said_is_what_was_written(seed):
     """Random items, holds, resumes and stops. What must always hold: results

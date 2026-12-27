@@ -21,7 +21,7 @@ OPEN, COMMITTED, DROPPED = "open", "committed", "dropped"
 class Turn:
     """One run of a lane: its draft of the declared cells, and its pause."""
 
-    __slots__ = ("parent", "status", "values", "log", "gate", "copies", "replaced_by")
+    __slots__ = ("parent", "status", "values", "log", "gate", "copies", "replaced_by", "cut")
 
     def __init__(self, parent: "Optional[Turn]" = None):
         self.parent = parent  # the turn of the lane round this one, if any
@@ -36,6 +36,8 @@ class Turn:
         self.copies: Dict[Any, Tuple[Any, Any]] = {}
         #: ctx of the item that took this turn's place, for the trace
         self.replaced_by: Optional[tuple] = None
+        #: stopped on purpose, by a newer item or ``reply.stop``
+        self.cut = False
 
     def own(self, cell, value: Any) -> Any:
         """*value*, read from a declared cell, as this turn may have it: a copy.
@@ -115,6 +117,14 @@ class Turn:
 #: Set by a lane round its scheduler run: called with an item's ctx as it leaves.
 live_results: contextvars.ContextVar = contextvars.ContextVar("operonx_lane_results", default=None)
 current_turn: contextvars.ContextVar = contextvars.ContextVar("operonx_lane_turn", default=None)
+
+
+def cut_by_lane() -> bool:
+    """Was the running code's turn, or one round it, stopped on purpose?"""
+    turn = current_turn.get()
+    while turn is not None and not turn.cut:
+        turn = turn.parent
+    return turn is not None
 
 
 def writing_turn() -> Optional[Turn]:

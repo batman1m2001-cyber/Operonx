@@ -385,7 +385,10 @@ def summarize(
             first_wall = wall if first_wall is None else min(first_wall, wall)
         # A retried attempt is not a failure: the attempt after it decides.
         cut = row.get("status") == STATUS_CANCELLED and (
-            stopped or str(row.get("op_id") or "").endswith(STOPPED_SUFFIX)
+            stopped
+            or str(row.get("op_id") or "").endswith(STOPPED_SUFFIX)
+            # stopped by its lane, for a newer item: as meant
+            or "lane" in (row.get("attrs") or {})
         )
         if (
             row.get("status") not in (None, STATUS_OK, STATUS_RETRIED)

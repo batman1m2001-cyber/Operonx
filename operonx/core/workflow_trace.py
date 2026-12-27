@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -396,7 +396,15 @@ class WorkflowTrace:
     def record(self, execution: OpExecution) -> None:
         """Append one execution: the single path every record takes, so a
         live consumer sees each one as it lands (its index in ``nodes`` is
-        ``len(nodes) - 1`` while its listener runs)."""
+        ``len(nodes) - 1`` while its listener runs).
+
+        What a lane stopped on purpose says so (``attrs["lane"]``), so that
+        no reader takes a caller who spoke again for a failure."""
+        if execution.status == STATUS_CANCELLED and "lane" not in (execution.attrs or {}):
+            from operonx.core.states._lane_var import cut_by_lane
+
+            if cut_by_lane():
+                execution = replace(execution, attrs={**(execution.attrs or {}), "lane": "cut"})
         self.nodes.append(execution)
         if self._execution_listeners:
             for listener in self._execution_listeners:
