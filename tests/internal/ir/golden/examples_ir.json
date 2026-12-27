@@ -76,7 +76,7 @@
       "source": {
        "defined_at": {
         "file": "<repo>/operonx/app/serve/ops.py",
-        "line": 39
+        "line": 40
        },
        "wired_at": {
         "file": "main.py",
@@ -158,7 +158,7 @@
       "source": {
        "defined_at": {
         "file": "<repo>/operonx/app/serve/ops.py",
-        "line": 79
+        "line": 80
        },
        "wired_at": {
         "file": "main.py",
@@ -408,7 +408,7 @@
       "source": {
        "defined_at": {
         "file": "<repo>/operonx/app/serve/ops.py",
-        "line": 39
+        "line": 40
        },
        "wired_at": {
         "file": "greet/graph.py",
@@ -514,7 +514,7 @@
       "source": {
        "defined_at": {
         "file": "<repo>/operonx/app/serve/ops.py",
-        "line": 79
+        "line": 80
        },
        "wired_at": {
         "file": "greet/graph.py",
