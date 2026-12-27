@@ -482,9 +482,7 @@ class Stream:
 @graph
 def listen(frame: bytes):
     # hot (one block for each packet): its state is on the board, not in the op
-    turn = SpeechOp.of(
-        resource="speech:vad", verb="vad", board=Stream, frame=frame, transient=True
-    )
+    turn = SpeechOp.of(resource="speech:vad", verb="vad", board=Stream, frame=frame, transient=True)
     heard = SpeechOp.of(resource="speech:stt", verb="stt", audio=turn["utterance"])
     START >> turn >> heard >> END
 
@@ -778,7 +776,12 @@ def intake(customer, team, days, message):
 async def main():
     params = {"customer": None, "team": None, "days": None, "message": None}
     handle = ExecOp(intake, params=params).start(
-        {"customer": "Lan", "team": "billing", "days": 30, "message": "money back please"}
+        {
+            "customer": "Lan",
+            "team": "billing",
+            "days": 30,
+            "message": "money back please",
+        }
     )
     await handle.result()
     return handle.trace.nodes

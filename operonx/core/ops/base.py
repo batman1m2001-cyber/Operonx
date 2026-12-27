@@ -85,7 +85,7 @@ def _attrs_of(op: Any, frame: Any) -> Dict[str, Any]:
 #: resolves an op-condition to its only output, whatever it is called.
 SCALAR_OUTPUT = "value"
 from operonx.core.states.ref import Ref
-from operonx.core.states.run_ref import RunRef
+from operonx.core.states.run_ref import RunRef, is_board
 from operonx.core.utils.auto_name import auto_name, register_skip, unique_name
 from operonx.core.utils.common import Param
 from operonx.core.utils.context import _current_operon, get_current
@@ -1213,7 +1213,7 @@ class BaseOp(ABC):
                 if isinstance(context_id, tuple)
                 else (context_id or "main"),
                 duration_ms=f"{duration_ms:.1f}",
-                inputs=format_log_data(inputs),
+                inputs=format_log_data({k: v for k, v in inputs.items() if not is_board(type(v))}),
                 outputs=format_log_data(outputs),
             )
             LOGGER.info(msg)
@@ -1431,7 +1431,13 @@ class BaseOp(ABC):
         its inputs and outputs for the life of the run, so copying a
         transient payload here would pin exactly what ``transient=True``
         exists to release — and the eviction would free nothing.
+
+        A board (``operonx.boards``) is left out. It is the whole run's, not a
+        value handed to this op: written with every op that holds it, it put
+        all it carries, a customer's data included, on every record.
         """
+        if any(is_board(type(v)) for v in values.values()):
+            values = {k: v for k, v in values.items() if not is_board(type(v))}
         transient_vars = getattr(self, "_transient_vars", None)
         if not self._obs_exclude and not self._obs_include:
             if not transient_vars:

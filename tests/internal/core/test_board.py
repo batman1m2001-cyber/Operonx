@@ -164,6 +164,32 @@ async def test_the_blocks_of_a_run_share_one_board_and_each_run_has_its_own():
     assert [(r["keys"], r["turns"]) for r in runs] == [([str(i), "#"], 2) for i in range(20)]
 
 
+async def test_the_trace_never_holds_the_board():
+    """It is the run's, and may carry a customer's data: no record repeats it."""
+
+    @op
+    def look(call: Call, n: int):
+        return {"n": n + call.rate, "whole": call}
+
+    @op
+    async def many(call: Call, n: int):
+        yield {"m": n}
+        raise ValueError("no")
+
+    @graph
+    def flow():
+        a = look(n=1)
+        b = many(n=a["n"])
+        START >> a >> b >> END
+
+    handle = ExecOp(flow).start({}, boards=[Call(who="a customer")])
+    await handle.result()
+    rows = {r.op_name: r for r in handle.trace.nodes}
+    assert rows["a"].inputs == {"n": 1} and rows["a"].outputs == {"n": 8001}
+    assert rows["b"].inputs == {"n": 8001}
+    assert "a customer" not in repr(handle.trace.nodes)
+
+
 async def test_a_graph_in_a_graph_shares_the_run_s_board():
     @graph
     def inner():
@@ -234,6 +260,29 @@ async def test_a_block_class_is_given_the_board_as_an_input():
         START >> t >> p >> END
 
     assert (await _run(g))["n"] == 3
+
+
+def test_a_speech_block_of_a_project_may_take_the_board():
+    from operonx.core.utils.common import Param
+    from operonx.providers.ops.speech import SpeechOp
+
+    class Ear(SpeechOp):
+        __slots__ = []
+
+        @classmethod
+        def static_ports(cls, verb=None):
+            ports = super().static_ports(verb)
+            ports["in"]["board"] = Param(default=None)
+            return ports
+
+    @graph
+    def g(audio):
+        s = Ear.of(resource="speech:ear", verb="stt", audio=audio, board=Call)
+        START >> s >> END
+
+    assert "board" in g(audio=None)._ops["s"].inputs
+    with pytest.raises(TypeError, match="board= is for vad"):
+        SpeechOp(resource="speech:ear", verb="stt", board=Call)
 
 
 def test_a_board_is_refused_where_it_cannot_be():

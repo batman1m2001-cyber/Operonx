@@ -141,7 +141,9 @@ class SpeechOp(BaseOp):
                 )
             inputs = {**(inputs or {}), "board": board}
         elif board is not None:
-            raise TypeError(f"SpeechOp {verb}: board= is for vad, which keeps state")
+            if "board" not in self.static_ports(verb)["in"]:  # a subclass may take one
+                raise TypeError(f"SpeechOp {verb}: board= is for vad, which keeps state")
+            inputs = {**(inputs or {}), "board": board}
         if verb != "stt" and kwargs.get("cache"):
             raise ValueError(f"SpeechOp {verb}: cache= is for stt")
         kwargs.setdefault("bound", "io")

@@ -1726,7 +1726,10 @@ class ExecOp:
             user_id: Optional user identifier (auto-generated if not provided)
             session_id: Optional session identifier (auto-generated if not provided)
             request_id: Optional request identifier (auto-generated if not provided)
-            boards, connection, now, seed: See :meth:`start`.
+            boards: See :meth:`start`.
+            connection: See :meth:`start`.
+            now: See :meth:`start`.
+            seed: See :meth:`start`.
             context: What the run's ops read as ``run_context().context``
                 (see :meth:`start`).
             run_id: The run's id (see :meth:`start`).

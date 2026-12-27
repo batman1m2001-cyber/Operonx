@@ -845,7 +845,32 @@ def _gone(tree: ast.AST, path: Path, out: List[Change]) -> None:
     def say(line: int, what: str, fix: str) -> None:
         out.append(Change("gone", path, line, f"{what} is gone: {fix}", False))
 
+    typed = "ask for the board by a parameter's type (`board: MyBoard`)"
+
+    def constant(node: ast.AST) -> str:
+        """The name of a session as projects write one: a constant, ``CALL``."""
+        name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+        return name if isinstance(node, (ast.Name, ast.Attribute)) and name.isupper() else ""
+
     for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for deco in node.decorator_list:
+                at = deco.func if isinstance(deco, ast.Call) else deco
+                if isinstance(at, ast.Attribute) and at.attr in ("reads", "writes"):
+                    if constant(at.value):
+                        say(
+                            deco.lineno,
+                            f"@{constant(at.value)}.{at.attr}",
+                            f"write @op and {typed}",
+                        )
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "session" and constant(value):
+                    say(key.lineno, f'"session": {constant(value)}', typed)
+        if isinstance(node, ast.Call):
+            for k in node.keywords:
+                if k.arg == "session" and constant(k.value):
+                    say(k.value.lineno, f"session={constant(k.value)}", typed)
         if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "operonx":
             for alias in node.names:
                 if alias.name in _GONE:

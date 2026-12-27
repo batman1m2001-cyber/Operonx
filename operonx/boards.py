@@ -48,11 +48,10 @@ import textwrap
 import typing
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from operonx.core.states.run_ref import RunRef
+from operonx.core.states.run_ref import _MARK, RunRef, is_board
 
 __all__ = ["BoardRef", "board", "boards_of", "is_board"]
 
-_MARK = "__operonx_board__"
 _EMPTY = inspect.Parameter.empty
 
 #: The names of the boards declared in this process: an annotation that names one and does not
@@ -73,11 +72,6 @@ class BoardRef(RunRef):
 
     def __repr__(self) -> str:
         return f"<the run's {self.board.__name__}>"
-
-
-def is_board(value: Any) -> bool:
-    """True for a class marked ``@board`` (not for a plain subclass of one)."""
-    return isinstance(value, type) and _MARK in vars(value)
 
 
 def ref_of(cls: type) -> BoardRef:

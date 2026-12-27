@@ -593,7 +593,13 @@ def test_the_names_a_board_and_the_run_context_replaced_are_reported(tmp_path):
         "from operonx import SCRATCH, Session, op\n"
         "from operonx.app.serve import current_connection\n"
         "from operonx.agents import Session as Chat\n"
-        "out = engine.run({}, scratch={})\n",
+        "out = engine.run({}, scratch={})\n"
+        "@CALL.writes\n"
+        "def f(call): ...\n"
+        "@op(session=CALL)\n"
+        "def g(call): ...\n"
+        "t = TTSOp(inputs={'session': CALL})\n"
+        "r = Runner.run(agent, session=session)\n",
         encoding="utf-8",
     )
     found = [
@@ -601,4 +607,12 @@ def test_the_names_a_board_and_the_run_context_replaced_are_reported(tmp_path):
         for c in migrate(tmp_path, lint=False)
         if c.kind == "gone"
     ]
-    assert found == [(1, "SCRATCH"), (1, "Session"), (2, "current_connection"), (4, "scratch=")]
+    assert sorted(found) == [
+        (1, "SCRATCH"),
+        (1, "Session"),
+        (2, "current_connection"),
+        (4, "scratch="),
+        (5, "@CALL.writes"),
+        (7, "session=CALL"),
+        (9, '"session": CALL'),
+    ]

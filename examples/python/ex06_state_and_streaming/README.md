@@ -22,6 +22,7 @@ class Order:
     qty: int
     log: list
 
+
 @op
 def take_order(item: str, qty: int, order: Order):
     order.qty = qty

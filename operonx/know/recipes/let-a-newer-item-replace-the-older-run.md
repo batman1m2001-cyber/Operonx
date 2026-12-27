@@ -18,6 +18,7 @@ finish (saving, sending, paying): keep it outside the lane (lint B11).
 4. [hard] In a lane an op reads a copy of a cell: return the new value, a change in place is
    lost. A `@board` is not a draft: a write on it is seen at once and stays.
 5. [hard] Clean up in the op's `finally`: it runs beside the new run, so touch only the
-   op's own things there. Say the last words in a separate op after the lane.
+   op's own things there. A cut op cannot `yield` a last word: say it in an op before the
+   lane, on the way in (`heard >> hush >> reply`: fade out, tell the caller's side to stop).
 6. [easy] No `.parallel()` or `.collect()` on an edge into a lane, and no `journal=`: both
    are refused. The trace marks each run `kept` or `dropped`, and by which item.
