@@ -30,7 +30,7 @@ before `uv run`.
 | 03 | `ex03_llm_chat` | `operonx[openai]` | `LLMOp` (unified prompt + call) |
 | 04 | `ex04_llm_advanced` | `operonx[openai]` | Structured output, tool calling, multi-turn |
 | 05 | `ex05_loops_and_branches` | `operonx` (tier 1) | Generator ops + `if_()` routing |
-| 06 | `ex06_state_and_streaming` | `operonx` (tier 1) | `SCRATCH` state, `EmitOp` side channels, `InterruptOp` HITL |
+| 06 | `ex06_state_and_streaming` | `operonx` (tier 1) | `@board` state, `EmitOp` side channels, `InterruptOp` HITL |
 | 07 | `ex07_embeddings_and_rag` | `operonx[openai]` | `EmbeddingOp` + cosine RAG + optional reranker |
 | 08 | `ex08_error_handling` | `operonx[openai]` (subset of scenarios runs on tier 1) | Capture, route, retry, LLM fallback |
 | 09 | `ex09_agent_workflow` | `operonx[openai]` | Tool-calling agent on `@graph.loop` |

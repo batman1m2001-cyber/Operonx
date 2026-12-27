@@ -7,7 +7,7 @@ into Dict[str, Param] suitable for BaseOp.inputs / BaseOp.outputs.
 from typing import Any, Dict
 
 from operonx.core.states.ref import Ref
-from operonx.core.states.scratch_ref import ScratchRef
+from operonx.core.states.run_ref import RunRef
 from operonx.core.utils.common import Param
 
 
@@ -23,13 +23,13 @@ class _Part:
         return f"<{self.name}>"
 
 
-class Packed(ScratchRef):
+class Packed(RunRef):
     """A list, tuple or dict literal holding references: ``sink(v=[a["x"], 2])``.
 
     One input is one cell holding one reference, so each reference in the literal becomes an
     input of its own, named by its place (``v[0]``, ``v['k']``): it is wired, ordered, checked
     for scope and drawn as any input is. The op is handed the literal with their values in place
-    (``BaseOp.get_inputs``, where a ``SCRATCH[...]`` marker is resolved too: this is one with no
+    (``BaseOp.get_inputs``, where a board is put in too: this is one with no
     key), and never the parts themselves. The literal filled is kept in the op's own cell, so the
     blocks inside a graph given one read it as any input of the graph.
     """
@@ -166,13 +166,13 @@ def resolve_value(key: str, value: Any, parent) -> Any:
             return parent if parent else source
         return source
 
-    # A session given as an input (``inputs={"session": CALL}`` on a block class): the
-    # run's live object, by reference, as ``session=CALL`` gives a function block.
-    if not isinstance(value, Ref) and type(value).__name__ == "Session":
-        from operonx.sessions import Session
+    # A board given as an input (``inputs={"board": CallBoard}`` on a block class): the
+    # run's live one, as the parameter's type gives a function block.
+    if isinstance(value, type):
+        from operonx.boards import is_board, ref_of
 
-        if isinstance(value, Session):
-            return value._ref
+        if is_board(value):
+            return ref_of(value)
 
     # Handle Ref directly — keep transforms + streaming attrs intact
     if isinstance(value, Ref):

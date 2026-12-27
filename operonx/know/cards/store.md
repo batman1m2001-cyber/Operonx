@@ -6,7 +6,7 @@ The project's own records, read and written only by named operations.
 - Rows that are the project's truth: a ledger, orders.
 
 ## Not when
-- Bytes: `blob`. Expiring: `cache`. One run's state: `session`. Recall: `memory`.
+- Bytes: `blob`. Expiring: `cache`. One run's state: `board`. Recall: `memory`.
 
 <!-- facts -->
 
@@ -50,4 +50,4 @@ assert out["value"] == 1
 - `schema=` runs once. Two stores, one read: stack marks.
 - Out: `value`, or the keys if all returns are dict literals.
 
-<!-- neighbours: cache, blob, session, memory -->
+<!-- neighbours: cache, blob, board, memory -->

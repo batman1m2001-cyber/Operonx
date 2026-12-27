@@ -19,13 +19,12 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from operonx import END, START, graph, op
+from operonx import END, START, graph, op, run_context
 from operonx.app import ServiceOp, http, webhook, websocket
 from operonx.app.doors import serve_inputs
 from operonx.app.manifest import ManifestError
-from operonx.app.serve import current_connection, egress, ingress
+from operonx.app.serve import egress, ingress
 from operonx.app.serve.app import build_app
-from operonx.core.runtime import run_context
 
 pytestmark = pytest.mark.unit
 
@@ -65,7 +64,7 @@ def echo(item=None) -> dict:
 
 @op
 async def close_call(call_id: str = "") -> dict:
-    session = current_connection()
+    session = run_context().connection
     sent = await session.send({"event": "bye", "call_id": call_id}) if session else None
     SEEN.append(("close", call_id, sent))
     return {}
@@ -153,7 +152,7 @@ class TestTheRunEnds:
 
 @op(door="ingress")
 async def take_one(n: int = 1) -> dict:
-    session = current_connection()
+    session = run_context().connection
     async for item in session.recv():
         return {"item": item}
     return {"item": None}
@@ -271,7 +270,7 @@ async def never_ends(n: int = 1):
 
 @op
 async def check_open() -> dict:
-    session = current_connection()
+    session = run_context().connection
     SEEN.append(("open at end", not session._finished))
     return {}
 

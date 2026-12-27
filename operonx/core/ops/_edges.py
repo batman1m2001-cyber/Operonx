@@ -1,4 +1,4 @@
-"""Edge classes, DummyOp, and global singletons (START, END, PARENT, SCRATCH).
+"""Edge classes, DummyOp, and global singletons (START, END, PARENT).
 
 Provides the edge-connectivity classes and sentinel ops used by the
 ``>>`` / ``>`` operator syntax for wiring ops in a GraphOp.
@@ -8,8 +8,6 @@ from typing import TYPE_CHECKING, Any  # noqa: F401 — Any used in string annot
 
 from operonx.core.ops._utils import _set_wildcard_outputs
 from operonx.core.ops.base import BaseOp, _no_graph_for
-from operonx.core.states._scratch_var import _current_state_var
-from operonx.core.states.scratch_ref import ScratchRef
 from operonx.core.utils.context import get_current
 
 if TYPE_CHECKING:
@@ -360,91 +358,3 @@ START = DummyOp("__START__")
 END = DummyOp("__END__")
 #: The graph's own inputs and outputs: ``PARENT["query"]`` reads one, ``outputs={"*": PARENT}`` writes.
 PARENT = DummyOp("__PARENT__")
-
-
-class ScratchAccessor:
-    """Dict-like accessor for per-call scratch space.
-
-    - Inside an op body (ContextVar bound): reads/writes the live scratch
-      dict on the current MemoryState.
-    - At graph-construction time (ContextVar unbound): ``__getitem__`` returns
-      a ``ScratchRef`` marker, post-resolved by ``BaseOp.get_inputs()``.
-      ``__setitem__`` raises — write-outside-run is a programming error.
-    """
-
-    __slots__ = ()
-
-    def __getitem__(self, key: str):
-        try:
-            state = _current_state_var.get()
-        except LookupError:
-            return ScratchRef(key)
-        return state._scratch.get(key)
-
-    def __setitem__(self, key: str, value) -> None:
-        try:
-            state = _current_state_var.get()
-        except LookupError as e:
-            raise RuntimeError(
-                f"SCRATCH[{key!r}] = ... called outside an active run. "
-                "Write SCRATCH inside an @op body, or seed via "
-                "engine.start(scratch={...})."
-            ) from e
-        state._scratch[key] = value
-        # Phase 2b3 B1: fire the scratch bus so checkpointers/tracers see
-        # SCRATCH mutations too. Fast path when no observer subscribed.
-        state._notify_scratch(key, value)
-
-    def __delitem__(self, key: str) -> None:
-        try:
-            state = _current_state_var.get()
-        except LookupError as e:
-            raise RuntimeError(f"del SCRATCH[{key!r}] called outside an active run.") from e
-        state._scratch.pop(key, None)
-
-    def __contains__(self, key: str) -> bool:
-        try:
-            state = _current_state_var.get()
-        except LookupError:
-            return False
-        return key in state._scratch
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """Read ``key``, or ``default`` when it is absent.
-
-        ``SCRATCH[key]`` already returns ``None`` for a missing key, so
-        this adds nothing but the idiom people reach for first. Without
-        it, ``SCRATCH.get("k")`` raised ``AttributeError`` from inside an
-        op body — where ``BaseOp.run`` records it into state rather than
-        raising, so it surfaced as an op error rather than an obvious typo.
-
-        Outside a run this returns ``default`` rather than a
-        :class:`ScratchRef`: a ref is a *wiring* marker and ``get()`` with
-        a default reads as a value lookup, so returning one would smuggle
-        a marker into a place expecting data.
-        """
-        try:
-            state = _current_state_var.get()
-        except LookupError:
-            return default
-        return state._scratch.get(key, default)
-
-    def keys(self):
-        """Keys currently in scratch — empty outside a run."""
-        try:
-            state = _current_state_var.get()
-        except LookupError:
-            return ()
-        return tuple(state._scratch)
-
-    def items(self):
-        """``(key, value)`` pairs — a snapshot, empty outside a run."""
-        try:
-            state = _current_state_var.get()
-        except LookupError:
-            return ()
-        return tuple(state._scratch.items())
-
-
-#: Per-call scratch space, a dict-like shared by the ops of one run: ``SCRATCH["k"]``.
-SCRATCH = ScratchAccessor()

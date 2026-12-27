@@ -39,6 +39,7 @@ from operonx.core.ops.transform.check import ended_result, wire_ends
 from operonx.core.policy import Failed, _Deadline, fail_fast, failed_of
 from operonx.core.states import MemoryState, Ref
 from operonx.core.states.cell import DEFAULT_CONTEXT
+from operonx.core.states.state import CameIn
 from operonx.core.utils.common import Param
 from operonx.core.utils.context import _current_graph
 from operonx.core.workflow_trace import (
@@ -899,6 +900,20 @@ class GraphOp(BaseOp):
     # 3. EXECUTE — run the workflow
     # ═══════════════════════════════════════════════════════════════════
 
+    def get_inputs(self, state: "MemoryState", context_id: tuple) -> Dict[str, Any]:
+        """Read the inputs; one an output shares its cell with is noted as only read."""
+        roots = state.schema._passed_roots
+        fresh = []
+        if roots:
+            for var in self._output_writers:
+                idx = state.schema.get_index(self.full_name, var)
+                if idx in roots and context_id not in state._cells[idx].contexts:
+                    fresh.append(idx)
+        inputs = super().get_inputs(state, context_id)
+        for idx in fresh:
+            state.came_in(idx, context_id)
+        return inputs
+
     def _seed_declared_inputs(self, state: "MemoryState", context_id: tuple) -> None:
         """Start a declared cell from the input of the same name.
 
@@ -993,6 +1008,76 @@ class GraphOp(BaseOp):
             if not any(wrote(w, _child_var(self, w, var)) for w in writers):
                 outputs[var] = None
 
+    def _fill_item(
+        self, state: "MemoryState", sctx: tuple, item: Dict[str, Any], context_id: tuple
+    ) -> Dict[str, Any]:
+        """Give a streamed *item* the outputs written once for the whole run.
+
+        An op before the generator writes its output at the run's context,
+        and the item is read at the stream's. Read there alone, the output
+        was ``None`` — or, named like an input, the value that came in.
+
+        Returns where each output filled in was written
+        (:meth:`MemoryState.origin`), for :meth:`_hand_on`.
+        """
+        origins: Dict[str, Any] = {}
+        if len(sctx) <= len(context_id):
+            return origins
+        schema = state.schema
+        cells = state._cells
+        above: Dict[tuple, Dict[str, Any]] = {}
+        for var in item:
+            if var in self._shared_vars or var not in self._output_writers:
+                continue
+            idx = schema.get_index(self.full_name, var)
+            contexts = cells[idx].contexts
+            if contexts.get(sctx) is not None and type(state.origin(idx, sctx)) is not CameIn:
+                continue
+            for n in range(len(sctx) - 1, len(context_id) - 1, -1):
+                ctx = sctx[:n]
+                value = contexts.get(ctx)
+                if value is not None and type(origin := state.origin(idx, ctx)) is not CameIn:
+                    above.setdefault(ctx, {})[var] = value
+                    origins[var] = origin
+                    break
+        for ctx, values in above.items():
+            if state._op_errors:
+                self._drop_unwritten(state, ctx, values)
+            item.update(values)
+        return origins
+
+    def _hand_on(
+        self,
+        state: "MemoryState",
+        ctx: tuple,
+        item: Dict[str, Any],
+        origins: Dict[str, Any],
+        given: set,
+    ) -> None:
+        """Store one result of this graph: each output, and where it goes.
+
+        An op stores what it returned; a graph hands on what its cells hold,
+        which may be a value it only read, or one an earlier result already
+        carried (``MemoryState.hand_on``). Its declared cells are left out:
+        every write inside the graph went into them, and stored again each
+        would go through the cell's reducer a second time — an
+        ``add_messages`` cell came out with every message twice.
+        """
+        for var, value in item.items():
+            if var in self._shared_vars:
+                continue
+            idx = state.schema.get_index(self.full_name, var)
+            if var in origins:
+                origin = origins[var]
+            elif value is None and state._cells[idx].contexts.get(ctx) is not None:
+                origin = None  # what the cell holds is not this run's (`_drop_unwritten`)
+            elif value is not None and ctx not in state._cells[idx].contexts:
+                origin = (idx, ctx)  # not from a cell: a check's `decided`, a default
+            else:
+                origin = state.origin(idx, ctx)
+            state.hand_on(idx, ctx, value, origin, given)
+        state.advance_step()
+
     @staticmethod
     def _subgraph_error(failed: List[str]) -> str:
         """The ``$errors`` text of a subgraph whose ops raised."""
@@ -1001,18 +1086,6 @@ class GraphOp(BaseOp):
             f"SubgraphError: {names} raised, so this subgraph produced no output "
             f"and the ops after it did not run. The error is under that name."
         )
-
-    def store_result(self, state: "MemoryState", result: Dict[str, Any], context_id: str) -> None:
-        """Store the graph's outputs — except its declared cells.
-
-        A declared cell already holds the graph's value: every write inside
-        the graph went into it. Storing the graph's output there again hands
-        the cell's reducer its own accumulated value as a fresh delta — an
-        ``add_messages`` cell came out with every message twice.
-        """
-        if self._shared_vars and result:
-            result = {k: v for k, v in result.items() if k not in self._shared_vars}
-        super().store_result(state, result, context_id)
 
     async def run(
         self,
@@ -1065,6 +1138,7 @@ class GraphOp(BaseOp):
             if self._is_building:
                 self.build()
 
+            given: set = set()  # the writes already passed to a declared cell
             if self._policy is None:
                 _outputs, stream_ctxs, _interrupted = await self._scheduler.run(state, context_id)
             else:
@@ -1146,7 +1220,7 @@ class GraphOp(BaseOp):
                         elif _outputs["decided"]:
                             # a check ended it: its result, whatever the normal path wrote
                             _outputs["result"] = ended_result(self, state, context_id)
-                    self.store_result(state, _outputs, context_id)
+                    self._hand_on(state, context_id, _outputs, {}, given)
                     yield context_id, _outputs
             else:
                 for sctx in stream_ctxs:
@@ -1154,7 +1228,8 @@ class GraphOp(BaseOp):
                     if state._op_errors:
                         self._drop_unwritten(state, sctx, item)
                     if any(v is not None for v in item.values()):
-                        self.store_result(state, item, sctx)
+                        origins = self._fill_item(state, sctx, item, context_id)
+                        self._hand_on(state, sctx, item, origins, given)
                         if _wf_trace is not None:
                             _yielded.append((sctx, item, perf_counter()))
                         yield sctx, item

@@ -12,7 +12,6 @@ import pytest
 from operonx.core import (
     END,
     PARENT,
-    SCRATCH,
     START,
     ExecOp,
     GraphOp,

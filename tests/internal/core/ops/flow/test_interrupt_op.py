@@ -20,7 +20,7 @@ import pytest
 from operonx.core.ops.flow.interrupt_op import InterruptOp
 from operonx.core.ops.graph.graph_op import END, START, GraphOp
 from operonx.core.ops.transform.func_op import FuncOp
-from operonx.core.states._scratch_var import _reset_state, _set_state
+from operonx.core.states._run_var import _reset_state, _set_state
 from operonx.core.states.schema import StateSchema
 from operonx.core.states.state import MemoryState
 

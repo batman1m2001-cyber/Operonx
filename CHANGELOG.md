@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-27
+
+With it: `operonx-agents` 0.6.1, which needs it (0.6.0's service does not import on 2.2).
+
+### Added
+
+- **`@board`**: a class with typed fields that the blocks of one run share. A block asks for it
+  by the type of a parameter (`board: CallBoard`); nothing is wired. `run(inputs, boards=[...])`
+  gives a run its own. The IR names the fields each block touches. New kind `board`.
+- `run_context().connection`: the caller's connection.
+- `start` / `run` take `boards=`, `connection=`, `now=` and `seed=`.
+
+### Removed
+
+- `Session`, its `@<session>.reads` / `.writes`, `session=` and the kind `session`: write a
+  `@board`. `SpeechOp` vad takes `board=`.
+- `SCRATCH`, `scratch=`, `handle.scratch`, `ScratchWriteEvent`, `operonx.core.testing`: a
+  `@board`.
+- `current_connection()` and `CONNECTION_KEY`: `run_context().connection`.
+
+`operonx migrate` reports each with what to write; `MIGRATION.md` has the table.
+
+### Fixed
+
+- **A graph that streams hands on what an op before the stream wrote.** Each item of such a
+  graph now carries that output. It was missing or, when named like an input of the graph,
+  silently the value that came in.
+- **A subgraph writes a declared cell once for each value it wrote.** An output it left unset
+  put `None` in the cell, and one it only read put the old value back over what another block
+  had written since.
+- **The local trace of a nested graph that streamed two items or more is written.** The run was
+  lost, with a `TypeError` in the log.
+
 ## [2.1.2] - 2026-12-24
 
 ### Fixed

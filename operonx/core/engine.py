@@ -109,6 +109,17 @@ def _ingress_of(graph: Any) -> Optional[str]:
     return None
 
 
+def _has_board(graph: Any) -> bool:
+    """Does a block of *graph*, or of a graph in it, ask for a board?"""
+    from operonx.boards import BoardRef
+
+    return any(
+        isinstance(p.value, BoardRef)
+        for p in (getattr(graph, "inputs", None) or {}).values()
+        if hasattr(p, "value")
+    ) or any(_has_board(node) for node in (getattr(graph, "_ops", None) or {}).values())
+
+
 def _close_nested(nest: Any, graph: Any, state: Any, trace: Any, outcome: str) -> None:
     """A nested run ended: its own record, with the graph's outputs, into
     the caller's trace. Never raises: a trace record must not fail a run."""
@@ -315,17 +326,6 @@ class ExecutionHandle:
     def frame_count(self) -> int:
         """Number of frames received so far."""
         return len(self._frames)
-
-    @property
-    def scratch(self) -> Dict[str, Any]:
-        """Per-call scratch dict on the underlying MemoryState.
-
-        Read-anywhere; writes are race-free only when performed
-        synchronously between ``engine.start()`` and the next ``await``.
-        Prefer ``engine.start(scratch=...)`` to seed values entry ops will
-        read.
-        """
-        return self.state._scratch
 
     @property
     def interrupts(self) -> list:
@@ -759,6 +759,12 @@ class ExecOp:
                 )
             if on_resume not in ON_RESUME:
                 raise ValueError(f"on_resume= is one of {', '.join(ON_RESUME)}, got {on_resume!r}")
+        if journal is not None and _has_board(graph):
+            raise ValueError(
+                f"journal= on {graph.name!r}, whose blocks share a board: a board lives in "
+                "memory, and a resumed run would start with an empty one. Keep what a resume "
+                "needs in a declared cell (PARENT.declare) or a store, or drop journal=."
+            )
         self._journal = journal
         self._durability = durability
         self._on_resume = on_resume
@@ -928,7 +934,10 @@ class ExecOp:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         trace_id: Optional[str] = None,
-        scratch: Optional[Dict[str, Any]] = None,
+        boards: Optional[Sequence[Any]] = None,
+        connection: Any = None,
+        now: Any = None,
+        seed: Optional[int] = None,
         checkpointer=None,
         context: Any = None,
         run_id: Optional[str] = None,
@@ -948,11 +957,14 @@ class ExecOp:
             user_id: Optional user identifier (auto-generated if not provided)
             session_id: Optional session identifier (auto-generated if not provided)
             request_id: Optional request identifier (auto-generated if not provided)
-            scratch: Optional initial values for per-call scratch space. Applied
-                synchronously before the scheduler task is created — race-free.
-                Equivalent to writing ``handle.scratch[k] = v`` before the first
-                ``await`` after ``start()``, but guaranteed to be visible to
-                entry ops.
+            boards: The run's boards, for those it should not make itself
+                (``boards=[CallBoard(clock=FakeClock())]``): a test's, or a
+                caller's that watches one.
+            connection: Who started the run, read as
+                ``run_context().connection``. The serve layer gives it.
+            now: The run's ``now`` instead of the clock's (a replay): an
+                aware ``datetime`` or its ISO text.
+            seed: The run's ``seed`` instead of a drawn one (a replay).
             context: Any object the run's ops may read as
                 ``run_context().context`` — a tenant, a feature flag set, a
                 typed dataclass of what the caller knows. Information only:
@@ -995,6 +1007,11 @@ class ExecOp:
             saved = self._journal.load_thread(thread_id)
             carried = {name: saved[name] for name in self._carry if name in saved}
             self._seed(state, carried)
+        held: Dict[str, Any] = {}
+        if boards:
+            from operonx.boards import given_boards
+
+            held = given_boards(boards)
         given: Dict[str, Any] = {}
         if self._run_values:
             from operonx.core.run_values import given_values
@@ -1002,9 +1019,11 @@ class ExecOp:
 
             parent = _current_trace.get()
             given = given_values(
-                self._run_values, scratch, parent.metadata if parent is not None else None
+                self._run_values,
+                {"$now": now, "$seed": seed},
+                parent.metadata if parent is not None else None,
             )
-            scratch = {**(scratch or {}), **given}
+            held.update(given)
         if self._journal is not None:
             from operonx.durable import RunHeader
 
@@ -1026,9 +1045,10 @@ class ExecOp:
             session_id=session_id,
             trace_id=trace_id,
             thread_id=thread_id,
-            scratch=scratch,
+            held=held,
             checkpointer=checkpointer,
             context=context,
+            connection=connection,
             inputs=inputs,
         )
 
@@ -1109,12 +1129,18 @@ class ExecOp:
     ) -> None:
         """An entry's project settings (trace consumers, op retry, journal), for each this
         engine was not given itself: ``JobOp(graph=ExecOp(g, params={...}))`` passes build
-        parameters and keeps the project's settings. A graph with a door takes no journal."""
+        parameters and keeps the project's settings. A graph with a door or a board takes no
+        journal."""
         if not self._trace_consumers and trace:
             self._trace_consumers = self._resolve_trace_consumers(trace)
         if self._retry is None:
             self._retry = retry
-        if self._journal is None and journal is not None and _ingress_of(self.graph) is None:
+        if (
+            self._journal is None
+            and journal is not None
+            and _ingress_of(self.graph) is None
+            and not _has_board(self.graph)
+        ):
             self._journal = journal
             self._durability = durability
 
@@ -1261,7 +1287,7 @@ class ExecOp:
             session_id=session_id,
             trace_id=run_id,
             thread_id=header.thread_id,
-            scratch=self._given_again(header),
+            held=self._given_again(header),
             checkpointer=checkpointer,
             context=context,
             inputs=header.inputs,
@@ -1389,9 +1415,10 @@ class ExecOp:
         session_id: str,
         trace_id: Optional[str],
         thread_id: Optional[str],
-        scratch: Optional[Dict[str, Any]],
+        held: Optional[Dict[str, Any]],
         checkpointer: Any,
         context: Any,
+        connection: Any = None,
         inputs: Optional[Dict[str, Any]] = None,
         prior: Optional[Dict[str, Any]] = None,
     ) -> "ExecutionHandle":
@@ -1405,9 +1432,8 @@ class ExecOp:
         # depended on it since V3.
         state.tracing = False
 
-        # Seed scratch synchronously before the scheduler task is created.
-        if scratch:
-            state._scratch.update(scratch)
+        if held:  # before the scheduler task is created: the first block may read it
+            state._held.update(held)
 
         # Left None at the defaults, so the scheduler and the failure path
         # pay one `is None` test for a feature the run does not use.
@@ -1503,9 +1529,7 @@ class ExecOp:
         if self._run_values:  # the run's `now` / `seed`, for a replay to give back
             from operonx.core.run_values import shown
 
-            _wf_trace.metadata.update(
-                shown({r.key: state._scratch[r.key] for r in self._run_values})
-            )
+            _wf_trace.metadata.update(shown({r.key: state._held[r.key] for r in self._run_values}))
 
         if nest is not None:
             _wf_trace.parent = nested_in
@@ -1518,7 +1542,7 @@ class ExecOp:
             from operonx.durable.history import restore
 
             restore(_wf_trace, prior)
-        state._run_info = _RunInfo(_wf_trace.run_id, thread_id, context)
+        state._run_info = _RunInfo(_wf_trace.run_id, thread_id, context, connection)
         for _consumer in consumers:
             if _consumer.live:
                 _go_live(_consumer, _wf_trace)
@@ -1662,7 +1686,10 @@ class ExecOp:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         trace_id: Optional[str] = None,
-        scratch: Optional[Dict[str, Any]] = None,
+        boards: Optional[Sequence[Any]] = None,
+        connection: Any = None,
+        now: Any = None,
+        seed: Optional[int] = None,
         checkpointer=None,
         context: Any = None,
         run_id: Optional[str] = None,
@@ -1685,7 +1712,10 @@ class ExecOp:
             user_id: Optional user identifier (auto-generated if not provided)
             session_id: Optional session identifier (auto-generated if not provided)
             request_id: Optional request identifier (auto-generated if not provided)
-            scratch: Optional initial values for per-call scratch space.
+            boards: See :meth:`start`.
+            connection: See :meth:`start`.
+            now: See :meth:`start`.
+            seed: See :meth:`start`.
             context: What the run's ops read as ``run_context().context``
                 (see :meth:`start`).
             run_id: The run's id (see :meth:`start`).
@@ -1708,7 +1738,10 @@ class ExecOp:
             session_id=session_id,
             request_id=request_id,
             trace_id=trace_id,
-            scratch=scratch,
+            boards=boards,
+            connection=connection,
+            now=now,
+            seed=seed,
             checkpointer=checkpointer,
             context=context,
             run_id=run_id,

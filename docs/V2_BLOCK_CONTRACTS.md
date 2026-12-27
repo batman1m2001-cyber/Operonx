@@ -123,7 +123,6 @@ Models also tokens and cost, as today. The studio draws from this and from the I
 | a `transform` | `@transform def …` | do I/O (B2) |
 | a `check` | `@check def … -> bool` (or a `Verdict`) | do I/O, change data |
 | a store operation | `@LEDGER.reads` / `@LEDGER.writes` in `store.py`. The names are 1.57's; the meaning changes: in 1.57 they only mark a function, in 2.0 the function **is** the operation, its first parameter is the backend's handle, and the decorator takes options (see `store`) | be called in a graph except as a `store` node. Another operation of the same store may call it. Code outside the graphs (an asgi app, a middleware, a script) may call it and says so with `uses=` (`V2_SYSTEM_PLAN.md` §4) |
-| a session operation | `@CALL.reads` / `@CALL.writes` beside the `Session`, as on a store | do I/O other than the session |
 | a hot door | `@trigger` / `@reply` with 1.57's `transient=True` (§1.8) | be anything but a door on the caller's connection |
 | a backend for a resource | a class registered for a category, as today | add a kind |
 | a graph, an agent, an entry | `@graph`, as today; `@operon` (`V2_SYSTEM_PLAN.md` §2) | |
@@ -285,7 +284,7 @@ As today (`EmbeddingOp`: `texts` → `embeddings`, or one `text` → one `embedd
 | In | `stt`: `audio: bytes`, `language`. `tts`: `text`, `voice`. `vad`: `frame: bytes` (a stream) |
 | Out | `stt`: `text`, `segments`, and `embedding` when the backend gives one (the call bot's noise classifier reads it). `tts`: `audio` (whole or a stream of frames). `vad`: `utterance: bytes`, `start`, `end`, one item when an utterance ends, not a flag for each frame |
 | Fails | `timeout`, `transport`, `invalid` (an audio format the backend does not take) |
-| Note | `vad` keeps state between frames. That state lives in a `session`, passed by reference (`session=`), not in the op. `vad` on a live stream is a hot block (§1.8) |
+| Note | `vad` keeps state between frames. That state lives on a `board`, passed by reference (`board=`), not in the op. `vad` on a live stream is a hot block (§1.8) |
 | From 1.57 | hand-written (the call bot's `STTOp`, `TTSOp`, `vad_stream`, a 746-line worker pool). Rejected on purpose by `OP_TAXONOMY_REFACTOR_PLAN`; reversed by the owner on 2026-12-14 |
 
 ### `ocr`
@@ -468,19 +467,19 @@ is a view over 7 reads and a review, so in v2 it is a graph of `store` reads and
 | Fails | as a `store` block |
 | From 1.57 | the `memory:` resource, `MemoryStore`, `SQLiteMemoryStore`, `InMemoryMemoryStore` removed; `memory_tools` takes the `Memory` |
 
-### `session` · composite on the run, or a `cache`
+### `board` · plain, on the run
+
+Since 2.2. It replaced `session`, whose operations and `session=`
+parameter gave a block the same object in two spellings.
 
 | | |
 |---|---|
-| For | state shared by the blocks of one run and gone when it ends (a call's clock, its interrupt gate, a vad's state) |
-| Verbs | `get`, `set`, and the session's own named operations |
-| Declared | `CALL = Session("call", fields={"clock": Clock, "gate": Gate, …})`, and operations on it as on a store: `@CALL.writes def claim_turn(s, chain_id, text) -> Claim`. The class name `Session` is free because the transport's becomes `Connection` (agreed, `V2_SYSTEM_PLAN.md` §9.9) |
-| In / Out | by field, typed; for an operation, its own |
-| By reference | a block that declares `session=CALL` gets the live object. No node and no dispatch are added; the edge is in the IR and the picture draws it as a thread |
-| Operations | one operation is one node and is not split. It may wait, read again and write (the call bot's `decide_interrupt` sleeps 700 ms on a short fragment, reads `gate.latest_chain_id` again, merges the text and writes clock and gate: it becomes `claim_turn`; `pick_spoken_text`, which drops a turn that was passed and opens the new one, becomes `start_turn`). A rule that writes session state is an operation, never a `check` |
-| Rule | a block touches session state only through a `session` node, an operation, or a declared `session=` parameter. Anything else inside a body is lint (it is I/O for B2) |
-| Resource | none when it lives in the run. `session:<name>` with `on: cache:<name>` when a run spans processes |
-| From 1.57 | the `SCRATCH` marker and side store, which the call bot reads inside op bodies; also `PARENT` state cells written by two ops (`call/graph.py:116`) |
+| For | what a running block must see now, or what cannot be copied (a call's clock, a stop flag, a vad's state) |
+| Declared | a `@board` class with typed fields, each made with no arguments or given a default |
+| Asked for | a parameter of that type on an `@op`, `@trigger` or `@reply`. It is not wired; no node and no dispatch are added |
+| Lives | one per run, made at the first touch, gone with the run. A test gives its own: `run(inputs, boards=[...])` |
+| Rule | never on a `transform` or a `check`; a block that takes one is not memoised, and retried only when it says so. A graph with one takes no `journal=` |
+| Shown | the IR names the board and the fields the block's code touches |
 
 ## 6. Outside
 
@@ -616,7 +615,7 @@ For each block, before the next one starts:
 | `llm` + `check` | qc-snatcher's card_number case (7 nodes today; the count after is measured, since `gate_digit_count` splits in two) |
 | `branch` (join) | the call bot's `is_audio` route with `skip_transcript` and `pick_transcript` |
 | `speech` | the call bot's STT call |
-| `session` | the call bot's clock and gate |
+| `board` | the call bot's clock and gate |
 | `cache`, `blob`, `queue`, `notify`, `map`, `ocr`, `decide` | one each, picked when the block is started |
 
 5. Two whole-flow bars, checked before 2.0 is released:

@@ -898,11 +898,10 @@ def test_b7_a_primitive_named_for_a_composite_role_is_a_warning(tmp_path):
     found = _found(tmp_path, {"resources.yaml": B7_RESOURCES, "src/io.py": B7_CODE}, "B7")
     assert [(f.file.name, f.line, f.message.split(":")[0]) for f in found] == [
         ("resources.yaml", 2, "http"),
-        ("io.py", 6, "CacheOp here reads as a session"),
         ("io.py", 9, "Store here reads as a memory"),
     ]
     assert found[0].message.startswith("http:slack-alerts reads as a notify")
-    assert 'declare it Memory(name, resource="store:<name>")' in found[2].message
+    assert 'declare it Memory(name, resource="store:<name>")' in found[1].message
 
 
 # ── B8 ──────────────────────────────────────────────────────────────────────

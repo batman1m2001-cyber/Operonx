@@ -72,7 +72,7 @@ async def test_a_replay_given_the_traced_values_gives_the_same_rows():
     first = engine.start({})
     out = await first.result()
     meta = first.trace.metadata
-    again = engine.start({}, scratch={"$now": meta["now"], "$seed": meta["seed"]})
+    again = engine.start({}, now=meta["now"], seed=meta["seed"])
     assert await again.result() == out
     assert again.trace.metadata["now"] == meta["now"]
 
@@ -102,7 +102,7 @@ async def test_a_wired_parameter_is_the_callers_and_a_graph_that_asks_nothing_pa
     assert engine._run_values == ()
     handle = engine.start({})
     assert (await handle.result())["line"] == f"{fixed.isoformat()} x"
-    assert "now" not in handle.trace.metadata and "$now" not in handle.scratch
+    assert "now" not in handle.trace.metadata and "$now" not in handle.state._held
 
 
 def test_a_parameter_left_to_the_run_with_another_type_is_refused_where_it_is_used():

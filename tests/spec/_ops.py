@@ -1,6 +1,13 @@
 """Shared `@op` pool used by every spec fixture's `builder.py`."""
 
-from operonx.core import SCRATCH, op
+from operonx import board, op
+
+
+@board
+class Notes:
+    """What the ops of one fixture's run share."""
+
+    kept: dict
 
 
 @op
@@ -9,14 +16,14 @@ def double(x: int):
 
 
 @op
-def scratch_write(key: str, value):
-    SCRATCH[key] = value
+def board_write(key: str, value, notes: Notes):
+    notes.kept[key] = value
     return {"signal": True}
 
 
 @op
-def scratch_read(key: str, _signal=None):
-    return {"value": SCRATCH[key]}
+def board_read(key: str, notes: Notes, _signal=None):
+    return {"value": notes.kept[key]}
 
 
 @op

@@ -19,7 +19,6 @@ from operonx.app.serve import (
     MemoryTransport,
     RunRequest,
     ServeRunner,
-    current_connection,
     egress,
     ingress,
     resolve_transport,

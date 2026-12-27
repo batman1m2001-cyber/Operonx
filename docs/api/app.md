@@ -46,7 +46,6 @@ between it and `trace=` in Python. See [Tracing](../guide/07-tracing.md#switchin
 ::: operonx.app.serve.app.compile_graph
 ::: operonx.app.serve.ingress
 ::: operonx.app.serve.egress
-::: operonx.app.serve.current_connection
 ::: operonx.app.serve.serve_connection
 ::: operonx.app.serve.protocol.Connection
 ::: operonx.app.serve.protocol.RunRequest

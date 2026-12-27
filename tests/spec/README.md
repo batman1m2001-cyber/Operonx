@@ -10,7 +10,6 @@ Files per fixture folder:
   `_ops.py`. Its presence is what makes a folder a fixture.
 - `inputs.json` — kwargs passed to `engine.run(inputs=...)`.
 - `expected.json` — golden output (timing keys stripped).
-- `scratch.json` — optional, seeds `engine.run(scratch=...)`.
 
 `scripts/regen_fixture.py <fixture dir>` rewrites `expected.json` from
 the builder. Review the diff before committing it: a golden that changed

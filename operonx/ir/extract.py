@@ -38,6 +38,7 @@ try:  # tomllib is stdlib from 3.11
 except ModuleNotFoundError:  # pragma: no cover - exercised on 3.10 only
     import tomli as tomllib  # type: ignore[no-redef]
 
+from operonx.boards import touches
 from operonx.ir.manifest import GraphSpec, Manifest, _import
 from operonx.stores import declared as stores_declared
 from operonx.stores import touched_by
@@ -75,8 +76,8 @@ _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Types we are willing to reach inside. Anything else is rendered by repr,
 # never probed — see the S9 note above.
 _REF = "Ref"
-_SCRATCH_REF = "ScratchRef"
-_SESSION_REF = "_SessionRef"
+_RUN_VALUE = "RunValue"
+_BOARD_REF = "BoardRef"
 
 
 class ExtractError(Exception):
@@ -150,11 +151,10 @@ def _binding(value: Any) -> Dict[str, Any]:
         if consume is not None:
             out["consume"] = consume
         return out
-    if kind == _SCRATCH_REF:
-        return {"kind": "scratch", "key": _slot(value, "key")}
-    if kind == _SESSION_REF:
-        # `session=CALL` (operonx 2): the block is handed the run's live session
-        return {"kind": "session", "session": _slot(_slot(value, "session"), "name")}
+    if kind == _RUN_VALUE:  # `now`, `seed`: given by the run
+        return {"kind": "run", "name": _slot(value, "name")}
+    if kind == _BOARD_REF:  # `board: CallBoard`: the run's live one
+        return {"kind": "board", "board": _slot(value, "board").__name__}
     if value is None:
         return {"kind": "unset"}
     if isinstance(value, (bool, int, float, str, list, tuple, dict)):
@@ -310,6 +310,30 @@ def _edge_origin(edge: Any) -> str:
     if getattr(edge, "soft", False):
         return "authored_soft"
     return "authored"
+
+
+def _boards_on(op: Any) -> List[Dict[str, Any]]:
+    """The boards a block holds, and the fields of each its code names. ``all`` is False
+    when it hands the board to other code, so it may touch more than these."""
+    out = []
+    for name, param in (_slot(op, "inputs") or {}).items():
+        value = _slot(param, "value")
+        if type(value).__name__ != _BOARD_REF:
+            continue
+        board = value.board
+        entry = {"name": board.__name__, "description": _own_doc(board)}
+        fn = _slot(op, "code_fn")
+        if callable(fn):
+            entry["fields"], entry["all"] = touches(fn, name, board)
+        out.append(entry)
+    return out
+
+
+def _own_doc(board: type) -> str:
+    """The first line a person wrote about *board* (a dataclass without one has its
+    signature there)."""
+    doc = (board.__doc__ or "").strip()
+    return "" if doc.startswith(f"{board.__name__}(") else doc.split("\n")[0]
 
 
 def _agent_of(op: Any) -> Optional[Dict[str, Any]]:
@@ -643,21 +667,14 @@ def _node(op: Any, root: Path, anchors: Dict[str, int], module: str) -> Dict[str
             node[extra] = _json_safe(value)
     # A store operation (`@LEDGER.reads`, operonx 2): its store, name, verb, tables,
     # parameters and return, so a reader knows which node touches which table.
-    if _slot(op, "kind") in ("store", "session", "memory"):
+    if _slot(op, "kind") in ("store", "memory"):
         try:
             node["operation"] = _json_safe(op.operation)
         except Exception:  # noqa: BLE001 — an operation that cannot be read costs its record only
             pass
-    # The session a block holds (operonx 2): a session operation's own, or the one
-    # handed to it with `session=CALL`. An edge to the session, not a node.
-    session = _slot(op, "session") if _slot(op, "kind") == "session" else None
-    if session is None:
-        held = [i["binding"] for i in inputs if i["binding"]["kind"] == "session"]
-        session = held[0]["session"] if held else None
-    else:
-        session = _slot(session, "name")
-    if isinstance(session, str):
-        node["session"] = session
+    boards = _boards_on(op)
+    if boards:
+        node["boards"] = boards
     # What its function reaches (`operonx.stores`): the stores behind the
     # operations it is or calls, and the things outside.
     touched: Dict[str, List[str]] = {"reads": [], "writes": [], "calls": []}
@@ -794,7 +811,7 @@ def _build_params(g: Any) -> Dict[str, Any]:
     out = {}
     for name, param in (_slot(g, "inputs") or {}).items():
         value = _slot(param, "value")
-        if value is not None and type(value).__name__ not in (_REF, _SCRATCH_REF):
+        if value is not None and type(value).__name__ not in (_REF, _RUN_VALUE, _BOARD_REF):
             out[name] = value
     return out
 

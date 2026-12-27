@@ -216,7 +216,7 @@ def check(fn: Optional[Callable] = None, **options: Any) -> Any:
 
     if fn is None:
         return lambda f: check(f, **options)
-    taken = [k for k in ("door", "verb", "session") if k in options]
+    taken = [k for k in ("door", "verb") if k in options]
     if taken:
         raise TypeError(f"@check takes no {taken[0]}=: the name says what the block is")
     if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
@@ -233,7 +233,7 @@ def check(fn: Optional[Callable] = None, **options: Any) -> Any:
             f"check's own output; name it otherwise"
         )
     keys = list(_ANSWER) + (list(_ENDING) if ends else []) + named
-    make = op(fn, **options)
+    make = op(fn, _pure="check", **options)
 
     @wraps(fn)
     def wrapper(**kwargs):

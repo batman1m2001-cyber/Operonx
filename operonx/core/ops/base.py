@@ -85,7 +85,7 @@ def _attrs_of(op: Any, frame: Any) -> Dict[str, Any]:
 #: resolves an op-condition to its only output, whatever it is called.
 SCALAR_OUTPUT = "value"
 from operonx.core.states.ref import Ref
-from operonx.core.states.scratch_ref import ScratchRef
+from operonx.core.states.run_ref import RunRef, is_board
 from operonx.core.utils.auto_name import auto_name, register_skip, unique_name
 from operonx.core.utils.common import Param
 from operonx.core.utils.context import _current_operon, get_current
@@ -967,7 +967,7 @@ class BaseOp(ABC):
            context — a value pushed at a parent context;
 
         then the literal or declared default in place of ``None``,
-        ``SCRATCH[...]`` resolved, and a top-level ``Media`` unwrapped so
+        what the run gives (a board, ``now``) put in its place, and a top-level ``Media`` unwrapped so
         the op body receives the raw value. The wrappers it unwrapped ride
         along (:class:`_Inputs`), so the trace records those inputs with
         their type (``audio/L16``…), not as untyped bytes.
@@ -1018,17 +1018,17 @@ class BaseOp(ABC):
                 if fallback is None:
                     continue
                 value = fallback
-            if isinstance(value, ScratchRef):
+            if isinstance(value, RunRef):
                 ref = value
                 if ref.key is None:  # a literal holding references (`_params.Packed`)
                     value = ref.fill(state, self.full_name, ctx)
                     if idx >= 0:  # kept: the blocks inside a graph read it from its cell
                         cells[idx].contexts[ctx] = value
                 else:
-                    value = state._scratch.get(ref.key)
+                    value = state._held.get(ref.key)
                     if value is None and ref.make is not None:
-                        # a session (`session=CALL`): made the first time the run reads it
-                        value = state._scratch[ref.key] = ref.make()
+                        # a board: made the first time a block of the run reads it
+                        value = state._held[ref.key] = ref.make()
             if isinstance(value, Media):
                 # Only the op body gets the raw value; the wrapper is kept
                 # beside it for the trace. Nested Media (inside a dict or
@@ -1213,7 +1213,7 @@ class BaseOp(ABC):
                 if isinstance(context_id, tuple)
                 else (context_id or "main"),
                 duration_ms=f"{duration_ms:.1f}",
-                inputs=format_log_data(inputs),
+                inputs=format_log_data({k: v for k, v in inputs.items() if not is_board(type(v))}),
                 outputs=format_log_data(outputs),
             )
             LOGGER.info(msg)
@@ -1431,7 +1431,13 @@ class BaseOp(ABC):
         its inputs and outputs for the life of the run, so copying a
         transient payload here would pin exactly what ``transient=True``
         exists to release — and the eviction would free nothing.
+
+        A board (``operonx.boards``) is left out. It is the whole run's, not a
+        value handed to this op: written with every op that holds it, it put
+        all it carries, a customer's data included, on every record.
         """
+        if any(is_board(type(v)) for v in values.values()):
+            values = {k: v for k, v in values.items() if not is_board(type(v))}
         transient_vars = getattr(self, "_transient_vars", None)
         if not self._obs_exclude and not self._obs_include:
             if not transient_vars:
@@ -2136,15 +2142,15 @@ class BaseOp(ABC):
                 "default": param.default,
                 "required": param.required,
                 "ref": None,
-                "scratch": None,
+                "run": None,
                 "literal": None,
             }
             if isinstance(param.value, Ref):
                 entry["ref"] = param.value.serialize()
             elif isinstance(param.value, Packed):
                 entry["literal"] = repr(param.value)  # its references are inputs of their own
-            elif isinstance(param.value, ScratchRef):
-                entry["scratch"] = {"key": param.value.key}
+            elif isinstance(param.value, RunRef):
+                entry["run"] = {"key": param.value.key}
             elif param.value is not None:
                 entry["literal"] = param.value
             result[name] = entry
@@ -2164,8 +2170,8 @@ class BaseOp(ABC):
                 return {param.value.source: param.value.var}
             if isinstance(param.value, Packed):
                 return repr(param.value)
-            if isinstance(param.value, ScratchRef):
-                return {"$scratch": param.value.key}
+            if isinstance(param.value, RunRef):
+                return {"$run": param.value.key}
             return param.value
 
         result = {
@@ -2200,16 +2206,13 @@ class BaseOp(ABC):
 
 # Not a back-compat shim either. `START`, `END` and `PARENT` are imported
 # from here by nine modules, and the rest are used by this file: `SoftEdge`
-# implements `~op`, `DummyOp` and `ScratchAccessor` back the sentinels,
-# `SCRATCH` resolves refs. Deleting the four that no *other* module
-# imports breaks this one — which is what happens when you measure
+# implements `~op`, `DummyOp` backs the sentinels. Deleting the two that no *other*
+# module imports breaks this one — which is what happens when you measure
 # `from X import Y` and call the answer "usage".
 from operonx.core.ops._edges import (  # noqa: E402, F401
     END,
     PARENT,
-    SCRATCH,
     START,
     DummyOp,
-    ScratchAccessor,
     SoftEdge,
 )

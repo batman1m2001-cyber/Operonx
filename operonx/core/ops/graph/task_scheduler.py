@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Tuple
 from operonx.core.loggings import LOGGER
 from operonx.core.ops._events import EOF, SELF_CTX, Failure, Frame, HandOff, Interrupt
 from operonx.core.policy import _SLOTS, _FailFast, _Slots, fail_fast
-from operonx.core.states._scratch_var import _reset_state, _set_state
+from operonx.core.states._run_var import _reset_state, _set_state
 from operonx.core.states.ref import Ref
 
 
@@ -656,8 +656,8 @@ class Scheduler:
         _start_time = datetime.now(timezone.utc)
         _perf_start = perf_counter()
 
-        # Bind the active MemoryState for this run. Read by the SCRATCH
-        # accessor and the post-resolve pass in BaseOp.get_inputs(). Inherited
+        # Bind the active MemoryState for this run. Read by EmitOp and
+        # InterruptOp. Inherited
         # via PEP 567 by every asyncio.create_task / asyncio.to_thread spawned
         # below — concurrent runs see independent values.
         _state_var_token = _set_state(state)
@@ -1655,6 +1655,7 @@ class Scheduler:
                         cell = cells[i]
                         if not cell.is_shared and final_ctx in cell.contexts:
                             state._write_cell(i, base, cell.contexts[final_ctx])
+                            state.carry_origin(i, final_ctx, base)
 
         def _is_descendant_or_equal(child: tuple, parent: tuple) -> bool:
             """True if `child` is `parent` itself or a deeper context."""

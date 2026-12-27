@@ -29,15 +29,7 @@ __all__ = [
     "Transport",
     "RunRequest",
     "BoundedConnection",
-    "current_connection",
-    "CONNECTION_KEY",
 ]
-
-#: Where the serve layer parks the session on the run's scratch. Reserved
-#: and internal: ops reach it through :func:`current_connection`, so the
-#: binding is typed and greppable instead of a string literal spread
-#: through project code.
-CONNECTION_KEY = "__operonx_session__"
 
 
 @dataclass
@@ -53,7 +45,6 @@ class RunRequest:
     """
 
     inputs: Dict[str, Any] = field(default_factory=dict)
-    scratch: Dict[str, Any] = field(default_factory=dict)
     trace_id: Optional[str] = None
     request_id: Optional[str] = None
     user_id: Optional[str] = None
@@ -149,7 +140,8 @@ class BoundedConnection:
     #: (a websocket, an HTTP caller accepting ``text/event-stream``), or
     #: waits for one reply (a JSON HTTP caller, a job's sink: one row per
     #: item). A graph that can answer either way — every event of an agent
-    #: run, or only its result — reads it from :func:`current_connection`.
+    #: run, or only its result — reads it from
+    #: ``run_context().connection``.
     stream: bool = True
 
     def __init__(
@@ -271,21 +263,3 @@ class _Eof:
 
 
 _EOF = _Eof()
-
-
-def current_connection() -> Optional[Connection]:
-    """The session that minted the run this op is running inside.
-
-    Reads the run's state through the same ContextVar `SCRATCH` uses, so
-    it is bound inside an op body and unbound everywhere else. Returns
-    ``None`` when the graph was started directly rather than served —
-    which is what makes an `ingress`-bearing graph still testable by
-    calling ``engine.start()`` with ordinary inputs.
-    """
-    from operonx.core.ops._edges import _current_state_var
-
-    try:
-        state = _current_state_var.get()
-    except LookupError:
-        return None
-    return state._scratch.get(CONNECTION_KEY)

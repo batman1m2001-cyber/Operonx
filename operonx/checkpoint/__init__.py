@@ -20,7 +20,6 @@ from operonx.checkpoint.base import (
     CustomEvent,
     InterruptEvent,
     ObserveBudgetExceeded,
-    ScratchWriteEvent,
     StepEvent,
     StepNotFound,
 )
@@ -35,7 +34,6 @@ __all__ = [
     "Checkpointer",
     "InMemoryCheckpointer",
     "CellWriteEvent",
-    "ScratchWriteEvent",
     "StepEvent",
     "InterruptEvent",
     "CustomEvent",

@@ -1,5 +1,7 @@
 # Migrating operonx
 
+- [To 2.2.0](#migrating-to-operonx-220) — `Session` and `SCRATCH` are a `@board`;
+  `current_connection()` is `run_context().connection`
 - [To 2.0.0](#migrating-to-operonx-200) — `operonx migrate` reports every change and
   writes the renames; what was removed is in the changelog
 - [To 1.17.0](#migrating-to-operonx-1170) — one `Job`: `items=` replaces sources, results
@@ -13,6 +15,30 @@
   `operonx.tools` → `operonx.cli`
 - [To 1.0.0](#migrating-to-operonx-100) — `PARENT.shared`, `GraphOp.loop`,
   `@graph(until=)`, `ParserOp`, `ask()` removed
+
+---
+
+# Migrating to operonx 2.2.0
+
+`operonx migrate` reports every use, with file and line. There is no rename to write: the new
+form is typed.
+
+| Before | After |
+|---|---|
+| `CALL = Session("call", fields={"clock": Clock})` | `@board class CallBoard:` with `clock: Clock` |
+| `fields={"rec": start_recording}` | `rec: Recording = field(default_factory=start_recording)` |
+| `@CALL.writes def claim(s, text)` | `@op def claim(text: str, board: CallBoard) -> dict` |
+| `@op(session=CALL) def say(text, session)` | `@op def say(text: str, board: CallBoard)` |
+| `SpeechOp.of(verb="vad", session=CALL, ...)` | `SpeechOp.of(verb="vad", board=CallBoard, ...)` |
+| `SCRATCH["k"]` in an op | a field of a board; for the next item, `PARENT.declare(k=...)` |
+| `run(..., scratch={"$session:call": live})` | `run(..., boards=[live])` |
+| `run(..., scratch={CONNECTION_KEY: conn})` | `run(..., connection=conn)` |
+| `run(..., scratch={"$now": t, "$seed": 7})` | `run(..., now=t, seed=7)` |
+| `current_connection()` | `run_context().connection` (`run_context()` is `None` outside a run) |
+
+An operation that returned a plain value gave it as `["value"]`; so does an `@op` whose return
+type is not a `dict`. A block that takes a board is not retried unless it says `retry=`, and a
+graph with one takes no `journal=`.
 
 ---
 

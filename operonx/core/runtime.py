@@ -87,6 +87,9 @@ class RunContext:
             one. :attr:`remaining` is the time left.
         context: The object passed as ``start(..., context=)`` (or
             ``run()``/``stream()``), as given; ``None`` when none was.
+        connection: The caller's connection that started the run (a
+            ``Connection`` of ``operonx.app.serve``): what a door of the
+            project reads and writes. ``None`` when the run was not served.
     """
 
     run_id: Optional[str]
@@ -96,6 +99,7 @@ class RunContext:
     attempt: int = 1
     deadline: Optional[float] = None
     context: Any = None
+    connection: Any = None
 
     @property
     def idempotency_key(self) -> Optional[str]:
@@ -130,6 +134,7 @@ def run_context() -> Optional[RunContext]:
         attempt=frame.attempt,
         deadline=frame.deadline,
         context=run.context if run is not None else None,
+        connection=run.connection if run is not None else None,
     )
 
 
@@ -402,12 +407,19 @@ class _ChildScope:
 class _RunInfo:
     """The run-level facts ``ExecOp.start`` puts on the state (``_run_info``)."""
 
-    __slots__ = ("run_id", "thread_id", "context")
+    __slots__ = ("run_id", "thread_id", "context", "connection")
 
-    def __init__(self, run_id: Optional[str], thread_id: Optional[str], context: Any) -> None:
+    def __init__(
+        self,
+        run_id: Optional[str],
+        thread_id: Optional[str],
+        context: Any,
+        connection: Any = None,
+    ) -> None:
         self.run_id = run_id
         self.thread_id = thread_id
         self.context = context
+        self.connection = connection
 
 
 class _Frame:

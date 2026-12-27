@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from operonx.core import END, PARENT, SCRATCH, START, ExecOp, GraphOp, graph, op
+from operonx.core import END, PARENT, START, ExecOp, GraphOp, graph, op
+from operonx.core.run_values import run_value_for
 from operonx.ir.extract import (
     IR_VERSION,
     ExtractError,
@@ -135,8 +136,8 @@ class TestSourceAnchors:
 class TestBindings:
     """Values are described, never probed — Ref.__getattr__ fabricates (S9)."""
 
-    def test_scratch_binding(self):
-        assert _binding(SCRATCH["log"]) == {"kind": "scratch", "key": "log"}
+    def test_a_value_the_run_gives(self):
+        assert _binding(run_value_for("now", None, "f")) == {"kind": "run", "name": "now"}
 
     def test_literal_and_unset(self):
         assert _binding(7) == {"kind": "literal", "value": 7}

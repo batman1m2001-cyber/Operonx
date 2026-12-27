@@ -46,6 +46,7 @@ class StateSchema:
         "_transient_indices",
         "_reducers",
         "_stream_policies",
+        "_passed_roots",
     )
 
     def __init__(self, op: Any = None, name: Optional[str] = None):
@@ -71,6 +72,11 @@ class StateSchema:
         self._stream_policies: Dict[
             Tuple[str, str], StreamPolicy
         ] = {}  # Stream policies by (op, var)
+
+        # {idx: root} for each subgraph output named like one of its inputs:
+        # they share a cell. ``root`` is the declared cell the input was read
+        # from, through any graphs between, or -1. See ``MemoryState.origin``.
+        self._passed_roots: Dict[int, int] = {}
 
         self.name = name
         if op is not None:
@@ -267,7 +273,24 @@ class StateSchema:
                 target_idx = self._var_to_idx.get(target_key, -1)
                 push_ref.idx = target_idx
 
+        written = {ref.idx for ref in self._push_refs if ref is not None and ref.idx >= 0}
+        for idx in written - self._shared_indices:
+            pull = self._pull_refs[idx]
+            if pull is not None and not pull.is_output and pull.idx >= 0:
+                self._passed_roots[idx] = self._read_from(idx)
+
         self._propagate_transient()
+
+    def _read_from(self, idx: int) -> int:
+        """The declared cell *idx* reads, unchanged, through the graphs between; else -1."""
+        seen = set()
+        while idx not in self._shared_indices:
+            pull = self._pull_refs[idx]
+            if pull is None or pull.idx < 0 or pull.has_transforms or idx in seen:
+                return -1
+            seen.add(idx)
+            idx = pull.idx
+        return idx
 
     def _stamp_transient_vars(self, root_op) -> None:
         """Tell each op which of its vars the tracer must not hold.

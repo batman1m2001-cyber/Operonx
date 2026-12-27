@@ -7,7 +7,7 @@ What an agent keeps between runs, about an owner. It stands on a `store`.
 - An agent recalls facts about a person in a later run.
 
 ## Not when
-- The project's records: `store`. One run's state: `session`.
+- The project's records: `store`. One run's state: `board`.
 - A value that may expire: `cache`.
 
 <!-- facts -->
@@ -48,4 +48,4 @@ assert out["items"][0]["text"] == "Likes short reports"
 - `owner=None` is every owner; `keep` gives the `item`.
 - For an agent: `memory_tools(NOTES, owner=...)`.
 
-<!-- neighbours: store, session, agent -->
+<!-- neighbours: store, board, agent -->

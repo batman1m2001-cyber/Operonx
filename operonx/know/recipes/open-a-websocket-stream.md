@@ -9,7 +9,7 @@ One run per connection; many items in and out. The cards: `operonx know trigger`
    of answer (lint B9).
 4. [easy] Declare it: `ServiceOp("echo", websocket("/echo"), graph=echo,
    max_inflight=8)` in the `@operon`.
-5. [hard] Live state of the connection (a clock, a gate) goes in a `session`
+5. [hard] Live state of the connection (a clock, a gate) goes on a `board`
    (`operonx know share state in a run`).
 6. [hard] A block that runs for every packet is hot: `@trigger(transient=True)` or
    `@reply`. Put nothing between two hot blocks (B10).

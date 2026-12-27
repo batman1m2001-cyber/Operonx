@@ -84,12 +84,12 @@ The project grows by its spec: change `gen.yaml`, run `operonx gen`
 ## Imports
 
 ```python
-from operonx import END, PARENT, SCRATCH, START, EmitOp, InterruptOp, ExecOp, bootstrap, graph, op
+from operonx import END, PARENT, START, EmitOp, InterruptOp, ExecOp, board, bootstrap, graph, op
 from operonx import OpFailed, Retry, Timeout  # failure policies (page 6)
 from operonx import TaskFailed, TaskFinished, TaskStarted, child, run_context  # page 8
 from operonx.app import Application, Eval, JobOp, ServiceOp, operon  # the project (page 2)
 from operonx.app import asgi, env, http, schedule, webhook, websocket
-from operonx.app.serve import current_connection, egress, ingress
+from operonx.app.serve import egress, ingress
 from operonx.core.ops import if_
 from operonx.providers.ops import (
     DecisionOp,

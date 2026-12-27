@@ -341,7 +341,6 @@ _CLOCK = {("time", "time"), ("time", "time_ns"), ("time", "monotonic"), ("time",
           ("datetime", "now"), ("datetime", "utcnow"), ("datetime", "today"), ("date", "today")}  # fmt: skip
 _RANDOM = {"random", "randint", "randrange", "choice", "choices", "shuffle", "sample", "uniform"}
 _FILE_METHODS = {"read_text", "write_text", "read_bytes", "write_bytes"}
-_SESSION_READS = {"current_session", "current_connection"}
 
 
 def _imports(tree: ast.AST) -> Dict[str, str]:
@@ -433,14 +432,20 @@ def _io_in(
                 what = _IO_MODULES.get(name.split(".")[0])
                 if what:
                     yield n.lineno, f"imports {name} ({what})"
+        if (
+            isinstance(n, ast.Attribute)
+            and n.attr == "connection"
+            and isinstance(n.value, ast.Call)
+            and isinstance(n.value.func, ast.Name)
+            and n.value.func.id == "run_context"
+        ):
+            yield n.lineno, "reads the caller's connection (run_context().connection)"
         if not isinstance(n, ast.Call):
             continue
         f = n.func
         if isinstance(f, ast.Name):
             if f.id == "open":
                 yield n.lineno, "opens a file"
-            elif f.id in _SESSION_READS:
-                yield n.lineno, f"reads the session ({f.id}())"
             elif imports.get(f.id) in _IO_MODULES:
                 yield n.lineno, f"calls {f.id}() ({_IO_MODULES[imports[f.id]]})"
             continue
@@ -1068,7 +1073,6 @@ def _b6(ix: _Index) -> Iterator[Finding]:
 _ROLES = {
     "http": ("notify", re.compile(r"slack|telegram|discord|teams|notif|alert|e?mail|sms|zalo|push", re.I)),
     "queue": ("notify", re.compile(r"notif|alert|e?mail|sms", re.I)),
-    "cache": ("session", re.compile(r"session|conversation|history|chat_state", re.I)),
     "store": ("memory", re.compile(r"memory|memories|recall|remember", re.I)),
 }  # fmt: skip
 
@@ -1331,7 +1335,7 @@ def _ir_b2(built: _Built) -> Iterator[Finding]:
         else:
             fix = (
                 f"a {kind} does no I/O; do it in a block of its kind (a store operation, an "
-                "http or fetch block, a session)"
+                "http or fetch block, an @op with a board)"
             )
         yield Finding(
             "B2",

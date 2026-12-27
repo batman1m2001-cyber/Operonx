@@ -7,7 +7,7 @@ A value kept for a while that may be lost: it has a time to live (ttl).
 
 ## Not when
 - It must not be lost: `store`.
-- It lives only for one run: `session`.
+- It lives only for one run: `board`.
 - You want to memoise a block in the process: `cache=` on that block.
 
 <!-- facts -->
@@ -43,4 +43,4 @@ assert (out["hit"], out["value"]) == (True, "abc")
 - A miss is not a failure: `hit` is False and `value` is None. Branch on `hit`.
 - Every verb may be retried (`retry=`); none is retried unless asked.
 
-<!-- neighbours: store, session, memory -->
+<!-- neighbours: store, board, memory -->

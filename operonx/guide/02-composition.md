@@ -365,12 +365,12 @@ with TestClient(Application.find(".").asgi()) as client:
 - `END >> op`, on its own line in the graph, runs `op` once after the
   whole run, however it ended (success, an op's failure, a cancel): for
   what a run opened and must close, such as a call's record or a counter.
-  It reads graph parameters, declared cells, `SCRATCH` and any op's output
+  It reads graph parameters, declared cells, a board and any op's output
   by a normal reference (`stage_file(trace_id=call["trace_id"])`): the value
   as the run ended it, `None` when that op never ran or failed, which the op
   gets as its parameter's default (give one). An op that runs per item
   (after a generator) is refused: its values are the items'. It can still
-  talk to the client (`current_connection()`). `END >> a >> b` is a chain:
+  talk to the client (`run_context().connection`). `END >> a >> b` is a chain:
   `a`, then `b`, once each; `b` may read `a`'s output, and a failing `a`
   stops `b`; a `check` `a` that says no stops `b` quietly (not a failure),
   and one that says yes with a `result` dict gives its keys to `b`

@@ -401,7 +401,15 @@ asyncio.run(main())
   first soft edge; the other soft arrivals are ignored.
 - `~` on a Ref (`~ref`) is logical NOT, not a soft edge.
 
-## Cells and SCRATCH
+## Cells, boards and the run
+
+| The value | Where |
+|---|---|
+| the next block needs it | a wire: `b(x=a["x"])` |
+| the next item needs it | a declared cell |
+| a running block must see it now, or it cannot be copied | a [`@board`](01-ops.md) |
+| the run's id, its caller's connection, its deadline | `run_context()` |
+| the time or a seed, in a pure block | a parameter named `now` or `seed` |
 
 - **`PARENT.declare(x=0, reducers={"x": fn})`** makes a graph-level cell:
   loop state, or many writers folded by a reducer
@@ -409,6 +417,4 @@ asyncio.run(main())
   leaves the cell as it was. Two ops that may run at once writing a cell
   without a reducer fail the build; order them, add a reducer, or pass
   `allow_race=True` (see [Failures](06-failures.md)).
-- **`SCRATCH["k"]`** is a per-run dict for side data. Read and write it
-  inside op bodies; seed it with `engine.run(inputs, scratch={...})`. It
-  orders nothing.
+- A board orders nothing: a block that must run after another is wired after it.

@@ -1,7 +1,7 @@
 """Workflow state with Cell-based storage and O(1) index-based resolution."""
 
 import uuid
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
 
 from operonx.core.states.cell import DEFAULT_CONTEXT, Cell
 from operonx.core.states.schema import StateSchema
@@ -77,6 +77,15 @@ def _fresh_default(value: "Any") -> "Any":
 _MISSING = object()
 
 
+class CameIn(NamedTuple):
+    """The origin of a value a subgraph only read: its input's.
+
+    ``root`` is the declared cell the input was read from, or -1.
+    """
+
+    root: int
+
+
 class MemoryState:
     """Workflow state with Cell-based storage and O(1) indexed access.
 
@@ -102,9 +111,8 @@ class MemoryState:
         "_request_id",
         "_tags",
         "tracing",
-        "_scratch",
+        "_held",
         "_observers",
-        "_scratch_observers",
         "_custom_observers",
         "_interrupt_observers",
         "_interrupt_responses",
@@ -126,6 +134,9 @@ class MemoryState:
         # {"src -> dst": n} items dropped by a full `on_full="drop_oldest"`
         # edge. Written by the scheduler; read as `handle.drops`.
         "_edge_drops",
+        # {ctx: {cell idx: where the value came from}} for the values a
+        # subgraph hands on without having written them there. See `origin`.
+        "_origins",
         # {"src -> dst": {"max", "max_wait_ms"}} for every sequential edge
         # whose items queued (task_scheduler._report_backlog). Read as the
         # trace's metadata["backlog"].
@@ -177,21 +188,15 @@ class MemoryState:
         self._tags: List[str] = []
         self.tracing = True  # default on; engine sets False when no tracer
 
-        # Free-form per-call scratch space. Last-write-wins. Read/written via
-        # the `SCRATCH` accessor (operonx/core/ops/_edges.py) which resolves
-        # to this dict via the `_current_state_var` ContextVar.
-        self._scratch: Dict[str, Any] = {}
+        # What the run itself gives its blocks, by `RunRef.key`: its boards
+        # (`operonx.boards`), its `now` and `seed` (`operonx.core.run_values`).
+        self._held: Dict[str, Any] = {}
 
         # Observers subscribed to cell writes. Signature: (idx, ctx_key, value).
         # Called after each successful _write_cell — post-reducer, cell-committed.
         # Registered by engine.start() when a checkpointer/tracer is bound.
         # Kept empty (fast path) when no observer needs the stream.
         self._observers: List[Any] = []
-
-        # Observers subscribed to SCRATCH writes. Signature: (key, value).
-        # Called after each ``SCRATCH[key] = value`` mutation via
-        # ``_notify_scratch``. Fast path when list is empty (B1 fix).
-        self._scratch_observers: List[Any] = []
 
         # Observers subscribed to EmitOp events. Signature: (op, ctx, channel, payload).
         # Fed via _notify_custom(); fast path when list is empty.
@@ -223,6 +228,7 @@ class MemoryState:
         # Ops that failed, one record each. See `record_op_error`.
         self._op_errors: Dict[str, Dict[str, Any]] = {}
         self._edge_drops: Dict[str, int] = {}
+        self._origins: Dict[tuple, Dict[int, Any]] = {}
         self._edge_backlog: Dict[str, Dict[str, Any]] = {}
         self._run_policy = None
         self._run_info = None
@@ -270,46 +276,6 @@ class MemoryState:
             self._observers.remove(callback)
         except ValueError:
             pass
-
-    # ------------------------------------------------------------------
-    # Scratch bus (SCRATCH[k] = v)
-    # ------------------------------------------------------------------
-
-    def subscribe_scratch(self, callback) -> None:
-        """Register a callback for SCRATCH mutations.
-
-        Callback signature: ``(key, value) -> None``. Called after
-        ``SCRATCH[key] = value`` commits inside an active run. Same
-        exception-guard shape as cell-write observers: peer callbacks
-        keep firing; the first BaseException is re-raised after all
-        observers have run.
-        """
-        self._scratch_observers.append(callback)
-
-    def unsubscribe_scratch(self, callback) -> None:
-        """Remove a SCRATCH observer. No-op if not registered."""
-        try:
-            self._scratch_observers.remove(callback)
-        except ValueError:
-            pass
-
-    def _notify_scratch(self, key, value) -> None:
-        """Fire a ScratchWriteEvent to every subscribed observer."""
-        if not self._scratch_observers:
-            return
-        from operonx.core.loggings import LOGGER as _L
-
-        _first_error = None
-        for obs in self._scratch_observers:
-            try:
-                obs(key, value)
-            except BaseException as _e:  # noqa: BLE001
-                if _first_error is None:
-                    _first_error = _e
-                else:
-                    _L.exception("scratch observer raised (ignored): %r", obs)
-        if _first_error is not None:
-            raise _first_error
 
     # ------------------------------------------------------------------
     # Custom event bus (EmitOp)
@@ -570,6 +536,8 @@ class MemoryState:
             raise KeyError(f"({op}, {var}) not found in schema")
 
         self._write_cell(idx, ctx_key, value)
+        if self._origins:
+            self._forget_origin(idx, ctx_key)
 
         # Push ref? Push 1 hop to target — route through _write_cell so
         # reducers apply on shared-cell targets too. Feed the target the
@@ -581,6 +549,72 @@ class MemoryState:
         if push_ref is not None and push_ref.idx >= 0:
             stored = self._cells[idx][ctx_key]
             self._write_cell(push_ref.idx, ctx_key, push_ref._fn(stored))
+            if self._origins:
+                self._forget_origin(push_ref.idx, ctx_key)
+
+    # ------------------------------------------------------------------
+    # What a subgraph hands on
+    # ------------------------------------------------------------------
+
+    def origin(self, idx: int, ctx: tuple) -> Any:
+        """Where the value of a subgraph's output at *ctx* was written.
+
+        ``(idx, ctx)`` of the write: this very place, unless the value was
+        filled in from an earlier write of the same run. ``CameIn`` for the
+        value of an input, which nothing in the subgraph wrote, and None when
+        there is no value at all. A subgraph writes the declared cell its
+        output goes to once per origin (:meth:`hand_on`).
+        """
+        known = self._origins.get(ctx)
+        if known is not None and idx in known:
+            return known[idx]
+        return (idx, ctx) if ctx in self._cells[idx].contexts else None
+
+    def came_in(self, idx: int, ctx: tuple) -> None:
+        """The value of *idx* at *ctx* is an input's, cached there by reading it."""
+        root = self.schema._passed_roots.get(idx)
+        if root is not None and ctx in self._cells[idx].contexts:
+            self._origins.setdefault(ctx, {})[idx] = CameIn(root)
+
+    def _forget_origin(self, idx: int, ctx: tuple) -> None:
+        known = self._origins.get(ctx)
+        if known is not None:
+            known.pop(idx, None)
+
+    def hand_on(self, idx: int, ctx: tuple, value: Any, origin: Any, given: set) -> None:
+        """Store a subgraph's output *value*, and pass it to where it goes.
+
+        A cell of its own always gets the value: the next op reads it there.
+        A declared cell gets only what this run wrote, and each write once
+        (*given*: the origins written so far). The value handed on again with
+        every later result would undo what others wrote to the cell since, and
+        a reducer would add it again.
+        """
+        self._write_cell(idx, ctx, value)
+        own = (idx, ctx)
+        if origin != own:
+            self._origins.setdefault(ctx, {})[idx] = origin
+        push_ref = self.schema._push_refs[idx]
+        if push_ref is None or push_ref.idx < 0:
+            return
+        target = push_ref.idx
+        if self._cells[target].is_shared:
+            if origin is None or (type(origin) is CameIn and origin.root == target):
+                return
+            if (idx, origin) in given:
+                return
+            given.add((idx, origin))
+            self._write_cell(target, ctx, push_ref._fn(self._cells[idx][ctx]))
+            return
+        self._write_cell(target, ctx, push_ref._fn(self._cells[idx][ctx]))
+        self._origins.setdefault(ctx, {})[target] = origin
+
+    def carry_origin(self, idx: int, ctx: tuple, to: tuple) -> None:
+        """The value at *ctx* was copied to *to*: so is where it came from."""
+        if self._origins:
+            origin = self.origin(idx, ctx)
+            if origin != (idx, ctx):
+                self._origins.setdefault(to, {})[idx] = origin
 
     def __getitem__(self, key: Union[Tuple[str, str], Tuple[str, str, Optional[str]]]) -> Any:
         """Get value. Pull from source if pull_ref exists (1 hop only).
@@ -616,6 +650,8 @@ class MemoryState:
             if source_val is not None or source_cell.default_value is not None:
                 result = pull_ref._fn(source_val)
                 cell[ctx_key] = result  # Cache
+                if self.schema._passed_roots:
+                    self.came_in(idx, ctx_key)
                 return result
 
         # No value - return default
@@ -644,6 +680,8 @@ class MemoryState:
         """
         if ctx is None:
             return 0
+        if self._origins:
+            self._origins.pop(ctx, None)
         dropped = 0
         if cells is not None:
             every = self._cells
@@ -719,11 +757,6 @@ class MemoryState:
     def tags(self) -> List[str]:
         """Dynamic tags collected during execution."""
         return self._tags.copy()
-
-    @property
-    def scratch(self) -> Dict[str, Any]:
-        """Per-call free-form scratch dict. Aliased identity, not a copy."""
-        return self._scratch
 
     def add_tag(self, tag: str) -> None:
         """Add a dynamic tag to this execution.

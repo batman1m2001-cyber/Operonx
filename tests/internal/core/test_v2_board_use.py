@@ -1,10 +1,10 @@
-"""A real use of the ``session`` block: the call bot's clock and gate.
+"""A real use of a board: the call bot's clock and gate.
 
 The call bot (educa-reminder-agent, ``src/call/ops.py``) decides, for each transcript, whether
 to run the workflow and whether to cut the bot's speech. Its ``decide_interrupt`` is handed two
 mutable objects, ``CallClock`` and ``ChainGate`` (``src/call/_live.py``), that other ops write
-while it runs. Here it becomes one session operation, ``claim_turn``: it holds a short fragment,
-reads the gate again, merges the text, and writes clock and gate on the run's live session.
+while it runs. Here it becomes one block that takes the board, ``claim_turn``: it holds a short fragment,
+reads the gate again, merges the text, and writes clock and gate on the run's board.
 
 The 1.57 code is copied (logging dropped, the clock cut to the fields the decision reads) and
 runs beside the rewrite on a table of cases; both give the same decisions and leave clock and
@@ -20,7 +20,7 @@ from typing import Any, Dict
 
 import pytest
 
-from operonx import END, PARENT, START, ExecOp, Session, graph, op
+from operonx import END, PARENT, START, ExecOp, board, graph, op
 
 pytestmark = pytest.mark.unit
 
@@ -185,15 +185,20 @@ async def decide_interrupt_157(
     }
 
 
-# ─── operonx 2: one session, one operation ────────────────────────────
-
-CALL = Session("t5b_call", "One phone call: who speaks, and which chain is latest.",
-               fields={"clock": CallClock, "gate": ChainGate})  # fmt: skip
+# ─── operonx 2: one board, one block ────────────────────────────
 
 
-@CALL.writes
+@board
+class CallBoard:
+    """One phone call: who speaks, and which chain is latest."""
+
+    clock: CallClock
+    gate: ChainGate
+
+
+@op
 async def claim_turn(
-    s,
+    call: CallBoard,
     transcript: str,
     kind: str = "audio",
     cmc_start_time: int = 0,
@@ -201,22 +206,23 @@ async def claim_turn(
     agent_state: AgentState = None,
 ) -> dict:
     """Decide a transcript: hold a short fragment, read the gate again, merge, claim a chain."""
-    return await decide_interrupt_157(
+    decided = await decide_interrupt_157(
         transcript, kind, cmc_start_time, turn_id,
-        agent_state=agent_state, clock=s.clock, gate=s.gate,
+        agent_state=agent_state, clock=call.clock, gate=call.gate,
     )  # fmt: skip
+    return {"value": decided}
 
 
-@CALL.writes
-def set_scene(s, scene: dict = None) -> bool:
+@op
+def set_scene(call: CallBoard, scene: dict = None) -> dict:
     """Where the call is when the transcript arrives (a stand-in for the bot's other ops)."""
-    _set(s.clock, s.gate, scene or {})
-    return True
+    _set(call.clock, call.gate, scene or {})
+    return {"done": True}
 
 
-@CALL.reads
-def snapshot(s) -> dict:
-    return _snap(s.clock, s.gate)
+@op
+def snapshot(call: CallBoard) -> dict:
+    return {"value": _snap(call.clock, call.gate)}
 
 
 def _set(clock: CallClock, gate: ChainGate, scene: Dict[str, Any]) -> None:

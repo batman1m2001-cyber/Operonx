@@ -38,7 +38,7 @@ def test_the_json_lists_every_kind_and_the_removed_op_types(data):
 
 def _instance(cls, verb):
     """An instance of *cls* (for *verb* when its ports are the verb's)."""
-    from operonx import Queue
+    from operonx import Queue, board
     from operonx.core.ops.flow.interrupt_op import InterruptOp
     from operonx.providers.ops.queue import QueueOp
 
@@ -47,11 +47,12 @@ def _instance(cls, verb):
     if cls is QueueOp:
         return cls(Queue("q", "A queue.", resource="queue:r"), verb=verb)
     if verb == "vad":
-        from operonx import Session
         from operonx.providers.speech import VadState
 
         return cls(
-            resource="r", verb=verb, session=Session("s", "A stream.", fields={"v": VadState})
+            resource="r",
+            verb=verb,
+            board=board(type("S", (), {"__annotations__": {"v": VadState}})),
         )
     return cls(resource="r", verb=verb) if verb else cls(resource="r")
 
@@ -122,7 +123,6 @@ def test_ports_are_set_per_instance_only_where_a_block_sets_them(data):
         "operonx.core.ops.flow.map_op.MapOp",
         # an operation's inputs are its own parameters
         "operonx.providers.ops.store.StoreOp",
-        "operonx.sessions.SessionOp",
         # not installed here: `operonx-agents` is its own package (its tests check its ports)
         "operonx_agents.step.LLMStepOp",
         "operonx_agents.compose.AgentOp",

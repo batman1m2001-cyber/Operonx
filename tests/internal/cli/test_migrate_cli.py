@@ -59,7 +59,7 @@ FLOWS = '''\
 
 from operonx.app.evals.queues import QueueSpec, queue_agreement
 from operonx.app.play import Codec, JsonCodec
-from operonx.app.serve import current_session
+from operonx.app.serve import serve_session
 from operonx.app.serve.asgi import HttpSession
 from operonx.core import END, START, Operon, graph, op  # the engine
 
@@ -98,7 +98,7 @@ def embedder():
 
 
 def names():
-    return HttpSession, current_session, JsonCodec, Codec, QueueSpec, queue_agreement
+    return HttpSession, serve_session, JsonCodec, Codec, QueueSpec, queue_agreement
 '''
 
 APP = """\
@@ -267,10 +267,10 @@ def test_write_makes_the_renames_keeps_comments_and_line_endings(project):
     assert 'EMBED = "embed:bge"' in text and "EmbeddingOp(resource='embed:bge')" in text
     assert "from operonx.app.evals.reviews import ReviewSpec, review_agreement" in text
     assert "from operonx.app.play import PlayCodec, JsonPlayCodec" in text
-    assert "from operonx.app.serve import current_connection" in text
+    assert "from operonx.app.serve import serve_connection" in text
     assert "from operonx.app.serve.asgi import HttpConnection" in text
     assert (
-        "return HttpConnection, current_connection, JsonPlayCodec, PlayCodec, ReviewSpec, review_agreement"
+        "return HttpConnection, serve_connection, JsonPlayCodec, PlayCodec, ReviewSpec, review_agreement"
         in text
     )
     resources = (project / "resources.yaml").read_text(encoding="utf-8")
@@ -449,7 +449,7 @@ def test_an_fstring_that_builds_a_resource_key_gets_the_new_category(tmp_path):
 
 BOOT = """\
 from operonx.core.manifest import Manifest
-from operonx.core.serve import current_session
+from operonx.core.serve import serve_session
 from operonx.core.serve.protocol import RunRequest
 from operonx.providers.registry import embedding_plugin
 from operonx.app import ServiceOp, schedule
@@ -463,7 +463,7 @@ def token(hub):
     return hub.keycloak("myapp"), hub.oauth2("db"), hub.get("llm:x")._keycloak_provider
 
 
-USED = (Manifest, current_session, RunRequest, embedding_plugin)
+USED = (Manifest, serve_session, RunRequest, embedding_plugin)
 """
 
 DEPLOY_RESOURCES = """\
@@ -510,10 +510,10 @@ def test_the_removed_1x_leftovers_are_rewritten_or_listed(tmp_path):
     boot = (tmp_path / "boot.py").read_text(encoding="utf-8")
     assert boot.startswith(
         "from operonx.app.manifest import Manifest\n"
-        "from operonx.app.serve import current_connection\n"
+        "from operonx.app.serve import serve_connection\n"
         "from operonx.app.serve.protocol import RunRequest\n"
     )
-    assert "USED = (Manifest, current_connection, RunRequest, embedding_plugin)" in boot
+    assert "USED = (Manifest, serve_connection, RunRequest, embedding_plugin)" in boot
     docker = (tmp_path / "Dockerfile").read_text(encoding="utf-8")
     assert 'CMD ["operonx", "serve", "--port", "8080"]' in docker
     start = (tmp_path / "scripts/start.sh").read_text(encoding="utf-8")
@@ -586,3 +586,33 @@ def test_a_positional_call_of_an_operation_is_rewritten_and_a_connection_is_list
     assert "d = transactions(*args)" in report and 'e = transactions((x), "2026-02")' in report
     again = migrate(tmp_path, write=True, lint=False)
     assert [c for c in again if c.rewrite] == []
+
+
+def test_the_names_a_board_and_the_run_context_replaced_are_reported(tmp_path):
+    (tmp_path / "flow.py").write_text(
+        "from operonx import SCRATCH, Session, op\n"
+        "from operonx.app.serve import current_connection\n"
+        "from operonx.agents import Session as Chat\n"
+        "out = engine.run({}, scratch={})\n"
+        "@CALL.writes\n"
+        "def f(call): ...\n"
+        "@op(session=CALL)\n"
+        "def g(call): ...\n"
+        "t = TTSOp(inputs={'session': CALL})\n"
+        "r = Runner.run(agent, session=session)\n",
+        encoding="utf-8",
+    )
+    found = [
+        (c.line, c.message.split(" is gone")[0])
+        for c in migrate(tmp_path, lint=False)
+        if c.kind == "gone"
+    ]
+    assert sorted(found) == [
+        (1, "SCRATCH"),
+        (1, "Session"),
+        (2, "current_connection"),
+        (4, "scratch="),
+        (5, "@CALL.writes"),
+        (7, "session=CALL"),
+        (9, '"session": CALL'),
+    ]

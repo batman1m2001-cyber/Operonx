@@ -67,7 +67,7 @@ class RunHeader:
     #: kept here so a resume seeds the same values, whatever the thread has
     #: saved since.
     carried: Dict[str, Any] = field(default_factory=dict)
-    #: The values the run gave its blocks (``now``, ``seed``, by scratch key):
+    #: The values the run gave its blocks (``now``, ``seed``, by key):
     #: kept so a resume gives the same ones (``operonx.core.run_values``).
     given: Dict[str, Any] = field(default_factory=dict)
 
