@@ -28,7 +28,6 @@ from operonx.core.ops import (
     END,
     PARENT,
     PENDING,
-    SCRATCH,
     START,
     BaseOp,
     BranchOp,
@@ -38,7 +37,6 @@ from operonx.core.ops import (
     GraphOp,
     Interrupt,
     InterruptOp,
-    ScratchAccessor,
     Verdict,
     check,
     graph,
@@ -76,7 +74,7 @@ from operonx.core.runtime import (
     measure,
     run_context,
 )
-from operonx.core.states import Cell, MemoryState, Ref, ScratchRef, StateSchema
+from operonx.core.states import Cell, MemoryState, Ref, RunRef, StateSchema
 from operonx.core.utils import Param
 
 __all__ = [
@@ -90,8 +88,6 @@ __all__ = [
     "END",
     "PARENT",
     "PENDING",
-    "SCRATCH",
-    "ScratchAccessor",
     # Scheduler events
     "Interrupt",
     # Failure policies
@@ -133,7 +129,7 @@ __all__ = [
     "MemoryState",
     "Ref",
     "Cell",
-    "ScratchRef",
+    "RunRef",
     # Configs / params
     "EdgeConfig",
     "EdgeType",

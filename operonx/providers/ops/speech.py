@@ -13,15 +13,15 @@ verb       in                                  out
 =========  ==================================  ==================================
 ``stt``    ``audio``, ``language``             ``text``, ``segments``, ``embedding``
 ``tts``    ``text``, ``voice``                 ``audio``
-``vad``    ``frame`` (and the session)         ``utterance``, ``start``, ``end``
+``vad``    ``frame`` (and the board)           ``utterance``, ``start``, ``end``
 =========  ==================================  ==================================
 
 Audio is 16-bit PCM bytes, mono, at the resource's ``sample_rate``. ``embedding`` is given
 when the backend gives one (the call bot's noise classifier reads it), else ``None``.
 
-``vad`` keeps state between frames. It lives in a ``session``, passed by reference: the block
-takes ``session=CALL``, whose fields hold a :class:`~operonx.providers.speech.VadState`
-(``Session("call", fields={"vad": VadState})``). A ``vad`` block gives one item when an
+``vad`` keeps state between frames. It lives on a ``board``, passed by reference: the block
+takes ``board=CallBoard``, one of whose fields is a :class:`~operonx.providers.speech.VadState`
+(``vad: VadState``). A ``vad`` block gives one item when an
 utterance ends, and nothing for the frames before. On a live stream it is hot
 (``transient=True``, ``V2_BLOCK_CONTRACTS.md`` §1.8): one block per packet, nothing between.
 
@@ -31,6 +31,7 @@ an HTTP status says (``denied``, ``limit``...). No retry unless asked (``retry=`
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, AsyncIterator, Dict, Optional
 
 from operonx.core.configs import OpType
@@ -95,8 +96,8 @@ class SpeechOp(BaseOp):
         return {
             "in": {
                 "frame": Param(type=bytes, required=True, description="A piece of the stream, PCM"),
-                "session": Param(
-                    required=True, description="The session whose VadState keeps the stream's state"
+                "board": Param(
+                    required=True, description="The board whose VadState keeps the stream's state"
                 ),
             },
             "out": {
@@ -112,7 +113,7 @@ class SpeechOp(BaseOp):
         self,
         resource: Optional[str] = None,
         verb: str = "stt",
-        session: Any = None,
+        board: Any = None,
         inputs: Dict[str, Any] = None,
         outputs: Dict[str, Any] = None,
         **kwargs: Any,
@@ -123,7 +124,7 @@ class SpeechOp(BaseOp):
             resource: ``"speech:<name>"`` (a bare name is looked up as ``speech:<name>``), or a
                 graph input that names one per run.
             verb: ``stt``, ``tts`` or ``vad``.
-            session: vad only: the ``Session`` whose ``VadState`` field keeps the stream.
+            board: vad only: the ``@board`` class whose ``VadState`` field keeps the stream.
             inputs: Input variable mappings.
             outputs: Output variable mappings.
             **kwargs: Additional keyword arguments for BaseOp (``retry=``, ``transient=``...).
@@ -131,16 +132,16 @@ class SpeechOp(BaseOp):
         if verb not in VERBS:
             raise ValueError(f"SpeechOp: verb is one of {', '.join(VERBS)}, got {verb!r}")
         if verb == "vad":
-            from operonx.sessions import Session
+            from operonx.boards import is_board
 
-            if not isinstance(session, Session):
+            if not is_board(board):
                 raise TypeError(
-                    "SpeechOp vad keeps its stream's state in a session: session=CALL, a "
-                    "Session(...) with a VadState field"
+                    "SpeechOp vad keeps its stream's state on a board: board=CallBoard, a "
+                    "@board class with a VadState field"
                 )
-            inputs = {**(inputs or {}), "session": session._ref}
-        elif session is not None:
-            raise TypeError(f"SpeechOp {verb}: session= is for vad, which keeps state")
+            inputs = {**(inputs or {}), "board": board}
+        elif board is not None:
+            raise TypeError(f"SpeechOp {verb}: board= is for vad, which keeps state")
         if verb != "stt" and kwargs.get("cache"):
             raise ValueError(f"SpeechOp {verb}: cache= is for stt")
         kwargs.setdefault("bound", "io")
@@ -188,14 +189,14 @@ class SpeechOp(BaseOp):
         self._ensure_initialized()
         return {"audio": await self.backend.tts(text, voice)}
 
-    async def _vad(self, frame: bytes, session: Any = None) -> AsyncIterator[Dict[str, Any]]:
+    async def _vad(self, frame: bytes, board: Any = None) -> AsyncIterator[Dict[str, Any]]:
         self._ensure_initialized()
-        ended = self.backend.vad(frame, _vad_state(session, self.name))
+        ended = self.backend.vad(frame, _vad_state(board, self.name))
         if ended is not None:
             yield ended
 
     @shorthand
-    def of(cls, resource=None, verb: str = "stt", session=None, **kwargs) -> "SpeechOp":
+    def of(cls, resource=None, verb: str = "stt", board=None, **kwargs) -> "SpeechOp":
         """Create a SpeechOp with flat kwargs.
 
         Example::
@@ -206,7 +207,7 @@ class SpeechOp(BaseOp):
         return cls(
             resource=resource,
             verb=verb,
-            session=session,
+            board=board,
             inputs=input_mappings or None,
             **init_kwargs,
         )
@@ -218,14 +219,14 @@ class SpeechOp(BaseOp):
 
 
 def _vad_state(live: Any, block: str) -> Any:
-    """The ``VadState`` field of the session's live object (there is one)."""
+    """The ``VadState`` field of the board (there is one)."""
     from operonx.providers.speech.backends import VadState
 
-    fields = vars(live) if hasattr(live, "__dict__") else {}
-    found = [v for v in fields.values() if isinstance(v, VadState)]
+    held = [getattr(live, f.name) for f in dataclasses.fields(live)]
+    found = [v for v in held if isinstance(v, VadState)]
     if len(found) != 1:
         raise TypeError(
-            f"SpeechOp {block}: its session needs one VadState field "
-            f"(Session(..., fields={{'vad': VadState}})), it has {len(found)}"
+            f"SpeechOp {block}: its board needs one VadState field "
+            f"(vad: VadState), it has {len(found)}"
         )
     return found[0]

@@ -13,7 +13,7 @@ flowchart TB
     subgraph L1["① Author-facing surface"]
         direction LR
         DEC["@op / @graph<br/>decorators"]
-        SENT["START · END<br/>PARENT · SCRATCH"]
+        SENT["START · END<br/>PARENT"]
         ENG["Operon<br/>engine.py"]
     end
 
@@ -286,7 +286,7 @@ flowchart LR
         C1["Cell 0"]
         C2["Cell 1"]
         C3["Cell n"]
-        SC["_scratch dict"]
+        SC["_held: boards, now, seed"]
     end
 
     SS -->|"allocates slots"| MS
@@ -297,15 +297,15 @@ flowchart LR
 
     REF["Ref('op','key')<br/>+ transform chain"] -->|"resolve(state, ctx)"| MS
     OPB["BaseOp.get_inputs()"] --> REF
-    SCRATCH["SCRATCH[k]"] --> SC
+    BOARD["a parameter of a @board type"] --> SC
 ```
 
 - **`Cell`** — one storage slot, `{context_id: value}`. A *shared* cell
   ignores context, which is how `PARENT.declare()` vars persist across
   stream contexts. Non-shared cells are copied per context.
-- **`MemoryState`** — the cell array plus `_scratch`, identity
-  (`user_id` / `session_id` / `request_id`), and four observer buses:
-  `writes`, `scratch`, `custom`, `interrupt`. Checkpointers and tracers
+- **`MemoryState`** — the cell array plus `_held` (what the run itself gives), identity
+  (`user_id` / `session_id` / `request_id`), and three observer buses:
+  `writes`, `custom`, `interrupt`. Checkpointers and tracers
   subscribe here rather than being called by the scheduler.
 - **`Ref`** — a lazy pointer with a transform chain. `_wrap` (99 lines,
   complexity 40) is what builds those chains; comparison transforms
@@ -331,7 +331,7 @@ flowchart TB
 
     subgraph CONTRACT["what BaseOp guarantees"]
         direction LR
-        GI["get_inputs()<br/>resolve Refs + SCRATCH"]
+        GI["get_inputs()<br/>resolve Refs + what the run gives"]
         RUN["run()<br/>260 lines — normalize to async gen"]
         OUT["outputs → Param schema"]
         TR["_filter_for_trace()"]

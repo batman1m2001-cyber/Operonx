@@ -4,7 +4,7 @@
 [project]
 name = "ex06-state-and-streaming"
 app  = "main:ex06_state_and_streaming"   # the @operon in main.py: its service
-description = "SCRATCH run-scoped state, EmitOp side channels, InterruptOp human-in-the-loop."
+description = "A @board shared by a run, EmitOp side channels, InterruptOp human-in-the-loop."
 
 # ── studio ──────────────────────────────────────────────────────────────
 # Where the local trace consumer writes runs; the Traces tab reads this.

@@ -586,7 +586,7 @@ def _validate_ordered_reads(
     ``f >> ... >> s``, both may start together and ``s`` gets ``f``'s output
     or not depending on timing — a missing argument, or ``None`` into a
     parameter default. Reads of ``PARENT[...]`` (graph inputs and declared
-    cells) and ``SCRATCH[...]`` order nothing by design and are not checked;
+    cells) and a board order nothing by design and are not checked;
     a read of another op is, along every edge kind (hard, soft, error).
 
     A hidden loop's body ops count as the loop op, which is what the graph's

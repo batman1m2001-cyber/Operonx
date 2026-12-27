@@ -1,6 +1,6 @@
 # Lanes, the board and the run context
 
-**Status:** started 2026-12-27 on `feat/lanes`, from 2.1.2. Step 1 is built.
+**Status:** started 2026-12-27 on `feat/lanes`, from 2.1.2. Steps 1 to 5 are built; for 2.2.0.
 
 ## Why
 
@@ -53,31 +53,37 @@ finish: saving, sending, paying.
 - [x] a stream policy on an edge into a lane is refused at build
 
 **2. Lane, the rest**
-- [ ] a lane hands its results to the parent as they come: a nested graph hands
-      them over only once its run has ended
-- [ ] a run that may not be replaced: a branch before the lane may be enough;
-      decide on a real flow
-- [ ] the trace says a run was replaced, and by which item
-- [ ] a journalled run (`journal=`): support it or refuse it at start
-- [ ] lint: a step that cannot be taken back (a store write, a message) in a lane
-- [ ] measure: a graph without a lane costs the same; a lane with many runs at once
+- [x] a lane hands its results to the parent as they come
+- [x] a run that may not be replaced: a branch before the lane is enough; no feature
+- [x] the trace says a run was replaced, and by which item (`lane`, `replaced_by`)
+- [x] a journalled run is refused: which run was replaced depends on when the item came
+- [x] an op in a lane reads a copy of a declared cell, so a change in place cannot escape
+      the draft
+- [x] the draft is written when the exit op yields, not when the result is handled: a run
+      cut just after its first word was heard and not written
+- [x] a held run gives back its concurrency slots
+- [x] lint B11: a store write, a queue, a notify inside a lane
+- [x] measured: a graph without a lane costs the same; a lane with many runs at once
 
 **3. Board**
-- [ ] `@board`, asked for by a parameter's type
-- [ ] the trace and the flow picture show who reads and who writes it
-- [ ] `Session`, `SessionOp` and public `SCRATCH` go
+- [x] `@board`, asked for by a parameter's type; `boards=` gives a run its own
+- [x] the IR shows who takes it and which fields the code names (it cannot tell a read from
+      a write: `board.gate.open()` may be either)
+- [x] `Session`, `SessionOp`, `SCRATCH` and `scratch=` are gone; `operonx migrate` says so
+- [x] a graph with a board is refused a journal: a resume would start with an empty one
 
 **4. Run context**
-- [ ] `run_context()`: connection, clock, seed, ids
+- [x] `run_context().connection` replaces `current_connection()`
+- [x] `now` and `seed` stay parameters of a pure block: a second way to read them would
+      bring back the problem this plan removes. A replay gives them with `now=`, `seed=`
 
 **5. What describes it**
-- [ ] guide, `operonx know` cards, agent skills, changelog
-
-A release is asked for separately.
+- [x] guide, `operonx know` cards and recipes, IR contract, changelog, migration
 
 ## Known limits
 
-- The draft covers writes to a cell. An object kept in a cell and changed in
-  place is changed at once, whatever the lane does: return a new value.
 - A thread or a request already sent cannot be taken back. Its result is dropped.
+- A cut op's `finally` runs beside the new run.
 - An all-sync lane is never replaced midway: nothing else runs until it ends.
+- A value that cannot be copied, in a cell a lane reads, is refused when it is read: it
+  belongs on a board.

@@ -52,9 +52,10 @@ import weakref
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, Mapping, Optional
 
 from operonx.app import ServiceOp
-from operonx.app.serve import current_connection, egress, ingress
+from operonx.app.serve import egress, ingress
 from operonx.core import END, START, graph
 from operonx.core.ops import BaseOp
+from operonx.core.runtime import run_context
 from operonx.core.utils.common import Param
 
 from operonx_agents.run.events import RunFinished
@@ -195,7 +196,8 @@ class AgentDoorOp(BaseOp):
         return lock
 
     async def _serve(self, item: Any) -> AsyncIterator[dict]:
-        session = current_connection()
+        ctx = run_context()
+        session = ctx.connection if ctx is not None else None
         # A JSON http caller reads one reply; a caller reading a stream
         # (`text/event-stream`, a websocket) reads every event.
         streaming = getattr(session, "stream", True)

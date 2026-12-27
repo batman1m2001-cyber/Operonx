@@ -10,27 +10,25 @@ uv run python main.py
 Three mechanisms a long-lived workflow needs that a request/response
 pipeline never does.
 
-## SCRATCH — run-scoped mutable state
+## `@board` — what the ops of one run share
 
-Ops write it imperatively; it lives outside the dataflow, so a reader needs
-no edge from the writer:
+A class with typed fields. An op asks for it by the type of a parameter; it is
+not wired, and it lives outside the dataflow, so a reader needs no edge from
+the writer:
 
 ```python
+@board
+class Order:
+    qty: int
+    log: list
+
 @op
-def take_order(item: str, qty: int):
-    SCRATCH["qty"] = qty
+def take_order(item: str, qty: int, order: Order):
+    order.qty = qty
     return {"line": f"{qty} x {item}"}
 ```
 
-Downstream, wire it as a normal input. At build time `SCRATCH["log"]`
-resolves to a `ScratchRef`; at run time, to the live value:
-
-```python
-done = audit(log=SCRATCH["log"], total=priced["total"])
-```
-
-Seed it per run with `run(scratch={...})`. Writing `SCRATCH[...]` outside an
-active run raises — it is a programming error, not a silent no-op.
+The run makes it, or is given one: `run(inputs, boards=[Order(log=["opened"])])`.
 
 ## EmitOp — a side channel, not a graph output
 

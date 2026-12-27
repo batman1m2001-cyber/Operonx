@@ -6,7 +6,7 @@ traced like any other. The contract (callbot plan, O4):
 
 1. once, at the top level, after every other op has finished or been
    cancelled — on success, a recorded failure, fail-fast, cancellation;
-2. it reads graph parameters, declared cells, SCRATCH and any op's output by a
+2. it reads graph parameters, declared cells, a board and any op's output by a
    normal reference: the value as the run ended it, None (the reader's default) when
    that op never ran or failed; the ops before it in a chain (``END >> a >> b``) too.
    Not an op that runs per item: its values are the items';
@@ -21,11 +21,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from typing import Optional
 
 import pytest
 
-from operonx import Verdict, check
-from operonx.core import END, PARENT, SCRATCH, START, ExecOp, graph, op
+from operonx import Verdict, board, check
+from operonx.core import END, PARENT, START, ExecOp, graph, op
 from operonx.core.ops.flow.branch_op import if_
 from operonx.core.policy import OpFailed, Timeout
 from operonx.core.workflow_trace import unhandled
@@ -34,6 +35,13 @@ from operonx.providers.ops.blob import BlobOp
 pytestmark = pytest.mark.unit
 
 SEEN: list = []
+
+
+@board
+class Book:
+    """What an op of the run leaves for the closing one."""
+
+    opened: Optional[str]
 
 
 @op
@@ -59,8 +67,8 @@ def mark(i: int) -> dict:
 
 
 @op
-async def closing(total: int = 0, note: str = "") -> dict:
-    SEEN.append({"total": total, "note": note, "scratch": SCRATCH.get("opened")})
+async def closing(book: Book, total: int = 0, note: str = "") -> dict:
+    SEEN.append({"total": total, "note": note, "opened": book.opened})
     return {"closed": True}
 
 
@@ -84,8 +92,8 @@ def broken_closing(total: int = 0) -> dict:
 
 
 @op
-def opener(n: int) -> dict:
-    SCRATCH["opened"] = f"call {n}"
+def opener(n: int, book: Book) -> dict:
+    book.opened = f"call {n}"
     return {"n": n}
 
 
@@ -180,7 +188,7 @@ class TestWhenItRuns:
     @pytest.mark.asyncio
     async def test_once_after_the_run_with_its_cells_and_scratch(self):
         out = await _run(counted(n=4))
-        assert SEEN == [{"total": 5, "note": 4, "scratch": "call 4"}]
+        assert SEEN == [{"total": 5, "note": 4, "opened": "call 4"}]
         # not a graph output: the answer is what the run made
         assert "closed" not in out
 
@@ -603,13 +611,13 @@ class TestTheChain:
 class TestTheChainReadsTheRun:
     async def test_an_op_of_the_run_by_a_normal_reference(self):
         out = await _run(reads_an_output(n=1))
-        assert SEEN == [{"total": 2, "note": "", "scratch": None}]
+        assert SEEN == [{"total": 2, "note": "", "opened": None}]
         assert set(out) - {"$state", "$errors"} == {"n"}  # the reply holds none of it
 
     async def test_an_op_that_failed_or_never_ran_gives_none(self):
         """None, which the engine passes as nothing: the reader's defaults."""
         out = await _run(reads_what_never_came(n=1))
-        assert SEEN == [{"total": 0, "note": "", "scratch": None}]
+        assert SEEN == [{"total": 0, "note": "", "opened": None}]
         assert any(k.endswith(".f") for k in out["$errors"])
 
 

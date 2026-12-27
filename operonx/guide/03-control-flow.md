@@ -401,7 +401,94 @@ asyncio.run(main())
   first soft edge; the other soft arrivals are ignored.
 - `~` on a Ref (`~ref`) is logical NOT, not a soft edge.
 
-## Cells and SCRATCH
+## A lane: a newer item replaces the older run
+
+A caller speaks while the bot is still answering the sentence before. By default
+the items queue: the bot finishes the old answer, then starts the new one. In a
+**lane** the new one takes its place:
+
+```python
+import asyncio
+
+from operonx import END, PARENT, START, ExecOp, graph, op
+
+
+@op
+async def hear():
+    for text, wait in (("fees?", 0.02), ("no, the timetable", 0.2)):
+        yield {"text": text}
+        await asyncio.sleep(wait)
+
+
+@op
+async def think(text: str, history: list) -> dict:
+    await asyncio.sleep(0.05)  # an llm
+    return {"answer": f"about {text}", "history": [*history, text]}
+
+
+@graph(lane=True)
+def answer(text):
+    PARENT.declare(history=[])
+    t = think(text=text, history=PARENT["history"])
+    t["history"] >> PARENT["history"]
+    t["answer"] >> PARENT["answer"]
+    START >> t >> END
+
+
+@op
+def speak(answer: str) -> dict:
+    return {"spoken": answer}
+
+
+@graph
+def call():
+    h = hear()
+    reply = answer(text=h["text"])
+    s = speak(answer=reply["answer"])
+    START >> h >> reply >> s >> END
+
+
+out = asyncio.run(ExecOp(call).run(inputs={}))
+assert out["spoken"] == "about no, the timetable"  # the first was cut while it thought
+```
+
+- **One run lives at a time.** A newer item stops the run still going. A run that
+  ended keeps its result, and the other blocks of the older item go on.
+- **Its writes are a draft until it says something.** What a run writes to a
+  declared cell is kept when its first result leaves the lane. Cut before that, it
+  wrote nothing; cut after, what it wrote stays. So the history holds what was
+  answered.
+- **An op in a lane reads a copy** of a declared cell. Return the new value; a
+  change in place is lost with the copy.
+- **`reply.stop`, `reply.hold`, `reply.resume` are nodes** to branch to:
+
+  ```python norun
+  h >> (
+      if_(h["kind"] == "speech", reply)  # a new sentence: replace
+      .if_(h["kind"] == "noise", reply.hold)  # not sure yet: wait
+      .else_(reply.resume)  # it was nothing: go on
+  )
+  ```
+
+  `hold` takes effect at an op's next `yield`. `stop` drops the draft too. A run
+  that must not be cut is a branch before the lane.
+- A cut op is cancelled: its `finally` runs, beside the new run.
+- `.parallel()` or `.collect()` on an edge into a lane, and `journal=` on a graph
+  with one, are refused.
+- The trace marks each run `kept` or `dropped`, and by which item.
+
+Use one when a newer item makes the older one pointless. Never for work that must
+finish (saving, sending, paying): keep it outside the lane.
+
+## Cells, boards and the run
+
+| The value | Where |
+|---|---|
+| the next block needs it | a wire: `b(x=a["x"])` |
+| the next item needs it | a declared cell |
+| a running block must see it now, or it cannot be copied | a [`@board`](01-ops.md) |
+| the run's id, its caller's connection, its deadline | `run_context()` |
+| the time or a seed, in a pure block | a parameter named `now` or `seed` |
 
 - **`PARENT.declare(x=0, reducers={"x": fn})`** makes a graph-level cell:
   loop state, or many writers folded by a reducer
@@ -409,6 +496,4 @@ asyncio.run(main())
   leaves the cell as it was. Two ops that may run at once writing a cell
   without a reducer fail the build; order them, add a reducer, or pass
   `allow_race=True` (see [Failures](06-failures.md)).
-- **`SCRATCH["k"]`** is a per-run dict for side data. Read and write it
-  inside op bodies; seed it with `engine.run(inputs, scratch={...})`. It
-  orders nothing.
+- A board orders nothing: a block that must run after another is wired after it.

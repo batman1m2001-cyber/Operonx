@@ -8,7 +8,7 @@ Each takes and gives 16-bit little-endian PCM, mono, at the resource's ``sample_
 * :class:`OpenAISpeech` (``openai``, stt and tts): ``POST /audio/transcriptions`` and
   ``POST /audio/speech``.
 * :class:`SileroVad` (``onnx``, vad): a Silero model run in the process. The state of one
-  stream is a :class:`VadState`, kept in a ``session`` and handed to each call.
+  stream is a :class:`VadState`, kept on a ``board`` and handed to each call.
 * :class:`FakeSpeech` (``fake``): scripted, no network.
 
 A failure keeps what the map reads: an HTTP status (``httpx.HTTPStatusError``), a timeout, a

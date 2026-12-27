@@ -37,13 +37,13 @@ from operonx import _aliases
 
 _aliases.install()  # operonx.agents / operonx.kb: the separately installed packages
 
+from operonx.boards import board
 from operonx.core import (
     END,
     FAILURE_TYPES,
     LOGGER,
     PARENT,
     PENDING,
-    SCRATCH,
     START,
     TRANSIENT,
     BranchOp,
@@ -79,7 +79,6 @@ from operonx.core.registry import (
     BOOTSTRAP_ENV_PATHS,
     ResourceHub,
 )
-from operonx.sessions import Session
 from operonx.stores import Outside, Queue, Store
 
 try:
@@ -164,7 +163,6 @@ __all__ = [
     "END",
     "PARENT",
     "PENDING",
-    "SCRATCH",
     # Scheduler events
     "Interrupt",
     # Failure policies
@@ -189,7 +187,7 @@ __all__ = [
     "Store",
     "Outside",
     "Queue",
-    "Session",
+    "board",
     # Logging
     "LOGGER",
     # Setup

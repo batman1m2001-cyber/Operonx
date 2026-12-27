@@ -1,11 +1,11 @@
-"""06 State, Side-Channels & Interrupts — SCRATCH, EmitOp, InterruptOp.
+"""06 State, Side-Channels & Interrupts — a board, EmitOp, InterruptOp.
 
 The three mechanisms a long-lived workflow needs and a pure request/response
 pipeline never does:
 
-* **SCRATCH** — per-run mutable state, outside the dataflow. Ops write it
-  imperatively; downstream ops read it by wiring ``SCRATCH["key"]`` as an
-  input at construction time. Seeded per run via ``run(scratch={...})``.
+* **@board** — what the ops of one run share, outside the dataflow. An op
+  asks for it by the type of a parameter; the run makes it, or is given one
+  (``run(boards=[...])``).
 * **EmitOp** — a side channel. Progress, telemetry, partial UI updates go
   out on a named channel without becoming graph outputs, so they never
   distort the topology. Fire-and-forget: no subscriber, no cost.
@@ -22,46 +22,45 @@ from __future__ import annotations
 
 import asyncio
 
-from operonx.core import END, PARENT, SCRATCH, START, EmitOp, ExecOp, InterruptOp, graph, op
+from operonx import board
+from operonx.core import END, PARENT, START, EmitOp, ExecOp, InterruptOp, graph, op
 
-# ── SCRATCH: state that outlives a single op ────────────────────────────
+# ── @board: state that outlives a single op ─────────────────────────────
+
+
+@board
+class Order:
+    """The order while it is worked on."""
+
+    qty: int
+    log: list
 
 
 @op
-def take_order(item: str, qty: int):
-    """Write run-scoped state, then hand the dataflow onward.
-
-    SCRATCH writes are imperative and invisible to the DAG — which is the
-    point: `audit` below does not need an edge from here to see them.
-    """
-    SCRATCH["item"] = item
-    SCRATCH["qty"] = qty
-    SCRATCH["log"] = [*(SCRATCH["log"] or []), f"took {qty}x{item}"]
+def take_order(item: str, qty: int, order: Order):
+    """Write the board, then hand the dataflow onward."""
+    order.qty = qty
+    order.log.append(f"took {qty}x{item}")
     return {"line": f"{qty} x {item}"}
 
 
 @op
-def price_it(line: str, unit_price: float):
-    total = round((SCRATCH["qty"] or 0) * unit_price, 2)
-    SCRATCH["log"] = [*(SCRATCH["log"] or []), f"priced at {total}"]
+def price_it(line: str, unit_price: float, order: Order):
+    total = round(order.qty * unit_price, 2)
+    order.log.append(f"priced at {total}")
     return {"total": total}
 
 
 @op
-def audit(log: list, total: float):
-    """Read SCRATCH through a wired input, not a global read.
-
-    `log=SCRATCH["log"]` in the graph body resolves to a ScratchRef at
-    build time and to the live value at run time.
-    """
-    return {"receipt": f"{total} | " + " -> ".join(log or [])}
+def audit(total: float, order: Order):
+    return {"receipt": f"{total} | " + " -> ".join(order.log)}
 
 
 @graph
-def scratch_flow(item, qty, unit_price):
+def order_flow(item, qty, unit_price):
     order = take_order(item=item, qty=qty)
     priced = price_it(line=order["line"], unit_price=unit_price)
-    done = audit(log=SCRATCH["log"], total=priced["total"])
+    done = audit(total=priced["total"])
     done["receipt"] >> PARENT["receipt"]
     START >> order >> priced >> done >> END
 
@@ -119,14 +118,14 @@ def approval_flow(amount):
 # ── Runners ─────────────────────────────────────────────────────────────
 
 
-async def run_scratch() -> None:
+async def run_order() -> None:
     result = await ExecOp(
-        scratch_flow(item=PARENT["item"], qty=PARENT["qty"], unit_price=PARENT["unit_price"])
+        order_flow(item=PARENT["item"], qty=PARENT["qty"], unit_price=PARENT["unit_price"])
     ).run(
         inputs={"item": "widget", "qty": 3, "unit_price": 4.5},
-        scratch={"log": ["order opened"]},  # seed run-scoped state
+        boards=[Order(log=["order opened"])],  # a run may be given its board
     )
-    print(f"[scratch]  {result['receipt']}")
+    print(f"[order]    {result['receipt']}")
 
 
 async def run_progress() -> None:
@@ -160,7 +159,7 @@ async def run_approval() -> None:
 
 
 async def main() -> None:
-    await run_scratch()
+    await run_order()
     await run_progress()
     await run_approval()
 
@@ -191,7 +190,7 @@ def unpack(item=None) -> dict:
 def main_flow():
     request = ingress()
     fields = unpack(item=request["item"])
-    receipt = scratch_flow(item=fields["item"], qty=fields["qty"], unit_price=fields["unit_price"])
+    receipt = order_flow(item=fields["item"], qty=fields["qty"], unit_price=fields["unit_price"])
     progress = progress_flow(n=fields["n"])
     approval = approval_flow(amount=fields["amount"])
     out = egress(item=approval["outcome"])

@@ -356,15 +356,16 @@ def shop():
     JobOp("pack", graph=pack_one, items=ORDERS, input="order")
 ```
 
-**A session (operonx 2): state that lives for one run.** A call bot's clock and
-the gate of its speech chains change while the run goes on, and many blocks read
-them. Declare them once; each run gets its own, made the first time it is read.
+**A board: what the blocks of one run share.** A call bot's clock changes while
+the run goes on, and a block that is speaking must see it at once. Write a class
+with typed fields and mark it `@board`; a block asks for it by the type of a
+parameter. It is not wired: the run makes one, and drops it when it ends.
 
 ```python
 import asyncio
 from dataclasses import dataclass
 
-from operonx import END, PARENT, START, ExecOp, Session, graph, op
+from operonx import END, PARENT, START, ExecOp, board, graph, op
 
 
 @dataclass
@@ -372,18 +373,23 @@ class Clock:
     turns: int = 0
 
 
-CALL = Session("call", "One phone call.", fields={"clock": Clock})
+@board
+class CallBoard:
+    """One phone call."""
+
+    clock: Clock  # made with no arguments
+    keys: list = []  # a fresh list for each run
 
 
-@CALL.writes  # a node of kind `session`, verb `set`; the live object comes first
-def next_turn(s) -> int:
-    s.clock.turns += 1
-    return s.clock.turns
+@op
+def next_turn(board: CallBoard) -> dict:
+    board.clock.turns += 1
+    return {"turn": board.clock.turns}
 
 
-@op(session=CALL)  # handed the live object by reference: no node, no dispatch
-def say(text: str, session) -> dict:
-    return {"said": f"{session.clock.turns}: {text}"}
+@op
+def say(text: str, board: CallBoard) -> dict:
+    return {"said": f"{board.clock.turns}: {text}"}
 
 
 @graph
@@ -394,12 +400,24 @@ def turn(text):
     START >> n >> s >> END
 
 
-out = asyncio.run(ExecOp(turn, params={"text": None}).run(inputs={"text": "hello"}))
+engine = ExecOp(turn, params={"text": None})
+out = asyncio.run(engine.run(inputs={"text": "hello"}))
 assert out["said"] == "1: hello"  # the next run starts again from 0
+
+mine = CallBoard(clock=Clock(turns=9))  # a test gives the run its own
+out = asyncio.run(engine.run(inputs={"text": "hello"}, boards=[mine]))
+assert out["said"] == "10: hello"
 ```
 
-A write is not retried unless it says `idempotent=True`, and no operation is
-memoised.
+- `@op`, `@trigger` and `@reply` take boards, as many as they name. A
+  `@transform` and a `@check` do not: they answer from their inputs alone.
+- A field the class does not declare raises (`board.clok = 1`). A type that needs
+  arguments takes a default: `field(default_factory=...)`.
+- A block with a board is never memoised, and retried only when it says `retry=`
+  itself: a second try would change the board twice.
+- A graph with a board takes no `journal=`: a resumed run would start with an
+  empty one.
+- Where each value goes: [Cells, boards and the run](03-control-flow.md#cells-boards-and-the-run).
 
 **A step that reads the step before it.** A report reads the record the score
 job left; the read is a block, so the picture shows the thread. `runs:<job>` is
@@ -453,14 +471,19 @@ from operonx.providers.ops.ocr import OcrOp
 from operonx.providers.ops.speech import SpeechOp
 from operonx.providers.speech import VadState
 
-STREAM = Session("stream", "One audio stream.", fields={"vad": VadState})
+
+@board
+class Stream:
+    """One audio stream."""
+
+    vad: VadState
 
 
 @graph
 def listen(frame: bytes):
-    # hot (one block for each packet): its state is in the session, not in the op
+    # hot (one block for each packet): its state is on the board, not in the op
     turn = SpeechOp.of(
-        resource="speech:vad", verb="vad", session=STREAM, frame=frame, transient=True
+        resource="speech:vad", verb="vad", board=Stream, frame=frame, transient=True
     )
     heard = SpeechOp.of(resource="speech:stt", verb="stt", audio=turn["utterance"])
     START >> turn >> heard >> END

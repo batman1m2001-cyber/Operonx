@@ -898,11 +898,10 @@ def test_b7_a_primitive_named_for_a_composite_role_is_a_warning(tmp_path):
     found = _found(tmp_path, {"resources.yaml": B7_RESOURCES, "src/io.py": B7_CODE}, "B7")
     assert [(f.file.name, f.line, f.message.split(":")[0]) for f in found] == [
         ("resources.yaml", 2, "http"),
-        ("io.py", 6, "CacheOp here reads as a session"),
         ("io.py", 9, "Store here reads as a memory"),
     ]
     assert found[0].message.startswith("http:slack-alerts reads as a notify")
-    assert 'declare it Memory(name, resource="store:<name>")' in found[2].message
+    assert 'declare it Memory(name, resource="store:<name>")' in found[1].message
 
 
 # ── B8 ──────────────────────────────────────────────────────────────────────
@@ -1085,4 +1084,46 @@ def test_b10_reads_a_graph_held_by_another_in_its_own_body(tmp_path, built):
     found = _found_built(built, tmp_path, source, "B10", entries=["outer"])
     assert [(f.line, f.message.split(" (")[0]) for f in found] == [
         (_line(B10_FLOWS, "logged = "), "logged sits between hot blocks in with_a_node_between"),
+    ]
+
+
+# ── B11 ─────────────────────────────────────────────────────────────────────
+
+B11_FLOWS = """
+from operonx import Queue
+from operonx.core import END, START, graph, op
+
+ORDERS = Queue("orders", "Orders.", resource="queue:main")
+
+
+@op
+async def hear():
+    yield {"text": "hi"}
+
+
+@op
+def think(text: str) -> dict:
+    return {"answer": text}
+
+
+@graph(lane=True)
+def answer(text):
+    t = think(text=text)
+    inside = ORDERS.publish(message=t["answer"])
+    START >> t >> inside >> END
+
+
+@graph
+def call():
+    h = hear()
+    reply = answer(text=h["text"])
+    outside = ORDERS.publish(message=h["text"])
+    START >> h >> reply >> outside >> END
+"""
+
+
+def test_b11_a_lane_holds_nothing_it_cannot_take_back(tmp_path, built):
+    found = _found_built(built, tmp_path, B11_FLOWS, "B11", entries=["call"])
+    assert [(f.line, f.message.split(":")[0]) for f in found] == [
+        (_line(B11_FLOWS, "inside = "), "inside (queue) is inside the lane reply"),
     ]

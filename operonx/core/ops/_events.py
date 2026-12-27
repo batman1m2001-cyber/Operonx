@@ -75,7 +75,7 @@ class Interrupt:
     Returned/yielded by user op bodies to cancel queued frames + in-flight
     tasks at ``ctx_to_cancel`` (and its descendants). ``op`` and ``ctx``
     record the emitter for tracing; ``ctx_to_cancel`` is the target —
-    typically the prior turn's ctx, stored in ``SCRATCH`` when long-running
+    typically the prior turn's ctx, kept on a board when long-running
     work began.
 
     ``ctx_to_cancel`` defaults to :data:`Interrupt.SELF`, which the

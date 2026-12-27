@@ -21,7 +21,7 @@ import operator
 
 import pytest
 
-from operonx import PARENT, SCRATCH, EmitOp, ExecOp, InterruptOp, op
+from operonx import PARENT, EmitOp, ExecOp, InterruptOp, op
 from operonx.checkpoint import (
     CustomEvent,
     InMemoryCheckpointer,

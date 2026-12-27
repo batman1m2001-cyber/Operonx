@@ -202,7 +202,7 @@ def set_op_param(
     The generalisation of :func:`set_op_resource`, and the write half of the
     studio's inspector: a param whose value is a literal in the source is
     editable in place, and only that token changes. A param bound to a Ref,
-    a SCRATCH read or any computed expression is refused — those are wiring,
+    a board or any computed expression is refused — those are wiring,
     and rewriting wiring by value would silently sever the connection the
     author chose.
 

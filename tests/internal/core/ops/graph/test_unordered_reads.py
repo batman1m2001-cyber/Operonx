@@ -12,7 +12,7 @@ import operator
 
 import pytest
 
-from operonx import END, PARENT, SCRATCH, START, ExecOp, graph, op
+from operonx import END, PARENT, START, ExecOp, board, graph, op
 from operonx.core.ops import if_
 from operonx.core.ops.graph.validation import GraphValidationError
 
@@ -128,9 +128,14 @@ def after_loop(n: int) -> dict:
     return {"final": n}
 
 
+@board
+class Tag:
+    tag: str
+
+
 @op
-def from_parent_and_scratch(x: int, tag: str = None) -> dict:
-    return {"out": f"{x}:{tag}"}
+def from_parent_and_board(x: int, held: Tag) -> dict:
+    return {"out": f"{x}:{held.tag}"}
 
 
 @graph
@@ -173,18 +178,18 @@ def looped():
 
 @graph
 def inputs(x):
-    o = from_parent_and_scratch(x=x, tag=SCRATCH["tag"])
+    o = from_parent_and_board(x=x)
     START >> o >> END
 
 
 async def test_every_ordered_shape_builds():
-    """Soft edges, branch arms, error edges, loops, PARENT and SCRATCH reads."""
+    """Soft edges, branch arms, error edges, loops, PARENT reads and a board."""
 
     assert (await ExecOp(race).run({}))["text"] == "cached"
     assert (await ExecOp(branchy, params={"n": None}).run({"n": 30}))["text"] == "n=30"
     assert "ConnectionError" in (await ExecOp(handled, params={"x": None}).run({"x": 1}))["noted"]
     assert (await ExecOp(looped).run({}))["final"] == 3
-    out = await ExecOp(inputs, params={"x": None}).run({"x": 4}, scratch={"tag": "t"})
+    out = await ExecOp(inputs, params={"x": None}).run({"x": 4}, boards=[Tag(tag="t")])
     assert out["out"] == "4:t"
 
 

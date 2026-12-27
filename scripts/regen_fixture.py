@@ -35,7 +35,6 @@ def _strip(o):
 def regen(fixture_dir: Path) -> None:
     builder_path = fixture_dir / "builder.py"
     inputs_path = fixture_dir / "inputs.json"
-    scratch_path = fixture_dir / "scratch.json"
     expected_path = fixture_dir / "expected.json"
 
     spec = importlib.util.spec_from_file_location(f"_b_{fixture_dir.name}", builder_path)
@@ -45,13 +44,12 @@ def regen(fixture_dir: Path) -> None:
     graph.build()
 
     inputs = json.loads(inputs_path.read_text()) if inputs_path.exists() else {}
-    scratch = json.loads(scratch_path.read_text()) if scratch_path.exists() else None
 
     from operonx.core import ExecOp
 
     async def _run():
         engine = ExecOp(graph)
-        return await engine.run(inputs=inputs, scratch=scratch)
+        return await engine.run(inputs=inputs)
 
     result = asyncio.run(_run())
     public = {k: v for k, v in result.items() if k != "$state"}

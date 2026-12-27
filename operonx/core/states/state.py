@@ -103,9 +103,8 @@ class MemoryState:
         "_request_id",
         "_tags",
         "tracing",
-        "_scratch",
+        "_held",
         "_observers",
-        "_scratch_observers",
         "_custom_observers",
         "_interrupt_observers",
         "_interrupt_responses",
@@ -179,21 +178,15 @@ class MemoryState:
         self._tags: List[str] = []
         self.tracing = True  # default on; engine sets False when no tracer
 
-        # Free-form per-call scratch space. Last-write-wins. Read/written via
-        # the `SCRATCH` accessor (operonx/core/ops/_edges.py) which resolves
-        # to this dict via the `_current_state_var` ContextVar.
-        self._scratch: Dict[str, Any] = {}
+        # What the run itself gives its blocks, by `RunRef.key`: its boards
+        # (`operonx.boards`), its `now` and `seed` (`operonx.core.run_values`).
+        self._held: Dict[str, Any] = {}
 
         # Observers subscribed to cell writes. Signature: (idx, ctx_key, value).
         # Called after each successful _write_cell — post-reducer, cell-committed.
         # Registered by engine.start() when a checkpointer/tracer is bound.
         # Kept empty (fast path) when no observer needs the stream.
         self._observers: List[Any] = []
-
-        # Observers subscribed to SCRATCH writes. Signature: (key, value).
-        # Called after each ``SCRATCH[key] = value`` mutation via
-        # ``_notify_scratch``. Fast path when list is empty (B1 fix).
-        self._scratch_observers: List[Any] = []
 
         # Observers subscribed to EmitOp events. Signature: (op, ctx, channel, payload).
         # Fed via _notify_custom(); fast path when list is empty.
@@ -274,46 +267,6 @@ class MemoryState:
             self._observers.remove(callback)
         except ValueError:
             pass
-
-    # ------------------------------------------------------------------
-    # Scratch bus (SCRATCH[k] = v)
-    # ------------------------------------------------------------------
-
-    def subscribe_scratch(self, callback) -> None:
-        """Register a callback for SCRATCH mutations.
-
-        Callback signature: ``(key, value) -> None``. Called after
-        ``SCRATCH[key] = value`` commits inside an active run. Same
-        exception-guard shape as cell-write observers: peer callbacks
-        keep firing; the first BaseException is re-raised after all
-        observers have run.
-        """
-        self._scratch_observers.append(callback)
-
-    def unsubscribe_scratch(self, callback) -> None:
-        """Remove a SCRATCH observer. No-op if not registered."""
-        try:
-            self._scratch_observers.remove(callback)
-        except ValueError:
-            pass
-
-    def _notify_scratch(self, key, value) -> None:
-        """Fire a ScratchWriteEvent to every subscribed observer."""
-        if not self._scratch_observers:
-            return
-        from operonx.core.loggings import LOGGER as _L
-
-        _first_error = None
-        for obs in self._scratch_observers:
-            try:
-                obs(key, value)
-            except BaseException as _e:  # noqa: BLE001
-                if _first_error is None:
-                    _first_error = _e
-                else:
-                    _L.exception("scratch observer raised (ignored): %r", obs)
-        if _first_error is not None:
-            raise _first_error
 
     # ------------------------------------------------------------------
     # Custom event bus (EmitOp)
@@ -733,11 +686,6 @@ class MemoryState:
     def tags(self) -> List[str]:
         """Dynamic tags collected during execution."""
         return self._tags.copy()
-
-    @property
-    def scratch(self) -> Dict[str, Any]:
-        """Per-call free-form scratch dict. Aliased identity, not a copy."""
-        return self._scratch
 
     def add_tag(self, tag: str) -> None:
         """Add a dynamic tag to this execution.

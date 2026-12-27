@@ -15,6 +15,7 @@ import typing
 
 import pytest
 
+from operonx.boards import board
 from operonx.core.configs.op_config import OpType
 from operonx.core.kinds import KINDS, REMOVED_OP_TYPES, TIERS, get_kind, resolve_class
 from operonx.core.ops import DummyOp, FuncOp, GraphOp, check, op
@@ -70,6 +71,11 @@ def walk_classes(root: str) -> dict:
     return json.loads(got.stdout.strip().splitlines()[-1])
 
 
+@board
+class Held:
+    n: int
+
+
 def instance_kinds(cls: type) -> set:
     """The kinds an instance of ``cls`` may have: its class default, and for a
     ``FuncOp`` the kind each door gives it, and ``check`` for one made by ``@check``."""
@@ -83,7 +89,12 @@ def instance_kinds(cls: type) -> set:
         def ok(x: int) -> bool:
             return x > 0
 
-        return {f(x=1, door=door).kind for door in (None, "ingress", "egress")} | {ok(x=1).kind}
+        @op
+        def on_board(held: Held) -> dict:
+            return {"n": held.n}
+
+        doors = {f(x=1, door=door).kind for door in (None, "ingress", "egress")}
+        return doors | {ok(x=1).kind, on_board().kind}
     if cls.__name__ == "RunsOp":  # a job's record (store), and a run's files (blob)
         return {cls(resource="runs:j", verb=verb).kind for verb in ("read", "put")}
     return {cls.kind_default}
@@ -95,8 +106,8 @@ def test_there_are_28_kinds_each_named_once():
     assert all(k.tier in TIERS for k in KINDS)
     assert {t: sum(k.tier == t for k in KINDS) for t in TIERS} == {
         "primitive": 14,
-        "composite": 6,
-        "plain": 8,
+        "composite": 5,
+        "plain": 9,
     }
 
 

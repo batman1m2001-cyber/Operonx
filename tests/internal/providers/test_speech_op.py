@@ -7,7 +7,7 @@ noise classifier's embedding read back as binary tensors. The 1.57 request and p
 below and run beside the block against one local KServe server: both read the same text and
 the same embedding. Where 1.57 logs a failure and gives ``""``, the block fails with its type.
 
-``vad`` keeps the stream's state in a session and is one hot block (§1.8): a stream of frames
+``vad`` keeps the stream's state on a board and is one hot block (§1.8): a stream of frames
 goes in, one item comes out for each utterance, and ``stt`` reads each. The Silero model the
 call bot ships (``models/silero_vad.onnx``) is read, never written, by the last test, which is
 skipped when the call bot is not checked out beside this repository.
@@ -25,7 +25,7 @@ import numpy as np
 import pytest
 from aiohttp import web
 
-from operonx import END, PARENT, START, ExecOp, Session, graph, op
+from operonx import END, PARENT, START, ExecOp, board, graph, op
 from operonx.cli.blocks import blocks
 from operonx.core.ops import GraphOp
 from operonx.core.registry import ResourceHub
@@ -38,8 +38,13 @@ pytestmark = pytest.mark.unit
 CALL_BOT = (
     Path(__file__).resolve().parents[4] / "educa-reminder-agent"
 )  # a checkout beside this one
-STREAM = Session("t5c_stream", "One audio stream: what the vad has heard.",
-                 fields={"vad": VadState})  # fmt: skip
+
+
+@board
+class Stream:
+    """One audio stream: what the vad has heard."""
+
+    vad: VadState
 
 
 def _pcm(samples) -> bytes:
@@ -72,7 +77,7 @@ def test_the_ports_by_verb():
     with GraphOp(name="g"):
         heard = SpeechOp.of(resource="speech:stt", verb="stt", audio=b"")
         said = SpeechOp.of(resource="tts", verb="tts", text="xin chào")
-        found = SpeechOp.of(resource="speech:vad", verb="vad", session=STREAM, frame=b"")
+        found = SpeechOp.of(resource="speech:vad", verb="vad", board=Stream, frame=b"")
     assert (heard.kind, heard.type, heard.verb, heard.resource) == (
         "speech", "speech", "stt", "speech:stt",
     )  # fmt: skip
@@ -81,9 +86,9 @@ def test_the_ports_by_verb():
     )  # fmt: skip
     assert (list(said.inputs), list(said.outputs)) == (["text", "voice"], ["audio"])
     assert (list(found.inputs), list(found.outputs)) == (
-        ["frame", "session"], ["utterance", "start", "end"],
+        ["frame", "board"], ["utterance", "start", "end"],
     )  # fmt: skip
-    assert found.inputs["session"].value is STREAM._ref  # by reference, as SCRATCH[...] is
+    assert found.inputs["board"].value.board is Stream  # by reference
     for n in (heard, said, found):
         assert all(p.description for p in [*n.inputs.values(), *n.outputs.values()])
         assert n.bound == "io"
@@ -91,14 +96,14 @@ def test_the_ports_by_verb():
     assert heard.specific_metadata == {"resource": "speech:stt", "verb": "stt"}
 
 
-def test_the_verbs_and_their_session():
+def test_the_verbs_and_their_board():
     with GraphOp(name="g"):
         with pytest.raises(ValueError, match="stt, tts, vad"):
             SpeechOp.of(resource="speech:x", verb="listen")
-        with pytest.raises(TypeError, match="session=CALL"):
+        with pytest.raises(TypeError, match="board=CallBoard"):
             SpeechOp.of(resource="speech:x", verb="vad", frame=b"")
         with pytest.raises(TypeError, match="for vad"):
-            SpeechOp.of(resource="speech:x", verb="stt", session=STREAM, audio=b"")
+            SpeechOp.of(resource="speech:x", verb="stt", board=Stream, audio=b"")
         with pytest.raises(ValueError, match="cache= is for stt"):
             SpeechOp.of(resource="speech:x", verb="tts", text="a", cache=True)
         SpeechOp.of(resource="speech:x", verb="stt", audio=b"", cache=True)  # stt may be
@@ -418,7 +423,7 @@ def packets(chunks: list):
 @graph
 def listen(chunks: list, vad: str, stt: str):
     p = packets(chunks=chunks)
-    turn = SpeechOp.of(resource=vad, verb="vad", session=STREAM, frame=p["frame"], transient=True)
+    turn = SpeechOp.of(resource=vad, verb="vad", board=Stream, frame=p["frame"], transient=True)
     heard = SpeechOp.of(resource=stt, verb="stt", audio=turn["utterance"])
     turn["start"] >> PARENT["start"]
     turn["end"] >> PARENT["end"]
@@ -473,11 +478,11 @@ async def test_each_run_has_its_own_stream_state(tmp_path, restore_hub):
     assert (_flat(first.get("start")), _flat(second.get("start"))) == ([], [])
 
 
-def test_the_vad_needs_one_vad_state_in_its_session():
+def test_the_vad_needs_one_vad_state_on_its_board():
     from operonx.providers.ops.speech import _vad_state
 
     with pytest.raises(TypeError, match="one VadState"):
-        _vad_state(type("Live", (), {})(), "turn")
+        _vad_state(board(type("Live", (), {"__annotations__": {"n": int}}))(), "turn")
 
 
 class _ScriptedSilero(SileroVad):

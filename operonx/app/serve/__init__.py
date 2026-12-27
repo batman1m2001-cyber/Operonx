@@ -10,12 +10,10 @@ framework. See :mod:`operonx.app.serve.protocol`.
 from .memory import MemoryConnection, MemoryTransport
 from .ops import egress, ingress
 from .protocol import (
-    CONNECTION_KEY,
     BoundedConnection,
     Connection,
     RunRequest,
     Transport,
-    current_connection,
     json_object,
 )
 from .registry import (
@@ -34,11 +32,9 @@ __all__ = [
     "MemoryTransport",
     "RunRequest",
     "RunTimeout",
-    "CONNECTION_KEY",
     "ServeRunner",
     "Connection",
     "Transport",
-    "current_connection",
     "egress",
     "ingress",
     "json_object",

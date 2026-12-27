@@ -97,6 +97,15 @@ def graph(
             answer, a search as you type), never for work that must finish.
     """
 
+    def _refuse_boards(fn):
+        from operonx.boards import boards_of
+
+        for name, cls in boards_of(fn).items():
+            raise TypeError(
+                f"@graph {fn.__name__}: `{name}: {cls.__name__}` is a board, and a graph does not "
+                f"pass one on: each @op that needs it asks for it by the same type"
+            )
+
     def _make_graph_wrapper(fn, graph_bound, graph_strict_dag, graph_lane):
         import inspect
 
@@ -129,6 +138,7 @@ def graph(
             # function rather than a random id.
             g = GraphOp(inputs=input_mappings or None, name_hint=fn.__name__, **init_kwargs)
             g._built_by = fn
+            _refuse_boards(fn)
             with g:
                 fn_args = _build_fn_args(input_mappings, param_names)
                 fn(**fn_args)

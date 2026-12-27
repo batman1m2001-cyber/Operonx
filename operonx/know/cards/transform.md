@@ -12,7 +12,7 @@ Plain code between blocks: it shapes data, computes, formats. No I/O.
 
 ## The time and a random number
 A parameter `now` or `seed` left unwired is given by the run: an aware UTC
-`datetime`, an `int`; once per run, on its trace. Replay: `scratch={"$now": ..,
+`datetime`, an `int`; once per run, on its trace. Replay: `now=..,
 "$seed": ..}`. Draw from `random.Random(seed)`.
 
 <!-- facts -->

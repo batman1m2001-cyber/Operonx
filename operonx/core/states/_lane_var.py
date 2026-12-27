@@ -4,7 +4,7 @@ A lane (``@graph(lane=True)``) keeps one run of its graph alive at a time.
 Each such run is a :class:`Turn`: it holds back the declared cells the run
 writes until its first result leaves the lane, and it is what
 ``reply.hold`` pauses. Bound by the lane's own scheduler run and inherited
-by every task it starts, like the run's state (``_scratch_var``).
+by every task it starts, like the run's state (``_run_var``).
 """
 
 import asyncio

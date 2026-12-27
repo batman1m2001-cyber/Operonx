@@ -1,7 +1,7 @@
 """ContextVar that binds the active MemoryState to the running call.
 
-Set once by the scheduler at `_run_once` entry; read by `SCRATCH[k]` and the
-post-resolve pass in `BaseOp.get_inputs()`. Inherited across
+Set once by the scheduler at `_run_once` entry; read by the ops that need the
+run itself (`EmitOp`, `InterruptOp`). Inherited across
 `asyncio.create_task` and `asyncio.to_thread` via PEP 567 — each call gets
 its own task tree with an independent ContextVar value, so N concurrent
 calls do not cross-pollinate.

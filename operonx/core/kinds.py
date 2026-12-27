@@ -261,13 +261,11 @@ KINDS: Tuple[Kind, ...] = (
         classes=(KindClass(f"{_AGENTS}.memory.op.MemoryOp"),),
     ),
     Kind(
-        "session",
-        "composite",
-        ("get", "set"),
-        "State shared by the blocks of one run and gone when it ends.",
-        resource_category="session",
-        built_on=("cache",),
-        classes=(KindClass("operonx.sessions.SessionOp"),),
+        "board",
+        "plain",
+        (),
+        "Works on the board: what the blocks of one run share while they run.",
+        classes=(KindClass(_FUNC),),
     ),
     # Outside
     Kind(

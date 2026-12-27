@@ -25,7 +25,7 @@ from typing import Any, Optional
 from operonx.core.configs.op_config import OpType
 from operonx.core.ops.base import BaseOp
 from operonx.core.runtime import _current_ctx
-from operonx.core.states._scratch_var import _current_state_var
+from operonx.core.states._run_var import _current_state_var
 from operonx.core.states.cell import DEFAULT_CONTEXT
 from operonx.core.utils.common import Param
 
@@ -45,7 +45,7 @@ class EmitOp(BaseOp):
         - Fire-and-forget: no subscriber → payload dropped, no error.
         - Emits ``CustomEvent(step_id, op, ctx, channel, payload)`` via
           ``state._notify_custom`` — scheduler provides ``step_id`` and ``ctx``
-          via ContextVar plumbing (matches ``SCRATCH``'s pattern).
+          via ContextVar plumbing.
     """
 
     type: OpType = "emit"
@@ -85,7 +85,7 @@ class EmitOp(BaseOp):
             state = _current_state_var.get()
         except LookupError:
             # Running outside an active run (test fixture, dry validation).
-            # Silently swallow — same shape as SCRATCH's outside-run reads.
+            # Silently swallow — outside a run there is no one to tell.
             return {}
 
         # The invocation's ctx, from its frame. DEFAULT_CONTEXT when there is

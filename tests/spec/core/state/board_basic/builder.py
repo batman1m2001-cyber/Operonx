@@ -1,17 +1,17 @@
-"""Fixture: imperative SCRATCH write in one op, read in a downstream op."""
+"""Fixture: a board written by one op, read in a downstream op."""
 
 from operonx.core import END, PARENT, START, GraphOp
-from tests.spec._ops import passthrough, scratch_read, scratch_write
+from tests.spec._ops import board_read, board_write, passthrough
 
 
 def build_graph() -> GraphOp:
     with GraphOp(name="main") as graph:
-        w = scratch_write(
+        w = board_write(
             name="writer",
             key=PARENT["k"],
             value=PARENT["v"],
         )
-        r = scratch_read(
+        r = board_read(
             name="reader",
             key=PARENT["k"],
             _signal=w["signal"],

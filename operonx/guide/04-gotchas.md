@@ -207,7 +207,7 @@ async def main():
 asyncio.run(main())
 ```
 
-- Reads of `PARENT[...]` (graph inputs, declared cells) and `SCRATCH[...]`
+- Reads of `PARENT[...]` (graph inputs, declared cells) and a board
   order nothing by design and are not checked. To read *whatever value is
   there* from an op running beside you, share it through a declared cell
   (`PARENT.declare(y=None)`, `a["y"] >> PARENT["y"]`, read `PARENT["y"]`).
@@ -466,8 +466,8 @@ asyncio.run(main())
   runtime input. Keys in `run(inputs=...)` that nothing reads are ignored,
   not reported.
 - **A long-running op reads its inputs once.** A generator that runs for a
-  whole session never sees later cell changes; keep such state in a
-  mutable object.
+  whole session never sees later cell changes; keep such state on a
+  [board](01-ops.md).
 - **Inputs and outputs are traced as JSON.** A dict with tuple keys breaks
   the trace; use string keys.
 - **An http service replies when the run ends.** A graph without doors

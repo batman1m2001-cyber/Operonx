@@ -36,7 +36,7 @@ from typing import Any, Dict, Optional
 from operonx.core.configs.op_config import OpType
 from operonx.core.ops.base import BaseOp
 from operonx.core.runtime import _current_frame, invocation_key
-from operonx.core.states._scratch_var import _current_state_var
+from operonx.core.states._run_var import _current_state_var
 from operonx.core.states.cell import DEFAULT_CONTEXT
 from operonx.core.utils.common import Param
 

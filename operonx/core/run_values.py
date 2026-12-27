@@ -9,11 +9,11 @@ that is not wired where the block is used gets the run's value:
 
 Each is made once per run, when the run starts, and only for a run whose graph asks for it,
 so a block that does not ask costs nothing: the binding is made when the graph is built, and
-the value is read where a session's live object is (``BaseOp.get_inputs``). A run started
+the value is read where a board is (``BaseOp.get_inputs``). A run started
 inside a run (a nested graph run) takes its parent's. The values are on the run's trace
 (``metadata["now"]``, ISO text, and ``metadata["seed"]``) and in its journal header, so a
-resume gives the same ones; a replay gives them back with ``scratch={"$now": ..., "$seed":
-...}`` (``now`` as a ``datetime`` or its ISO text).
+resume gives the same ones; a replay gives them back with ``start(now=..., seed=...)``
+(``now`` as a ``datetime`` or its ISO text).
 
 A parameter wired where the block is used (``fmt(now=PARENT["at"])``) is the caller's, as any
 input is. One left to the run whose annotation is not the run's type (``now: float``,
@@ -27,7 +27,7 @@ import typing
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional
 
-from operonx.core.states.scratch_ref import ScratchRef
+from operonx.core.states.run_ref import RunRef
 
 __all__ = ["NAMES", "RunValue", "given_values", "run_value_for"]
 
@@ -35,8 +35,8 @@ __all__ = ["NAMES", "RunValue", "given_values", "run_value_for"]
 NAMES = ("now", "seed")
 
 
-class RunValue(ScratchRef):
-    """An input bound to a value the run gives: kept in the run's scratch under ``$<name>``."""
+class RunValue(RunRef):
+    """An input bound to a value the run gives: kept by the run under ``$<name>``."""
 
     __slots__ = ("name", "make")
 
@@ -114,14 +114,14 @@ def _as_now(value: Any) -> datetime:
 
 
 def given_values(
-    refs: tuple, scratch: Optional[Dict[str, Any]], parent: Optional[Dict[str, Any]] = None
+    refs: tuple, held: Optional[Dict[str, Any]], parent: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
-    """The values a run gives, by scratch key, for the bindings *refs*: what *scratch*
-    already holds (a replay, a resume), else what the parent run gave (*parent*, its trace's
+    """The values a run gives, by key, for the bindings *refs*: what *held* already
+    has (a replay, a resume), else what the parent run gave (*parent*, its trace's
     metadata), else made now."""
     out: Dict[str, Any] = {}
     for ref in refs:
-        value = (scratch or {}).get(ref.key)
+        value = (held or {}).get(ref.key)
         if value is None and parent:
             value = parent.get(ref.name)
         if value is None:
@@ -131,7 +131,7 @@ def given_values(
 
 
 def shown(given: Dict[str, Any]) -> Dict[str, Any]:
-    """*given* (by scratch key) as a trace's metadata keeps it: by name, ``now`` as ISO text."""
+    """*given* (by key) as a trace's metadata keeps it: by name, ``now`` as ISO text."""
     return {
         key[1:]: value.isoformat() if isinstance(value, datetime) else value
         for key, value in given.items()

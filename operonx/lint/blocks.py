@@ -7,7 +7,8 @@ Two sources of facts, one per question:
 * **The built graph, the IR** (:func:`lint_ir`, run by ``operonx lint --build``,
   which imports the project): the facts about nodes. Every node's kind (B1), the
   transforms and checks (B2), each block's resource (B3), a flow's doors and what
-  streams in it (B9), the hot blocks and the edges between them (B10). A finding is
+  streams in it (B9), the hot blocks and the edges between them (B10), what a lane
+  cannot take back (B11). A finding is
   placed by the node's ``source`` in the IR.
 * **The project's source** (:func:`lint_blocks`, run by every ``operonx lint``): what
   only source shows. How a body is written: B2's I/O calls, a store operation that
@@ -341,7 +342,6 @@ _CLOCK = {("time", "time"), ("time", "time_ns"), ("time", "monotonic"), ("time",
           ("datetime", "now"), ("datetime", "utcnow"), ("datetime", "today"), ("date", "today")}  # fmt: skip
 _RANDOM = {"random", "randint", "randrange", "choice", "choices", "shuffle", "sample", "uniform"}
 _FILE_METHODS = {"read_text", "write_text", "read_bytes", "write_bytes"}
-_SESSION_READS = {"current_session", "current_connection"}
 
 
 def _imports(tree: ast.AST) -> Dict[str, str]:
@@ -433,14 +433,20 @@ def _io_in(
                 what = _IO_MODULES.get(name.split(".")[0])
                 if what:
                     yield n.lineno, f"imports {name} ({what})"
+        if (
+            isinstance(n, ast.Attribute)
+            and n.attr == "connection"
+            and isinstance(n.value, ast.Call)
+            and isinstance(n.value.func, ast.Name)
+            and n.value.func.id == "run_context"
+        ):
+            yield n.lineno, "reads the caller's connection (run_context().connection)"
         if not isinstance(n, ast.Call):
             continue
         f = n.func
         if isinstance(f, ast.Name):
             if f.id == "open":
                 yield n.lineno, "opens a file"
-            elif f.id in _SESSION_READS:
-                yield n.lineno, f"reads the session ({f.id}())"
             elif imports.get(f.id) in _IO_MODULES:
                 yield n.lineno, f"calls {f.id}() ({_IO_MODULES[imports[f.id]]})"
             continue
@@ -1068,7 +1074,6 @@ def _b6(ix: _Index) -> Iterator[Finding]:
 _ROLES = {
     "http": ("notify", re.compile(r"slack|telegram|discord|teams|notif|alert|e?mail|sms|zalo|push", re.I)),
     "queue": ("notify", re.compile(r"notif|alert|e?mail|sms", re.I)),
-    "cache": ("session", re.compile(r"session|conversation|history|chat_state", re.I)),
     "store": ("memory", re.compile(r"memory|memories|recall|remember", re.I)),
 }  # fmt: skip
 
@@ -1331,7 +1336,7 @@ def _ir_b2(built: _Built) -> Iterator[Finding]:
         else:
             fix = (
                 f"a {kind} does no I/O; do it in a block of its kind (a store operation, an "
-                "http or fetch block, a session)"
+                "http or fetch block, an @op with a board)"
             )
         yield Finding(
             "B2",
@@ -1442,10 +1447,42 @@ def _ir_b10(built: _Built) -> Iterator[Finding]:
                         )
 
 
+#: What a cut run cannot take back: a kind's verbs that change something outside the run.
+_KEPT = {
+    "store": ("write",),
+    "queue": ("publish",),
+    "blob": ("put", "drop"),
+    "cache": ("set", "drop"),
+    "memory": ("keep", "forget"),
+    "notify": ("send",),
+}
+
+
+def _ir_b11(built: _Built) -> Iterator[Finding]:
+    """B11: a block inside a lane that changes something outside the run. A newer item cuts
+    the run at any moment: what the block wrote stays, or was never written."""
+    for lane in [n for n in _nodes(built) if n.get("lane") is True]:
+        for _name, level in _levels(lane.get("graph") or {}, lane["name"]):
+            for node in level.get("nodes") or []:
+                kind = str(node.get("block_kind"))
+                if node.get("verb", "send") not in _KEPT.get(kind, ()):
+                    continue
+                where = built.at(node, "wired_at")
+                if where is not None:
+                    yield Finding(
+                        "B11",
+                        *where,
+                        f"{node['name']} ({kind}) is inside the lane {lane['name']}: a newer item "
+                        "cuts the run there at any moment, and what it did is not taken back. Put "
+                        "it after the lane",
+                        severity="warning",
+                    )
+
+
 # ── the rules, over the project ─────────────────────────────────────────────
 
 _RULES = (_b1, _b3, _b4, _b5, _b6, _b7, _b8)
-_IR_RULES = (_ir_b1, _ir_b2, _ir_b3, _ir_b9, _ir_b10)
+_IR_RULES = (_ir_b1, _ir_b2, _ir_b3, _ir_b9, _ir_b10, _ir_b11)
 
 
 def _unless_allowed(ix: _Index, found: List[Finding]) -> List[Finding]:

@@ -5,7 +5,6 @@ Each fixture folder under `tests/spec/<area>/<name>/` contains:
 - ``builder.py``   — ``build_graph() -> GraphOp``; it makes the folder a fixture
 - ``inputs.json``  — inputs passed to the engine
 - ``expected.json``— expected outputs (timing keys stripped before compare)
-- ``scratch.json`` — optional; values seeded into ``engine.run(scratch=...)``
 
 The driver discovers every fixture by globbing for ``builder.py``, imports
 it via ``importlib``, builds the ``GraphOp``, runs it through ``ExecOp``,
@@ -72,14 +71,10 @@ async def test_fixture(fx: Path):
 
     inputs: Dict[str, Any] = json.loads((fx / "inputs.json").read_text())
     expected: Any = json.loads((fx / "expected.json").read_text())
-    scratch_path = fx / "scratch.json"
-    scratch: Dict[str, Any] | None = (
-        json.loads(scratch_path.read_text()) if scratch_path.exists() else None
-    )
 
     graph = builder.build_graph()
     engine = ExecOp(graph)
-    result = await engine.run(inputs=inputs, scratch=scratch)
+    result = await engine.run(inputs=inputs)
 
     # A golden that matches a run in which an op raised describes the
     # failure, not the graph. The goldens hold outputs only, so the check

@@ -49,8 +49,8 @@ def op(
     door: Optional[str] = None,
     retry: Optional[Retry] = None,
     timeout: Optional[Timeout] = None,
-    session: Optional[Any] = None,
     verb: Optional[str] = None,
+    _pure: Optional[str] = None,
 ) -> Any:
     """Decorator that turns a plain function into a FuncOp factory.
 
@@ -105,8 +105,8 @@ def op(
             at the call site overrides. Unset, the viewer picks from the
             dataflow.
         door: ``"ingress"`` or ``"egress"`` — this op is where a served graph
-            meets its caller: it reads the session (``current_connection()``)
-            or writes to it. ``@op(door="egress")`` on a project's own door
+            meets its caller: it reads the caller's connection
+            (``run_context().connection``) or writes to it. ``@op(door="egress")`` on a project's own door
             op is all a service and the studio need to find it; the built-in
             ``ingress()`` / ``egress()`` declare it the same way.
         verb: A door's verb, one of its kind's (``trigger``: ``http``, ``websocket``,
@@ -121,10 +121,9 @@ def op(
             op past it fails with ``TimeoutError``. A plain ``def`` op needs
             ``bound="cpu"`` for it. ``my_op(x=..., retry=..., timeout=...)``
             overrides either for one use of the op.
-        session: ``Session(...)`` (operonx 2) — the op gets the run's live
-            object of that session as its parameter ``session``, by
-            reference: no node and no dispatch are added. ``my_op(...,
-            session=CALL)`` gives it for one use of the op.
+
+    A parameter whose type is a ``@board`` class (``board: CallBoard``) is given
+    by the run, by reference; it is not wired (:mod:`operonx.boards`).
     """
     if door not in (None, "ingress", "egress"):
         raise ValueError(f"@op(door=...) must be 'ingress' or 'egress', got {door!r}")
@@ -139,8 +138,6 @@ def op(
     _decl_exclude, _decl_include = _normalise_observability(exclude, include)
 
     def decorator(fn):
-        if session is not None:
-            _check_session(fn, session)
         _snapshot_source(fn)
         module = fn.__module__ or ""
         if module in ("__main__", "") or "." not in module:
@@ -160,17 +157,21 @@ def op(
         )
         # `now` / `seed`: given by the run when not wired (operonx.core.run_values)
         asks = tuple((name, sig.parameters[name].annotation) for name in _RUN_NAMES if name in own)
+        boards = None  # found when the op is first used: a name may come later in the module
 
         @wraps(fn)
         def wrapper(**kwargs):
             return _build(kwargs, {})
 
         def _build(kwargs, settings):
+            nonlocal boards
             _refuse_inside_op_body(fn)
             mappings, init_kwargs = split_shorthand_kwargs(kwargs, {"return_keys"}, own=own)
             init_kwargs.update(settings)
-            if session is not None or "session" in mappings:
-                _bind_session(fn, mappings, session)
+            if boards is None:
+                boards = _boards_of(fn, _pure)
+            if boards:
+                _bind_boards(fn, boards, mappings)
             op_bound = init_kwargs.pop("bound", bound)
             op_delay = init_kwargs.pop("delay", delay)
             # Per-call kwargs override the @op-decoration filter, if provided.
@@ -183,6 +184,14 @@ def op(
             if asks and op_door is None:
                 _bind_run_values(fn, asks, mappings)
             op_retry = init_kwargs.pop("retry", retry)
+            if boards and op_door is None:
+                if init_kwargs.get("cache", cache):
+                    raise ValueError(
+                        f"{fn.__name__} takes a board, so it is never memoised: the board "
+                        f"changes while the run goes. Drop cache="
+                    )
+                if op_retry is None:  # a run's default would change the board twice
+                    op_retry = False
             op_timeout = init_kwargs.pop("timeout", timeout)
             eff_exclude = call_exclude if call_exclude is not None else exclude
             eff_include = call_include if call_include is not None else include
@@ -227,32 +236,28 @@ def _check_verb(door: Optional[str], verb: str) -> None:
         raise ValueError(f"@{kind.name}(verb=...) is one of {', '.join(kind.verbs)}; got {verb!r}")
 
 
-def _session_type() -> type:
-    from operonx.sessions import Session
+def _boards_of(fn: Callable, pure: Optional[str]) -> Dict[str, type]:
+    """The board parameters of *fn*; refused on a pure block (*pure* is its decorator)."""
+    from operonx.boards import boards_of
 
-    return Session
-
-
-def _check_session(fn: Callable, session: Any) -> None:
-    """``session=`` names a ``Session``, and the function takes its live object."""
-    if not isinstance(session, _session_type()):
-        raise TypeError(f"{fn.__name__}: session= is a Session(...), got {session!r}")
-    if "session" not in inspect.signature(fn).parameters:
+    found = boards_of(fn)
+    if found and pure is not None:
+        name, cls = next(iter(found.items()))
         raise TypeError(
-            f"{fn.__name__} declares session={session.name!r}: it takes the live object as its "
-            f"parameter `session`: def {fn.__name__}(..., session)"
+            f"@{pure} {fn.__name__}: `{name}: {cls.__name__}` is a board, and a {pure} answers "
+            f"from its inputs alone. Pass the values it needs, or make it an @op"
         )
+    return found
 
 
-def _bind_session(fn: Callable, mappings: dict, declared: Any) -> None:
-    """The input ``session`` bound to the run's live object: the one given where the op is
-    called (``my_op(..., session=CALL)``), else the decorator's."""
-    given = mappings.get("session")
-    if isinstance(given, _session_type()):
-        _check_session(fn, given)
-        mappings["session"] = given._ref
-    elif given is None and declared is not None:
-        mappings["session"] = declared._ref
+def _bind_boards(fn: Callable, boards: Dict[str, type], mappings: dict) -> None:
+    from operonx.boards import bind
+
+    bind(fn, boards, mappings)
+
+
+def _holds_board(mappings: Optional[dict]) -> bool:
+    return any(type(v).__name__ == "BoardRef" for v in (mappings or {}).values())
 
 
 def _bind_run_values(fn: Callable, asks: tuple, mappings: dict) -> None:
@@ -269,17 +274,14 @@ def _block(what: str, door: Optional[str]) -> Callable:
     """``@transform``, ``@trigger`` or ``@reply``: ``@op`` with the kind given by the name."""
 
     def decorator(func: Optional[Callable] = None, **options: Any) -> Any:
-        refused = ("door",) + (("session", "verb") if door is None else ())
+        refused = ("door",) + (("verb",) if door is None else ())
         taken = [key for key in refused if key in options]
-        if taken == ["session"]:
-            raise TypeError(
-                f"@{what} takes no session=: a transform reads no session; a block that "
-                f"changes one is a session operation (@<session>.writes)"
-            )
         if taken:
             raise TypeError(f"@{what} takes no {taken[0]}=: the name says what the block is")
         if door is not None:
             options["door"] = door
+        else:
+            options["_pure"] = what
         return op(func, **options)
 
     decorator.__name__ = decorator.__qualname__ = what
@@ -787,7 +789,7 @@ class FuncOp(BaseOp):
         # Gọi super().__init__ không truyền inputs/outputs
         super().__init__(**kwargs)
         # A door is the kind a served graph meets its caller with; no door: "transform".
-        self.kind = door_of(self) or self.kind
+        self.kind = door_of(self) or ("board" if _holds_board(_mappings) else self.kind)
 
         # Merge parsed schema with user-provided (handles {"*": PARENT} wildcard)
         self._init_io(parsed_inputs, parsed_outputs, inputs, outputs)

@@ -123,22 +123,26 @@ Added in operonx 2, step 5 (each a new key or value: the version stays 2):
   `outside`: an `Outside` declared with `resource=` carries `resource`.
 - A node of a kind with verbs carries `verb`: `get`, `set` or `drop` on a `cache` node,
   `put`, `get`, `list` or `drop` on a `blob` node, `publish` or `consume` on a `queue`
-  node, `get` or `set` on a session operation, `read` on a `runs:` read, `stt`, `tts` or
+  node, `read` on a `runs:` read, `stt`, `tts` or
   `vad` on a `speech` node, `read` on an `ocr` node, `send` on a `notify` node, `recall`,
-  `keep` or `forget` on a `memory` node, `run` on an `agent` node. All but the session
-  operation and the agent have `resource` (`cache:<name>`, `blob:<name>`, `queue:<name>`,
+  `keep` or `forget` on a `memory` node, `run` on an `agent` node. All but the agent
+  have `resource` (`cache:<name>`, `blob:<name>`, `queue:<name>`,
   `runs:<job>`, and as written for `speech`, `ocr`, `notify` and `memory`). Their
-  `op_type` values `speech`, `ocr`, `notify` and `memory` are new; a `vad` node holds a
-  session (below).
+  `op_type` values `speech`, `ocr`, `notify` and `memory` are new; a `vad` node takes a
+  board (below).
 - A `guardrail` node (`block_kind` and `op_type` `guardrail`, a new value) has `resource`
   (`guard:<name>`) and no verb.
 - `resources.details`: a resource's bare `on:` key (YAML 1.1 reads it as `true`) is
   written `on`, so `notify:ops` shows `on: http:slack`.
-- A node that holds a session carries `session`, the session's name: a session operation
-  (`block_kind` `session`, a function marked `@<session>.reads` / `.writes`, which also
-  carries `operation`: `session`, `name`, `verb`, `idempotent`, `parameters`, `returns`),
-  or a block handed it with `session=`. That block's input `session` has the binding
-  `{"kind": "session", "session": <name>}`: an edge to the session, not to a node.
+- A node that takes a board (operonx ≥ 2.2) carries `boards`: `[{name, description, fields,
+  all}]`, `fields` the fields its code names and `all` `false` when it hands the board to
+  other code (it may touch more). Its input has the binding `{"kind": "board", "board":
+  <name>}`: an edge to the board, not to a node. A plain `@op` that takes one has
+  `block_kind` `board`. An input the run gives (`now`, `seed`) has `{"kind": "run",
+  "name": ...}`. Until 2.2 these were `session` and an opaque value.
+- A graph marked `@graph(lane=True)` (operonx ≥ 2.2) carries `lane: true`; a node that
+  acts on its live run (`kind` `LaneOp`) carries `acts_on`, the lane's name, and `action`:
+  `stop`, `hold` or `resume`.
 - `system.entries`: each entry carries `items` (`{queue, resource}` when a job drains a
   queue, else `null`), `queues` (its graph's queue nodes, each `{queue, resource, verb,
   op}`) and `runs` (the `runs:` reads in its graph and its steps' graphs, each `{job,

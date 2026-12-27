@@ -31,7 +31,7 @@ from operonx.core.loggings import LOGGER
 from operonx.core.ops.graph.task_scheduler import FINAL_TIMEOUT_S
 from operonx.core.workflow_trace import unhandled
 
-from .protocol import CONNECTION_KEY, Connection, RunRequest
+from .protocol import Connection, RunRequest
 from .registry import resolve_ref, resolve_transport
 
 #: The outputs an http door's reply is shaped with, kept whatever the graph's
@@ -89,9 +89,8 @@ async def serve_connection(
 ) -> Any:
     """Run `engine` for one session, and return its handle when it ends.
 
-    The session is seeded into the run's scratch under a reserved key, so
-    `ingress` and `egress` resolve it from the run rather than from a
-    string the author had to remember.
+    The run is started with ``connection=session``, so `ingress` and `egress`
+    read it from ``run_context()`` rather than from something the author wires.
 
     The run is always allowed to finish. A peer that disappears surfaces as
     the session's `recv` ending, which ends `ingress`, which drains the
@@ -132,13 +131,11 @@ async def serve_connection(
     code and the body.
     """
     request = request or RunRequest()
-    scratch = dict(request.scratch)
-    scratch[CONNECTION_KEY] = session
 
     if resume is None:
         handle = engine.start(
             inputs=dict(request.inputs),
-            scratch=scratch,
+            connection=session,
             request_id=request.request_id,
             user_id=request.user_id,
             session_id=request.session_id,

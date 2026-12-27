@@ -1,13 +1,15 @@
 # share state in a run
 
-Live state that several blocks of one run read and change (a session). The card:
-`operonx know session`.
+Where a value of a run goes. The card: `operonx know board`.
 
-1. [easy] Declare it once: `CALL = Session("call", "One sentence.", fields={"clock":
-   Clock})`. Each field is a type made with no arguments.
-2. [easy] An operation: `@CALL.writes def next_turn(s) -> int:` (or `@CALL.reads`). `s`
-   is the live object. In a graph it is a node with one output, `value`.
-3. [easy] A block that only reads it: `@op(session=CALL)` gets it as the parameter
-   `session`. No node is added.
-4. [hard] What must outlive the run goes to a `store` (or a `cache`), not the session.
-5. [easy] A `transform` or a `check` takes no session.
+1. [easy] The next block needs it: wire the output (`b(x=a["x"])`).
+2. [easy] The next *item* needs it (a history, a counter): a cell,
+   `PARENT.declare(turns=[])`, read `PARENT["turns"]`, written `a["turns"] >> PARENT["turns"]`.
+3. [easy] A block already running must see it now (a clock, a stop flag), or it cannot be
+   copied (a client, an `asyncio.Event`): a `@board` class with typed fields. A block asks
+   for it with a parameter of that type (`board: CallBoard`); nothing is wired.
+4. [easy] The run's id, its caller's connection, what the caller passed:
+   `run_context().run_id`, `.connection`, `.context`. The time and a seed of a pure block:
+   parameters named `now` and `seed`.
+5. [hard] It must outlive the run: a `store` (or a `cache`), never a board.
+6. [easy] A test gives the run its board: `run(inputs, boards=[CallBoard(clock=fake)])`.

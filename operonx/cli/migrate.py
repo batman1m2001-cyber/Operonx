@@ -88,9 +88,7 @@ _CONNECTION_NAMES = {
     "QueuedSession": "QueuedConnection",
     "JobSession": "JobConnection",
     "PlaySession": "PlayConnection",
-    "current_session": "current_connection",
     "serve_session": "serve_connection",
-    "SESSION_KEY": "CONNECTION_KEY",
 }
 #: The application layer's 1.7.1 import paths (``operonx.core.*``), gone in operonx 2.
 _MOVED_MODULES = {
@@ -829,6 +827,44 @@ def _yaml_reports(path: Path, out: List[Change]) -> None:
 # ── reports ─────────────────────────────────────────────────────────────────
 
 
+#: Names operonx took away, and what does their work now.
+_GONE = {
+    "SCRATCH": "what the blocks of a run share is a @board class, asked for by a parameter's "
+    "type (operonx know board)",
+    "scratch_active": "give the op its board: my_op.__wrapped__(..., board=MyBoard())",
+    "current_connection": "read run_context().connection",
+    "current_session": "read run_context().connection",
+    "CONNECTION_KEY": "start the run with connection=",
+    "SESSION_KEY": "start the run with connection=",
+}
+
+
+def _gone(tree: ast.AST, path: Path, out: List[Change]) -> None:
+    """Names imported from operonx that are gone and that no rename replaces."""
+
+    def say(line: int, what: str, fix: str) -> None:
+        out.append(Change("gone", path, line, f"{what} is gone: {fix}", False))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "operonx":
+            for alias in node.names:
+                if alias.name in _GONE:
+                    say(node.lineno, alias.name, _GONE[alias.name])
+                elif alias.name == "Session" and node.module in ("operonx", "operonx.sessions"):
+                    say(
+                        node.lineno,
+                        "Session",
+                        "write a @board class with its fields; @<session>.reads / .writes is an "
+                        "@op with a parameter of that type",
+                    )
+        elif isinstance(node, ast.Call):
+            named = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+            if named in ("run", "start", "stream", "invoke"):
+                for k in node.keywords:
+                    if k.arg == "scratch":
+                        say(node.lineno, "scratch=", "give boards=[...], connection=, now= or seed=")
+
+
 def _reports(tree: ast.AST, path: Path, out: List[Change]) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -1224,6 +1260,7 @@ def migrate(root: Path, write: bool = False, lint: bool = True) -> List[Change]:
         _entries(tree, src, out)
         _operation_calls(tree, src, modules, operations, out)
         _reports(tree, path, out)
+        _gone(tree, path, out)
         _connections(path, root, tree, out)
         if src.edits:
             results[path] = (data, src.result())

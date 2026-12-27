@@ -61,7 +61,7 @@ GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("Doors", ("trigger", "reply", "notify")),
     ("Models", ("llm", "embed", "rerank", "decide", "speech", "ocr", "agent")),
     ("Retrieval", ("search", "fetch")),
-    ("Data", ("store", "cache", "blob", "queue", "memory", "session")),
+    ("Data", ("store", "cache", "blob", "queue", "memory", "board")),
     ("Outside", ("http", "tool")),
     ("Control", ("branch", "map", "graph", "human")),
     ("Guard", ("check", "guardrail", "auth")),

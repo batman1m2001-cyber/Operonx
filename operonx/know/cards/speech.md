@@ -40,7 +40,7 @@ assert out["text"] == "da vang"
 
 ## Pitfalls
 - Audio is 16-bit PCM, mono, at the resource's `sample_rate`.
-- `vad` keeps state between frames in a `session`: pass `session=CALL`.
+- `vad` keeps state between frames on a `board`: pass `board=CallBoard` (a `VadState` field).
 - A per-packet block is hot (`transient=True`): nothing goes between two hot blocks.
 
-<!-- neighbours: ocr, llm, session -->
+<!-- neighbours: ocr, llm, board -->

@@ -31,7 +31,6 @@ from operonx.checkpoint.base import (
     CustomEvent,
     InterruptEvent,
     ObserveBudgetExceeded,
-    ScratchWriteEvent,
 )
 from operonx.core.ops.base import should_emit_for_channel
 from operonx.core.states.state import MemoryState
@@ -107,26 +106,8 @@ def bind_checkpointer(
 
     state.subscribe_writes(_observer)
 
-    # Phase 2b3 B1: also route SCRATCH mutations through the checkpointer.
-    # The checkpointer records them under the synthetic key
-    # ("__scratch__", key, DEFAULT_CONTEXT) so replay/inspection is uniform
-    # with cell writes.
-    def _scratch_observer(key: str, value) -> None:
-        checkpointer.on_cell_write(
-            CellWriteEvent(
-                step_id=step_id_getter(),
-                op="__scratch__",
-                var=key,
-                ctx=("main",),
-                value=value,
-            )
-        )
-
-    state.subscribe_scratch(_scratch_observer)
-
     def _unsubscribe() -> None:
         state.unsubscribe_writes(_observer)
-        state.unsubscribe_scratch(_scratch_observer)
 
     return _unsubscribe
 
