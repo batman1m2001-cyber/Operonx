@@ -271,7 +271,8 @@ def test_a_board_is_refused_where_it_cannot_be():
 def test_a_board_this_module_does_not_have_is_said():
     space = {"op": op}
     exec(
-        "from __future__ import annotations\n@op\ndef f(call: Call) -> dict:\n    return {}\n", space
+        "from __future__ import annotations\n@op\ndef f(call: Call) -> dict:\n    return {}\n",
+        space,
     )
     with operonx.GraphOp(name="g"), pytest.raises(TypeError, match="TYPE_CHECKING"):
         space["f"]()
@@ -371,7 +372,7 @@ def test_the_kind_is_listed():
     assert "session" not in {k["name"] for k in blocks()["kinds"]}
 
 
-IR_FLOW = '''
+IR_FLOW = """
 from operonx import END, START, board, graph, op
 
 
@@ -408,7 +409,7 @@ def talk(text):
     t = turn(text=text)
     s = speak(text=text)
     START >> t >> s >> END
-'''
+"""
 
 
 def test_the_ir_says_which_fields_a_block_touches(tmp_path):

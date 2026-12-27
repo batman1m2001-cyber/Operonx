@@ -31,6 +31,7 @@ __all__ = [
     "BoundedConnection",
 ]
 
+
 @dataclass
 class RunRequest:
     """A connection, turned into the arguments for one run.

@@ -62,9 +62,7 @@ def _build_fn_args(input_mappings, param_names):
     return args
 
 
-def graph(
-    fn=None, *, bound: "str | None" = None, strict_dag: bool = False, lane: bool = False
-):
+def graph(fn=None, *, bound: "str | None" = None, strict_dag: bool = False, lane: bool = False):
     """Decorator to turn a builder function into a reusable GraphOp factory.
 
     Can be used bare or with keyword arguments::

@@ -1543,9 +1543,7 @@ class ExecOp:
         if self._run_values:  # the run's `now` / `seed`, for a replay to give back
             from operonx.core.run_values import shown
 
-            _wf_trace.metadata.update(
-                shown({r.key: state._held[r.key] for r in self._run_values})
-            )
+            _wf_trace.metadata.update(shown({r.key: state._held[r.key] for r in self._run_values}))
 
         if nest is not None:
             _wf_trace.parent = nested_in

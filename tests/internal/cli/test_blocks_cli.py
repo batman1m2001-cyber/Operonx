@@ -49,7 +49,11 @@ def _instance(cls, verb):
     if verb == "vad":
         from operonx.providers.speech import VadState
 
-        return cls(resource="r", verb=verb, board=board(type("S", (), {"__annotations__": {"v": VadState}})))
+        return cls(
+            resource="r",
+            verb=verb,
+            board=board(type("S", (), {"__annotations__": {"v": VadState}})),
+        )
     return cls(resource="r", verb=verb) if verb else cls(resource="r")
 
 

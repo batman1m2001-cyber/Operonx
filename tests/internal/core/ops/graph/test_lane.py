@@ -30,7 +30,9 @@ def _flow(body, **cells):
 
 
 async def _run(g, plan, timeout=5):
-    return await asyncio.wait_for(ExecOp(g(plan=PARENT["plan"])).run(inputs={"plan": plan}), timeout)
+    return await asyncio.wait_for(
+        ExecOp(g(plan=PARENT["plan"])).run(inputs={"plan": plan}), timeout
+    )
 
 
 @pytest.mark.asyncio
@@ -196,11 +198,15 @@ def _controlled(ticks, step=0.02, n=8):
     def call(plan):
         heard = says(plan=plan)
         reply = answer(text=heard["text"])
-        START >> heard >> (
-            if_(heard["text"] == "hold", reply.hold)
-            .if_(heard["text"] == "resume", reply.resume)
-            .if_(heard["text"] == "stop", reply.stop)
-            .else_(reply)
+        (
+            START
+            >> heard
+            >> (
+                if_(heard["text"] == "hold", reply.hold)
+                .if_(heard["text"] == "resume", reply.resume)
+                .if_(heard["text"] == "stop", reply.stop)
+                .else_(reply)
+            )
         )
         reply >> END
 
@@ -517,11 +523,15 @@ async def test_a_held_run_gives_its_slot_back():
         heard = says(plan=plan)
         reply = answer(text=heard["text"])
         o = other(text=heard["text"])
-        START >> heard >> (
-            if_(heard["text"] == "hold", reply.hold)
-            .if_(heard["text"] == "resume", reply.resume)
-            .if_(heard["text"] == "other", o)
-            .else_(reply)
+        (
+            START
+            >> heard
+            >> (
+                if_(heard["text"] == "hold", reply.hold)
+                .if_(heard["text"] == "resume", reply.resume)
+                .if_(heard["text"] == "other", o)
+                .else_(reply)
+            )
         )
         [reply, o] >> END
 
@@ -656,11 +666,15 @@ async def test_whatever_the_order_of_events_what_was_said_is_what_was_written(se
         e = events(plan=plan)
         reply = answer(n=e["n"])
         a = after(said=reply["said"])
-        START >> e >> (
-            if_(e["kind"] == "hold", reply.hold)
-            .if_(e["kind"] == "resume", reply.resume)
-            .if_(e["kind"] == "stop", reply.stop)
-            .else_(reply)
+        (
+            START
+            >> e
+            >> (
+                if_(e["kind"] == "hold", reply.hold)
+                .if_(e["kind"] == "resume", reply.resume)
+                .if_(e["kind"] == "stop", reply.stop)
+                .else_(reply)
+            )
         )
         reply >> a >> END
 

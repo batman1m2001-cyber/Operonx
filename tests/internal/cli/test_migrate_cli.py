@@ -596,5 +596,9 @@ def test_the_names_a_board_and_the_run_context_replaced_are_reported(tmp_path):
         "out = engine.run({}, scratch={})\n",
         encoding="utf-8",
     )
-    found = [(c.line, c.message.split(" is gone")[0]) for c in migrate(tmp_path, lint=False) if c.kind == "gone"]
+    found = [
+        (c.line, c.message.split(" is gone")[0])
+        for c in migrate(tmp_path, lint=False)
+        if c.kind == "gone"
+    ]
     assert found == [(1, "SCRATCH"), (1, "Session"), (2, "current_connection"), (4, "scratch=")]

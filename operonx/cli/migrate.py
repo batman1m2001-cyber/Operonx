@@ -862,7 +862,9 @@ def _gone(tree: ast.AST, path: Path, out: List[Change]) -> None:
             if named in ("run", "start", "stream", "invoke"):
                 for k in node.keywords:
                     if k.arg == "scratch":
-                        say(node.lineno, "scratch=", "give boards=[...], connection=, now= or seed=")
+                        say(
+                            node.lineno, "scratch=", "give boards=[...], connection=, now= or seed="
+                        )
 
 
 def _reports(tree: ast.AST, path: Path, out: List[Change]) -> None:

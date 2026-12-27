@@ -188,7 +188,9 @@ def default_arrow(n: OpExecution) -> str:
     Just shows the input / output key names — enough to see the shape
     of the op without spamming values.
     """
-    return f"{list(n.inputs or ())}→{list(n.outputs or ())}"  # a later item names its inputs elsewhere
+    return (
+        f"{list(n.inputs or ())}→{list(n.outputs or ())}"  # a later item names its inputs elsewhere
+    )
 
 
 # ---------------------------------------------------------------------------

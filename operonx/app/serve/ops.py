@@ -32,6 +32,7 @@ def _connection() -> Any:
     ctx = run_context()
     return ctx.connection if ctx is not None else None
 
+
 #: How many of a session's first items its run's record keeps.
 _KEEP_ITEMS = 20
 
