@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] - 2026-12-29
+
+### Changed
+
+- `operonx know` finds how a graph shares a value by more words (`reducers`, `allow_race`,
+  `shared variable`), and that page shows two blocks writing one cell. `operonx know PARENT`
+  names `PARENT.declare`.
+
+### Fixed
+
+- A server with `workers=N` that is killed at once no longer leaves the workers' supervisor
+  behind, starting workers: it ends them and itself within a few seconds.
+- On Windows, the balanced workers of `workers=N` no longer die at start (`Bad file
+  descriptor`) and get restarted without end.
+
 ## [2.2.0] - 2026-12-27
 
 With it: `operonx-agents` 0.6.1, which needs it (0.6.0's service does not import on 2.2).
