@@ -7,9 +7,10 @@ import datetime as _dt
 import difflib
 import logging
 import sqlite3
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from operonx_ontology.errors import Problem, QueryError
+from operonx_ontology.loader import check_function_names
 from operonx_ontology.model import Binding, Spec
 from operonx_ontology.query import (
     Result,
@@ -42,6 +43,12 @@ class Ontology:
             run or refused: ``at``, ``actor``, ``action``, ``key``,
             ``params``, ``outcome`` (``done`` / ``refused`` / ``failed``),
             then ``result``, ``reasons`` or ``error``.
+        functions: The project's own rule functions, by the name a rule
+            calls; the same ones the spec was parsed with.
+
+    Raises:
+        OntologyError: a function that is not a name, shadows a built-in or
+            is not callable.
     """
 
     def __init__(
@@ -50,7 +57,10 @@ class Ontology:
         sources: Optional[Dict[str, Any]] = None,
         today: Optional[_dt.date] = None,
         on_act: Optional[Callable[[Dict[str, Any]], None]] = None,
+        functions: Optional[Mapping[str, Callable[..., Any]]] = None,
     ):
+        check_function_names(functions, spec.name)
+        self.functions: Dict[str, Callable[..., Any]] = dict(functions or {})
         self.spec = spec
         self.today = today
         self.sources = Sources(sources)
@@ -312,14 +322,20 @@ class Ontology:
             table = name.split("(")[0]
             if name.endswith("(src, dst)"):
                 cols, rows = ["src", "dst"], [r[:2] for r in rows]
-            if not cols:
-                cols = ["_empty"]
+            if not cols:  # a python binding with no rows: an empty table of the type's own columns
+                cols = self._declared(table) or ["_empty"]
             quoted = ", ".join('"' + c.replace('"', '""') + '"' for c in cols)
             self._mem.execute(f"CREATE TABLE {table} ({quoted})")
             marks = ", ".join("?" for _ in cols)
             self._mem.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
             self._copied.add(name)
         return self._mem
+
+    def _declared(self, table: str) -> List[str]:
+        """The properties of the type whose in-memory table is ``table`` (none for a link's)."""
+        return next(
+            (list(o.properties) for n, o in self.spec.objects.items() if obj_table(n) == table), []
+        )
 
     def refresh(self) -> None:
         """Forget the in-memory copies of bindings (read them again next query)."""
@@ -374,7 +390,8 @@ class Ontology:
             if obj.bind is None or name not in mine | ends:
                 continue
             # A neighbour is read for the zone's links; its own faults are its zone's.
-            cols = self._columns(obj.bind, where, bad if name in mine else [])
+            given = bad if name in mine else []
+            cols = self._columns(obj.bind, where, given, declared=list(obj.properties))
             if cols is None:
                 continue
             missing = [p for p in obj.properties if p not in cols]
@@ -415,19 +432,27 @@ class Ontology:
         for name, obj in self.spec.objects.items():
             if name not in whole or name not in mine:
                 continue
-            t, k = obj_table(name), _q(obj.key)
+            t, k = obj_table(name), ", ".join(_q(p) for p in obj.key_parts)
+            said = obj.key if not obj.composite else f"({', '.join(obj.key_parts)})"
             where = f"objects.{name}.key"
-            sql = f"SELECT COUNT(*), COUNT({k}), COUNT(DISTINCT {k}), MIN({k}) FROM {t}"
-            for total, filled, distinct, _ in ask({name}, set(), sql, where):
+            full = " AND ".join(f"{_q(p)} IS NOT NULL" for p in obj.key_parts)
+            sql = (
+                f"SELECT COUNT(*), SUM(CASE WHEN {full} THEN 1 ELSE 0 END), "
+                f"(SELECT COUNT(*) FROM (SELECT DISTINCT {k} FROM {t} WHERE {full}) AS d) FROM {t}"
+            )
+            for total, filled, distinct in ask({name}, set(), sql, where):
+                filled = filled or 0
                 if total > filled:
-                    msg = f"{name}: {total - filled} row(s) have no {obj.key} (the key)"
+                    msg = f"{name}: {total - filled} row(s) have no {said} (the key)"
                     bad.append(Problem(msg, where=where))
                 if filled > distinct:
                     sql = (
-                        f"SELECT {k} FROM {t} GROUP BY {k} HAVING COUNT(*) > 1 ORDER BY {k} LIMIT 3"
+                        f"SELECT {k} FROM {t} WHERE {full} GROUP BY {k} HAVING COUNT(*) > 1 "
+                        f"ORDER BY {k} LIMIT 3"
                     )
-                    eg = ", ".join(repr(r[0]) for r in ask({name}, set(), sql, where))
-                    msg = f"{name}: {filled - distinct} row(s) repeat a {obj.key} (the key)"
+                    got = ask({name}, set(), sql, where)
+                    eg = ", ".join(repr(r[0] if len(r) == 1 else tuple(r)) for r in got)
+                    msg = f"{name}: {filled - distinct} row(s) repeat a {said} (the key)"
                     msg += f", e.g. {eg}"
                     bad.append(Problem(msg, where=where))
             for prop, spec in obj.properties.items():
@@ -481,11 +506,15 @@ class Ontology:
                             bad.append(Problem(msg, where=where))
         return bad
 
-    def _columns(self, b: Binding, where: str, bad: List[Problem]) -> Optional[List[str]]:
+    def _columns(
+        self, b: Binding, where: str, bad: List[Problem], declared: Sequence[str] = ()
+    ) -> Optional[List[str]]:
         try:
             sql = binding_sql(b)
             if sql is None:
-                return self.sources.rows(b)[0]
+                cols, rows = self.sources.rows(b)
+                # a python binding that gives no rows names no columns: nothing there to be wrong
+                return cols if rows else list(declared)
             cols, _ = self.sources.run(b.source, f"WITH b AS ({sql}) SELECT * FROM b LIMIT 0")
             return cols
         except Exception as exc:  # noqa: BLE001 - reported, with the binding's place

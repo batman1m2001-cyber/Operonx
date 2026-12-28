@@ -178,3 +178,59 @@ def test_the_command_line_drafts_a_file_that_checks_clean(shop, tmp_path, capsys
     assert "0 problem(s)" in capsys.readouterr().out
     assert main(["draft", str(shop)]) == 0
     assert "ontology: shop" in capsys.readouterr().out
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    db = tmp_path / "ledger.db"
+    with sqlite3.connect(db) as c:
+        c.execute("create table accounts (id text primary key, name text)")
+        c.execute(
+            "create table transactions (id integer primary key, account_id text, "
+            "counter_id text, amount real)"
+        )
+        c.execute("create table proofs (id integer primary key, tx_id int, kind text)")
+        c.executemany("insert into accounts values (?,?)", [("tcb", "TCB"), ("vcb", "VCB")])
+        c.executemany(
+            "insert into transactions values (?,?,?,?)",
+            [(1, "tcb", "vcb", 10.0), (2, "vcb", None, 5.0)],
+        )
+        c.execute("insert into proofs values (1, 1, 'app')")
+    return db
+
+
+def test_a_draft_names_the_id_columns_it_could_not_link(ledger):
+    text = draft(ledger)
+    head = text.split("ontology:")[0]
+    assert "#   transactions.counter_id\n" in head and "#   proofs.tx_id\n" in head
+    assert "transactions.account_id" not in head  # linked by its name
+    assert "--link COLUMN=TABLE" in head
+    o = onto.load(text, sources={"default": ledger})
+    assert {(k.from_, k.via) for k in o.spec.links.values()} == {("Transactions", "account_id")}
+    o.sources.close()
+
+
+def test_a_draft_links_what_it_is_told(ledger, tmp_path):
+    told = {"transactions.counter_id": "accounts", "tx_id": "Transactions"}
+    text = draft(ledger, links=told)
+    assert "Not linked" not in text
+    o = onto.load(text, sources={"default": ledger})
+    got = {(k.from_, k.via, k.to) for k in o.spec.links.values()}
+    assert got == {
+        ("Transactions", "account_id", "Accounts"),
+        ("Transactions", "counter_id", "Accounts"),
+        ("Proofs", "tx_id", "Transactions"),
+    }
+    assert o.check() == []
+    r = o.query({"object": "Proofs", "select": ["kind", "proofs_tx.account_id"]})
+    assert r.rows == [("app", "tcb")]
+    o.sources.close()
+    with pytest.raises(ValueError, match="no column 'payee_id'"):
+        draft(ledger, links={"payee_id": "accounts"})
+    with pytest.raises(ValueError, match="no table 'acounts'"):
+        draft(ledger, links={"counter_id": "acounts"})
+    out = tmp_path / "ledger.yaml"
+    args = ["draft", str(ledger), "-o", str(out), "--link", "counter_id=accounts"]
+    assert main([*args, "--link", "proofs.tx_id=transactions"]) == 0
+    assert "Not linked" not in out.read_text()
+    assert main(["draft", str(ledger), "--link", "counter_id=nope"]) == 1

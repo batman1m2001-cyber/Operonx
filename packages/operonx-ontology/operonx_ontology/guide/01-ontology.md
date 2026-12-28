@@ -131,6 +131,102 @@ o.sources.close()
 `approval: always` on an action makes `act` refuse until it is called with
 `approved=True`; as an agent tool, the runner stops and asks a person.
 
+## Rules that say more
+
+A param written `{type: ..., optional: true}` may be left out. Its rules
+read it as `None` (`params.until is None`, or `== None`), `run` receives
+`None`, and the action's tool does not require it. `context` shows it as
+`until?: date`, and an enum param with its values.
+
+A rule calls the built-in functions (`count`, `sum`, `min`, `max`, `any`,
+`all`, `abs`, `len`, `lower`, `today`, `days_since`, `matches`, `exists`)
+and the ones the project gives `load(..., functions={...})`: plain Python,
+a value in and a value out. A rule naming any other function is a load
+error, and nothing is ever `eval`'d.
+
+- `matches(text, r'pattern')` is `re.search`. The pattern is written in the
+  rule, as a raw string when it has a backslash, and compiled at load. A
+  pattern that repeats a repeat of variable length (`(\d+ ?)+`) is refused
+  there: it can take exponential time. A text over 10,000 characters is
+  refused when the rule runs, never cut.
+- `exists(Order, params.refers_to)` is whether that order is there, as the
+  caller sees it (through `scoped`). `exists(Order, None)` is false.
+- A function that raises refuses the call, naming the error.
+
+```yaml file=notes.yaml
+ontology: notes
+objects:
+  Customer:
+    key: id
+    properties: {id: int, name: str}
+    bind: {table: customers}
+  Order:
+    key: id
+    properties: {id: int, customer_id: int, total: decimal}
+    bind: {table: orders}
+actions:
+  remember:
+    on: Customer
+    description: Keep a note about a customer.
+    params:
+      kind: {enum: [habit, alias]}
+      text: str
+      refers_to: {type: int, optional: true}
+      until: {type: date, optional: true}
+    rules:
+      - {rule: "params.until is None or params.until > today()", message: a note ends in the future}
+      - rule: not matches(params.text, r'(?:\d[ .-]?){9,}')
+        message: a note holds no card or ID number
+      - {rule: "not has_money(params.text)", message: a note holds no amount of money}
+      - rule: params.kind != 'alias' or exists(Order, params.refers_to)
+        message: an alias names an order that is there
+    run: notes_actions:remember
+```
+
+```python file=notes_actions.py
+def remember(onto, key, kind, text, refers_to, until):
+    return f"{kind} about {key}: {text}" + (f" (until {until})" if until else "")
+```
+
+```python
+import datetime
+import re
+
+import operonx_ontology as onto
+
+
+def has_money(text):
+    return re.search(r"\d+\s*(\$|usd|dollars?)", text, re.IGNORECASE) is not None
+
+
+o = onto.load(
+    "notes.yaml",
+    sources={"default": "shop.db"},
+    today=datetime.date(2026, 12, 4),
+    functions={"has_money": has_money},
+)
+print(o.act("remember", 1, {"kind": "habit", "text": "likes short answers"}))
+assert "remember(kind: str [habit|alias], text: str, refers_to?: int, until?: date)" in o.context()
+
+
+def refused(params):
+    return [p.message for p in o.check(action="remember", key=1, params=params)]
+
+
+assert refused({"kind": "habit", "text": "x", "until": "2026-01-01"}) == [
+    "a note ends in the future"
+]
+assert refused({"kind": "habit", "text": "card 4111 1111 1111 1111"}) == [
+    "a note holds no card or ID number"
+]
+assert refused({"kind": "habit", "text": "owes 40 dollars"}) == ["a note holds no amount of money"]
+assert refused({"kind": "alias", "text": "the big one", "refers_to": 8}) == []
+assert refused({"kind": "alias", "text": "the big one", "refers_to": 99}) == [
+    "an alias names an order that is there (exists(Order, 99) is False)"
+]
+o.sources.close()
+```
+
 ## One caller's rows, and a record of every action
 
 `scoped` gives the same ontology to one caller, who reads and acts on
@@ -170,7 +266,11 @@ object type per table, a property per column, a link per foreign key.
 Where the database declares nothing it guesses (a key, a type, an enum, a
 link from a column named after another table) and says so in a comment.
 Review it, rename what reads badly, then add descriptions, rules and
-actions; a CSV draft has no binding until the rows are in a table.
+actions; a CSV draft has no binding until the rows are in a table. A
+`*_id` column it could not link (`counter_id`, `tx_id`: no table is named
+so) is listed at the top of the file; tell it with
+`draft(db, links={"transactions.counter_id": "accounts"})`, or link it by
+hand.
 
 `check()` with no argument runs the file against the data: a column the
 binding does not give, rows with no key or a repeated one, a value outside
@@ -193,7 +293,43 @@ o.sources.close()
 
 ```bash norun
 python -m operonx_ontology draft shop.db -o shop.yaml
+python -m operonx_ontology draft ledger.db --link counter_id=accounts --link proofs.tx_id=transactions
 python -m operonx_ontology check shop.yaml shop.db     # exit 1 when it finds a problem
+```
+
+## A key of several properties
+
+`key: [sku, day]` makes a composite key, for a table whose primary key is
+several columns (`draft` writes it so). `count()` counts each instance
+once, and `check()` reads the key whole. A path that ends on such an object
+names a property of it. An action's key, and `exists`'s, is a list in key
+order or a dict by property; `run` receives a tuple. A link may start at
+such a type (`via` one of its columns) but not end at one.
+
+```yaml file=stock.yaml
+ontology: stock
+objects:
+  Stock:
+    key: [sku, day]
+    properties: {sku: str, day: date, units: int}
+    bind: {table: stock}
+```
+
+```python
+import sqlite3
+
+import operonx_ontology as onto
+
+with sqlite3.connect("stock.db") as c:
+    c.execute("create table stock (sku text, day text, units int, primary key (sku, day))")
+    rows = [("tea", "2026-12-01", 5), ("tea", "2026-12-02", 3), ("cup", "2026-12-02", 9)]
+    c.executemany("insert into stock values (?,?,?)", rows)
+o = onto.load("stock.yaml", sources={"default": "stock.db"})
+r = o.query({"object": "Stock", "select": ["sku", "count()", "max(day)"], "order_by": ["sku"]})
+assert r.rows == [("cup", 1, "2026-12-02"), ("tea", 2, "2026-12-02")]
+assert o.check() == []
+assert "key: [sku, day]" in onto.draft("stock.db")
+o.sources.close()
 ```
 
 ## Many types: a directory of zones

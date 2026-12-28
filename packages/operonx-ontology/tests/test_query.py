@@ -158,6 +158,19 @@ def test_python_binding_joins_a_sql_one_in_memory(tmp_path, monkeypatch):
     assert o.check() == []
 
 
+def test_a_python_binding_with_no_rows_is_empty_not_broken(tmp_path, monkeypatch):
+    (tmp_path / "emptydata.py").write_text("def customers():\n    return []\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    db = tmp_path / "shop.db"
+    with sqlite3.connect(db) as c:
+        c.execute("create table orders (id int, customer_id int, total real)")
+    o = onto.load(
+        SHOP.replace("shopdata:customers", "emptydata:customers"), sources={"default": db}
+    )
+    assert o.check() == []  # no rows: no column is missing, no link is broken
+    assert o.query({"object": "Customer", "select": ["count()"]}).rows == [(0,)]
+
+
 def test_an_object_without_a_bind_has_no_data(tmp_path):
     o = onto.load("ontology: s\nobjects:\n  Thing: {key: id, properties: {id: int}}\n")
     with pytest.raises(QueryError, match="no bind"):

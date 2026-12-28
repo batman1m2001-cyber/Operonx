@@ -13,9 +13,10 @@ host's own connection, and the ontology re-reads its data after it::
 A rule reads the instance through its paths (``status``,
 ``customer.tier``, ``count(items)``) and the call's ``params``. Each path
 is read with one query on the instance's key, so a rule sees what a query
-would. An unknown value never passes an ordering rule. ``today()`` and
-``days_since(date)`` use the real date unless the ontology pins one
-(``Ontology(today=...)``), which a benchmark does.
+would; so does ``exists(Type, key)``. An unknown value never passes an
+ordering rule, and a rule a function cannot decide (it raised) refuses.
+``today()`` and ``days_since(date)`` use the real date unless the ontology
+pins one (``Ontology(today=...)``), which a benchmark does.
 """
 
 from __future__ import annotations
@@ -23,8 +24,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from operonx_ontology.errors import Problem, QueryError
-from operonx_ontology.model import Action, Property
-from operonx_ontology.rules import Compiled, compile_rule, pinned_today
+from operonx_ontology.model import Action, ObjectType, Property
+from operonx_ontology.rules import Compiled, RuleError, compile_rule, pinned_today
 from operonx_ontology.source import python_target
 
 if TYPE_CHECKING:
@@ -44,18 +45,62 @@ def compiled_rules(onto: "Ontology", name: str) -> List[Tuple[Compiled, str]]:
     def resolve(path: str) -> bool:
         return onto.spec.resolve(action.on, path).many
 
+    fns, objects = onto.functions, onto.spec.objects
     return [
-        (compile_rule(r.rule, resolve, list(action.params), action.on), r.message)
+        (compile_rule(r.rule, resolve, list(action.params), action.on, fns, objects), r.message)
         for r in action.rules
     ]
+
+
+def exists(onto: "Ontology", typ: str, key: Any) -> bool:
+    """Whether a ``typ`` with ``key`` is there, as ``onto`` (and its scope) sees it."""
+    obj = onto.spec.objects[typ]
+    if key is None:
+        return False
+    key, msg = coerce_key(obj, key)
+    if msg:
+        return False
+    where = key_where(obj, key)
+    return bool(onto.query({"object": typ, "select": ["count()"], "where": where}).rows[0][0])
 
 
 def _coerce(prop: Property, name: str, value: Any) -> Tuple[Any, Optional[str]]:
     from operonx_ontology.query import _one
 
     if value is None:
-        return None, f"{name} is required"
+        return None, None if getattr(prop, "optional", False) else f"{name} is required"
     return _one(prop, name, value)
+
+
+def coerce_key(obj: ObjectType, key: Any) -> Tuple[Any, Optional[str]]:
+    """The key in its type: a value, or for a composite key a tuple in key
+    order (given as a list in that order or a dict by property)."""
+    if not obj.composite:
+        return _coerce(obj.properties[obj.key], obj.key, key)
+    parts = obj.key_parts
+    said = f"the key is ({', '.join(parts)})"
+    if isinstance(key, dict):
+        extra = sorted(set(key) - set(parts))
+        if extra:
+            return key, f"{said}; not {', '.join(map(repr, extra))}"
+        values = [key.get(p) for p in parts]
+    elif isinstance(key, (list, tuple)) and len(key) == len(parts):
+        values = list(key)
+    else:
+        return key, f"{said}: give {len(parts)} values in that order, or a dict, not {key!r}"
+    out = []
+    for part, value in zip(parts, values):
+        got, msg = _coerce(obj.properties[part], part, value)
+        if msg:
+            return key, msg
+        out.append(got)
+    return tuple(out), None
+
+
+def key_where(obj: ObjectType, key: Any) -> List[Dict[str, Any]]:
+    """The query conditions that pick the instance ``key`` (coerced)."""
+    values = key if obj.composite else (key,)
+    return [{"path": p, "op": "=", "value": v} for p, v in zip(obj.key_parts, values)]
 
 
 def check_call(
@@ -80,11 +125,12 @@ def check_call(
         if msg:
             bad.append(Problem(msg, where=f"params.{pname}"))
         given[pname] = value
-    key, msg = _coerce(obj.properties[obj.key], obj.key, key)
+    key, msg = coerce_key(obj, key)
     if msg:
-        bad.append(Problem(msg, where=obj.key))
+        bad.append(Problem(msg, where=obj.key if not obj.composite else "key"))
     if bad:
         return bad, key, given
+    here = key_where(obj, key)
 
     def read(path: str, many: bool) -> Any:
         if path.startswith("params."):
@@ -93,21 +139,16 @@ def check_call(
             {
                 "object": action.on,
                 "select": [path],
-                "where": [{"path": obj.key, "op": "=", "value": key}],
+                "where": here,
                 "limit": 500,
             }
         )
         values = [row[0] for row in r.rows]
         return values if many else (values[0] if values else None)
 
-    if not onto.query(
-        {
-            "object": action.on,
-            "select": ["count()"],
-            "where": [{"path": obj.key, "op": "=", "value": key}],
-        }  # fmt: skip
-    ).rows[0][0]:
-        return [Problem(f"no {action.on} with {obj.key} {key!r}")], key, given
+    if not onto.query({"object": action.on, "select": ["count()"], "where": here}).rows[0][0]:
+        said = obj.key if not obj.composite else f"({', '.join(obj.key_parts)})"
+        return [Problem(f"no {action.on} with {said} {key!r}")], key, given
     with pinned_today(onto.today):
         for rule, message in compiled_rules(onto, name):
             seen: Dict[str, Any] = {}
@@ -116,12 +157,22 @@ def check_call(
                 seen[path] = read(path, many)
                 return seen[path]
 
-            if not rule.evaluate(reading):
+            def there(typ: str, value: Any, seen: Dict[str, Any] = seen) -> bool:
+                got = exists(onto, typ, value)
+                seen[f"exists({typ}, {value!r})"] = got
+                return got
+
+            text = message or f"not allowed: {rule.source}"
+            try:
+                ok = rule.evaluate(reading, there)
+            except RuleError as exc:
+                bad.append(Problem(f"{text} (could not be checked: {exc})", where=rule.source))
+                continue
+            if not ok:
                 # what the instance holds, so the refusal can be explained truly
                 facts = ", ".join(
                     f"{p} is {v!r}" for p, v in seen.items() if not p.startswith("params.")
                 )
-                text = message or f"not allowed: {rule.source}"
                 bad.append(Problem(f"{text} ({facts})" if facts else text, where=rule.source))
     return bad, key, given
 

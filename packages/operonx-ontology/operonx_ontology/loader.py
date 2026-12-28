@@ -18,19 +18,21 @@ import difflib
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 import yaml
 from pydantic import ValidationError
 
 from operonx_ontology.errors import OntologyError, Problem
 from operonx_ontology.model import NAME, Spec
-from operonx_ontology.rules import compile_rule
+from operonx_ontology.rules import check_functions, compile_rule
 
 __all__ = ["parse", "parse_dir", "parse_path"]
 
 Loc = Tuple[Union[str, int], ...]
 Marks = Dict[Loc, Tuple[int, int, str]]  # line, column, file ("" in a one-file ontology)
+#: The project's rule functions, by the name a rule calls (``load(..., functions=)``).
+Functions = Optional[Mapping[str, Callable[..., Any]]]
 PARTS = ("objects", "links", "actions")
 ZONE_NAME = re.compile(r"^[a-z0-9_]+$")
 
@@ -110,6 +112,7 @@ def _pydantic_all(exc: ValidationError, marks: Marks) -> List[Problem]:
             known = _FIELDS.get(parent, [])
             if len(loc) == 5 and loc[2] in ("properties", "params"):
                 known = ["type", "description", "enum", "aliases"]
+                known += ["optional"] * (loc[2] == "params")
             elif loc[-2:-1] == ("bind",):
                 known = ["sql", "table", "python", "source"]
             near = difflib.get_close_matches(str(field), known, n=1)
@@ -125,7 +128,7 @@ def _pydantic_all(exc: ValidationError, marks: Marks) -> List[Problem]:
     return out
 
 
-def _semantics(onto: Spec, marks: Marks) -> List[Problem]:
+def _semantics(onto: Spec, marks: Marks, functions: Functions = None) -> List[Problem]:
     bad: List[Problem] = []
 
     def p(loc: Loc, msg: str) -> None:
@@ -143,8 +146,9 @@ def _semantics(onto: Spec, marks: Marks) -> List[Problem]:
             if not NAME.match(name):
                 p((kind, name), f"{name!r} is not a name (letters, digits, _)")
     for name, obj in onto.objects.items():
-        if obj.key not in obj.properties:
-            p(("objects", name, "key"), f"key {obj.key!r} is not one of {name}'s properties")
+        for part in obj.key_parts:
+            if part not in obj.properties:
+                p(("objects", name, "key"), f"key {part!r} is not one of {name}'s properties")
         for prop in obj.properties:
             if not NAME.match(prop):
                 p(("objects", name, "properties", prop), f"{prop!r} is not a name")
@@ -155,6 +159,13 @@ def _semantics(onto: Spec, marks: Marks) -> List[Problem]:
             continue
         if link.via and link.via not in onto.objects[link.from_].properties:
             p(loc + ("via",), f"via {link.via!r} is not a property of {link.from_}")
+        ends = [link.to] if link.via else [link.from_, link.to]
+        for end in dict.fromkeys(ends):
+            if onto.objects[end].composite:
+                parts = ", ".join(onto.objects[end].key_parts)
+                how = "end at" if link.via else "join"
+                p(loc, f"link {name}: {end}'s key is ({parts}); a link cannot {how} a type with "
+                       "a composite key (a via link may start at one)")  # fmt: skip
         if name in onto.objects[link.from_].properties:
             p(loc, f"link {name!r} has the name of a property of {link.from_}")
         if link.inverse and link.inverse in onto.objects[link.to].properties:
@@ -180,7 +191,9 @@ def _semantics(onto: Spec, marks: Marks) -> List[Problem]:
 
         for i, rule in enumerate(action.rules):
             try:
-                compile_rule(rule.rule, resolve, list(action.params), action.on)
+                compile_rule(
+                    rule.rule, resolve, list(action.params), action.on, functions, onto.objects
+                )
             except ValueError as exc:
                 p(loc + ("rules", i), str(exc))
     return bad
@@ -206,36 +219,46 @@ def _compose(text: str, source: str, file: str = "") -> Tuple[Dict[str, Any], Ma
     return _to_python(node, (), marks, file), marks
 
 
-def _build(data: Dict[str, Any], marks: Marks, source: str) -> Spec:
+def _build(data: Dict[str, Any], marks: Marks, source: str, functions: Functions = None) -> Spec:
     try:
         onto = Spec.model_validate(data)
     except ValidationError as exc:
         raise OntologyError(_pydantic(exc, marks, data), source) from None
-    problems = _semantics(onto, marks)
+    problems = _semantics(onto, marks, functions)
     if problems:
         raise OntologyError(problems, source)
     return onto
 
 
-def parse(text: str, source: str = "<ontology>") -> Spec:
-    """Parse and check an ontology document.
+def check_function_names(functions: Functions, source: str = "<ontology>") -> None:
+    """Raises:
+    OntologyError: a project function that is not a name, shadows a built-in, or is not callable.
+    """
+    bad = check_functions(functions)
+    if bad:
+        raise OntologyError([Problem(m) for m in bad], source)
+
+
+def parse(text: str, source: str = "<ontology>", functions: Functions = None) -> Spec:
+    """Parse and check an ontology document; its rules may call ``functions``.
 
     Raises:
         OntologyError: every problem found, each with its line.
     """
+    check_function_names(functions, source)
     data, marks = _compose(text, source)
     for key in ("zones", "zone_of"):  # a zone is a folder (Z1), never a field
         if key in data:
             raise OntologyError([_problem(marks, (key,), f"unknown field {key!r}")], source)
-    return _build(data, marks, source)
+    return _build(data, marks, source, functions)
 
 
-def parse_path(path: Union[str, Path]) -> Spec:
+def parse_path(path: Union[str, Path], functions: Functions = None) -> Spec:
     """A file or a directory ontology."""
     path = Path(path)
     if path.is_dir():
-        return parse_dir(path)
-    return parse(path.read_text(encoding="utf-8"), str(path))
+        return parse_dir(path, functions)
+    return parse(path.read_text(encoding="utf-8"), str(path), functions)
 
 
 def _known_keys(data: Dict[str, Any], marks: Marks, allowed: List[str], what: str) -> List[Problem]:
@@ -249,7 +272,7 @@ def _known_keys(data: Dict[str, Any], marks: Marks, allowed: List[str], what: st
     return out
 
 
-def parse_dir(root: Union[str, Path]) -> Spec:
+def parse_dir(root: Union[str, Path], functions: Functions = None) -> Spec:
     """Parse and check a directory ontology: every problem, each with its file and line.
 
     Raises:
@@ -257,6 +280,7 @@ def parse_dir(root: Union[str, Path]) -> Spec:
     """
     root = Path(root)
     source = str(root)
+    check_function_names(functions, source)
     head_file = root / "ontology.yaml"
     if not head_file.is_file():
         msg = "a directory ontology has ontology.yaml at its top (ontology: <name>)"
@@ -338,4 +362,4 @@ def parse_dir(root: Union[str, Path]) -> Spec:
         raise OntologyError(bad, source)
     data["zones"] = zones
     data["zone_of"] = zone_of
-    return _build(data, marks, source)
+    return _build(data, marks, source, functions)
