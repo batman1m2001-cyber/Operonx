@@ -97,4 +97,4 @@ from notes import main
 assert main(["add", "--db", "out/n.db", "--text", "milk"]) == 0
 ```
 
-<!-- also: cli, command line, argparse, script, bootstrap, ExecOp, exit status, settings, environment, env, os.environ, C16 -->
+<!-- also: cli, command line, argparse, script, bootstrap, ExecOp, exit status, settings, environment, environment variable, env, os.environ, C16 -->

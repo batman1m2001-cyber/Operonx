@@ -1036,6 +1036,40 @@ def _stop_tree(proc: Any) -> None:
         proc.terminate()
 
 
+#: How long an orphaned pooled listener's workers get to finish (POSIX).
+_ORPHAN_GRACE_S = 3.0
+
+
+def _end_with_parent() -> None:
+    """End this process and its workers once the process that started it is gone.
+
+    Killed at once, that process runs no cleanup, and uvicorn's supervisor
+    would stay and go on starting workers. On POSIX the supervisor is first
+    asked to stop as usual; what is left after `_ORPHAN_GRACE_S` is killed.
+    On Windows the workers are killed at once, as `_stop_tree` does."""
+    import multiprocessing
+    import os
+    import signal
+    import sys
+    import threading
+    import time
+
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        parent.join()
+        if sys.platform != "win32":
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(_ORPHAN_GRACE_S)
+        for worker in multiprocessing.active_children():
+            worker.kill()
+        os._exit(1)
+
+    threading.Thread(target=watch, name="operonx-parent-watch", daemon=True).start()
+
+
 def _run_pooled(
     root: str,
     host: str,
@@ -1056,6 +1090,7 @@ def _run_pooled(
     os.environ[_ONLY_ENV] = ",".join(names)
     from .balance import balanced, run_balanced
 
+    _end_with_parent()
     if balanced():
         # the workers take turns by load, not by who wakes first
         run_balanced(

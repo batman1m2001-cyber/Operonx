@@ -292,3 +292,20 @@ def test_every_lookup_the_map_and_the_recipes_name_is_found():
             if name.isupper():  # KIND, RECIPE, WORD: placeholders
                 continue
             assert know.lookup(name)[0], name
+
+
+def test_how_a_graph_shares_a_value_is_found_by_its_words():
+    asked = ["reducers", "allow_race", "shared variable", "declare a variable shared by the graph"]
+    for words in asked:
+        found, text = know.lookup(words)
+        assert found and text.startswith("# share state in a run"), words
+
+
+def test_parent_names_declare_and_the_page_that_teaches_it():
+    found, text = know.lookup("PARENT")
+    assert found and "PARENT.declare" in text and "operonx know share state in a run" in text
+
+
+def test_the_words_of_shared_state_take_no_other_question():
+    found, text = know.lookup("environment variable")
+    assert found and text.startswith("# write a command-line program")

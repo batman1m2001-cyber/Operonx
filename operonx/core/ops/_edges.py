@@ -356,5 +356,5 @@ class DummyOp(BaseOp):
 START = DummyOp("__START__")
 #: Where a graph ends: ``last_block >> END``.
 END = DummyOp("__END__")
-#: The graph's own inputs and outputs: ``PARENT["query"]`` reads one, ``outputs={"*": PARENT}`` writes.
+#: The graph's own inputs, outputs and shared cells (``PARENT.declare``): ``PARENT["query"]`` reads one, ``outputs={"*": PARENT}`` writes.
 PARENT = DummyOp("__PARENT__")

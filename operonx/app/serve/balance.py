@@ -12,7 +12,7 @@ loaded live worker: one above it stops accepting until it is not. The
 least loaded worker always listens, so a connection is never refused or
 left waiting; a worker whose heartbeat stops is left out of the minimum,
 so a hung worker cannot hold the others back. Nothing is moved: pausing
-closes this worker's copy of the listening socket (``os.dup``), resuming
+closes this worker's copy of the listening socket (``dup``), resuming
 listens on a new copy, and the connections it already has keep running.
 
 ``OPERONX_SERVE_BALANCE=off`` serves with plain uvicorn workers.
@@ -78,7 +78,9 @@ class BalancedServer(uvicorn.Server):
     def _copies(self) -> List[socket.socket]:
         """This worker's own copies of the shared sockets: closing one stops
         this worker accepting, and leaves the others listening."""
-        return [socket.socket(fileno=os.dup(s.fileno())) for s in self._shared]
+        # not `os.dup` (takes no Windows socket), nor `s.dup()`, which sets the copy's blocking
+        # mode, and on POSIX that is the mode of the socket every worker accepts on
+        return [socket.socket(fileno=socket.dup(s.fileno())) for s in self._shared]
 
     def _protocol(self, _loop: Any = None) -> asyncio.Protocol:
         """What uvicorn's `startup` builds for each connection."""
