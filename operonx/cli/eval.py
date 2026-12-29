@@ -331,6 +331,7 @@ def _cmd_compare(project: _Project, args: argparse.Namespace) -> int:
             metrics=_csv(args.metrics) or None,
             alpha=args.alpha,
             strict=args.strict,
+            errors=args.errors,
         )
     except (TypeError, ValueError) as exc:
         raise _Usage(str(exc)) from None
@@ -609,6 +610,8 @@ def _cmd_power(project: _Project, args: argparse.Namespace) -> int:
     from operonx.app.evals.stats import detectable_drop, paired_sample_size
 
     name, n_now, record_dir = _eval_facts(project, args.eval)
+    if args.metric:
+        return _power_of_measure(project, args, name, n_now, record_dir)
     if args.discordance is not None:
         p_d, how = args.discordance, "given"
     else:
@@ -646,6 +649,46 @@ def _cmd_power(project: _Project, args: argparse.Namespace) -> int:
         else f"it cannot detect even a {100 * p_d:.1f}-pt drop"
     )
     print(f"{name} has {n_now} cases: {what}")
+    return 0
+
+
+def _power_of_measure(
+    project: _Project, args: argparse.Namespace, name: str, n_now: int, record_dir: Path
+) -> int:
+    """``power --metric``: the spread of a measure's paired difference, read
+    off the two newest runs, says how many cases a difference needs."""
+    import math
+
+    from operonx.app.evals.compare import compare
+    from operonx.app.evals.experiments import experiments_of
+    from operonx.app.evals.stats import detectable_difference, sample_size_for_mean
+
+    found = experiments_of(
+        name,
+        store=None if args.no_store else project.scores(),
+        record_dirs=[record_dir],
+        limit=2,
+    )
+    if len(found) < 2:
+        raise _Usage(f"{args.eval}: power --metric needs two runs of the eval to measure from")
+    tests = compare(found[1], found[0])["comparison"]["tests"]
+    t = next((t for t in tests if t["metric"] == args.metric and "sd" in t), None)
+    if t is None:
+        have = ", ".join(t["metric"] for t in tests if "sd" in t) or "none"
+        raise _Usage(f"the two newest runs hold no measure {args.metric!r} (have: {have})")
+    per_unit = t["n"] / t["units"]  # cases per resampled unit (a cluster holds several)
+    try:
+        need = sample_size_for_mean(t["sd"], args.delta, alpha=args.alpha, power=args.power)
+        units_now = max(1, round(n_now / per_unit))
+        seen = detectable_difference(units_now, t["sd"], alpha=args.alpha, power=args.power)
+    except ValueError as exc:
+        raise _Usage(str(exc)) from None
+    print(
+        f"to detect a difference of {args.delta:g} in {args.metric} with {args.power:.0%} power "
+        f"at alpha {args.alpha:g}: {math.ceil(need * per_unit)} cases (spread measured on "
+        f"{found[1].experiment_id} → {found[0].experiment_id}, {t['n']} cases)"
+    )
+    print(f"{name} has {n_now} cases: the smallest difference it detects is {seen:.3g}")
     return 0
 
 
@@ -831,6 +874,12 @@ def _parser() -> argparse.ArgumentParser:
     cmp.add_argument("--metrics", default=None, metavar="M,M", help="gated metrics (default: pass)")
     cmp.add_argument("--alpha", type=float, default=0.05)
     cmp.add_argument("--strict", action="store_true")
+    cmp.add_argument(
+        "--errors",
+        choices=("fail", "apart"),
+        default="fail",
+        help="a trial that did not run: a failed one, or kept out of every metric",
+    )
     cmp.add_argument("--format", choices=("md", "json"), default="md")
     cmp.add_argument("--out", default=None, help="write here instead of stdout")
     cmp.add_argument("--no-store", action="store_true", help="look only in the record directories")
@@ -870,6 +919,11 @@ def _parser() -> argparse.ArgumentParser:
     pw = command("power", "how many cases a drop needs, and what drop the dataset can see")
     pw.add_argument("eval")
     pw.add_argument("--delta", type=float, required=True, help="the drop to detect (0.05 = 5 pts)")
+    pw.add_argument(
+        "--metric",
+        default=None,
+        help="a measure of the eval (wer, f1, mean(…)): cases for a difference of --delta in it",
+    )
     pw.add_argument("--alpha", type=float, default=0.05)
     pw.add_argument("--power", type=float, default=0.8)
     pw.add_argument(

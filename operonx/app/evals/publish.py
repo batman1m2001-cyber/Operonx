@@ -86,6 +86,7 @@ def experiment_of(run: JobRun) -> Experiment:
                     "threshold",
                     "reliability",
                     "judges",
+                    "measures",
                 )
                 if k in ev
             },
@@ -161,6 +162,10 @@ def scores_of(run_meta: Mapping[str, Any], experiment: Experiment, item: ItemRes
         return []
     versions = ((run_meta.get("eval") or {}).get("fingerprint") or {}).get("evaluators") or {}
     judges = set(run_meta.get("judges") or ())
+    # what a measure read from the case is a score too, marked: it judged nothing
+    checks = dict(v.get("checks") or {})
+    for name, got in (v.get("measured") or {}).items():
+        checks[name] = {**got, "measured": True}
     return [
         check_score(
             name,
@@ -176,7 +181,7 @@ def scores_of(run_meta: Mapping[str, Any], experiment: Experiment, item: ItemRes
             name=experiment.eval,
             created_at=experiment.started_at,  # one experiment, one point in time
         )
-        for name, check in (v.get("checks") or {}).items()
+        for name, check in checks.items()
     ]
 
 

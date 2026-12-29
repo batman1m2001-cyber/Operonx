@@ -453,7 +453,8 @@ class _Experiment:
             return None
         for nodeid in list(self.pending):  # a test that never reported its call
             self.judged(nodeid, self.pending.pop(nodeid))
-        nums, outcomes, metrics = numbers(self.verdicts, 1)
+        errors = self.gate.errors if self.gate is not None else "fail"
+        nums, outcomes, metrics = numbers(self.verdicts, 1, errors)
         fp = self._fingerprint()
         complete = exitstatus != pytest.ExitCode.INTERRUPTED
         gate, status = gate_run(

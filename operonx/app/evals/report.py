@@ -127,6 +127,34 @@ def _identity(exp: ExperimentData) -> str:
     return " · ".join(parts)
 
 
+def _value(x: Any, unit: str, signed: bool = False) -> str:
+    """A measure's number: a share in per cent (a difference in points),
+    else as it is."""
+    if x is None:
+        return "–"
+    if unit == "share":
+        return f"{_pts(x)} pts" if signed else _pct(x)
+    return format(float(x), "+.4g" if signed else ".4g")
+
+
+def _measures_lines(measures: Mapping[str, Any]) -> List[str]:
+    rows = []
+    for name, m in measures.items():
+        unit = "number" if m.get("kind") == "mean" else "share"
+        rows.append(
+            [
+                _cell(name),
+                _value(m.get("value"), unit),
+                f"{_value(m.get('ci_lo'), unit)} – {_value(m.get('ci_hi'), unit)}",
+                m.get("n", 0),
+                m.get("left_out", 0),
+                "higher" if m.get("higher_is_better") else "lower",
+            ]
+        )
+    head = ["Measure", "Value", "95% CI", "n", "Left out", "Better"]
+    return ["### Measures", ""] + _table(head, rows) + [""]
+
+
 def _comparison_lines(comparison: Mapping[str, Any], alpha: float, ref: str = "") -> List[str]:
     out = [
         f"### Against `{comparison.get('baseline')}`{ref} — {comparison.get('cases', 0)} shared cases",
@@ -142,13 +170,20 @@ def _comparison_lines(comparison: Mapping[str, Any], alpha: float, ref: str = ""
             name = t["metric"]
             p = f"q={_p(t.get('q_bh'))} BH"
             verdict = "exploratory"
+        unit = t.get("unit", "share")
+        lo, hi = (
+            _pts(t.get(k)) if unit == "share" else _value(t.get(k), unit, True)
+            for k in ("ci_lo", "ci_hi")
+        )
+        if t.get("cases_more"):
+            verdict += f" (about {t['cases_more']} more cases)"
         rows.append(
             [
                 _cell(name),
-                _pct(t.get("a")),
-                _pct(t.get("b")),
-                f"{_pts(t.get('diff'))} pts",
-                f"[{_pts(t.get('ci_lo'))}, {_pts(t.get('ci_hi'))}]",
+                _value(t.get("a"), unit),
+                _value(t.get("b"), unit),
+                _value(t.get("diff"), unit, True),
+                f"[{lo}, {hi}]",
                 p,
                 verdict,
             ]
@@ -244,6 +279,9 @@ def markdown(exp: ExperimentData, *, max_cases: int = MAX_CASES) -> str:
         out += (
             ["### Metrics", ""] + _table(["Metric", "Mean", "95% CI", "n", "Method"], rows) + [""]
         )
+
+    if s.get("measures"):
+        out += _measures_lines(s["measures"])
 
     if s.get("judges"):
         out += _judges_lines(s["judges"])

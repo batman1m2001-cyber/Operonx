@@ -373,13 +373,15 @@ class JobRun:
             text += f" timeout={c[ITEM_TIMEOUT]}"
         ev = self.meta.get("eval")
         if ev and ev.get("cases"):
+            rate = ev.get("pass_rate")  # None: no trial ran (Gate(errors="apart"))
+            share = "" if rate is None else f" ({100 * rate:.1f}%)"
             if (ev.get("repeats") or 1) > 1:
                 text += (
                     f"  passed={ev['passed']}/{ev['trials']} trials of {ev['cases']} cases"
-                    f" x{ev['repeats']} ({100 * ev['pass_rate']:.1f}%)"
+                    f" x{ev['repeats']}{share}"
                 )
             else:
-                text += f"  passed={ev['passed']}/{ev['cases']} ({100 * ev['pass_rate']:.1f}%)"
+                text += f"  passed={ev['passed']}/{ev['cases']}{share}"
             gate = ev.get("gate") or {}
             if "gate" in gate:  # a Gate decided, not the bare threshold
                 text += f"  gate={gate['verdict']}"

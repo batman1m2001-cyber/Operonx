@@ -26,7 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 from operonx.telemetry.scores import Experiment, ExperimentFilter, ScoreFilter, ScoreStore
 
 from ..jobs.record import JobRun
-from .gate import ERROR, CaseOutcome, outcomes
+from .gate import ERROR, CaseOutcome, outcomes, read_checks
 
 __all__ = [
     "ExperimentData",
@@ -99,7 +99,7 @@ class ExperimentData:
             {
                 "case": i["case"],
                 "passed": bool(i.get("passed")),
-                "checks": {k: bool(c.get("passed")) for k, c in (i.get("checks") or {}).items()},
+                **read_checks(i.get("checks") or {}, i.get("measured") or {}),
                 "error": bool(i.get("error")) and i.get("status") not in ("ok", "empty"),
                 "case_hash": i.get("case_hash"),
                 "cluster": i.get("cluster"),
@@ -108,9 +108,9 @@ class ExperimentData:
             for i in self.items
         ]
 
-    def outcomes(self) -> Dict[str, CaseOutcome]:
-        """Every trial grouped by case."""
-        return outcomes(self.trials())
+    def outcomes(self, errors: str = "fail") -> Dict[str, CaseOutcome]:
+        """Every trial grouped by case; *errors* is ``Gate(errors=…)``."""
+        return outcomes(self.trials(), errors)
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -160,6 +160,8 @@ class ExperimentData:
                 row["expected"] = v["expected"]
             if v.get("output_clipped"):
                 row["output_clipped"] = True
+            if v.get("measured"):
+                row["measured"] = dict(v["measured"])
             items.append(row)
         return cls(
             experiment_id=run.run_id,
@@ -190,6 +192,7 @@ class ExperimentData:
                     "threshold",
                     "reliability",
                     "judges",
+                    "measures",
                 )
                 if k in meta
             },
@@ -229,7 +232,9 @@ class ExperimentData:
             return None
         exp = record.experiment
         checks: Dict[tuple, Dict[str, Any]] = {}
-        limit = max(1, len(record.items)) * max(1, len(exp.metrics)) + 1
+        measured: Dict[tuple, Dict[str, Any]] = {}
+        names = len(exp.metrics) + len((exp.metadata or {}).get("measures") or {})
+        limit = max(1, len(record.items)) * max(1, names) + 1
         for s in store.scores(ScoreFilter(experiment_id=experiment_id, target="item"), limit):
             check: Dict[str, Any] = {"passed": s.passed}
             if s.data_type == "numeric":
@@ -243,7 +248,8 @@ class ExperimentData:
             if s.cost_usd is not None:
                 check["cost_usd"] = s.cost_usd
             check.update(s.metadata or {})
-            checks.setdefault((s.case_id, int(s.repeat or 0)), {})[s.score_name] = check
+            into = measured if check.pop("measured", False) else checks
+            into.setdefault((s.case_id, int(s.repeat or 0)), {})[s.score_name] = check
         out = cls.from_experiment(exp)
         out.items = [
             {
@@ -264,6 +270,10 @@ class ExperimentData:
             }
             for it in record.items
         ]
+        for row in out.items:
+            got = measured.get((row["case"], row["repeat"]))
+            if got:
+                row["measured"] = got
         return out
 
 

@@ -14,7 +14,7 @@ from operonx.app.evals import contains, llm_judge
 replies = Eval(
     "replies",
     graph="bot:reply_flow",
-    dataset="dataset:replies",                 # datasets/replies.jsonl
+    dataset="dataset:replies",  # datasets/replies.jsonl
     evaluators=[contains(), llm_judge("llm:judge", "Is the reply polite and correct?")],
     threshold=0.9,
 )
@@ -75,6 +75,7 @@ error on the verdict. A case's async evaluators run at the same time.
 ```python
 def short_enough(output):
     return len(output or "") <= 280
+
 
 async def names_the_time(output, expected):
     return {"passed": expected in output, "reason": f"looked for {expected!r}"}
@@ -205,8 +206,9 @@ the judge cost. Each case's item record carries its verdict, with the
 ## Experiments in a score store
 
 ```python
-ev = Eval("replies", graph=..., dataset="dataset:replies", evaluators=[...],
-          scores="score_store:team")        # or a ScoreStore, or {"backend": "files"}
+ev = Eval(
+    "replies", graph=..., dataset="dataset:replies", evaluators=[...], scores="score_store:team"
+)  # or a ScoreStore, or {"backend": "files"}
 ```
 
 With `scores=`, an eval writes to a `ScoreStore`
@@ -291,10 +293,10 @@ replies = Eval(
     evaluators=[exact("intent")],
     repeats=3,
     gate=Gate(
-        threshold=0.9,           # the 1.9.0 floor, now per metric if you like
-        baseline="latest",       # this eval's last finished run, a run id,
-                                 # or "main" / "git:<ref>": the merge-base's experiment
-        tolerance=0.03,          # a drop over 3 points matters (required with a baseline)
+        threshold=0.9,  # the 1.9.0 floor, now per metric if you like
+        baseline="latest",  # this eval's last finished run, a run id,
+        # or "main" / "git:<ref>": the merge-base's experiment
+        tolerance=0.03,  # a drop over 3 points matters (required with a baseline)
         must_pass_tag="critical",
         max_error_rate=0.05,
     ),
@@ -318,6 +320,41 @@ check is reported with Benjamini–Hochberg q-values as exploratory.
 Without a `gate`, nothing changes from 1.9.0: `threshold` (or "any case
 failed") decides, and the exit code is 0 or 1. Exit 3 exists so CI can
 tell "the endpoint was down" from "the prompt got worse".
+
+A trial that did not run (it raised, or timed out) counts as a failed one.
+`Gate(errors="apart")` keeps it out of every rate instead and only counts
+it; `max_error_rate` still applies.
+
+## Measures: numbers over the whole set
+
+A word error rate or an F1 is not a mean of per-case verdicts, so it is a
+**measure**, not an evaluator:
+
+```python
+from operonx.app.evals import Eval, Gate, f1, wer
+
+calls = Eval(
+    "calls",
+    graph="bot:transcribe_flow",
+    dataset="dataset:calls",
+    measures=[wer("text"), f1("intent")],
+    gate=Gate(
+        baseline="latest",
+        metrics=["wer", "f1"],
+        tolerance={"wer": 0.01, "f1": 0.02},  # set beforehand, in the measure's unit
+        threshold={"wer": 0.15},  # the worst allowed: a ceiling here
+    ),
+)
+```
+
+`wer()`, `cer()`, `f1()` (macro), `f1(label="x")` and `mean(check)` are
+reported in `run.json["eval"]["measures"]` with a 95% interval, compared
+paired over the cases (resampled, a case's repeats together), and judged
+like any gated metric — turned over for one to be kept low. The functions
+per case, `word_errors()`, `char_errors()` and `label_pair()`, also work as
+evaluators. Text is compared in NFC and split at white space unless
+`normalize=` says otherwise. An inconclusive one says about how many cases
+more it needs. The in-package guide (`operonx know eval`) has the details.
 
 ## In the project
 
@@ -357,6 +394,7 @@ bind it first:
 from operonx.app.evals import judge
 
 polite = judge("llm:judge", "The reply is polite and correct.", name="polite")
+
 
 async def names_the_time(output, expected):
     return expected in output
