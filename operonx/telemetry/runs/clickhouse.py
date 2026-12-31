@@ -5,10 +5,13 @@ processes, and read by the studio. It is a trace consumer whose
 :meth:`~ClickHouseRunStore.consume` only **enqueues**: a background
 thread builds the rows, moves blobs into a :class:`MediaStore`, and
 inserts in batches. A slow or down ClickHouse costs a run nothing, and
-does not lose it either: a batch that is refused after its retries goes to
-files in ``unsent_dir`` and is sent once ClickHouse takes writes again
-(see :mod:`operonx.telemetry.runs.unsent`). Only past the queue's bound
-are runs dropped and counted (see :mod:`operonx.telemetry.writer`).
+does not lose it either: a batch that is refused after its retries, and
+what a full queue cannot hold, goes to files in ``unsent_dir`` and is sent
+once ClickHouse takes writes again, by the same thread, behind the new runs
+(see :mod:`operonx.telemetry.runs.unsent`). :attr:`ClickHouseRunStore.stats`
+says what waits there. Runs are dropped, and counted, only when that
+directory is full or cannot be written, or an insert hangs for so long that
+memory runs to its bound (see :mod:`operonx.telemetry.writer`).
 
 It is also *live* (``live=False`` turns it off):
 :meth:`~ClickHouseRunStore.on_start` queues a ``runs`` row with status
@@ -62,13 +65,15 @@ import hashlib
 import json
 import os
 import re
+import struct
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple, Union
 
 from operonx.core.loggings import LOGGER
 from operonx.core.media_store import (
@@ -81,7 +86,7 @@ from operonx.core.media_store import (
 from operonx.core.recording_store import LocalRecordingStore, Recording, RecordingStore
 from operonx.telemetry.consumers.local import resolve_root
 from operonx.telemetry.media import json_default
-from operonx.telemetry.writer import BackgroundWriter
+from operonx.telemetry.writer import BackgroundWriter, describe_error, error_code
 
 from .base import RunStore, _check_by
 from .model import (
@@ -97,7 +102,7 @@ from .model import (
 )
 from .retention import DEFAULT_RETENTION
 from .sql import SUMMARY_COLUMNS
-from .unsent import Rows, Unsent
+from .unsent import Rows, Stopped, Unsent
 
 __all__ = [
     "FOREVER",
@@ -938,6 +943,21 @@ class ClickHouseRecordingStore(RecordingStore):
 # ── the connection ──────────────────────────────────────────────────────
 
 
+#: Open connections of this process, for the locks a fork copies.
+_CONNECTIONS: "weakref.WeakSet[ClickHouseConnection]" = weakref.WeakSet()
+
+
+def _after_fork() -> None:
+    """In a forked child: a lock that a thread of the parent held at the
+    fork would never be let go here."""
+    for connection in list(_CONNECTIONS):
+        connection._new_locks()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
+
+
 class ClickHouseConnection:
     """One database through ``clickhouse-connect`` over HTTP: the client is
     opened on first use (constructing does no I/O, so a service starts
@@ -972,6 +992,10 @@ class ClickHouseConnection:
         self._ch = client
         self._ch_pid = os.getpid()
         self._ready = False
+        self._new_locks()
+        _CONNECTIONS.add(self)
+
+    def _new_locks(self) -> None:
         self._lock = threading.RLock()
 
     def _client(self) -> Any:
@@ -1056,6 +1080,47 @@ class _Live:
 #: final row beats, whichever is inserted first.
 _VERSION_ZERO = datetime.fromtimestamp(0, tz=timezone.utc)
 
+#: Server errors about what a row holds: values that cannot be parsed or
+#: converted, are out of range, or are too large.
+_CONTENT_CODES = frozenset({6, 26, 27, 38, 41, 69, 70, 72, 117, 131, 321, 349})
+#: Server errors about the store: timeouts, overload, memory, too many
+#: parts, read-only, a missing table, no access.
+_STORE_CODES = frozenset(
+    {60, 81, 159, 164, 202, 209, 210, 236, 241, 242, 243, 252, 319, 497, 516, 999}
+)
+
+
+def _is_refusal(exc: BaseException) -> Optional[bool]:
+    """Whether an insert failed for what its rows hold (``True``), for the
+    state of the store (``False``), or for a reason not known here."""
+    code = error_code(exc)
+    if code in _CONTENT_CODES:
+        return True
+    if code in _STORE_CODES or isinstance(exc, (OSError, ImportError)):
+        return False
+    kind = type(exc).__name__  # the driver's own, which is not imported here
+    if isinstance(exc, (TypeError, ValueError, OverflowError, struct.error)) or kind == "DataError":
+        return True
+    return False if kind == "OperationalError" and code is None else None
+
+
+#: At most this much of the kept rows (an estimate, in bytes) in one insert.
+_SEND_PIECE = 4 << 20
+
+
+def _pieces(rows: List[List[Any]], most: int) -> Iterator[List[List[Any]]]:
+    """*rows* in runs of about *most* bytes of their text and bytes."""
+    piece: List[List[Any]] = []
+    size = 0
+    for row in rows:
+        piece.append(row)
+        size += 64 + sum(len(v) for v in row if isinstance(v, (str, bytes)))
+        if size >= most:
+            yield piece
+            piece, size = [], 0
+    if piece:
+        yield piece
+
 
 class ClickHouseRunStore(ClickHouseConnection, RunStore):
     """See the module docstring.
@@ -1080,11 +1145,18 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
     project's local runs). In a container, put it on a volume: files on
     the container's own disk go with it. ``unsent_max_mb`` bounds each;
     ``0`` keeps nothing, and refused runs are dropped. Live rows are not
-    kept, the final write has them.
+    kept, the final write has them. What an earlier process left is sent
+    from the first run on, or from ``writer.start()``.
+
+    ``flush_interval`` is how long a finished run waits for others to share
+    its insert; live rows wait a second at most.
     """
 
     #: Live items (a run's start, one execution) waiting at most.
     live_queue_size = 100_000
+    #: Seconds to the first look at how many parts the tables have, and
+    #: between two later ones.
+    parts_every = (60.0, 300.0)
 
     def __init__(
         self,
@@ -1098,7 +1170,7 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         media_dir: Any = "",
         media_threshold: int = 1024,
         batch_size: int = 10000,
-        flush_interval: float = 1.0,
+        flush_interval: float = 5.0,
         queue_size: int = 1000,
         timeout: float = 10.0,
         read_timeout: float = 5.0,
@@ -1137,7 +1209,7 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         # The two writer threads take turns: a blob both a live row and the
         # final write reference is then put once (the second sees it in the
         # media store's `seen`), and inserts never interleave on the client.
-        self._write_lock = threading.Lock()
+        # (self._write_lock, made in _new_locks)
         self._aside = threading.local()  # .blocks: where this thread's inserts go instead
         self.unsent: Optional[Unsent] = None
         if float(unsent_max_mb) > 0:
@@ -1149,6 +1221,7 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
                 max_bytes=int(float(unsent_max_mb) * (1 << 20)),
                 group_rows=batch_size,
                 group_bytes=media_batch_bytes,
+                is_refusal=_is_refusal,
             )
         self.writer = BackgroundWriter(
             self._write_batch,
@@ -1158,7 +1231,10 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
             flush_interval=flush_interval,
             weight=lambda trace: len(getattr(trace, "nodes", ()) or ()) + 1,
             keep=None if self.unsent is None else self._keep,
+            resend=self.unsent,
         )
+        self._parts_due: Optional[float] = None
+        self._parts_said: Set[str] = set()
         self.live_writer: Optional[BackgroundWriter] = None
         if live:
             self.live_writer = BackgroundWriter(
@@ -1166,8 +1242,30 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
                 name=f"clickhouse-live:{self.host}/{database}",
                 max_queue=self.live_queue_size,
                 batch_size=batch_size,
-                flush_interval=flush_interval,
+                flush_interval=min(flush_interval, 1.0),
+                quiet=True,  # an outage is told once, by the writer of the runs
             )
+
+    def _new_locks(self) -> None:
+        super()._new_locks()
+        self._write_lock = threading.Lock()
+        media = getattr(self, "media", None)  # not there yet while constructing
+        if isinstance(media, ClickHouseMediaStore):
+            media._lock = threading.Lock()
+
+    @property
+    def stats(self) -> Dict[str, Any]:
+        """``writer.stats``, and what waits on disk: ``on_disk`` runs in
+        ``on_disk_bytes``, the oldest kept at ``on_disk_since`` (epoch
+        seconds, ``None`` with nothing there); ``failed_tries`` counts the
+        failed inserts of both, ``set_aside`` the rows ClickHouse refused
+        for their content."""
+        u = self.unsent
+        runs, size, since = (0, 0, None) if u is None else u.waiting
+        out: Dict[str, Any] = dict(self.writer.stats)
+        out["failed_tries"] += 0 if u is None else u.failed
+        out["set_aside"] = 0 if u is None else u.set_aside
+        return {**out, "on_disk": runs, "on_disk_bytes": size, "on_disk_since": since}
 
     @property
     def recordings(self) -> ClickHouseRecordingStore:
@@ -1282,10 +1380,9 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
                     if self._built_errors == 1:
                         LOGGER.warning(
                             "clickhouse: could not turn a live row of trace %s into rows "
-                            "(%s: %s); skipped",
+                            "(%s); skipped",
                             getattr(item.trace, "trace_id", "?"),
-                            type(exc).__name__,
-                            exc,
+                            describe_error(exc),
                         )
                     continue
                 nodes.extend(n)
@@ -1301,37 +1398,100 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
     def _insert(self, table: str, rows: List[List[Any]], columns: Sequence[str]) -> bool:
         blocks = getattr(self._aside, "blocks", None)
         if blocks is None:
-            return super()._insert(table, rows, columns)
+            done = super()._insert(table, rows, columns)
+            took = getattr(self._aside, "took", None)
+            if took is not None and rows:
+                took.add(table)
+            return done
         if rows:
             blocks.append((table, tuple(columns), rows))
         return False
 
-    def _keep(self, traces: List[Any]) -> bool:
+    def _keep(self, traces: List[Any]) -> Union[int, bool]:
         """The writer gave *traces* up: the rows they would have been
-        inserted as go to :attr:`unsent`. Takes no write lock, which a hung
-        insert may hold."""
-        self._aside.blocks = blocks = []
-        try:
-            self._build_batch(traces)
-        finally:
-            self._aside.blocks = None
-        kept = self.unsent.keep(blocks, runs=len(traces))
-        self.unsent.wake()
-        return kept
+        inserted as go to :attr:`unsent`. The runs kept, those that could be
+        built, or ``False``. Takes no write lock, which a hung insert may
+        hold."""
+        runs = self.unsent.keep_runs(self._kept_blocks(traces))
+        return False if runs is None else runs
+
+    def _kept_blocks(self, traces: List[Any]) -> Iterable[Rows]:
+        """Each run's rows, one run after the other. They carry the version
+        the server would have given them now, so that sending them twice, or
+        late, changes nothing that was written since."""
+        now = datetime.now(timezone.utc)
+        blobs: Dict[str, int] = {}  # in this file already: sha → expiry
+        for trace in traces:
+            self._aside.blocks = blocks = []
+            try:
+                self._build_batch([trace])
+            finally:
+                self._aside.blocks = None
+            for table, columns, rows in blocks:
+                if table != "media":
+                    yield table, columns + ("written_at",), [row + [now] for row in rows]
+                    continue
+                rows = [r for r in rows if blobs.get(r[0], -1) < r[4]]
+                blobs.update((r[0], r[4]) for r in rows)
+                if rows:
+                    yield table, columns, rows
 
     def _send_unsent(self, blocks: List[Rows]) -> None:
-        """Kept rows to their tables: blobs, executions, rollups, then runs."""
-        order = ("media", "nodes", "op_rollups", "runs")
-        with self._write_lock:
-            for table, columns, rows in sorted(blocks, key=lambda b: order.index(b[0])):
-                self._insert(table, rows, columns)
+        """Kept rows to their tables, in the order given, in pieces: the
+        live writer goes between them. A close between two pieces stops it:
+        the file stays, and what went in is harmless to send again."""
+        for table, columns, rows in blocks:
+            for piece in _pieces(rows, _SEND_PIECE):
+                if self.unsent.closed:
+                    raise Stopped(table)
+                with self._write_lock:
+                    self._insert(table, piece, columns)
 
     def _write_batch(self, traces: List[Any]) -> None:
         """The writer thread's sink: build every trace, insert once per table."""
-        with self._write_lock:
-            self._build_batch(traces)
+        self._aside.took = took = set()  # the tables that took rows
+        try:
+            with self._write_lock:
+                self._build_batch(traces)
+        finally:
+            self._aside.took = None
         if self.unsent is not None:
-            self.unsent.wake()  # what an outage, or a process before this one, left
+            self.unsent.accepted(took)
+        self._check_parts()
+
+    def _check_parts(self) -> None:
+        """Say it early when a table nears the number of parts at which
+        ClickHouse refuses inserts. An account that may not read the system
+        tables is no error: it is asked again an hour later."""
+        now = time.monotonic()
+        if self._parts_due is None:
+            self._parts_due = now + self.parts_every[0]
+        if now < self._parts_due:
+            return
+        self._parts_due = now + self.parts_every[1]
+        try:
+            fullest = self._query(
+                "SELECT table, max(parts) FROM (SELECT table, partition, count() AS parts "
+                "FROM system.parts WHERE active AND database = {db:String} "
+                "GROUP BY table, partition) GROUP BY table",
+                {"db": self.database},
+            )
+            limit = self._query(
+                "SELECT value FROM system.merge_tree_settings WHERE name = 'parts_to_throw_insert'"
+            )
+            most = int(limit[0][0]) if limit else 0
+            for table, parts in fullest if most else ():
+                if int(parts) * 3 > most and table not in self._parts_said:
+                    self._parts_said.add(table)
+                    LOGGER.warning(
+                        "clickhouse:%s/%s: a partition of table %s has %d active parts; at %d "
+                        "ClickHouse refuses inserts. Fewer, larger batches help: raise "
+                        "flush_interval",
+                        self.host, self.database, table, int(parts), most,
+                    )  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 — only a courtesy
+            self._parts_due = now + 3600.0
+            LOGGER.debug("clickhouse: cannot count parts: %s", describe_error(exc))
 
     def _build_batch(self, traces: List[Any]) -> None:
         runs: List[List[Any]] = []
@@ -1345,10 +1505,9 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
                     self._built_errors += 1
                     if self._built_errors == 1:
                         LOGGER.warning(
-                            "clickhouse: could not turn trace %s into rows (%s: %s); skipped",
+                            "clickhouse: could not turn trace %s into rows (%s); skipped",
                             getattr(trace, "trace_id", "?"),
-                            type(exc).__name__,
-                            exc,
+                            describe_error(exc),
                         )
                     continue
                 runs.append(run)
@@ -1600,9 +1759,9 @@ class ClickHouseRunStore(ClickHouseConnection, RunStore):
         return sum(1 for sha in orphans if self.media.delete(sha))
 
     def close(self) -> None:
+        if self.unsent is not None:
+            self.unsent.close()  # what waits stays there
         if self.live_writer is not None:
             self.live_writer.close()
         self.writer.close()
-        if self.unsent is not None:
-            self.unsent.close()
         self._close_client()

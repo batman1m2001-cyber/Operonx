@@ -75,10 +75,10 @@ trace_clickhouse:
     media_dir: /data/operonx-media
     media_threshold: 1024      # bytes; a Media value is stored at any size
     batch_size: 10000          # executions per insert
-    flush_interval: 1.0        # seconds a batch waits to fill
-    queue_size: 1000           # runs waiting; past it, dropped and counted
-    unsent_dir: /data/unsent   # where runs ClickHouse refused wait; in a container, a volume
-    unsent_max_mb: 4096        # at most this much of them; 0: refused runs are dropped
+    flush_interval: 5.0        # seconds a batch waits to fill; live rows: 1 at most
+    queue_size: 1000           # runs waiting in memory; past it, they go to unsent_dir
+    unsent_dir: /data/unsent   # where runs wait while ClickHouse is down; in a container, a volume
+    unsent_max_mb: 4096        # at most this much of them; 0: runs are dropped instead
 
 run_store:
   default:                     # what the studio reads: the same database
@@ -91,21 +91,62 @@ engine = ExecOp(graph, trace=["trace_langfuse:edupia", "trace_clickhouse:default
 ```
 
 **A run never waits on ClickHouse.** The consumer's `consume` puts the
-finished trace on a bounded queue and returns, in about 50 µs. A
-background thread builds the rows, stores the blobs and inserts in
-batches (`async_insert`). While ClickHouse is slow or down, runs past
-`queue_size` are dropped, not queued without end. Each outage logs one
-warning, and its recovery logs one more line. The counts are in
-`store.writer.stats`.
+finished trace on a queue in memory and returns, in about 50 µs. A
+background thread builds the rows, stores the blobs and inserts in batches
+(`async_insert`), one every `flush_interval` seconds while runs come in.
+The rows of a run that is still going wait a second at most.
 
-**An outage delays runs, it does not lose them.** A batch refused after
-three retries is written to a file in `unsent_dir` (default: `.unsent`
-beside the project's local runs), audio included, and so is what still
-waits when the process exits. A thread sends the files again, oldest
-first, until none is left; a file is deleted only after ClickHouse has its
-rows. Files left by a process that ended are sent by the next one that
-records there. In a container, point `unsent_dir` at a volume, or a
-redeploy takes them with it. The files hold what the runs hold.
+**An outage delays runs, it does not lose them.** In normal work nothing is
+written to disk. A batch refused after three retries goes to a file in
+`unsent_dir` (default: `.unsent` beside the project's local runs), audio
+included; so does what a full queue cannot hold, and what still waits when
+the process exits. The same thread sends the files again once ClickHouse
+answers: new runs first, then the oldest files, one insert's worth at a
+time. A file is deleted only after ClickHouse has all its rows. Files left by
+a process that ended, even one that was killed, are sent by the next one
+that starts with this consumer; processes may share the directory. Only a
+hard kill (`SIGKILL`, a power cut) costs runs: what was in memory alone.
+While ClickHouse answers, that is the last `flush_interval` seconds; during
+an outage, the runs waiting their turn to go to disk, up to `queue_size`.
+While kept runs go back, a live row may wait behind one insert of them
+(at most about 4 MB).
+
+- **In a container, `unsent_dir` must be a mounted folder** (a volume).
+  Files on the container's own disk go with it at the next restart.
+- **`unsent_max_mb` is the limit of the folder.** One warning says it is half
+  full. At the limit new runs are lost, counted, and one warning says so;
+  nothing already kept is removed to make room. It is looked at before
+  each file, so the last one may pass it. A folder that cannot be
+  written behaves like a full one. Once kept runs went back, or the outage
+  is over, a full queue goes to the folder again.
+- **A row ClickHouse refuses for its content** goes alone to a file ending in
+  `.refused`, with a warning; the rest of its batch is written. It is not
+  tried again: rename the file to end in `.jsonl.gz` to send it once more.
+  A damaged file ends in `.bad`. A timeout or a loaded store never sets a
+  file aside: it waits, and is tried again less often.
+  Files ending in `.refused` and `.bad` count toward `unsent_max_mb` and are
+  never removed by the store: look at them, then rename or delete them.
+- The files hold what the runs hold: only their owner can read them, and no
+  log line quotes them.
+
+**What to watch.** An outage logs one warning when it starts and one when it
+is over, with how many runs were written late; the live rows add none of
+their own. A file the store keeps failing on while new runs go in does not
+hold the outage open: the last line says how many runs still wait, and the
+next outage is told again. `store.stats` has the counts:
+
+| Key | Meaning |
+|---|---|
+| `on_disk`, `on_disk_bytes`, `on_disk_since` | runs waiting in `unsent_dir`, their size, and when the oldest was kept (epoch seconds, or `None`) |
+| `failed_tries` | inserts that failed |
+| `kept`, `written` | runs that went to disk; runs that went straight in |
+| `set_aside` | rows refused for their content |
+| `dropped_full`, `dropped_failed` | runs lost. `dropped_full`: the queue was full, at `queue_size` when `unsent_dir` cannot take more, at ten times that while an insert hangs. `dropped_failed`: a batch that failed could not go to the folder |
+
+Where the account may read `system.parts`, the store also warns once per
+table when a partition passes a third of the number of parts at which
+ClickHouse refuses inserts.
+
 `store.flush()` waits for the queue, which a short script wants before it
 exits; an exit hook also gives it 5 s. Reads in the same process wait for
 its own queue first, so a run it just recorded is listed.

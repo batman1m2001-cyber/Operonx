@@ -346,7 +346,7 @@ def _timed_run(engine, n, trace_id):
 
 def test_a_hung_clickhouse_does_not_slow_a_run_and_drops_past_the_bound(tmp_path):
     gate = threading.Event()
-    store = _store(tmp_path, client=FakeClient(hang=gate), queue_size=3)
+    store = _store(tmp_path, client=FakeClient(hang=gate), queue_size=3, unsent_max_mb=0)
     engine = ExecOp(stream_flow, params={"n": None}, trace=[store])
     try:
         base = ExecOp(stream_flow, params={"n": None})

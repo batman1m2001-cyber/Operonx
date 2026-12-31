@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `ClickHouseRunStore.stats`: the writer's counts, and what waits on disk (`on_disk`,
+  `on_disk_bytes`, `on_disk_since`), `failed_tries` and `set_aside`.
+- A warning when a ClickHouse table passes a third of the number of parts at which the server
+  refuses inserts, where the account may read `system.parts`.
+
+### Changed
+
+- `trace_clickhouse` inserts finished runs every 5 seconds (`flush_interval`, was 1). Live rows
+  keep their second; `flush()`, `close()` and the end of a script write at once.
+- Runs past `queue_size` go to `unsent_dir` in place of being dropped.
+- Kept runs are sent by the writer's own thread, behind the new ones, one insert at a time, and
+  by the next process as soon as it starts, before it records a run.
+- Kept rows go back in inserts of about 4 MB, so live rows can go between them.
+- Log lines about a failed insert name the error's type and code, not its text, which can quote
+  a run.
+
+### Fixed
+
+- A row ClickHouse refuses for its content no longer keeps its batch from being written: it is
+  put aside in a `.refused` file.
+- A process killed while it keeps runs on disk loses the run it was writing, not the file.
+- A forked child no longer holds the lock on `unsent_dir`, which kept every process from sending.
+- A run kept during an outage carries its version, so written late it does not replace a newer
+  row of the same run.
+- The warnings about a full `unsent_dir` come once, the first at half its limit.
+- A kept file the store fails on for its own reasons (a timeout, too many queries, a read-only
+  replica) while new runs go in stays in line and is tried less often; it is never put aside.
+- A row ClickHouse refuses alone in its table, one row of a run, is put aside only once the same
+  table takes other rows: a table that refuses everything puts nothing aside.
+- A kept file damaged on disk and written again gets a name of its own, so the good copy is
+  not renamed `.bad` with the damaged one.
+- On a full disk, a file that would have to be written again (half-written, or damaged) no longer
+  keeps the other kept files from being sent, which is what makes room.
+- A kept file that cannot be opened for a moment (too many open files, no right to it) is tried
+  again after the others, not renamed `.bad`.
+- A child forked while its parent was in the middle of an insert can write its runs.
+- After the folder was at its limit once, a full queue goes to `unsent_dir` again as soon as
+  kept runs went back or the outage is over, instead of dropping runs with room on disk.
+- An outage of a live store is one warning when it starts and one when it is over: the live
+  rows no longer add their own, which said "dropping" of runs that were kept.
+- A kept file the store keeps failing on while new runs go in no longer silences the warnings
+  of a later outage; the "recovered" line says how many runs still wait.
+- `close()` during a slow write back stops after the piece of kept rows in hand.
+- The writer's `stats["kept"]` and its "recovered" line count only the runs that could be kept,
+  and the runs of a file put aside whole that went in count as sent.
+
 ## [2.2.1] - 2026-12-29
 
 ### Changed

@@ -485,9 +485,12 @@ asyncio.run(main())
 - **Logs go to stderr**, at `OPERONX_LOG_LEVEL` (else `LOG_LEVEL`, else
   WARNING). "Slow op" fires past `OPERONX_SLOW_OP_MS` (100), never for
   model, store, graph, agent, door or generator ops.
-- **`trace_clickhouse` never makes a run wait.** Runs ClickHouse refuses go
-  to files in `unsent_dir` and are sent once it takes writes again; in a
-  container, put it on a volume. The queue is bounded (`queue_size`): runs
-  past it are dropped. A warning is logged once per outage, and the counts
-  are in `store.writer.stats` (`kept`, `dropped_full`, `dropped_failed`). A short
-  script that must not lose its last runs calls `store.flush()`.
+- **`trace_clickhouse` never makes a run wait.** Runs a down
+  ClickHouse cannot take, or a full queue (`queue_size`) cannot hold, go to
+  files in `unsent_dir` and are sent once it takes writes again, by the next
+  process if this one ends. In a container `unsent_dir` must be a mounted
+  folder. At its limit (`unsent_max_mb`) new runs are lost and counted. One
+  warning when an outage starts, one when it is over; `store.stats` has the
+  counts (`on_disk`, `on_disk_since`, `failed_tries`, `dropped_full`,
+  `dropped_failed`). Runs are inserted every 5 s (`flush_interval`); a script
+  that reads them back elsewhere calls `store.flush()` first.

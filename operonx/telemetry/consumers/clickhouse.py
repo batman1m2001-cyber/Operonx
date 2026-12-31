@@ -46,7 +46,7 @@ class ClickHouseConsumerConfig(YamlModel):
     media_dir: str = ""
     media_threshold: int = 1024
     batch_size: int = 10000
-    flush_interval: float = 1.0
+    flush_interval: float = 5.0  # live rows: 1 at most
     queue_size: int = 1000
     timeout: float = 10.0
     media: str = "local"  # local (media_dir) | clickhouse (the media table)
@@ -58,7 +58,7 @@ class ClickHouseConsumerConfig(YamlModel):
 def _create_clickhouse_consumer(cfg: ClickHouseConsumerConfig) -> Any:
     from operonx.telemetry.runs.clickhouse import ClickHouseRunStore
 
-    return ClickHouseRunStore(
+    store = ClickHouseRunStore(
         host=cfg.host,
         port=cfg.port,
         user=cfg.user,
@@ -77,3 +77,5 @@ def _create_clickhouse_consumer(cfg: ClickHouseConsumerConfig) -> Any:
         unsent_dir=cfg.unsent_dir,
         unsent_max_mb=cfg.unsent_max_mb,
     )
+    store.writer.start()  # sends what an earlier process left, with no run of this one
+    return store
