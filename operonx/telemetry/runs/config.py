@@ -79,7 +79,7 @@ class RunStoreConfig(YamlModel):
     ttl_days: Optional[float] = None
     media_threshold: int = 1024
     batch_size: int = 10000
-    flush_interval: float = 1.0
+    flush_interval: float = 5.0
     queue_size: int = 1000
     timeout: float = 10.0  # clickhouse: connect timeout, seconds
     media: str = "local"  # clickhouse: where blobs go — local (media_dir) | clickhouse
@@ -147,7 +147,7 @@ def open_run_store(spec: Optional[Dict[str, Any]] = None) -> RunStore:
             media_dir=spec.get("media_dir") or "",
             media_threshold=int(spec.get("media_threshold") or 1024),
             batch_size=int(spec.get("batch_size") or 10000),
-            flush_interval=float(spec.get("flush_interval") or 1.0),
+            flush_interval=float(spec.get("flush_interval") or 5.0),
             queue_size=int(spec.get("queue_size") or 1000),
             timeout=float(spec.get("timeout") or 10.0),
             media=str(spec.get("media") or "local"),
