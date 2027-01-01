@@ -230,6 +230,15 @@ starts and as each execution lands, on the event loop — queue the work and
 return. The ClickHouse and SQL run stores do this to list a run as
 `running` before it ends.
 
+## When the store is down
+
+A consumer that raises costs its run nothing: the engine logs it and goes
+on. What becomes of the trace is the consumer's affair. `trace_clickhouse`
+keeps it on disk and writes it once the database answers again, after a
+restart too. In a container that needs `unsent_dir` to be a **mounted
+folder**. The limit, the warnings and the counts are in
+[Runs → ClickHouse](11-runs.md#clickhouse).
+
 ## Where to go next
 
 - Keep and query runs: [Runs: stores and retention](11-runs.md).

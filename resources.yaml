@@ -337,8 +337,8 @@ langfuse:edupia:
 #   media_dir: /data/operonx-media
 #   media_threshold: 1024
 #   batch_size: 10000           # executions per insert
-#   flush_interval: 1.0         # seconds
-#   queue_size: 1000            # runs waiting; past it, dropped and counted
+#   flush_interval: 5.0         # seconds; live rows: 1 at most
+#   queue_size: 1000            # runs waiting in memory; past it, they go to unsent_dir
 #
 # The studio reads it as a run store (it looks for this nested form):
 # run_store:

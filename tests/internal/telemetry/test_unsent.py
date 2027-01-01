@@ -51,6 +51,15 @@ def _rows(client):
     return out
 
 
+def _unstamped(columns, row):
+    """A kept row without the version it was given, which a row inserted at
+    once leaves to the server."""
+    if columns[-1:] != ("written_at",):
+        return columns, row
+    assert row[-1].tzinfo is not None
+    return columns[:-1], row[:-1]
+
+
 def _until(check, seconds=5.0):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -81,7 +90,8 @@ def test_an_outage_loses_nothing_and_what_lands_is_what_would_have(tmp_path):
     }  # noqa: E731
     for table in want:
         have = {
-            k: (c, r[:4]) if table == "ox.media" else (c, r) for k, (c, r) in got[table].items()
+            k: (c, r[:4]) if table == "ox.media" else _unstamped(c, r)
+            for k, (c, r) in got[table].items()
         }
         assert have == strip(table), table
     assert store.unsent.stats == {"kept": 5, "sent": 5}
