@@ -131,12 +131,96 @@ metric (`pass` unless `Gate(metrics=[…])`):
 | `failed` | a `threshold` missed, or a must-pass case fails with no baseline | 1 |
 | `error` | more than `max_error_rate` (5%) of trials errored, or the run stopped early | 3 |
 
-`tolerance` is required with a baseline: there is no honest default.
+`tolerance` is required with a baseline: there is no honest default. A plain
+number is the drop of `pass`; a gating measure is named, `{"wer": 0.01}`.
 The run above is `inconclusive` although nothing changed: the interval on
 three cases is about ±56 points. A real gate needs hundreds of cases (a
 5-point drop needs about 312 paired cases to be seen 80% of the time).
 Without a `gate`, an eval passes or fails exactly as `threshold` says,
 and exits 0 or 1.
+
+## Numbers over the whole set: F1, word error rate, a mean
+
+Some numbers exist only over all the cases. Give them as `measures=`; they
+judge no case, so `pass` is still made by the evaluators alone.
+
+```python
+from operonx.app.evals import Eval, Gate, compare, exact, f1, load_experiment, mean
+
+from labels import flow
+
+
+def make():
+    return Eval(
+        "labels_f1",
+        graph=flow,
+        input="text",
+        dataset="dataset:labels",
+        evaluators=[exact("label")],
+        measures=[f1("label"), mean("exact(label)", name="right")],
+        gate=Gate(
+            threshold={"f1": 0.8},
+            baseline="latest",
+            metrics=["f1"],
+            tolerance={"f1": 0.02},  # in the measure's own unit: 2 points of F1
+            errors="apart",  # a case that did not run is not a wrong answer
+        ),
+    )
+
+
+first, second = make().run_sync(), make().run_sync()
+got = second.meta["eval"]
+print(got["measures"]["f1"])  # value, ci_lo, ci_hi, n, left_out, classes
+test = next(t for t in got["gate"]["comparison"]["tests"] if t["metric"] == "f1")
+print(test["diff"], test["ci_lo"], test["ci_hi"], test["classes"])
+assert got["measures"]["f1"]["value"] == 1.0 and test["verdict"] == "pass"
+
+# the same, later, between any two runs
+later = compare(
+    load_experiment(first), load_experiment(second), tolerance={"f1": 0.02}, metrics=["f1"]
+)
+assert later["verdict"] == "pass"
+```
+
+| Measure | What it is | Per case |
+|---|---|---|
+| `wer()`, `cer()` | all word (character) errors over all words expected; lower is better | `word_errors()`, `char_errors()`: `counts` = errors, words |
+| `f1()` | macro F1 over the classes the expected values hold | `label_pair()`: gold, predicted |
+| `f1(label="x")` | one class's F1 | the same |
+| `mean(check)` | the mean of a check's score (yes/no: 1 or 0); `higher_is_better=False` for a number to keep low | the check |
+
+- `wer("text")` picks a field of the output and of the expected object. Text
+  is compared in NFC, words split at white space, case and punctuation
+  counting; `normalize=` (a function of one string) says otherwise, in any
+  language (one that does not space its words needs `cer()`, or a
+  `normalize=` that does).
+- A comparison resamples cases (a case's repeats stay together; clusters
+  too) and recomputes the number on each, 1000 times. The macro F1 also
+  reports each class's difference and interval.
+- A few cases cannot settle it, however alike their resamples are: with one
+  case (or cluster) a measure is `inconclusive`, and at `alpha=0.05` it takes
+  6 changed cases to regress, as with pass and fail.
+- An inconclusive measure says about how many cases more would settle it
+  (`cases_more`); `operonx eval power <eval> --metric wer --delta 0.01` says
+  it from the two newest runs.
+- A case with no value in either run (it did not run, or the check could not
+  decide) is left out of that measure and counted in `left_out`. A version
+  that crashes on the hard cases would look better for it, so when tries of
+  the new run are left out of a measure that gates, the gate's reasons (the
+  report, `eval compare`) warn how many, and that the measure is of the
+  others. More of them than in the baseline cannot `pass`: it is
+  `inconclusive`, unless `Gate(allow_left_out=True)`. A threshold is of every
+  case of this run, so under a baseline the tries left out of new or changed
+  cases are warned of too; as without a baseline, that warning alone does not
+  change the verdict (`max_error_rate` bounds the runs that failed).
+
+**A run that did not run.** By default it is a failed trial: it lowers
+`pass`, not the shares of the single checks, which it never reached.
+`Gate(errors="apart")` keeps it out of `pass` too,
+counts it under `errored`, and still ends the run with `error` above
+`max_error_rate`; a `critical` case that never ran makes it
+`inconclusive`. `compare(…, errors="apart")` and `operonx eval compare
+--errors apart` do the same.
 
 ## Check the path, not just the answer
 

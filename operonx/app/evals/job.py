@@ -44,11 +44,15 @@ from .gate import (
     STABLE_PASS,
     CaseOutcome,
     Gate,
+    check_ranges,
     decide,
+    measure_values,
     outcomes,
+    read_checks,
     trials_of_items,
 )
 from .judges import Judging, evaluator_of
+from .measures import Measure
 from .publish import ScoreWriter, experiment_of, item_of, scores_of, warn_lost
 from .stats import Estimate, estimate, pass_hat_k
 from .traceview import TraceView
@@ -102,6 +106,9 @@ class Eval(Job):
     Args:
         dataset: A :class:`Dataset`, a JSONL path, or ``"dataset:name"``.
         evaluators: Functions judging each case (see the module docstring).
+        measures: Numbers over the whole set (:mod:`.measures`: ``wer()``,
+            ``cer()``, ``f1()``, ``mean(check)``). They judge no case; a
+            gate names them like any metric.
         threshold: With it, the run fails when the pass rate is under it;
             without, it fails when any case fails. With a ``gate``, put
             it in ``Gate(threshold=…)`` instead.
@@ -146,6 +153,7 @@ class Eval(Job):
         graph: Any,
         dataset: Any,
         evaluators: Sequence[Any] = (),
+        measures: Sequence[Measure] = (),
         threshold: Optional[float] = None,
         repeats: int = 1,
         cluster: Optional[str] = None,
@@ -162,6 +170,9 @@ class Eval(Job):
         self.dataset = dataset if isinstance(dataset, Dataset) else Dataset(dataset_path(dataset))
         self.evaluators = [evaluator_of(ev) for ev in evaluators]
         self._prepared = [prepare(ev) for ev in self.evaluators]
+        self.measures = _check_measures(name, measures, [_name(ev) for ev in self.evaluators])
+        # a measure's own per-case function; mean() reads a check's score instead
+        self._measuring = [prepare(m.evaluator) for m in self.measures.values() if m.evaluator]
         # a case's trace view is built only when some evaluator can take it
         self._wants_trace = any(p.wants("trace") for p in self._prepared)
         # text, so never lazy: made only for an evaluator that names it (one taking
@@ -190,13 +201,14 @@ class Eval(Job):
             )
         self.gate = gate
         if gate is not None:
-            known = {PASS_METRIC} | {_name(ev) for ev in self.evaluators}
+            known = {PASS_METRIC} | {_name(ev) for ev in self.evaluators} | set(self.measures)
             unknown = [m for m in gate.named_metrics() if m not in known]
             if unknown:
                 raise ValueError(
                     f"eval {name!r}: the gate names {unknown}, which are not metrics of "
                     f"this eval; metrics are {sorted(known)} ('pass' = every check passed)"
                 )
+            check_ranges(gate, self.measures)
         self.root = Path(root) if root is not None else None
         self.scores = _check_scores(name, scores)
         self.scores_timeout = float(scores_timeout)
@@ -308,14 +320,14 @@ class Eval(Job):
         fp = fingerprint(
             graph=self.engine().graph,
             rows=rows,
-            evaluators={_name(ev): ev for ev in self.evaluators},
+            evaluators=self._versioned(),
             code={},
         )
         return fp, [case_hash(row) for row in rows]
 
     def _git_baseline(self, ref: str) -> Tuple[str, Dict[str, CaseOutcome], Dict, str]:
         rows = self.dataset.rows()
-        _, evaluators_hash = evaluators_version({_name(ev): ev for ev in self.evaluators})
+        _, evaluators_hash = evaluators_version(self._versioned())
         return git_baseline(
             self.name,
             str(self.gate.baseline),  # type: ignore[union-attr]
@@ -324,7 +336,14 @@ class Eval(Job):
             store=self._store,
             dataset_version=dataset_version(rows),
             evaluators_hash=evaluators_hash,
+            errors=self.gate.errors,  # type: ignore[union-attr]
         )
+
+    def _versioned(self) -> Dict[str, Any]:
+        """Every per-case function by name, as the fingerprint hashes them."""
+        out = {_name(ev): ev for ev in self.evaluators}
+        out.update({p.name: p.ev for p in self._measuring})
+        return out
 
     def _read_alignments(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
         from .align import alignments_of
@@ -332,7 +351,8 @@ class Eval(Job):
         return {name: alignments_of(self._store, name) for name in self._judges}
 
     def _load_baseline(self) -> Optional[Tuple[str, Dict[str, CaseOutcome], Optional[Dict]]]:
-        return record_baseline(self.records(), self.name, str(self.gate.baseline))  # type: ignore[union-attr]
+        gate = self.gate
+        return record_baseline(self.records(), self.name, str(gate.baseline), errors=gate.errors)  # type: ignore[union-attr]
 
     def item_of(self, raw: Any) -> Any:
         row = raw.row if isinstance(raw, _Trial) else raw
@@ -364,7 +384,10 @@ class Eval(Job):
             verdict = {"passed": False, "error": result.error or result.status, "checks": {}}
         else:
             prepared = checkable(self._prepared, row.get("expected"))
-            if self._prepared and not prepared:  # not a trial; the summary's warnings name it
+            measuring = checkable(self._measuring, row.get("expected"))
+            if (self._prepared or self._measuring) and not (
+                prepared or measuring
+            ):  # not a trial; the summary's warnings name it
                 if case not in self._unchecked:
                     self._unchecked.append(case)
                 return
@@ -388,6 +411,11 @@ class Eval(Job):
             checks = await judge_all(prepared, avail)
             self._count_judges(checks)
             verdict = case_verdict(checks)
+            if measuring:
+                verdict["measured"] = {
+                    k: {x: c[x] for x in ("counts", "score", "error") if x in c}
+                    for k, c in (await judge_all(measuring, avail)).items()
+                }
         result.verdict = recorded_verdict(
             verdict,
             row,
@@ -426,6 +454,9 @@ class Eval(Job):
         gate = self.gate
         if gate is None:
             return True  # 1.9.0: any failed check fails the run
+        read = {m.name for m in self.measures.values() if m.check == name}
+        if read & set(gate.thresholds()) or (gate.baseline and read & set(gate.gated())):
+            return True
         thresholds = gate.thresholds()
         if PASS_METRIC in thresholds or name in thresholds:
             return True
@@ -527,12 +558,16 @@ class Eval(Job):
         """
         vs, self._verdicts = self._verdicts, []
         unchecked, self._unchecked = self._unchecked, []
-        nums, cases, metrics = numbers(vs, self.repeats)
+        errors = self.gate.errors if self.gate is not None else "fail"
+        nums, cases, metrics = numbers(vs, self.repeats, errors)
+        values = measure_values(self.measures, cases)
         summary: Dict[str, Any] = {
             "dataset": str(self.dataset.path),
             "threshold": self.threshold,
             **nums,
         }
+        if values:
+            summary["measures"] = values
         if unchecked:
             summary["unchecked"] = unchecked
         if self.variant:
@@ -561,6 +596,8 @@ class Eval(Job):
             baseline=self._baseline,
             fingerprint=fp,
             baseline_ref=self._from_git[3] if self._from_git is not None else None,
+            measures=self.measures,
+            values=values,
         )
         if unchecked:  # not a failure: a row added without its answer yet
             shown = ", ".join(unchecked[:10]) + (" …" if len(unchecked) > 10 else "")
@@ -624,6 +661,8 @@ class Eval(Job):
                 "threshold": self.threshold,
             }
         )
+        if self.measures:
+            out["measures"] = list(self.measures)
         if self.repeats > 1:
             out["repeats"] = self.repeats
         if self.variant:
@@ -695,7 +734,7 @@ def trial_of(key: str, verdict: Mapping[str, Any], ms: float) -> Dict[str, Any]:
         "cluster": verdict.get("cluster"),
         "tags": verdict.get("tags") or (),
         "passed": verdict["passed"],
-        "checks": {k: v["passed"] for k, v in (verdict.get("checks") or {}).items()},
+        **read_checks(verdict.get("checks") or {}, verdict.get("measured") or {}),
         "ms": ms,
         "error": bool(verdict.get("error")),
         "judge_cost_usd": verdict.get("judge_cost_usd"),
@@ -722,6 +761,7 @@ def _metrics(cases: Mapping[str, CaseOutcome]) -> Dict[str, Estimate]:
 
 
 def _reliability(cases: Mapping[str, CaseOutcome], repeats: int) -> Dict[str, Any]:
+    cases = {c: o for c, o in cases.items() if o.passed}
     by = {STABLE_PASS: 0, STABLE_FAIL: 0, FLAKY: 0}
     for o in cases.values():
         by[o.stability] += 1
@@ -739,15 +779,17 @@ def _reliability(cases: Mapping[str, CaseOutcome], repeats: int) -> Dict[str, An
 
 
 def numbers(
-    vs: Sequence[Mapping[str, Any]], repeats: int
+    vs: Sequence[Mapping[str, Any]], repeats: int, errors: str = "fail"
 ) -> Tuple[Dict[str, Any], Dict[str, CaseOutcome], Dict[str, Estimate]]:
     """The counts, rates, per-check tallies and metrics over judged trials
     (:func:`trial_of`): what ``run.json["eval"]`` reports beside the
-    dataset, threshold, fingerprint and gate."""
+    dataset, threshold, fingerprint and gate. With ``errors="apart"`` the
+    trials that errored are in none of the rates."""
     trials = len(vs)
-    passed = sum(1 for v in vs if v["passed"])
+    ran = [v for v in vs if not v["error"]] if errors == "apart" else vs
+    passed = sum(1 for v in ran if v["passed"])
     per_check: Dict[str, Dict[str, int]] = {}
-    for v in vs:
+    for v in ran:
         for k, ok in v["checks"].items():
             c = per_check.setdefault(k, {"passed": 0, "cases": 0})
             c["cases"] += 1
@@ -755,19 +797,19 @@ def numbers(
     ms = sorted(v["ms"] for v in vs if v["ms"])
     judge = [v["judge_cost_usd"] for v in vs if v.get("judge_cost_usd") is not None]
     cost = [v["cost_usd"] for v in vs if v.get("cost_usd") is not None]
-    cases = outcomes(vs)
+    cases = outcomes(vs, errors)
     if repeats == 1:
         n_cases = trials
-        pass_rate = round(passed / trials, 4) if trials else None
+        pass_rate = round(passed / len(ran), 4) if ran else None
     else:
-        shares = [o.share(PASS_METRIC) for o in cases.values()]
+        shares = [s for o in cases.values() if (s := o.share(PASS_METRIC)) is not None]
         n_cases = len(cases)
         pass_rate = round(sum(shares) / len(shares), 4) if shares else None
     metrics = _metrics(cases)
     out: Dict[str, Any] = {
         "cases": n_cases,
         "passed": passed,
-        "failed": trials - passed,
+        "failed": len(ran) - passed,
         "errored": sum(1 for v in vs if v["error"]),
         "pass_rate": pass_rate,
         "checks": per_check,
@@ -796,6 +838,8 @@ def gate_run(
     baseline: Optional[Tuple[str, Mapping[str, CaseOutcome], Optional[Mapping]]] = None,
     fingerprint: Optional[Mapping[str, Any]] = None,
     baseline_ref: Optional[str] = None,
+    measures: Optional[Mapping[str, Measure]] = None,
+    values: Optional[Mapping[str, Mapping[str, Any]]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """The gate block of a judged run, and the run's status.
 
@@ -827,6 +871,8 @@ def gate_run(
         complete=complete,
         baseline=baseline,
         fingerprint=fingerprint,
+        measures=measures,
+        values=values,
     )
     if baseline_ref is not None and "comparison" in block:
         block["comparison"]["baseline_ref"] = baseline_ref
@@ -838,7 +884,7 @@ def gate_run(
 
 
 def record_baseline(
-    record_dir: Path, name: str, ref: str
+    record_dir: Path, name: str, ref: str, errors: str = "fail"
 ) -> Optional[Tuple[str, Dict[str, CaseOutcome], Optional[Dict]]]:
     """A baseline from *name*'s job records: ``"latest"`` (its last finished,
     judged run that is not an ``error``; ``None`` when there is none) or a
@@ -860,7 +906,7 @@ def record_baseline(
             )
         run = JobRun.load(path)
     ev = run.meta.get("eval") or {}
-    return run.run_id, outcomes(trials_of_items(run.items)), ev.get("fingerprint")
+    return run.run_id, outcomes(trials_of_items(run.items), errors), ev.get("fingerprint")
 
 
 def git_baseline(
@@ -872,6 +918,7 @@ def git_baseline(
     store: Optional[ScoreStore],
     dataset_version: Optional[str] = None,
     evaluators_hash: Optional[str] = None,
+    errors: str = "fail",
 ) -> Tuple[str, Dict[str, CaseOutcome], Dict, str]:
     """The experiment of ``git merge-base HEAD <ref>``, from *store* (else
     the project's score store at *root*): ``(id, outcomes, fingerprint,
@@ -909,7 +956,27 @@ def git_baseline(
             f"(`operonx eval run {name}` in a pipeline on {branch}, or a scheduled one, keeps "
             "baselines warm), or compare with baseline='latest'"
         )
-    return data.experiment_id, data.outcomes(), data.fingerprint, f"git:{ref} @ {sha}"
+    return data.experiment_id, data.outcomes(errors), data.fingerprint, f"git:{ref} @ {sha}"
+
+
+def _check_measures(
+    eval_name: str, measures: Sequence[Any], checks: Sequence[str]
+) -> Dict[str, Measure]:
+    out: Dict[str, Measure] = {}
+    for m in measures:
+        if not isinstance(m, Measure):
+            raise TypeError(
+                f"eval {eval_name!r}: measures takes wer(), cer(), f1() or mean(check), not {m!r}"
+            )
+        if m.name in out or m.name in checks or m.name == PASS_METRIC:
+            raise ValueError(f"eval {eval_name!r}: two metrics named {m.name!r}")
+        if m.evaluator is None and m.check not in checks:
+            raise ValueError(
+                f"eval {eval_name!r}: {m.name!r} reads the check {m.check!r}, which is not among "
+                f"its evaluators {sorted(checks)}"
+            )
+        out[m.name] = m
+    return out
 
 
 def _check_scores(name: str, value: Any) -> Any:

@@ -24,11 +24,17 @@ from .gate import (
     PASS,
     Gate,
     PerMetric,
+    _left_out,
+    _shared,
     _worst,
+    check_ranges,
     comparability,
     compare_runs,
     exit_code,
+    left_out_said,
+    said,
 )
+from .measures import Measure
 
 __all__ = ["compare"]
 
@@ -42,6 +48,9 @@ def compare(
     alpha: float = 0.05,
     strict: bool = False,
     bootstrap: int = 2000,
+    errors: str = "fail",
+    measures: Optional[Sequence[Measure]] = None,
+    allow_left_out: bool = False,
 ) -> Dict[str, Any]:
     """*b* against *a* (the baseline), on the cases both hold unchanged.
 
@@ -49,6 +58,11 @@ def compare(
     "reasons", "warnings", "comparison"}``; ``verdict`` and ``exit_code``
     are ``None`` without a *tolerance*. *metrics* are the gated ones
     (default ``["pass"]``; Holm-adjusted), the rest exploratory (BH).
+
+    *measures* are compared too: unless given, those *b* was run with (from
+    what each trial recorded, so both runs need it; a :func:`~.measures.mean`
+    can be given afterwards, over any check both ran). *errors* is
+    ``Gate(errors=…)``, *allow_left_out* ``Gate(allow_left_out=…)``.
     """
     gate = Gate(
         tolerance=tolerance,
@@ -57,25 +71,50 @@ def compare(
         strict=strict,
         bootstrap=bootstrap,
         must_pass_tag=None,
+        errors=errors,
+        allow_left_out=allow_left_out,
     )
-    comparison = compare_runs(gate, a.outcomes(), b.outcomes(), baseline_id=a.experiment_id)
+    if measures is None:
+        kept = b.summary.get("measures") or {}
+        chosen = {name: Measure.from_spec(name, spec) for name, spec in kept.items()}
+    else:
+        chosen = {m.name: m for m in measures}
+    check_ranges(gate, chosen)
+    if tolerance is not None:
+        missing = [m for m in gate.gated() if m in chosen and gate.tolerance_for(m) is None]
+        if missing:
+            raise ValueError(
+                f"compare: tolerance={tolerance!r} gives no margin for the measure(s) {missing}: "
+                "a plain number is the drop of `pass`; name each, e.g. tolerance={'wer': 0.01}"
+            )
+    base, cur = a.outcomes(errors), b.outcomes(errors)
+    comparison = compare_runs(
+        gate,
+        base,
+        cur,
+        baseline_id=a.experiment_id,
+        measures=chosen,
+    )
     comparison["baseline"] = a.experiment_id
     warnings = comparability(a.experiment_id, a.fingerprint, b.fingerprint, comparison["cases"])
     if a.eval != b.eval:
         warnings.insert(0, f"two different evals: {a.eval!r} and {b.eval!r}")
     judged = [t for t in comparison["tests"] if t.get("verdict")]
-    reasons = [
-        f"{t['metric']}: {t['diff'] * 100:+.1f} pts [{t['ci_lo'] * 100:+.1f}, "
-        f"{t['ci_hi'] * 100:+.1f}], p={t['p_holm']:.3g} ({t['method']}, Holm), tolerance "
-        f"{t['tolerance'] * 100:.1f} pts → {t['verdict']}"
-        for t in judged
-        if t["verdict"] != PASS
-    ]
+    reasons = [said(t) for t in judged if t["verdict"] != PASS]
     found = [t["verdict"] for t in judged]
     for m in gate.gated():
         if m in comparison["not_compared"]:
             found.append(INCONCLUSIVE)
             reasons.append(f"{m}: no shared case measured it in both experiments")
+    # also for a measure that no case has on both sides: it has no test
+    ids = _shared(base, cur)[0]
+    for name in gate.gated():
+        if name not in chosen:
+            continue
+        new = _left_out(gate, chosen[name], cur, ids)
+        if new:
+            old = _left_out(gate, chosen[name], base, ids)
+            reasons.append(left_out_said(gate, name, new, old))
     verdict = _worst(found) if tolerance is not None else None
     return {
         "baseline": a.experiment_id,

@@ -19,6 +19,10 @@ What each answers:
 * :func:`paired_bootstrap` — a CI and p for the mean paired difference,
   resampling cases or whole clusters.
 * :func:`compare_paired` — picks McNemar or the bootstrap for one metric.
+* :func:`resampled_columns` — bootstrap sums of each case's parts, for a
+  number made over a whole set (an error rate, an F1).
+* :func:`sample_size_for_mean` / :func:`detectable_difference` — the same
+  two questions as below, for a paired difference in a number.
 * :func:`holm` / :func:`benjamini_hochberg` — adjusted p-values for
   several metrics at once (gated, and exploratory).
 * :func:`paired_sample_size` / :func:`detectable_drop` — how many cases
@@ -30,9 +34,12 @@ from __future__ import annotations
 import hashlib
 import math
 import random
+import sys
+from array import array
+from collections import Counter
 from dataclasses import asdict, dataclass
 from statistics import NormalDist
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Hashable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 __all__ = [
     "Comparison",
@@ -40,6 +47,7 @@ __all__ = [
     "benjamini_hochberg",
     "clustered_se",
     "compare_paired",
+    "detectable_difference",
     "detectable_drop",
     "estimate",
     "holm",
@@ -49,6 +57,9 @@ __all__ = [
     "paired_bootstrap",
     "paired_sample_size",
     "pass_hat_k",
+    "percentile_interval",
+    "resampled_columns",
+    "sample_size_for_mean",
     "seed_of",
     "wilson",
     "z_of",
@@ -366,14 +377,127 @@ def paired_bootstrap(
         units = [(_unit(math.fsum(g)), len(g)) for g in groups.values()]
     else:
         units = [(_unit(d), 1) for d in diffs]
-    reps = _bootstrap_means(units, replicates, random.Random(seed))
+    return percentile_interval(_bootstrap_means(units, replicates, random.Random(seed)), confidence)
+
+
+#: From this many units on, :func:`resampled_columns` draws each unit's weight
+#: by itself (the Poisson bootstrap) instead of drawing the units.
+POISSON_FROM = 1000
+
+#: A random byte → a Poisson(1) count, by the distribution's 256ths.
+_POISSON = bytes(sum(b >= edge for edge in (94, 188, 235, 251, 255)) for b in range(256))
+
+
+def resampled_columns(
+    units: Sequence[Mapping[Hashable, float]], *, replicates: int = 1000, seed: int = 0
+) -> Dict[Hashable, List[float]]:
+    """The bootstrap of a number that is not a mean of per-case values:
+    *units* (cases, or clusters) hold the parts it is made of. For each part,
+    its total in each replicate: the sum over as many units drawn with
+    replacement.
+
+    Under :data:`POISSON_FROM` units the units are drawn. From there on each
+    unit is weighted by its own Poisson(1) count — the same bootstrap for a
+    ratio of totals, at this size — whose cost does not grow with the number
+    of different parts (the classes of an F1).
+    """
+    if not units:
+        raise ValueError("resampled_columns() of no units")
+    low: Dict[Hashable, float] = {}  # per part, its lowest value or 0
+    for u in units:  # one pass over what each unit holds, however many parts there are
+        for k, x in u.items():
+            low[k] = min(low.get(k, 0.0), x)
+    whole = all(float(x).is_integer() for u in units for x in u.values())
+    scale = 1 if whole else 1 << 24  # fixed point: exact enough, and still integers
+    make = _drawn_columns if len(units) < POISSON_FROM else _weighted_columns
+    return make(units, low, scale, replicates, random.Random(seed))
+
+
+def _drawn_columns(
+    units: Sequence[Mapping[Hashable, float]],
+    low: Mapping[Hashable, float],
+    scale: int,
+    replicates: int,
+    rng: random.Random,
+) -> Dict[Hashable, List[float]]:
+    """Each unit's parts packed into one integer, a field per part, so a
+    replicate is one ``sum`` whatever the number of parts."""
+    n = len(units)
+    fields: List[Tuple[Hashable, int, int]] = []  # key, its shift, its mask
+    packed = [0] * n
+    shift = 0
+    for k in low:
+        column = [round((u.get(k, 0) - low[k]) * scale) for u in units]
+        width = (max(column) * n).bit_length() + 1
+        for i, x in enumerate(column):
+            if x:
+                packed[i] |= x << shift
+        fields.append((k, shift, (1 << width) - 1))
+        shift += width
+    # few distinct units (labels, yes/no): one multinomial draw over them is
+    # the same distribution for less, as in _bootstrap_means
+    tally = sorted(Counter(packed).items())
+    probs = [count / n for _, count in tally] if len(tally) * 64 <= n else None
+    totals = []
+    for _ in range(replicates):
+        if probs is None:
+            totals.append(sum(rng.choices(packed, k=n)))
+        else:
+            totals.append(sum(k * u for k, (u, _) in zip(_multinomial(n, probs, rng), tally)))
+    return {k: [((t >> at) & mask) / scale + low[k] * n for t in totals] for k, at, mask in fields}
+
+
+def _weighted_columns(
+    units: Sequence[Mapping[Hashable, float]],
+    low: Mapping[Hashable, float],
+    scale: int,
+    replicates: int,
+    rng: random.Random,
+) -> Dict[Hashable, List[float]]:
+    """The other way round: a unit's weights in every replicate packed into one
+    integer, 8 bytes each, so a part's totals are one sum over the units that
+    hold it."""
+    width = 8
+    shifted = any(low.values())  # negative parts are summed from their lowest
+    holding: Dict[Hashable, Dict[int, int]] = {k: {} for k in low}  # value → summed weights
+    drawn = 0
+    spread = bytearray(width * replicates)
+    for u in units:
+        spread[::width] = rng.randbytes(replicates).translate(_POISSON)
+        weights = int.from_bytes(spread, "little")
+        drawn += weights
+        for k in low if shifted else u:
+            x = round((u.get(k, 0) - low[k]) * scale)
+            if x:
+                holding[k][x] = holding[k].get(x, 0) + weights
+
+    def fields(total: int) -> Sequence[int]:
+        out = array("Q", total.to_bytes(width * replicates, "little"))  # 8 bytes each
+        if sys.byteorder == "big":
+            out.byteswap()
+        return out
+
+    sizes = fields(drawn) if shifted else [0] * replicates
+    out: Dict[Hashable, List[float]] = {}
+    for k, by_value in holding.items():
+        got = fields(sum(x * w for x, w in by_value.items()))
+        out[k] = [t / scale + low[k] * size for t, size in zip(got, sizes)]
+    return out
+
+
+def percentile_interval(
+    values: Sequence[float], confidence: float = 0.95
+) -> Tuple[float, float, float]:
+    """``(lo, hi, p)`` of bootstrap replicates: the percentile interval, and
+    p two-sided against zero."""
+    reps = sorted(values)
+    n = len(reps)
     alpha = 1 - confidence
-    lo = reps[max(0, math.floor(replicates * alpha / 2))]
-    hi = reps[min(replicates - 1, math.ceil(replicates * (1 - alpha / 2)) - 1)]
+    lo = reps[max(0, math.floor(n * alpha / 2))]
+    hi = reps[min(n - 1, math.ceil(n * (1 - alpha / 2)) - 1)]
     below = sum(1 for r in reps if r <= 0)
     above = sum(1 for r in reps if r >= 0)
-    p = min(1.0, 2 * min(below + 1, above + 1) / (replicates + 1))
-    return lo, hi, p
+    return lo, hi, min(1.0, 2 * min(below + 1, above + 1) / (n + 1))
 
 
 @dataclass(frozen=True)
@@ -525,6 +649,32 @@ def detectable_drop(
         else:
             hi = mid
     return hi
+
+
+def sample_size_for_mean(
+    sd: float, delta: float, *, alpha: float = 0.05, power: float = 0.8
+) -> float:
+    """Cases a paired comparison of a number needs to detect a difference of
+    *delta* with probability *power* at two-sided level *alpha*, *sd* being
+    the spread of the per-case paired differences::
+
+        n ≈ ((z_{1−α/2} + z_{power}) · sd / δ)²
+    """
+    za, zb = _power_args(1.0, alpha, power)
+    if delta <= 0 or sd < 0:
+        raise ValueError(
+            f"sample_size_for_mean(): a difference above 0 and a spread of 0 or more, "
+            f"not delta={delta!r}, sd={sd!r}"
+        )
+    return ((za + zb) * sd / delta) ** 2
+
+
+def detectable_difference(n: int, sd: float, *, alpha: float = 0.05, power: float = 0.8) -> float:
+    """:func:`sample_size_for_mean` solved for δ: what *n* cases detect."""
+    za, zb = _power_args(1.0, alpha, power)
+    if n < 1:
+        raise ValueError("detectable_difference() needs at least one case")
+    return (za + zb) * sd / math.sqrt(n)
 
 
 # ── several metrics at once ──────────────────────────────────────────────

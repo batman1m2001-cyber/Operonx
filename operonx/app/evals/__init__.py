@@ -27,6 +27,10 @@ its body) — that takes any of ``input``, ``output``, ``expected``, ``row``,
 ``outputs`` and ``trace`` by name and returns a verdict: ``True``/``False``,
 a score in [0, 1] (passes at 0.5), or ``{"passed", "score", "reason"}``.
 Helpers: :func:`exact`, :func:`contains`, :func:`fuzzy`, :func:`json_match`.
+**A measure** is a number that exists only over the whole set — :func:`wer`,
+:func:`cer`, :func:`f1`, :func:`mean` — given as ``Eval(measures=[…])``,
+reported with its interval, compared paired over the cases, and named by a
+gate like any metric (:mod:`.measures`).
 **A judge** is an evaluator that is an operonx graph — :func:`judge` (a
 model grades one criterion, PASS/FAIL with its reason), any ``@graph``,
 :func:`llm_judge` (1.9.0's) — run as its own traced run (``role=judge``),
@@ -80,6 +84,7 @@ from .experiments import ExperimentData, load_experiment
 from .gate import Gate
 from .job import Eval
 from .judges import GraphEvaluator, Judge, PairwiseJudge, judge, llm_judge, pairwise
+from .measures import Measure, cer, char_errors, f1, label_pair, mean, wer, word_errors
 from .online import OnlineEval, sampled
 from .pairs import compare_pairwise
 from .publish import publish
@@ -95,6 +100,7 @@ __all__ = [
     "Gate",
     "GraphEvaluator",
     "Judge",
+    "Measure",
     "OnlineEval",
     "OpRow",
     "PairwiseJudge",
@@ -104,17 +110,22 @@ __all__ = [
     "TraceView",
     "budget",
     "calibrate",
+    "cer",
+    "char_errors",
     "compare",
     "compare_pairwise",
     "contains",
     "dataset_path",
     "enqueue",
     "exact",
+    "f1",
     "fuzzy",
     "json_match",
     "judge",
+    "label_pair",
     "llm_judge",
     "load_experiment",
+    "mean",
     "pairwise",
     "pending",
     "publish",
@@ -124,4 +135,6 @@ __all__ = [
     "sampled",
     "trajectory",
     "verdict_of",
+    "wer",
+    "word_errors",
 ]

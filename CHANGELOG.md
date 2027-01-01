@@ -7,8 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+What a gate does by default does not change: a trial that did not run is
+still a failed one, and only `pass` is gated unless `Gate(metrics=…)` says
+otherwise.
+
 ### Added
 
+- **Measures over a whole set**: `Eval(measures=[wer(), cer(), f1(), mean(check)])`, F1 macro
+  and per class. Each is reported with an interval, compared between two runs by resampling
+  the cases, and gated like any metric, with its margin in `tolerance` and its worst allowed
+  value in `threshold`. Per case: `word_errors()`, `char_errors()`, `label_pair()`.
+- **How many cases more**, for numbers: an inconclusive measure says it (`cases_more`), and
+  `operonx eval power --metric`. `stats.sample_size_for_mean` / `detectable_difference`.
+- **`Gate(errors="apart")`** (and `compare(errors=…)`, `eval compare --errors`): a trial that
+  did not run is in no rate and is only counted.
+- A gate warns in its reasons when tries of the new run are left out of a
+  measure that gates, and such a measure is `inconclusive` instead of `pass`
+  when more are left out than in the baseline: a version that crashed on the
+  hard cases could pass on the measure alone. `Gate(allow_left_out=True)` (and
+  `compare(allow_left_out=…)`) lets it pass. `pass` is gated as before. A
+  measure with a threshold also warns of the tries left out of cases that are
+  new or changed since the baseline.
+- `compare` (and `eval compare`) refuses a `tolerance` that names no margin for
+  a gating measure, such as a plain number with `metrics=["wer"]`, which would
+  pass without judging it. Checks are as before.
+- A measure compared over too few cases does not get a verdict from them: with
+  one case (or cluster) it is `inconclusive`, and its p is never below
+  `2^(1-k)` for *k* changed cases, so 6 are needed to regress at `alpha=0.05`.
+- A run whose every trial errored under `errors="apart"` has no `pass_rate`;
+  `JobRun.summary()` leaves the percentage out.
+- The usage guide says that a failed run lowers `pass`, not the shares of the
+  single checks.
 - `ClickHouseRunStore.stats`: the writer's counts, and what waits on disk (`on_disk`,
   `on_disk_bytes`, `on_disk_since`), `failed_tries` and `set_aside`.
 - A warning when a ClickHouse table passes a third of the number of parts at which the server
@@ -16,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `Gate` no longer refuses a threshold or tolerance outside [0, 1] for a name other than
+  `pass`, since it may be a measure; `Eval` and `compare` refuse it for a check.
 - `trace_clickhouse` inserts finished runs every 5 seconds (`flush_interval`, was 1). Live rows
   keep their second; `flush()`, `close()` and the end of a script write at once.
 - Runs past `queue_size` go to `unsent_dir` in place of being dropped.
